@@ -1,4 +1,4 @@
-//! `bot pair`, `bot host add`, `bot devices` and `bot --host` over TCP:
+//! `botd pair`, `botd host add`, `botd devices` and `botd --host` over TCP:
 //! one home runs a server that listens on loopback, another pairs with it
 //! and connects to it with the token and the pinned certificate.
 
@@ -14,7 +14,7 @@ mod support;
 
 impl Home {
     fn bot(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_bot"))
+        Command::new(env!("CARGO_BIN_EXE_botd"))
             .args(args)
             .env_clear()
             .envs(self.vars())
@@ -49,7 +49,6 @@ async fn serve(home: &Home) -> Served {
         project_root: None,
         env: &[],
         flags: &[],
-        key_names: None,
     })
     .unwrap()
     .config;
@@ -77,7 +76,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// `bot pair --json` on the server's home: the pairing URI.
+/// `botd pair --json` on the server's home: the pairing URI.
 fn pairing_uri(server: &Home) -> String {
     let out = ok(&server.bot(&["pair", "--json"]));
     let code: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -184,7 +183,7 @@ fn host_add_with_ssh_adds_a_bridge_route_after_the_ones_there() {
     assert_eq!(config.matches("nas.lan").count(), 1, "{config}");
     let tcp = config.find("nas:7443").unwrap();
     let bridge = config
-        .find(r#"["ssh", "nas.lan", "bot", "bridge"]"#)
+        .find(r#"["ssh", "nas.lan", "botd", "bridge"]"#)
         .unwrap();
     assert!(tcp < bridge, "{config}");
     let neither = client.bot(&["host", "add", "nas"]);

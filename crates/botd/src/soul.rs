@@ -1,4 +1,4 @@
-//! `bot soul`: read a bot's soul, and change it.
+//! `botd soul`: read a bot's soul, and change it.
 
 use std::io::{IsTerminal, Read};
 use std::process::{Command as Process, ExitCode};
@@ -42,7 +42,7 @@ pub fn run(command: Command) -> ExitCode {
 }
 
 fn failed(message: impl std::fmt::Display) -> ExitCode {
-    eprintln!("bot: {message}");
+    eprintln!("botd: {message}");
     ExitCode::from(exit::FAILURE)
 }
 

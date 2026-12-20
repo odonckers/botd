@@ -3,9 +3,9 @@ title: Memory protocol
 description: The HTTP routes a memory server offers to botd and to any front end, the file format it keeps, and how it answers a priming request.
 ---
 
-> **Draft specification.** Memory protocol version `0.1`. It can change before botd's first release. The reference server is [botmemd](../botmemd.md), and the reference client is the `botd-memory` crate.
+> **Draft specification.** Memory protocol version `0.1`. It can change before botd's first release. The reference server is [botd-mem](https://github.com/odonckers/botd-mem), and the reference client is the `botd-memory` crate.
 
-The memory protocol is how botd, `bot memory` and any other client talk to a memory server. It carries [Priming](./priming.md) (`prime` and `remember`) over HTTP, and adds the calls a person needs to see and fix what an agent remembers. Any server that offers these routes can stand in for botmemd.
+The memory protocol is how botd, `botd memory` and any other client talk to a memory server. It carries [Priming](./priming.md) (`prime` and `remember`) over HTTP, and adds the calls a person needs to see and fix what an agent remembers. Any server that offers these routes can stand in for botd-mem.
 
 ## Words
 
@@ -58,7 +58,7 @@ What the server offers. A client calls it first, and hides or refuses what the s
 {
   "protocol": "0.1",
   "priming": "0.6-draft",
-  "server": {"name": "botmemd", "version": "0.1.0"},
+  "server": {"name": "botd-mem", "version": "0.1.0"},
   "calls": ["prime", "remember", "list", "read", "edit", "pin", "forget", "export", "import"]
 }
 ```
@@ -159,7 +159,7 @@ Pins a memory, so it stands in every priming of the agent, or lets it go. Answer
 
 ### `DELETE /v1/memories/{id}`
 
-Forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice; botmemd keeps the file in a `forgotten/` folder.
+Forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice; botd-mem keeps the file in a `forgotten/` folder.
 
 ### `GET /v1/export`
 
@@ -221,5 +221,5 @@ A server may know more source types. One it does not know is refused with `400`.
 
 - Before each turn of a bot's thread, botd asks for a priming as the bot and puts its texts ahead of the prompt, as Priming says a harness must.
 - After the turn, botd records it with `remember` as an `episode`, `source_type = "conversation"`, with the priming's `decision_id` and the cited refs in `payload`.
-- `bot memory` sends curation calls through botd, which passes them to the memory server as the named bot. botd never reads a memory server's files.
+- `botd memory` sends curation calls through botd, which passes them to the memory server as the named bot. botd never reads a memory server's files.
 - botd reads `memory.server` once at start. See [Configuration](../configuration.md).

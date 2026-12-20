@@ -1,4 +1,4 @@
-//! `bot log` against a real server, with the fake harness as a real child
+//! `botd log` against a real server, with the fake harness as a real child
 //! process: the listing and its filters, spans, one step in full, a
 //! statement, the follow mode and a prune.
 
@@ -42,7 +42,7 @@ impl Home {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bot"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_botd"));
         command
             .args(args)
             .env_clear()
@@ -64,7 +64,7 @@ impl Home {
             .unwrap_or_else(|e| panic!("{out:?}: {e}"))
     }
 
-    /// The rows `bot log --json` prints for `args`.
+    /// The rows `botd log --json` prints for `args`.
     fn rows(&self, args: &[&str]) -> Vec<Value> {
         let mut all = vec!["log", "--json"];
         all.extend(args);
@@ -124,7 +124,6 @@ async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>
         project_root: None,
         env: &[],
         flags: &[],
-        key_names: None,
     })
     .unwrap()
     .config;
@@ -436,7 +435,7 @@ async fn prune_deletes_steps_and_never_events() {
     served.await.unwrap();
 }
 
-/// `bot log -f` prints the last steps, then each new one as it comes, and
+/// `botd log -f` prints the last steps, then each new one as it comes, and
 /// none twice, and none of the older steps it did not print at first.
 #[tokio::test(flavor = "multi_thread")]
 async fn follow_prints_new_steps_once() {

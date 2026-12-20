@@ -8,9 +8,7 @@ members = [
     "crates/botd-harness-claude",
     "crates/botd-harness-acp",
     "crates/botd-harness-pi",
-    "crates/bitloop",
-    "crates/bitloop-tools",
-    "crates/botd-harness-bitloop",
+    "crates/botd-harness-botd",
     "crates/botd-harness-codex",
     "crates/botd-vcs",
     "crates/botd-memory",
@@ -19,8 +17,6 @@ members = [
     "crates/botd-protocol",
     "crates/botd-server",
     "crates/botd-client",
-    "crates/botd-tui",
-    "crates/botmemd",
     "crates/botd",
 ]
 
@@ -42,9 +38,11 @@ botd-harness = { path = "crates/botd-harness", version = "0.2.0" }
 botd-harness-claude = { path = "crates/botd-harness-claude", version = "0.2.0" }
 botd-harness-acp = { path = "crates/botd-harness-acp", version = "0.2.0" }
 botd-harness-pi = { path = "crates/botd-harness-pi", version = "0.2.0" }
-bitloop = { path = "crates/bitloop", version = "0.2.0" }
-bitloop-tools = { path = "crates/bitloop-tools", version = "0.2.0" }
-botd-harness-bitloop = { path = "crates/botd-harness-bitloop", version = "0.2.0" }
+# botd's agent loop, from its own repository. Pinned to a botd-loop commit
+# until botd-loop is on crates.io.
+botd-loop = { git = "https://github.com/odonckers/botd-loop", rev = "8ea39e8fdf3ef4175d687e922580e99703096c7e" }
+botd-loop-tools = { git = "https://github.com/odonckers/botd-loop", rev = "8ea39e8fdf3ef4175d687e922580e99703096c7e" }
+botd-harness-botd = { path = "crates/botd-harness-botd", version = "0.2.0" }
 botd-harness-codex = { path = "crates/botd-harness-codex", version = "0.2.0" }
 botd-vcs = { path = "crates/botd-vcs", version = "0.2.0" }
 botd-memory = { path = "crates/botd-memory", version = "0.2.0" }
@@ -53,8 +51,6 @@ botd-engine = { path = "crates/botd-engine", version = "0.2.0" }
 botd-protocol = { path = "crates/botd-protocol", version = "0.2.0" }
 botd-server = { path = "crates/botd-server", version = "0.2.0" }
 botd-client = { path = "crates/botd-client", version = "0.2.0" }
-botd-tui = { path = "crates/botd-tui", version = "0.2.0" }
-botmemd = { path = "crates/botmemd", version = "0.2.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -66,8 +62,8 @@ module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 must_use_candidate = "allow"
 
-# The bundled SQLite that botmemd, and the store's one-time import of an old
-# botd.db, use is C compiled by the build script. Unoptimized it is slow, and
-# it is the part of a debug build that is least worth debugging.
+# The bundled SQLite that the store's one-time import of an old botd.db
+# uses is C compiled by the build script. Unoptimized it is slow, and it is
+# the part of a debug build that is least worth debugging.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3

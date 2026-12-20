@@ -15,7 +15,7 @@ Handing a bot your finances is only sane if you hold every part of it. botd is b
 flowchart LR
   subgraph nas["Home server or NAS"]
     botd["botd"]
-    mem[("botmemd: plain files")]
+    mem[("botd-mem: plain files")]
     log[("activity log")]
     chief["chief"]
     ledger["ledger: the budget"]
@@ -34,9 +34,9 @@ flowchart LR
 - **The machine.** botd runs as a service on a computer you own: a laptop, a home server, or a NAS through Docker. Its data, its memory and its log stay on that machine.
 - **The inference.** botd's own agent loop calls the provider you configure, with your own API key, and runs the tools itself. Pick a provider whose terms you trust, or run a model on your own network so the numbers never leave the house. Changing provider is one line of config, and the bots, their memory and their history stay. See [Harnesses](./harnesses.md#providers).
 - **The rules.** Each bot's file says what it may do and whom it may reach, in an [`[access]` table](./configuration.md#access). Nothing is open by default. A bot can never give itself or another bot more access, and any change to access waits for your yes.
-- **The gates.** `ask_before` lists the steps that wait for you, such as starting a session or messaging another bot. Permission modes decide whether a bot asks before every edit or command. `tools` in a [preset](./configuration.md#preset-files) limits the workers a bot starts to the kinds of tool they need: a worker that only reads the bank exports gets `read`, and no `shell` or `web`.
-- **The record.** Every prompt, reply, tool call and decision is a row in the [activity log](./commands.md#bot-log), with a time, scoped to the bot. You can read exactly what `ledger` looked at and what it said, and so can `ledger`, which keeps it honest about what it did.
-- **The memory.** What a bot remembers is plain Markdown in botmemd's folder. You can read it, fix it with [`bot memory`](./commands.md#bot-memory), or make it forget.
+- **The gates.** `ask_before` lists the steps that wait for you, such as starting a session or messaging another bot. Permission modes decide whether a bot stops to ask before every edit or command. `tools` in a [preset](./configuration.md#preset-files) limits the workers a bot starts to the kinds of tool they need: a worker that only reads the bank exports gets `read`, and no `shell` or `web`.
+- **The record.** Every prompt, reply, tool call and decision is a row in the [activity log](./commands.md#botd-log), with a time, scoped to the bot. You can read exactly what `ledger` looked at and what it said, and so can `ledger`, which keeps it honest about what it did.
+- **The memory.** What a bot remembers is plain Markdown in botd-mem's folder. You can read it, fix it with [`botd memory`](./commands.md#botd-memory), or make it forget.
 
 ## Why not a wrapped agent
 
@@ -54,7 +54,7 @@ key_file = "~/.config/botd/keys/fireworks"
 model = "accounts/fireworks/models/<model>"
 
 [profiles.home]
-harness = "bitloop"
+harness = "botd"
 provider = "fireworks"
 ```
 
@@ -83,11 +83,11 @@ And a soul in `bots/ledger.soul.md` that says how it talks: plainly, without jud
 
 | Part | Today |
 | --- | --- |
-| botd on a home server or NAS, as a service or in Docker | Works. You reach it from your laptop with [`bot --host`](./commands.md#bot-bridge) over SSH. |
+| botd on a home server or NAS, as a service or in Docker | Works. You reach it from your laptop with [`botd --host`](./commands.md#botd-bridge) over SSH. |
 | botd's own loop on Mistral, Fireworks AI or any OpenAI-compatible provider | Works. |
 | Bots, souls, memory, tasks, access rules, `ask_before`, the activity log | Work. |
 | Routines that read a folder or a bank export on a schedule | Planned for milestone 6. Until then, ask the bot. |
-| Phones and launchers reaching the NAS over your tailnet | Works, with [paired TCP](./commands.md#bot-pair). Each device pairs with a one-time code and can be revoked. |
+| Phones and launchers reaching the NAS over your tailnet | Works, with [paired TCP](./commands.md#botd-pair). Each device pairs with a one-time code and can be revoked. |
 | Family members as people a bot knows, each with what they may ask | Planned for milestone 10, with [members on a shared daemon](https://github.com/odonckers/botd/blob/main/plans/machines.md#bots-a-team-shares). Until then, the daemon has one person: its owner. |
 | Each person talking to a bot alone, and the family in one group chat with it, each seeing only what you chose | Planned for milestone 10, with [chats with a bot](https://github.com/odonckers/botd/blob/main/plans/chats.md). |
 

@@ -1652,7 +1652,7 @@
           ]
         },
         {
-          "description": "Runs one command of `bot` as the bot an agent runs for: `configure`,\n`start_session`, `list_sessions`, `read_session`, `message_session` or\n`stop_session`, with the arguments the tool takes.\nIt is an agent's request, answered by the same code the agent tool\nendpoint calls, so a command has the rules and the held steps of the\ntool.",
+          "description": "Runs one command of `botd` as the bot an agent runs for: `configure`,\n`start_session`, `list_sessions`, `read_session`, `message_session` or\n`stop_session`, with the arguments the tool takes.\nIt is an agent's request, answered by the same code the agent tool\nendpoint calls, so a command has the rules and the held steps of the\ntool.",
           "type": "object",
           "properties": {
             "arguments": {
@@ -2129,12 +2129,12 @@
       "description": "What started a thread, so it can be found again by how it began.",
       "oneOf": [
         {
-          "description": "A session started from the TUI or with `bot new`.",
+          "description": "A session started from the TUI or with `botd new`.",
           "type": "string",
           "const": "session"
         },
         {
-          "description": "A quick question asked with `bot ask`.",
+          "description": "A quick question asked with `botd ask`.",
           "type": "string",
           "const": "ask"
         }

@@ -1,4 +1,4 @@
-//! `bot bridge`: the far end of a bridge route. A client on another
+//! `botd bridge`: the far end of a bridge route. A client on another
 //! machine runs it over SSH or any other command, and it copies bytes
 //! between its standard input and output and this machine's local socket.
 
@@ -17,7 +17,7 @@ pub struct Bridge {}
 /// `local` host allows it, then copies bytes both ways until either side
 /// closes. It reads and writes no frames itself.
 pub fn bridge(_args: &Bridge, flags: &[String]) -> ExitCode {
-    let (paths, config) = match crate::serve::load("bot", flags) {
+    let (paths, config) = match crate::serve::load("botd", flags) {
         Ok((paths, effective)) => (paths, effective.config),
         Err(code) => return code,
     };

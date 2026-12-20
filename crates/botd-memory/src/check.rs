@@ -1,4 +1,4 @@
-//! `bot memory check`: whether a memory server keeps the memory protocol
+//! `botd memory check`: whether a memory server keeps the memory protocol
 //! and the promises of Priming a client can see from outside.
 //!
 //! Every rule is a [`Rule`], run in the order of [`Rule::ALL`], and each
@@ -220,7 +220,7 @@ pub async fn check(target: Target, deadline: Duration) -> Result<Report, String>
             if tokens.read(&agent)?.is_none() {
                 return Err(format!(
                     "{} holds no token for {AGENT}: have the server make one, and store it with \
-                     `bot memory login {AGENT}`",
+                     `botd memory login {AGENT}`",
                     tokens.path().display()
                 ));
             }

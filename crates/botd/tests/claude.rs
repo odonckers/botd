@@ -140,7 +140,7 @@ pwd > '{cwd}'
     }
 
     fn bot(&self, args: &[&str]) -> Output {
-        self.command(env!("CARGO_BIN_EXE_bot"), args)
+        self.command(env!("CARGO_BIN_EXE_botd"), args)
             .output()
             .expect("run bot")
     }
@@ -150,7 +150,7 @@ pwd > '{cwd}'
     async fn serve(&self, extra: &[(&str, &str)]) -> Server {
         let log = self.path().join("serve.log");
         let child = self
-            .command(env!("CARGO_BIN_EXE_botd"), &[])
+            .command(env!("CARGO_BIN_EXE_botd"), &["serve"])
             .env("CLAUDECODE", "1")
             .env("CLAUDE_CODE_SESSION_ID", "parent")
             .envs(extra.iter().copied())
@@ -180,7 +180,7 @@ pwd > '{cwd}'
         Server { child, client, log }
     }
 
-    /// `bot new` in a fresh project folder, and the thread it started.
+    /// `botd new` in a fresh project folder, and the thread it started.
     fn new_session(&self, prompt: &str) -> ThreadId {
         let project = self.path().join("demo");
         std::fs::create_dir_all(&project).unwrap();
@@ -471,9 +471,9 @@ fn a_relative_home_is_refused_at_config_check() {
     }
 }
 
-/// `bot ask` with no config asks with web tools only, in a folder of its
+/// `botd ask` with no config asks with web tools only, in a folder of its
 /// own under the data directory, prints only the reply when its output is
-/// not a terminal, and leaves a session `bot sessions --asks` lists.
+/// not a terminal, and leaves a session `botd sessions --asks` lists.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quick_ask_prints_the_reply_and_keeps_its_session() {
     let home = Home::with_claude();
@@ -482,7 +482,7 @@ async fn a_quick_ask_prints_the_reply_and_keeps_its_session() {
     let (out, err) = text(&ask);
     assert!(ask.status.success(), "{err}\n{}", server.log());
     assert_eq!(out.trim(), REPLY);
-    assert!(err.contains("bot ask -r"), "{err}");
+    assert!(err.contains("botd ask -r"), "{err}");
 
     let args = home.args();
     assert!(
@@ -519,7 +519,7 @@ async fn a_quick_ask_prints_the_reply_and_keeps_its_session() {
     server.stop();
 }
 
-/// `bot ask --here` reads the folder it is run in: the ask runs there,
+/// `botd ask --here` reads the folder it is run in: the ask runs there,
 /// with read tools beside the web ones.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quick_ask_here_runs_in_this_folder_and_may_read_it() {
@@ -540,7 +540,7 @@ async fn a_quick_ask_here_runs_in_this_folder_and_may_read_it() {
     server.stop();
 }
 
-/// What an agent runs from inside its harness process: `bot log` as the
+/// What an agent runs from inside its harness process: `botd log` as the
 /// session it serves, and the things it must not be able to do. The
 /// answers go to `agent/<pid>.*` files.
 fn agent_reads(home: &Home) -> String {
@@ -553,7 +553,7 @@ fn agent_reads(home: &Home) -> String {
         exports.push_str(&value.display().to_string());
         exports.push_str("'\n");
     }
-    let bot = env!("CARGO_BIN_EXE_bot");
+    let bot = env!("CARGO_BIN_EXE_botd");
     let run = |name: &str, args: &str| {
         format!(
             "'{bot}' log {args} < /dev/null > \"$out.{name}\" 2>&1; echo $? > \"$out.{name}.status\"\n"
@@ -572,7 +572,7 @@ fn agent_reads(home: &Home) -> String {
     )
 }
 
-/// An agent that runs `bot log` reads the steps and the events of the
+/// An agent that runs `botd log` reads the steps and the events of the
 /// session it serves and no one else's, cannot step out of that role with
 /// SQL, and cannot prune. The user, on the same server, reads both.
 #[tokio::test(flavor = "multi_thread")]
@@ -635,7 +635,7 @@ async fn an_agent_reads_only_the_log_of_its_own_session() {
             file(run, "escape")
         );
         assert!(
-            file(run, "escape").contains("bot:"),
+            file(run, "escape").contains("botd:"),
             "{}",
             file(run, "escape")
         );

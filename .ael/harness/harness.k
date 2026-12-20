@@ -22,7 +22,7 @@ ael.Invariant("capabilities_are_honest") {
     statement = "An adapter declares a capability only when the harness really has it. It never emulates a missing permission mode, plan mode, rollback or steering by other means, and it passes the harness's own approval options through unchanged."
     rationale = "The engine and the client decide what to offer from capabilities alone. An emulated capability behaves differently from the real one in ways the user cannot see."
     category = "consistency"
-    scope = [ref.component("harness_api"), ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp"), ref.component("harness_pi"), ref.component("harness_bitloop")]
+    scope = [ref.component("harness_api"), ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp"), ref.component("harness_pi"), ref.component("harness_botd")]
 }
 
 ael.Invariant("instances_are_isolated") {
@@ -30,7 +30,7 @@ ael.Invariant("instances_are_isolated") {
     statement = "Two configured profiles of one harness share no session, credential, model catalog or environment. An adapter passes its child process only the environment the profile configured, with inherited variables that would leak a parent agent session removed. No adapter puts a credential or a botd token on a command line, where other local users can read it."
     rationale = "A user with a work account and a personal account must never have a turn run under the wrong one. botd itself often runs inside an agent's shell, whose variables would make a child CLI think it is nested."
     category = "security"
-    scope = [ref.component("harness_api"), ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp"), ref.component("harness_pi"), ref.component("harness_bitloop")]
+    scope = [ref.component("harness_api"), ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp"), ref.component("harness_pi"), ref.component("harness_botd")]
 }
 
 ael.Invariant("profile_sessions_are_capped") {
@@ -218,7 +218,7 @@ ael.Decision("speak_the_cli_protocols_directly") {
         drive_the_interactive_tui_in_a_pty = "Scraping a terminal UI is fragile and loses structured approvals, usage and tool data."
     }
     motivated_by = [ref.constraint("rust_only"), ref.constraint("harness_protocols")]
-    governs = [ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp"), ref.component("harness_pi"), ref.component("harness_bitloop")]
+    governs = [ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp"), ref.component("harness_pi"), ref.component("harness_botd")]
     assumes = [ref.assumption("claude_stream_json_is_stable_enough"), ref.assumption("claude_transcript_files_are_readable")]
 }
 
@@ -299,9 +299,9 @@ ael.Operation(ref.component("harness_pi"), "run_pi_rpc") {
     ]
 }
 
-ael.Operation(ref.component("harness_bitloop"), "run_api_loop") {
+ael.Operation(ref.component("harness_botd"), "run_api_loop") {
     title = "Run the API loop"
-    statement = "Runs each turn as a task of the session, with Bitloop's loop: it appends the user's message to the thread's conversation file, sends the conversation to the model API, streams the reply, runs the tools the model called and sends the results, until the model answers without a tool call. No child process runs the loop. Every `bash` command, and the `search` script, is a child process in a group of its own, recorded in the process ledger, in the thread's folder, with the profile's environment less its API key."
+    statement = "Runs each turn as a task of the session, with botd-loop's loop: it appends the user's message to the thread's conversation file, sends the conversation to the model API, streams the reply, runs the tools the model called and sends the results, until the model answers without a tool call. No child process runs the loop. Every `bash` command, and the `search` script, is a child process in a group of its own, recorded in the process ledger, in the thread's folder, with the profile's environment less its API key."
     interface = ref.interface("harness_adapter")
     effects = ["io"]
     post = [

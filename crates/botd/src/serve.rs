@@ -18,7 +18,7 @@ use crate::exit;
 /// What a harness process gets from the server's own environment without
 /// the profile naming it: the login basics, and the machine's proxy and
 /// certificate settings, without which a harness behind a proxy cannot
-/// reach its API. The `XDG_*` directories go too, so that a `bot` command
+/// reach its API. The `XDG_*` directories go too, so that a `botd` command
 /// the agent runs finds the same socket, configuration and data as this
 /// server does.
 const BASICS: [&str; 20] = [
@@ -74,7 +74,7 @@ pub fn register(
                 HarnessKind::Codex => Err("this build has no codex adapter".to_owned()),
                 HarnessKind::Pi => pi(name, profile, ledger, data_dir),
                 HarnessKind::Acp => acp(name, profile, ledger),
-                HarnessKind::Bitloop => bitloop(name, profile, ledger, data_dir, &credentials),
+                HarnessKind::Botd => loop_driver(name, profile, ledger, data_dir, &credentials),
             };
             driver
                 .inspect_err(|why| {
@@ -88,7 +88,7 @@ pub fn register(
     if drivers.is_empty() {
         eprintln!(
             "botd: no profile can run sessions: configure a provider under \
-             [providers.<provider>] and a profile with `harness = \"bitloop\"` under \
+             [providers.<provider>] and a profile with `harness = \"botd\"` under \
              [profiles.<profile>], or install Claude Code so `claude` is on PATH"
         );
     }
@@ -97,12 +97,12 @@ pub fn register(
 
 /// Where a harness's profiles come in the order profiles are registered,
 /// which makes the first one the default for a thread that names none.
-/// Bitloop, on an inference provider you chose, comes first.
+/// The botd harness, on an inference provider you chose, comes first.
 /// Programs that wrap a vendor's own agent and sign-in come after it.
 /// Within a harness, profiles keep the order of their names.
 const fn preference(harness: HarnessKind) -> u8 {
     match harness {
-        HarnessKind::Bitloop => 0,
+        HarnessKind::Botd => 0,
         HarnessKind::Acp => 1,
         HarnessKind::Pi => 2,
         HarnessKind::Claude => 3,
@@ -194,10 +194,10 @@ fn acp(
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(driver))
 }
 
-/// The driver of a `bitloop` profile, which keeps its conversations under
+/// The driver of a `botd` profile, which keeps its conversations under
 /// `data_dir`. It reads its provider's key now and sends nothing until a
 /// turn runs.
-fn bitloop(
+fn loop_driver(
     name: &str,
     profile: &Profile,
     ledger: &Arc<ProcessLedger>,
@@ -228,10 +228,10 @@ fn bitloop(
                 .ok_or_else(|| format!("{}: HOME is not set", path.as_str()))
         })
         .transpose()?;
-    let settings = botd_harness_bitloop::Settings {
+    let settings = botd_harness_botd::Settings {
         api: match provider.api {
-            Api::Mistral => botd_harness_bitloop::Api::Mistral,
-            Api::Openai => botd_harness_bitloop::Api::Openai,
+            Api::Mistral => botd_harness_botd::Api::Mistral,
+            Api::Openai => botd_harness_botd::Api::Openai,
         },
         base_url: provider.base_url.clone(),
         key,
@@ -243,10 +243,10 @@ fn bitloop(
         data_dir: data_dir.to_owned(),
         default_model: Some(provider.settings.model.clone()).filter(|m| !m.is_empty()),
     };
-    botd_harness_bitloop::driver(ProfileId(name.to_owned()), settings, Arc::clone(ledger))
+    botd_harness_botd::driver(ProfileId(name.to_owned()), settings, Arc::clone(ledger))
 }
 
-/// What every `bitloop` profile keeps from its model: the credential files of
+/// What every `botd` profile keeps from its model: the credential files of
 /// all configured profiles and providers, enabled or not, and the secret
 /// values in them. A page the model reads must not be able to send it to
 /// another profile's key, so its file tools refuse the files, and whatever a tool
@@ -516,7 +516,7 @@ mod tests {
         std::fs::write(
             &file,
             "[providers.local]\napi = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\n\
-             [profiles.mine]\nharness = \"bitloop\"\nprovider = \"local\"\n\
+             [profiles.mine]\nharness = \"botd\"\nprovider = \"local\"\n\
              [profiles.claude]\nbinary = \"/bin/true\"\n",
         )
         .unwrap();
@@ -525,7 +525,6 @@ mod tests {
             project_root: None,
             env: &[],
             flags: &[],
-            key_names: None,
         })
         .unwrap();
         let ledger = ProcessLedger::open(
@@ -561,7 +560,6 @@ mod tests {
             project_root: None,
             env: &[],
             flags: &[],
-            key_names: None,
         })
         .unwrap();
         let mut files = credentials(&effective.config).files;
@@ -597,7 +595,6 @@ mod tests {
             project_root: None,
             env: &[],
             flags: &[],
-            key_names: None,
         })
         .unwrap();
         let secrets = credentials(&effective.config).secrets;

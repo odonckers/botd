@@ -1,6 +1,6 @@
 [package]
 name = "botd"
-description = "A backing daemon for bots that anyone can attach to: the botd daemon, the bot CLI and TUI, and botmemd"
+description = "A backing daemon for bots that anyone can attach to: the botd daemon and its command line"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,10 +8,8 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "../../README.md"
-keywords = ["agents", "daemon", "tui", "claude", "codex"]
+keywords = ["agents", "daemon", "cli", "claude", "codex"]
 categories = ["command-line-utilities", "development-tools"]
-# `cargo run -p botd` runs the client, which starts the server as needed.
-default-run = "bot"
 
 # `cargo binstall botd` fetches the release archives instead of building.
 [package.metadata.binstall]
@@ -34,26 +32,24 @@ pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-x64.tar.gz"
 # setsid for a server started in the background, opening and checking
 # credential files, and reading a token with echo off, without `unsafe`.
 rustix = { version = "1.1.6", features = ["fs", "process", "system", "termios"] }
-# `bot pair` draws the pairing URI as a QR code in the terminal.
+# `botd pair` draws the pairing URI as a QR code in the terminal.
 qrcode = { version = "0.15.0", default-features = false }
 botd-server.workspace = true
 botd-engine.workspace = true
 botd-harness-claude.workspace = true
 botd-harness-acp.workspace = true
-botd-harness-bitloop.workspace = true
+botd-harness-botd.workspace = true
 botd-harness-codex.workspace = true
 botd-harness-pi.workspace = true
 botd-store.workspace = true
-botd-tui.workspace = true
 botd-client.workspace = true
 botd-config.workspace = true
-botmemd.workspace = true
-# `bot memory check`, which speaks the memory protocol to a server itself.
+# `botd memory check`, which speaks the memory protocol to a server itself.
 botd-memory.workspace = true
 tokio = { version = "1.54.1", features = ["io-std", "io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "time"] }
 # v7 ids for the projects, threads, turns and items a command creates.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
-# `bot sessions --json` and `bot log --json`.
+# `botd sessions --json` and `botd log --json`.
 serde = "1.0.230"
 serde_json = "1.0.157"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
@@ -68,6 +64,6 @@ clap_mangen = "0.3.4"
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
 botd-engine = { workspace = true, features = ["fake", "testing"] }
-# A minimal memory server, and ones that break a rule, for `bot memory check`.
+# A minimal memory server, and ones that break a rule, for `botd memory check`.
 botd-memory-server.workspace = true
 time = "0.3.55"

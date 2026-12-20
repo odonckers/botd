@@ -2,10 +2,10 @@
 //! holds.
 //!
 //! One definition serves the store that reads the log, the engine, the
-//! server, the wire protocol and `bot log`. A time, a cursor and a kind are
+//! server, the wire protocol and `botd log`. A time, a cursor and a kind are
 //! checked where they come in, from the command line or off the wire, so
 //! everything past that holds a value that is valid, never text that might
-//! not be. [`bot log`](../../../docs/commands.md#bot-log) describes the rows.
+//! not be. [`botd log`](../../../docs/commands.md#botd-log) describes the rows.
 
 use std::fmt;
 use std::str::FromStr;
@@ -33,7 +33,7 @@ macro_rules! step_kinds {
         /// event's type. That is no kind of step, and the `activity` view
         /// makes it.
         ///
-        /// [`bot log`](../../../docs/commands.md#bot-log) lists the kinds, and a
+        /// [`botd log`](../../../docs/commands.md#botd-log) lists the kinds, and a
         /// test holds it to this list.
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         pub enum StepKind {
@@ -664,7 +664,7 @@ mod tests {
 
     use super::*;
 
-    /// The kinds in the table under `bot log` in `docs/commands.md` are the
+    /// The kinds in the table under `botd log` in `docs/commands.md` are the
     /// kinds there are.
     #[test]
     fn the_kinds_of_step_are_the_ones_the_docs_list() {

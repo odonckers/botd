@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-help 1 "" botd "botd manual"
+.SH NAME
+botd\-help \- Explain a command. `\-\-agent` prints the reference an agent reads
+.SH SYNOPSIS
+\fBbotd help\fR [\fB\-\-agent\fR] [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fICOMMAND\fR] 
+.SH DESCRIPTION
+Explain a command. `\-\-agent` prints the reference an agent reads
+.SH OPTIONS
+.TP
+\fB\-\-agent\fR
+Print the full command reference for an agent, made from the commands themselves
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fICOMMAND\fR]
+The command to explain, as `config set`
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

@@ -4,7 +4,7 @@
 .SH NAME
 botd\-service \- Install the server as a user service
 .SH SYNOPSIS
-\fBbotd service\fR [\fB\-c \fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+\fBbotd service\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
 Install the server as a user service
 .SH OPTIONS
@@ -12,15 +12,18 @@ Install the server as a user service
 \fB\-c\fR \fI<KEY=VALUE>\fR
 Set a configuration key for this run, as `table.key=value`. Repeatable
 .TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help
 .SH SUBCOMMANDS
 .TP
 botd\-service\-install(1)
-Register `botd` as a user service: a systemd user unit on Linux, a launchd agent on macOS. botmemd\*(Aqs is registered too, unless `memory.server` names another memory server. Prints how to start them
+Register `botd` as a user service: a systemd user unit on Linux, a launchd agent on macOS. Runs `botd\-mem service install`, found on `PATH`, too, unless `memory.server` names another memory server. Prints how to start them
 .TP
 botd\-service\-restart(1)
-Restart the installed services, botd\*(Aqs and botmemd\*(Aqs, so they run the installed version with the settings that apply only at start
+Restart the installed services, botd\*(Aqs and botd\-mem\*(Aqs, so they run the installed version with the settings that apply only at start
 .SH "SEE ALSO"
 .BR botd (1)
 .PP

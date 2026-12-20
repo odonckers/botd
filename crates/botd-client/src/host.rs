@@ -51,8 +51,8 @@ impl fmt::Display for HostError {
             ),
             Self::NoUsableRoute { name } => write!(
                 f,
-                "host `{name}` has only TCP routes, and this client has not paired with it: run `bot pair` \
-                 on the server, then `bot host add {name} <pairing URI>` here"
+                "host `{name}` has only TCP routes, and this client has not paired with it: run `botd pair` \
+                 on the server, then `botd host add {name} <pairing URI>` here"
             ),
             Self::Credentials { message } => write!(f, "the paired hosts' credentials: {message}"),
         }

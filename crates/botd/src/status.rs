@@ -1,6 +1,7 @@
-//! `botd status`: whether botd and botmemd are installed as services and
-//! running, where their sockets and data are, and how many sessions each
-//! profile of a running botd runs against its cap.
+//! `botd status`: whether botd is installed as a service and running, where
+//! its socket and data are, which memory server it uses and whether that
+//! answers, and how many sessions each profile of a running botd runs
+//! against its cap.
 
 use std::fmt::Write as _;
 use std::os::unix::net::UnixStream;
@@ -22,7 +23,6 @@ pub fn status(flags: &[String]) -> ExitCode {
     };
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let botd_socket = paths.path(Location::Socket);
-    let memory_socket = paths.path(Location::MemorySocket);
     let mut out = String::new();
     let botd_running = running(&botd_socket);
     section(
@@ -37,22 +37,7 @@ pub fn status(flags: &[String]) -> ExitCode {
         let _ = writeln!(out, "  sessions {}", sessions(&botd_socket));
     }
     database(&mut out, &paths, &effective.config);
-    section(
-        &mut out,
-        Unit::Botmemd,
-        home.as_deref(),
-        running(&memory_socket),
-        &memory_socket,
-        &paths.path(Location::MemoryMinds),
-    );
-    let used = match effective.config.memory.server {
-        MemoryServer::Botmemd => "yes",
-        MemoryServer::Off => "no: memory is off",
-        MemoryServer::Socket(_) | MemoryServer::Url(_) => {
-            "no: memory.server names another memory server"
-        }
-    };
-    let _ = writeln!(out, "  used     {used}");
+    memory(&mut out, &paths, &effective.config, home.as_deref());
     print!("{out}");
     ExitCode::SUCCESS
 }
@@ -94,8 +79,7 @@ fn sessions(socket: &Path) -> String {
         .join(", ")
 }
 
-/// Whether a daemon runs on `socket`: it takes a connection. botmemd
-/// refuses to start on a socket that does.
+/// Whether a daemon runs on `socket`: it takes a connection.
 fn running(socket: &Path) -> bool {
     UnixStream::connect(socket).is_ok()
 }
@@ -121,6 +105,82 @@ fn section(
         socket.display(),
         data.display(),
     );
+}
+
+/// The `memory` section: which memory server botd uses, where it is, and
+/// whether it answers. The default's service is botd-mem's own unit.
+fn memory(out: &mut String, paths: &XdgPaths, config: &Config, home: Option<&Path>) {
+    let (server, place, answers) = match &config.memory.server {
+        MemoryServer::BotdMem => {
+            let socket = paths.path(Location::MemorySocket);
+            (
+                "botd-mem".to_owned(),
+                format!("socket   {}", socket.display()),
+                running(&socket),
+            )
+        }
+        MemoryServer::Off => {
+            let _ = writeln!(out, "memory\n  server   off");
+            return;
+        }
+        MemoryServer::Socket(path) => {
+            let socket = expand(path.as_str(), home);
+            (
+                "your own".to_owned(),
+                format!("socket   {}", socket.display()),
+                running(&socket),
+            )
+        }
+        MemoryServer::Url(url) => (
+            "your own".to_owned(),
+            format!("address  {url}"),
+            reaches(url),
+        ),
+    };
+    let _ = writeln!(out, "memory\n  server   {server}");
+    if config.memory.server == MemoryServer::BotdMem {
+        let service = match home.map(|home| Unit::BotdMem.path(home)) {
+            Some(path) if path.exists() => format!("installed, {}", path.display()),
+            Some(_) => "not installed".to_owned(),
+            None => "unknown: HOME is not set".to_owned(),
+        };
+        let _ = writeln!(out, "  service  {service}");
+    }
+    let _ = writeln!(out, "  answers  {}\n  {place}", yes(answers));
+}
+
+/// A socket path as written, with `~/` taken to be under `home`.
+fn expand(path: &str, home: Option<&Path>) -> PathBuf {
+    match (path.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// Whether a server takes a connection at the host and port of `url`.
+fn reaches(url: &str) -> bool {
+    use std::net::ToSocketAddrs as _;
+    let (secure, rest) = url
+        .strip_prefix("https://")
+        .map_or((false, url.strip_prefix("http://")), |rest| {
+            (true, Some(rest))
+        });
+    let Some(authority) = rest.and_then(|rest| rest.split('/').next()) else {
+        return false;
+    };
+    let target = if authority
+        .rsplit_once(':')
+        .is_some_and(|(_, port)| port.parse::<u16>().is_ok())
+    {
+        authority.to_owned()
+    } else {
+        format!("{authority}:{}", if secure { 443 } else { 80 })
+    };
+    target.to_socket_addrs().is_ok_and(|mut addrs| {
+        addrs.any(|addr| {
+            std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2)).is_ok()
+        })
+    })
 }
 
 /// The `database` section: which database botd uses, whether it answers,

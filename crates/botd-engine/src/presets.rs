@@ -1,6 +1,6 @@
 //! What a preset file says, as the domain's values.
 //!
-//! `bot ask` and a bot's `start_worker` both start a thread from a preset,
+//! `botd ask` and a bot's `start_worker` both start a thread from a preset,
 //! and both read it here: the same file, the same conversions from the
 //! settings' words to the domain's, and the same rule for putting the
 //! instructions ahead of the prompt. What each does with a key the preset

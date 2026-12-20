@@ -5,7 +5,7 @@
 //! checks every body against the protocol, keeps an agent to its own mind
 //! and the person's, answers `GET /v1/capabilities`, renders and hashes the
 //! layers, and writes errors the protocol's way. A curation call the server
-//! leaves out of [`Server::CALLS`] answers `501`. botmemd, the server that
+//! leaves out of [`Server::CALLS`] answers `501`. botd-mem, the server that
 //! ships with botd, is built on it. See `docs/specs/memory.md` and
 //! `docs/specs/priming.md`.
 //!

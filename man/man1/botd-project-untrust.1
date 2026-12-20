@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-project-untrust 1 "" botd "botd manual"
+.SH NAME
+botd\-project\-untrust \- Take trust back: sessions in the project run without its own agent configuration again
+.SH SYNOPSIS
+\fBbotd project untrust\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH\fR] 
+.SH DESCRIPTION
+Take trust back: sessions in the project run without its own agent configuration again
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fIPATH\fR]
+The project folder. Defaults to the git repository around the current directory, or the directory itself
+.SH "SEE ALSO"
+.BR botd\-project (1)
+.PP
+The documentation at https://botd.sh.

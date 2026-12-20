@@ -1,0 +1,53 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-config-schema 1 "" botd "botd manual"
+.SH NAME
+botd\-config\-schema \- Print the schema
+.SH SYNOPSIS
+\fBbotd config schema\fR [\fB\-c \fR] [\fB\-\-format\fR] [\fB\-\-file\fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Print the schema
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-format\fR \fI<FORMAT>\fR [default: json]
+How to print the schema
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+json: JSON Schema, for editor completion
+.IP \(bu 2
+markdown: The reference tables of the docs page
+.RE
+.TP
+\fB\-\-file\fR \fI<FILE>\fR [default: config]
+The file whose schema to print, for JSON Schema
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+config
+.IP \(bu 2
+project
+.IP \(bu 2
+bot
+.IP \(bu 2
+preset
+.RE
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH "SEE ALSO"
+.BR botd\-config (1)
+.PP
+The documentation at https://botd.sh.

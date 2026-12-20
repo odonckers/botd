@@ -153,7 +153,6 @@ mod tests {
             project_root: None,
             env: &[],
             flags: &[],
-            key_names: None,
         })
         .unwrap()
         .config;

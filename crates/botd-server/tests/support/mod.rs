@@ -121,7 +121,6 @@ impl Running {
             .into_iter()
             .chain(flags.iter().cloned())
             .collect::<Vec<_>>(),
-            key_names: None,
         })
         .unwrap()
         .config;
@@ -233,7 +232,6 @@ pub fn setup(
         project_root: None,
         env: &[],
         flags: &all,
-        key_names: None,
     })
     .unwrap()
     .config;

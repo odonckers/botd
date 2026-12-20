@@ -1,14 +1,14 @@
 ---
 title: Back up and restore
-description: Back up botd's database and attachments with bot backup, restore them into an empty database with bot restore, and see the database in botd status.
+description: Back up botd's database and attachments with `botd backup`, restore them into an empty database with `botd restore`, and see the database in botd status.
 ---
 
-botd keeps its history in one PostgreSQL database, and the files too large for a row beside it. `bot backup` copies both into a folder. `bot restore` puts a backup into an empty database.
+botd keeps its history in one PostgreSQL database, and the files too large for a row beside it. `botd backup` copies both into a folder. `botd restore` puts a backup into an empty database.
 
 ## Back up
 
 ```sh
-bot backup
+botd backup
 ```
 
 This writes a folder named `botd-` and the time, in UTC, under `$XDG_DATA_HOME/botd/backups/`, and prints where it is:
@@ -19,7 +19,7 @@ backup written to /home/you/.local/share/botd/backups/botd-20261218-130501
   attachments  38 files, 6.0 MiB
 ```
 
-To choose the folder, name it. `bot backup ~/safe/botd-before-upgrade` creates `botd-before-upgrade` and the folders above it must exist. `bot backup` never overwrites: if the folder is already there, it stops and changes nothing.
+To choose the folder, name it. `botd backup ~/safe/botd-before-upgrade` creates `botd-before-upgrade` and the folders above it must exist. `botd backup` never overwrites: if the folder is already there, it stops and changes nothing.
 
 A backup is a folder with two entries, readable only by you:
 
@@ -34,19 +34,19 @@ The folder is written under a temporary name and renamed when it is complete, so
 
 ### With a running server or without one
 
-`bot backup` works with `botd` running or stopped.
+`botd backup` works with `botd` running or stopped.
 
-- **Server running.** It connects to the managed database on its socket, or to the `store.database` server, and dumps from there. Nothing stops. It knows a server runs when the server lock is held and the server answers on its socket. A lock held with no server behind it is another `bot backup` or a `bot restore`, and the backup stops with `a server, a backup or a restore is running` and changes nothing.
+- **Server running.** It connects to the managed database on its socket, or to the `store.database` server, and dumps from there. Nothing stops. It knows a server runs when the server lock is held and the server answers on its socket. A lock held with no server behind it is another `botd backup` or a `botd restore`, and the backup stops with `a server, a backup or a restore is running` and changes nothing.
 - **Server stopped, managed database.** It starts the cluster for the length of the backup and stops it again. If a server starts meanwhile, that server stops with `already running`, as it does beside any other maintenance command.
 - **`store.database` is a URL.** It dumps from your server, whether or not `botd` runs.
 
-A database that holds no store yet, because botd has never started on it or a restore into it has not finished, has nothing to back up, and `bot backup` says so instead of writing an empty backup.
+A database that holds no store yet, because botd has never started on it or a restore into it has not finished, has nothing to back up, and `botd backup` says so instead of writing an empty backup.
 
 For the managed database it uses `pg_dump` from the PostgreSQL that runs the cluster. For your own server it asks the server its version and uses the `pg_dump` of that major version, or the oldest newer one, from `store.postgres_bin` or, when that is empty, from the places botd looks for PostgreSQL. A `pg_dump` older than the server refuses, and one much newer writes a dump that an older server cannot load, so botd never picks either. When there is none of the right version, it says which it found and what to install, or to set `store.postgres_bin`.
 
 No secret goes into the backup's name or the command's output. The managed cluster's password is passed to `pg_dump` in its environment and is not in the dump.
 
-`bot backup` logs in as botd itself, which can read the whole database, and not as a role scoped like `bot log`. It works for a user who can read `postgres.password`, and so does an agent that runs with all your rights. Treat a backup as you treat the database.
+`botd backup` logs in as botd itself, which can read the whole database, and not as a role scoped like `botd log`. It works for a user who can read `postgres.password`, and so does an agent that runs with all your rights. Treat a backup as you treat the database.
 
 ### What a backup does not hold
 
@@ -56,25 +56,25 @@ A backup holds what only the database and its attachments hold. The rest is plai
 | ---------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | `$XDG_CONFIG_HOME/botd/`                 | `config.toml`, bot files, souls, presets and workflows.                                | Copy the folder, or keep it in git.                             |
 | `$XDG_DATA_HOME/botd/bots/<name>/`       | Each bot's home and its notes.                                                         | Copy the folder.                                                |
-| `$XDG_DATA_HOME/botd/memory/minds/`      | botmemd's memories.                                                                    | Copy the folder, or run `bot memory export BOT DIR`.                    |
+| botd-mem's folders                       | The memories. botd does not copy them: it does not know where a memory server keeps them. | Run `botd-mem backup <folder>`, or `botd memory export BOT DIR`.  |
 | `$XDG_DATA_HOME/botd/server/`, `client/` | The server's certificate and the credentials of paired devices.                        | Copy them if you do not want to pair again.                     |
 | `$XDG_DATA_HOME/botd/postgres.password`  | The password of the managed cluster. A restore makes a new cluster with a new password. | Not needed.                                                     |
 
-Roles and grants are not in the dump either. The roles that limit what an agent reads from the [activity log](./commands.md#bot-log) belong to the PostgreSQL server, not to the database, and carry the log's id in their names. botd makes them again, with their grants, the first time an agent reads the log after a restore, and the table of who may reach what is in the dump.
+Roles and grants are not in the dump either. The roles that limit what an agent reads from the [activity log](./commands.md#botd-log) belong to the PostgreSQL server, not to the database, and carry the log's id in their names. botd makes them again, with their grants, the first time an agent reads the log after a restore, and the table of who may reach what is in the dump.
 
-The dump holds the password of the activity log's login, in the `meta` table, because the database needs it to make that role again. Treat a dump as a secret while the database it came from is in use. `bot restore` removes the copy it loads, so the restored database makes a new password the first time the log is read, and the old one opens nothing there.
+The dump holds the password of the activity log's login, in the `meta` table, because the database needs it to make that role again. Treat a dump as a secret while the database it came from is in use. `botd restore` removes the copy it loads, so the restored database makes a new password the first time the log is read, and the old one opens nothing there.
 
-The privileges botd takes away from `PUBLIC`, on its own functions and on advisory locks, are not in the dump either, and `bot restore` puts them back. So does every start of botd, which also covers a dump you load by hand.
+The privileges botd takes away from `PUBLIC`, on its own functions and on advisory locks, are not in the dump either, and `botd restore` puts them back. So does every start of botd, which also covers a dump you load by hand.
 
 ## Restore
 
 ```sh
-bot restore ~/.local/share/botd/backups/botd-20261218-130501
+botd restore ~/.local/share/botd/backups/botd-20261218-130501
 ```
 
-`bot restore` puts a backup into a database that holds nothing yet. It copies the backup's attachments into `$XDG_DATA_HOME/botd/attachments/` first and then loads the dump, so a restore that fails on the dump leaves attachments that nothing links, and running it again puts the same ones. It never replaces data, and stops before changing anything if:
+`botd restore` puts a backup into a database that holds nothing yet. It copies the backup's attachments into `$XDG_DATA_HOME/botd/attachments/` first and then loads the dump, so a restore that fails on the dump leaves attachments that nothing links, and running it again puts the same ones. It never replaces data, and stops before changing anything if:
 
-- a server is running, or another `bot backup` or `bot restore` is;
+- a server is running, or another `botd backup` or `botd restore` is;
 - for the managed database, `$XDG_DATA_HOME/botd/postgres/` holds anything, a cluster or not, or `$XDG_DATA_HOME/botd/postgres.password` exists;
 - for `store.database` as a URL, the database already has tables.
 
@@ -85,7 +85,7 @@ To restore over a database that holds data, move it aside first. For the managed
 ```sh
 mv ~/.local/share/botd/postgres ~/.local/share/botd/postgres.old
 mv ~/.local/share/botd/postgres.password ~/.local/share/botd/postgres.password.old
-bot restore ~/.local/share/botd/backups/botd-20261218-130501
+botd restore ~/.local/share/botd/backups/botd-20261218-130501
 botd
 ```
 
@@ -95,7 +95,7 @@ A backup restores into the same major version of PostgreSQL or a newer one, and 
 
 ### By hand
 
-`bot restore` runs `pg_restore`, which you can run yourself, for example to restore into a server `store.database` does not name:
+`botd restore` runs `pg_restore`, which you can run yourself, for example to restore into a server `store.database` does not name:
 
 ```sh
 pg_restore --no-owner --no-acl --single-transaction --exit-on-error \
@@ -109,7 +109,7 @@ Restoring a copy beside the original, as another database on one server of your 
 
 ## See the database
 
-`botd status` shows the database beside the server and botmemd:
+`botd status` shows the database beside the server and the memory server:
 
 ```
 database

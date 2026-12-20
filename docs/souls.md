@@ -11,7 +11,7 @@ A bot is made of three things, each kept in its own place:
 | --- | --- | --- | --- |
 | Soul | Who the bot is: voice, values, limits. | `bots/<name>.soul.md` | You. The bot can propose changes. |
 | Instructions | What the bot does: its job and how it works. | `instructions` in `bots/<name>.toml` | You. |
-| Memory | What the bot has learned. | The [memory server](./botmemd.md) | The bot, every turn. You can see and fix it. |
+| Memory | What the bot has learned. | The [memory server](https://github.com/odonckers/botd-mem) | The bot, every turn. You can see and fix it. |
 
 The soul and the instructions are the bot's declaration. They are files you can read, diff and back up, and they never change with the memory server. Memory is what the bot picks up along the way, and comes from whatever server [`memory.server`](./configuration.md#memory) names.
 
@@ -56,7 +56,7 @@ soul = "souls/plain.md"
 
 ## How a bot reads it
 
-Before each turn of a thread the bot runs in, botd builds the start of the prompt in this order:
+Before each turn of a thread the bot is working in, botd builds the start of the prompt in this order:
 
 1. The soul.
 2. The bot's instructions.
@@ -73,9 +73,9 @@ Only the bot's own threads read its soul: its standing thread and the threads of
 
 The soul is yours, and it changes in the open.
 
-- **You edit it.** Open the file in any editor, or run `bot soul edit <bot>`, which opens it in `$EDITOR`. `bot soul show <bot>` prints it.
-- **The bot proposes.** When a bot learns something lasting about how you want it to be, it can propose a change with `bot soul edit`, like any `bot` command it runs. What happens next is set by `soul` in its [`[access]`](./configuration.md#access) table.
-- **Every change is recorded.** Each change to a soul file that botd writes, by `bot soul edit` or by an agent, goes into the activity log as a `config.changed` step with the whole diff, so `bot log` shows how a soul came to be. An edit you make in an editor is not in the log.
+- **You edit it.** Open the file in any editor, or run `botd soul edit <bot>`, which opens it in `$EDITOR`. `botd soul show <bot>` prints it.
+- **The bot proposes.** When a bot learns something lasting about how you want it to be, it can propose a change with `botd soul edit`, like any `botd` command it runs. What happens next is set by `soul` in its [`[access]`](./configuration.md#access) table.
+- **Every change is recorded.** Each change to a soul file that botd writes, by `botd soul edit` or by an agent, goes into the activity log as a `config.changed` step with the whole diff, so `botd log` shows how a soul came to be. An edit you make in an editor is not in the log.
 
 | `[access] soul` | What happens when the bot changes its own soul |
 | --- | --- |

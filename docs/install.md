@@ -1,6 +1,6 @@
 ---
 title: Install botd
-description: Install botd with one command, Homebrew or Cargo, or build it from source, start the daemon, and open your first session from the bot TUI or the command line.
+description: Install botd with one command, Homebrew or Cargo, or build it from source, start the daemon, and open your first session from botui or the command line.
 ---
 
 Install botd with one command, Homebrew or Cargo, or build it from source.
@@ -17,7 +17,7 @@ Install botd with one command, Homebrew or Cargo, or build it from source.
 curl -fsSL https://botd.sh/install.sh | sh
 ```
 
-The script downloads the latest release for your machine, checks it against the release's SHA-256, and copies `botd`, `bot` and `botmemd` into `$XDG_BIN_HOME`, or `~/.local/bin` when that is unset. It never uses `sudo`. When that folder is not on your `PATH`, it prints the line to add.
+The script downloads the latest release for your machine, checks it against the release's SHA-256, and copies `botd` into `$XDG_BIN_HOME`, or `~/.local/bin` when that is unset. It never uses `sudo`. When that folder is not on your `PATH`, it prints the line to add.
 
 Three environment variables change what it does. Pass them to `sh`, not `curl`:
 
@@ -25,15 +25,15 @@ Three environment variables change what it does. Pass them to `sh`, not `curl`:
 | --- | --- |
 | `BOTD_VERSION` | Installs that release, such as `0.1.0`, instead of the latest. |
 | `BOTD_INSTALL_DIR` | Installs into that folder. Wins over `XDG_BIN_HOME`. |
-| `BOTD_MAN_DIR` | Puts the manual pages in that folder's `man1`, instead of the `share/man` folder beside the commands. |
+| `BOTD_MAN_DIR` | Puts the manual pages in that folder's `man1`, instead of the `share/man` folder beside the command. |
 
 ```sh
 curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
 ```
 
-It installs the [manual pages](./commands.md#manual-pages) too, in the `share/man` folder beside the commands, where `man` finds them.
+It installs the [manual pages](./commands.md#manual-pages) too, in the `share/man` folder beside the command, where `man` finds them. It removes the `bot` command and the `bot.1` and `bot-*.1` pages an earlier release installed, since `bot` is now `botd`.
 
-Run it again to upgrade. To uninstall, delete the three commands and their pages, `bot*.1` in `share/man/man1`. Read the script before you run it: it is [`site/public/install.sh`](https://github.com/odonckers/botd/blob/main/site/public/install.sh). The Linux builds need glibc; on Alpine and other musl systems, build from source.
+Run it again to upgrade. To uninstall, delete `botd` and its pages, `botd*.1` in `share/man/man1`. Read the script before you run it: it is [`site/public/install.sh`](https://github.com/odonckers/botd/blob/main/site/public/install.sh). The Linux builds need glibc; on Alpine and other musl systems, build from source.
 
 ## Run it in Docker
 
@@ -47,7 +47,7 @@ botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Ar
 brew install odonckers/tap/botd
 ```
 
-The formula installs `botd`, `bot` and `botmemd` with their [manual pages](./commands.md#manual-pages), and PostgreSQL 17 for botd's database. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service restart` after an upgrade, so the services start the new version.
+The formula installs `botd` with its [manual pages](./commands.md#manual-pages), [botd-mem](https://github.com/odonckers/botd-mem) as a dependency, and PostgreSQL 17 for botd's database. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service restart` after an upgrade, so the services start the new version.
 
 ## Install with Cargo
 
@@ -63,7 +63,17 @@ Or build it with Rust 1.99 or later:
 cargo install --locked botd
 ```
 
-Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`. Cargo installs no manual pages; the other ways do, and `bot <command> --help` prints the same text.
+Both install `botd` into `~/.cargo/bin`. Cargo installs no manual pages; the other ways do, and `botd <command> --help` prints the same text.
+
+## Install the memory server
+
+Bots remember through a memory server. The default is [botd-mem](https://github.com/odonckers/botd-mem), which has its own repository and installs apart from botd. Homebrew installs it with botd. With the install script or Cargo, install it yourself until it has releases:
+
+```sh
+cargo install --locked --git https://github.com/odonckers/botd-mem botd-mem
+```
+
+Without botd-mem on your `PATH`, botd works without memory and `botd status` says the memory server does not answer. To use another server, or none, see [`[memory]`](./configuration.md#memory).
 
 ## Build from source
 
@@ -78,9 +88,9 @@ Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`. Cargo installs no 
 cargo +1.99.1 install --locked --git https://github.com/odonckers/botd botd
 ```
 
-The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./botmemd.md) bots remember with.
+The `botd` package installs one command, `botd`: the daemon, which `botd serve` runs, and its command line.
 
-When another installed package already has a `bot` command, `cargo install` stops and names it. Remove that package with `cargo uninstall`, or add `--force` to replace its command.
+When another installed package already has a `botd` command, `cargo install` stops and names it. Remove that package with `cargo uninstall`, or add `--force` to replace its command.
 
 ### Install from a clone
 
@@ -95,16 +105,16 @@ cargo install --locked --path crates/botd
 ## Start
 
 ```sh
-bot
+botui
 ```
 
-`bot` with no command opens the TUI on chief, the bot botd writes the first time it starts. [Hand a bot its first task](./first-task.md) walks you through a first run. To start a plain session from a script instead:
+`botui` opens the TUI on chief, the bot botd writes the first time it starts. It is a program of its own: [install botui](https://github.com/odonckers/botd-tui) beside botd. [Hand a bot its first task](./first-task.md) walks you through a first run. To start a plain session from a script instead:
 
 ```sh
-bot new "explain this repository"
+botd new "explain this repository"
 ```
 
-Before botd runs an agent with a project's own settings, hooks and MCP servers, you trust the project. See [`bot project`](./commands.md#bot-project).
+Before botd runs an agent with a project's own settings, hooks and MCP servers, you trust the project. See [`botd project`](./commands.md#botd-project).
 
 ## Run the daemon
 
@@ -114,8 +124,8 @@ For daily use, run botd as a user service, so it starts when you log in and keep
 botd service install
 ```
 
-This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are, and shows the [database](./backup.md#see-the-database): managed or yours, its version, where it is and how big. While botd runs, it also shows how many sessions each profile runs out of its `max_sessions`.
+This runs `botd-mem service install` too, unless `memory.server` names another memory server, and stops with an error when botd-mem is not on your `PATH`. `botd status` shows whether each service is installed and running, and where its socket and data are, and shows the [database](./backup.md#see-the-database): managed or yours, its version, where it is and how big. While botd runs, it also shows how many sessions each profile runs out of its `max_sessions`.
 
-Without a service, `bot` starts `botd` in the background when none is running, and botmemd with it when your bots remember with botmemd and it is not running either. Both stop when the machine does.
+Without a service, any `botd` command that needs the daemon starts `botd serve` in the background when none is running, and `botd-mem serve` with it when your bots remember with botd-mem and it is not running either. Both stop when the machine does.
 
 With Claude Code installed and signed in, no config file is needed. To think with an inference provider instead, see [Set up your bots](./setup.md). To change a default, see [Configuration](./configuration.md).

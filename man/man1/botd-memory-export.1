@@ -1,0 +1,32 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-memory-export 1 "" botd "botd manual"
+.SH NAME
+botd\-memory\-export \- Write the mind to a folder as Markdown files
+.SH SYNOPSIS
+\fBbotd memory export\fR [\fB\-c \fR] [\fB\-\-person\fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIBOT\fR> <\fIDIR\fR> 
+.SH DESCRIPTION
+Write the mind to a folder as Markdown files
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-person\fR
+Work on your own mind, which every bot reads, instead of the bot\*(Aqs
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIBOT\fR>
+The bot whose mind it is
+.TP
+<\fIDIR\fR>
+The folder to write the files into
+.SH "SEE ALSO"
+.BR botd\-memory (1)
+.PP
+The documentation at https://botd.sh.

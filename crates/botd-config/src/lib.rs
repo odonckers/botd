@@ -28,7 +28,7 @@ pub use edit::{Applied, Change, apply, preview, read_file_text, replace_text};
 pub use effective::{Effective, LiveConfig, Setting, Shown};
 pub use error::{Diagnostic, Error, Origin, Pos, Problem};
 pub use key::ResolvedKey;
-pub use load::{FileKind, KeyNames, Sources, load, project_root};
+pub use load::{FileKind, Sources, load, project_root};
 pub use paths::{Dir, Location, XdgPaths, preset_file_in};
 pub use policy::AgentPolicy;
 pub use read::MAX_FILE_BYTES;

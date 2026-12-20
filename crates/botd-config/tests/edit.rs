@@ -17,7 +17,7 @@ fn set_then_get_round_trips_every_key() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     let file = config_path(&paths);
-    // `provider` is only for a `bitloop` profile, and the sample profile is not
+    // `provider` is only for a `botd` profile, and the sample profile is not
     // one; `a_botd_profile_sends_its_model_calls_to_the_provider_it_names`
     // sets it.
     let keys: Vec<_> = FileKind::Config
@@ -100,12 +100,12 @@ fn set_on_a_new_key_adds_one_line_and_keeps_every_other_byte() {
 #[test]
 fn set_in_a_new_table_appends_it() {
     let (_home, file) = fixture();
-    common::set(&file, "tui.mouse", "false", || {}).unwrap();
+    common::set(&file, "schedule.missed", "\"skip\"", || {}).unwrap();
     let text = fs::read_to_string(&file).unwrap();
     let appended = text
         .strip_prefix(FIXTURE)
         .expect("the original text is untouched");
-    assert_eq!(appended.trim(), "[tui]\nmouse = false");
+    assert_eq!(appended.trim(), "[schedule]\nmissed = \"skip\"");
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn unset_removes_only_the_key_line() {
     let expected = expected.replace("listen = [\"100.64.0.12:7443\"]   # tailnet\n", "");
     assert_eq!(fs::read_to_string(&file).unwrap(), expected);
 
-    assert!(!common::unset(&file, "tui.mouse", || {}).unwrap());
+    assert!(!common::unset(&file, "schedule.missed", || {}).unwrap());
     assert_eq!(fs::read_to_string(&file).unwrap(), expected);
 }
 
@@ -128,7 +128,7 @@ fn an_invalid_value_changes_nothing() {
     let (_home, file) = fixture();
     for (key, value) in [
         ("threads.permission_mode", "yolo"),
-        ("tui.narrow_below", "wide"),
+        ("schedule.missed", "never"),
         ("threads.no_such_key", "1"),
         ("profiles.claude.env_files", "{ KEY = \"sk-secret\" }"),
     ] {
@@ -212,7 +212,7 @@ fn concurrent_edits_keep_every_key() {
     let home = tempfile::tempdir().unwrap();
     let file = config_path(&paths_in(home.path()));
     let keys: Vec<(String, String)> = (0..12)
-        .map(|i| (format!("keys.global.action{i}"), format!("f{}", i + 1)))
+        .map(|i| (format!("profiles.p{i}.harness"), "claude".to_owned()))
         .collect();
     std::thread::scope(|scope| {
         for (key, value) in &keys {
@@ -254,14 +254,17 @@ fn a_dangling_symlink_is_written_through() {
     fs::create_dir_all(real.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&real, &file).unwrap();
 
-    common::set(&file, "tui.mouse", "false", || {}).unwrap();
+    common::set(&file, "schedule.missed", "\"skip\"", || {}).unwrap();
     assert!(
         fs::symlink_metadata(&file)
             .unwrap()
             .file_type()
             .is_symlink()
     );
-    assert_eq!(fs::read_to_string(&real).unwrap(), "[tui]\nmouse = false\n");
+    assert_eq!(
+        fs::read_to_string(&real).unwrap(),
+        "[schedule]\nmissed = \"skip\"\n"
+    );
     let beside_target: Vec<_> = fs::read_dir(real.parent().unwrap())
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -303,7 +306,7 @@ fn a_dangling_symlink_into_a_missing_directory_creates_nothing() {
     let target = outside.path().join("a/b/c/config.toml");
     std::os::unix::fs::symlink(&target, &file).unwrap();
 
-    let error = common::set(&file, "tui.mouse", "false", || {}).unwrap_err();
+    let error = common::set(&file, "schedule.missed", "\"skip\"", || {}).unwrap_err();
     assert!(
         error.to_string().contains("directory does not exist"),
         "{error}"
@@ -336,7 +339,7 @@ fn a_set_that_changes_nothing_succeeds_on_a_read_only_file() {
     let (_home, file) = fixture();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
     common::set(&file, "server.name", "home", || {}).unwrap();
-    assert!(!common::unset(&file, "tui.mouse", || {}).unwrap());
+    assert!(!common::unset(&file, "schedule.missed", || {}).unwrap());
     assert_eq!(fs::read_to_string(&file).unwrap(), FIXTURE);
 }
 
@@ -347,7 +350,7 @@ fn a_new_file_is_readable_only_by_its_owner() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     let file = config_path(&paths_in(home.path()));
-    common::set(&file, "tui.mouse", "false", || {}).unwrap();
+    common::set(&file, "schedule.missed", "\"skip\"", || {}).unwrap();
     assert_eq!(
         fs::metadata(&file).unwrap().permissions().mode() & 0o777,
         0o600
@@ -391,18 +394,12 @@ fn an_edit_that_must_wait_for_the_lock_says_so() {
     assert!(fs::read_to_string(&file).unwrap().contains("\"box\""));
 }
 
-/// A binding that starts with `[` and is not a TOML array says how to quote it.
+/// A list item that starts with `[` and is not a TOML array says how to quote it.
 #[test]
-fn a_binding_that_starts_with_a_bracket_hints_at_quoting() {
+fn a_list_item_that_starts_with_a_bracket_hints_at_quoting() {
     let (_home, file) = fixture();
-    let error = common::set(&file, "keys.global.help", "[", || {}).unwrap_err();
-    assert!(error.is_argument_error(), "{error}");
-    assert!(error.to_string().contains("quote it"), "{error}");
     let error = common::set(&file, "profiles.claude.args", "[x] y", || {}).unwrap_err();
     assert!(error.to_string().contains("quote an item"), "{error}");
-
-    common::set(&file, "keys.global.help", "\"[\"", || {}).unwrap();
-    assert!(fs::read_to_string(&file).unwrap().contains("help = \"[\""));
 }
 
 /// Values are built from text only through validation.
@@ -435,7 +432,7 @@ fn an_edit_of_a_fifo_fails_promptly() {
     assert!(status.success());
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let result = common::set(&file, "tui.mouse", "false", || {});
+        let result = common::set(&file, "schedule.missed", "\"skip\"", || {});
         tx.send(result.map_err(|e| e.to_string())).unwrap();
     });
     let error = rx

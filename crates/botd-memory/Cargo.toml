@@ -30,7 +30,7 @@ toml_edit = { version = "0.25", default-features = false, features = ["display",
 # The effective user id, to refuse a token file another user owns.
 rustix = { version = "1.1.6", features = ["process"] }
 uuid = { version = "1.29.3", default-features = false, features = ["serde", "v4"] }
-# The standing and context hashes `bot memory check` recomputes.
+# The standing and context hashes `botd memory check` recomputes.
 sha2 = "0.10.9"
 
 [dev-dependencies]

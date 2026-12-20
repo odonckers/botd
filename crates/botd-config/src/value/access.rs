@@ -110,7 +110,7 @@ impl Scalar for ReportsTo {
     }
 }
 
-/// One entry of `configure`: what a bot may change through `bot`.
+/// One entry of `configure`: what a bot may change through `botd`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigureTarget {
     /// The bot's own file and soul.

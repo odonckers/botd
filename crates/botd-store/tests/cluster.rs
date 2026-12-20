@@ -236,7 +236,7 @@ fn logging_in_takes_the_password_in_the_file_beside_the_cluster() {
     assert!(error.to_string().contains("password"), "{error}");
 }
 
-/// What `bot backup` does beside a server: reach the cluster it started, by
+/// What `botd backup` does beside a server: reach the cluster it started, by
 /// its socket and its password file, and dump it with the programs of the
 /// version that made it. The password is not in the dump or in an error.
 #[test]

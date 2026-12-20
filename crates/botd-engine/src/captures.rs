@@ -141,7 +141,7 @@ fn capture_text(bot: &Bot, capture: &Capture) -> String {
     if listed < open.len() {
         let _ = write!(
             text,
-            "\n\n{} more are open; `bot tasks` lists them.",
+            "\n\n{} more are open; `botd tasks` lists them.",
             open.len() - listed
         );
     }

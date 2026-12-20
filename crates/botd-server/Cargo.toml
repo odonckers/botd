@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-# The agent tool endpoint's HTTP, as botmemd serves its own.
+# The agent tool endpoint's HTTP, as botd-mem serves its own.
 bytes = "1"
 http-body-util = "0.1.3"
 hyper = { version = "1.9", features = ["http1", "server"] }

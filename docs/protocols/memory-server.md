@@ -1,9 +1,9 @@
 ---
 title: Write a memory server
-description: "Serve the memory protocol from your own program, so bots remember through it instead of botmemd, and point botd at it with one line of config."
+description: "Serve the memory protocol from your own program, so bots remember through it instead of botd-mem, and point botd at it with one line of config."
 ---
 
-botd knows memory only through [Priming](../specs/priming.md) and the [memory protocol](../specs/memory.md), so any program that serves them can replace botmemd. This guide lists what a server needs before botd can use it. The two specifications hold every rule; this page links to them rather than repeating them.
+botd knows memory only through [Priming](../specs/priming.md) and the [memory protocol](../specs/memory.md), so any program that serves them can replace botd-mem. This guide lists what a server needs before botd can use it. The two specifications hold every rule; this page links to them rather than repeating them.
 
 ## 1. Listen where botd can reach you
 
@@ -14,7 +14,7 @@ Serve HTTP/1.1 with JSON bodies on one of the ways in that [Transport](../specs/
 
 ## 2. Say what you offer
 
-Answer `GET /v1/capabilities` with the versions you follow and the calls you serve, as [Capabilities](../specs/memory.md#capabilities) says. botd needs `prime` and `remember`. A call you leave out answers `501`, and `bot memory` hides it.
+Answer `GET /v1/capabilities` with the versions you follow and the calls you serve, as [Capabilities](../specs/memory.md#capabilities) says. botd needs `prime` and `remember`. A call you leave out answers `501`, and `botd memory` hides it.
 
 ## 3. Answer a priming
 
@@ -33,29 +33,29 @@ Set `memory.server` in `config.toml` to your socket's path or your loopback URL,
 server = "/run/user/1000/mymemory.sock"
 ```
 
-For a TCP server, give botd each bot's token with `bot memory login <bot>`. [`bot memory`](../commands.md#bot-memory) covers the client side.
+For a TCP server, give botd each bot's token with `botd memory login <bot>`. [`botd memory`](../commands.md#botd-memory) covers the client side.
 
 ## 6. Check it
 
 Run the protocol's checks against your server:
 
 ```sh
-bot memory check /run/user/1000/mymemory.sock
+botd memory check /run/user/1000/mymemory.sock
 ```
 
-It sends every call you list, with good input and bad, and prints each rule as `pass`, `FAIL` or `skip` with one line of why. It exits 1 when a rule fails, so it can run in your server's tests. It writes only as the agent `botd-check`, and forgets what it wrote when you offer `forget`. [`bot memory check`](../commands.md#bot-memory-check) lists every rule.
+It sends every call you list, with good input and bad, and prints each rule as `pass`, `FAIL` or `skip` with one line of why. It exits 1 when a rule fails, so it can run in your server's tests. It writes only as the agent `botd-check`, and forgets what it wrote when you offer `forget`. [`botd memory check`](../commands.md#botd-memory-check) lists every rule.
 
 Then send a message to a bot, and read the steps botd took:
 
 ```sh
-bot log
+botd log
 ```
 
-A turn your server primed and recorded shows no memory steps marked as failed or dropped. `bot memory list <bot>` reads the bot's mind back through your server, for the calls you offer.
+A turn your server primed and recorded shows no memory steps marked as failed or dropped. `botd memory list <bot>` reads the bot's mind back through your server, for the calls you offer.
 
 ## Build it in Rust
 
-The `botd-memory-server` crate in this repository does steps 1 and 2 for you, and botmemd is built on it. Implement its `Server` trait: `prime` returns the memories for each layer, and `remember` stores one. The crate reads `Memory-Agent`, checks every body, keeps an agent to its own mind and the person's, renders and hashes the layers, picks the decision id, and answers `GET /v1/capabilities`. A curation call you leave out of `Server::CALLS` answers `501`.
+The `botd-memory-server` crate in this repository does steps 1 and 2 for you, and botd-mem is built on it. Implement its `Server` trait: `prime` returns the memories for each layer, and `remember` stores one. The crate reads `Memory-Agent`, checks every body, keeps an agent to its own mind and the person's, renders and hashes the layers, picks the decision id, and answers `GET /v1/capabilities`. A curation call you leave out of `Server::CALLS` answers `501`.
 
 ```rust
 use botd_memory_server::body::RememberBody;
@@ -87,5 +87,5 @@ serve(Forgetful, info, socket, std::future::pending()).await;
 
 - [Priming](../specs/priming.md): every rule a memory server keeps.
 - [Memory protocol](../specs/memory.md): the curation calls, the file format and the errors.
-- [botmemd](../botmemd.md): how the reference server fills each layer.
+- [botd-mem](https://github.com/odonckers/botd-mem): the reference server, and how its README says it uses `botd-memory-server`.
 - [Client packages](https://github.com/odonckers/botd/blob/main/plans/sdks.md): the plan for packages in TypeScript, Python and Go that serve the memory protocol for you, as `botd-memory-server` does in Rust.

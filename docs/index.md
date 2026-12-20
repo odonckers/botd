@@ -14,7 +14,7 @@ Your own bots, on your own inference, on machines you control. botd runs your ag
 
 </div>
 
-botd runs in the background on your laptop, a home server or a NAS. It runs the agent loop itself and calls the inference provider you choose with your own key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. `bot` attaches from any terminal, and anything else can attach through the published protocols.
+botd runs in the background on your laptop, a home server or a NAS. It runs the agent loop itself and calls the inference provider you choose with your own key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. [botui](https://github.com/odonckers/botd-tui) attaches from any terminal, and anything else can attach through the published protocols.
 
 The goal is a system you can trust with real parts of your life. Picture a family's bots on the home NAS: one keeps the budget, and the kids can ask it how much is left for the month, because you set what each person may ask, and you can read everything each bot did. [Bots for a household](./household.md) shows that setup.
 

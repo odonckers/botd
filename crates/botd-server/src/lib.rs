@@ -134,7 +134,7 @@ pub fn memory_target(paths: &XdgPaths, config: &Config) -> Result<MemoryTarget, 
     use botd_config::value::MemoryServer;
     Ok(match &config.memory.server {
         MemoryServer::Off => return Err("memory.server is `off`".to_owned()),
-        MemoryServer::Botmemd => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
+        MemoryServer::BotdMem => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
         MemoryServer::Socket(path) => {
             let home = std::env::var_os("HOME").map(PathBuf::from);
             MemoryTarget::Socket(path.resolve(home.as_deref()).ok_or_else(|| {
@@ -192,7 +192,7 @@ pub fn server_runs(paths: &XdgPaths) -> bool {
 
 /// Where the database is and how to reach it, from `store.database`. Nothing
 /// is started or connected, so a command that works on the database without
-/// a server, such as `bot backup`, asks for this and decides what to do.
+/// a server, such as `botd backup`, asks for this and decides what to do.
 pub enum DatabaseSpec {
     /// The cluster botd runs under the data directory.
     Managed(ClusterSpec),

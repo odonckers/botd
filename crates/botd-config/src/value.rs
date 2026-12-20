@@ -25,8 +25,6 @@ pub enum Kind {
     Options,
     /// An array of tables that each name their `kind`: routes or notifiers.
     Table(&'static KindedTable),
-    /// A key binding: one key sequence or an array of them.
-    Binding,
 }
 
 /// What a string must look like.
@@ -63,7 +61,7 @@ pub enum StrRule {
     PathOrEmpty,
     /// An `http://` or `https://` URL with a host.
     HttpUrl,
-    /// `botmemd`, `off`, an absolute path or a path under `~/` to a Unix
+    /// `botd-mem`, `off`, an absolute path or a path under `~/` to a Unix
     /// socket, or an `http://` or `https://` URL.
     MemoryServer,
     /// `managed`, or a `postgres://` or `postgresql://` URL that names a user
@@ -93,7 +91,6 @@ impl Kind {
             Self::Map(_) => "table of strings",
             Self::Options => "table",
             Self::Table(_) => "array of tables",
-            Self::Binding => "string or array of strings",
         }
     }
 
@@ -158,11 +155,6 @@ impl Kind {
                 })
             }
             Self::Table(table) => table.check(value),
-            Self::Binding => match value {
-                Value::String(_) => Ok(()),
-                Value::Array(a) => a.iter().try_for_each(|v| str_of(v).map(drop)),
-                _ => Err(expected("a string or an array of strings")),
-            },
         }
     }
 
@@ -195,13 +187,6 @@ impl Kind {
                 let items = text.split(',').map(str::trim).filter(|s| !s.is_empty());
                 Value::Array(items.collect())
             }
-            Self::Binding if !quoted && !text.starts_with('[') => Value::from(text),
-            Self::Binding if !quoted => toml(text).map_err(|e| {
-                format!(
-                    "{e}. Text that starts with `[` is read as a TOML array, such as `[\"g g\", \"ctrl+k\"]`; \
-                     to bind a key that starts with `[`, quote it, such as `'\"[\"'`"
-                )
-            })?,
             _ => toml(text)?,
         };
         self.check(&value)?;
@@ -224,7 +209,7 @@ impl StrRule {
                 return if allowed.contains(&s) {
                     Ok(())
                 } else {
-                    Err(format!("`{s}` is not one of {}", list(allowed)))
+                    Err(not_one_of(s, allowed))
                 };
             }
             Self::Duration { min, max } => return parse_duration(s, min, max).map(drop),
@@ -252,7 +237,7 @@ impl StrRule {
             Self::CredentialPath => s.starts_with('/') || s.starts_with("~/"),
             Self::PathOrEmpty => s.is_empty() || Self::CredentialPath.check(s).is_ok(),
             Self::MemoryServer => {
-                matches!(s, "botmemd" | "off")
+                matches!(s, "botd-mem" | "off")
                     || Self::CredentialPath.check(s).is_ok()
                     || ["http://", "https://"]
                         .iter()
@@ -297,7 +282,7 @@ impl StrRule {
             Self::PathOrEmpty => "an absolute path, a path under `~/`, or empty",
             Self::HttpUrl => "an `http://` or `https://` URL",
             Self::MemoryServer => {
-                "`botmemd`, `off`, a socket path, or an `http://` or `https://` URL"
+                "`botd-mem`, `off`, a socket path, or an `http://` or `https://` URL"
             }
             Self::DatabaseUrl => {
                 "`managed`, or a `postgres://user@host/database` URL with no password"
@@ -489,8 +474,8 @@ pub use tables::{KindedTable, TableKey, UsedBy};
 /// Where the memory server is. See `memory.server`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemoryServer {
-    /// botmemd's socket in this machine's runtime directory.
-    Botmemd,
+    /// botd-mem's socket in this machine's runtime directory.
+    BotdMem,
     /// No memory.
     Off,
     /// A Unix socket, as written: absolute or under `~/`.
@@ -504,7 +489,7 @@ impl Scalar for MemoryServer {
     fn parse_str(s: &str) -> Result<Self, String> {
         Self::RULE.check(s)?;
         Ok(match s {
-            "botmemd" => Self::Botmemd,
+            "botd-mem" => Self::BotdMem,
             "off" => Self::Off,
             _ if s.starts_with("http://") || s.starts_with("https://") => Self::Url(s.to_owned()),
             _ => Self::Socket(CredentialPath::parse_str(s)?),
@@ -776,6 +761,17 @@ impl Scalar for ModelRef {
     }
 }
 
+/// The error for a string outside a fixed set. `ask.mode = "tui"` names botui,
+/// where the interactive ask went.
+fn not_one_of(s: &str, allowed: &[&str]) -> String {
+    let moved = if s == "tui" && allowed == AskMode::ALL {
+        "; the TUI is botui now, and `botui ask` opens a session in it"
+    } else {
+        ""
+    };
+    format!("`{s}` is not one of {}{moved}", list(allowed))
+}
+
 /// Declares an enum written as one of a fixed set of strings.
 macro_rules! choice {
     ($($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? })*) => {$(
@@ -796,7 +792,7 @@ macro_rules! choice {
             fn parse_str(s: &str) -> Result<Self, String> {
                 match s {
                     $($text => Ok(Self::$variant),)+
-                    _ => Err(format!("`{s}` is not one of {}", list(Self::ALL))),
+                    _ => Err(not_one_of(s, Self::ALL)),
                 }
             }
         }
@@ -830,21 +826,13 @@ choice! {
         ConventionalCommits = "conventional_commits",
         Custom = "custom",
     }
-    /// The agent program a profile runs: a vendor's harness, or Bitloop, botd's own.
-    HarnessKind { Claude = "claude", Codex = "codex", Pi = "pi", Acp = "acp", Bitloop = "bitloop" }
+    /// The agent program a profile runs: a vendor's harness, or the botd harness, botd's own.
+    HarnessKind { Claude = "claude", Codex = "codex", Pi = "pi", Acp = "acp", Botd = "botd" }
     /// The wire format a provider's API speaks.
     Api { Mistral = "mistral", Openai = "openai" }
-    Rex { Auto = "auto", Off = "off" }
-    Border { Rounded = "rounded", Plain = "plain", Thick = "thick", Double = "double", None = "none" }
-    Panes { Relaxed = "relaxed", Boxed = "boxed", Compact = "compact" }
-    Layout { Wide = "wide", Narrow = "narrow", Auto = "auto" }
-    ToolCalls { ShowAll = "show_all", HideSuccessful = "hide_successful", HideAll = "hide_all" }
-    DiffLayout { Unified = "unified", Split = "split" }
-    TimeFormat { H24 = "24h", H12 = "12h" }
-    ThreadSort { Updated = "updated", Created = "created" }
     MissedFire { RunOnce = "run_once", Skip = "skip" }
     ToolClass { Web = "web", Read = "read", Edit = "edit", Shell = "shell" }
-    AskMode { Once = "once", Continue = "continue", Tui = "tui" }
+    AskMode { Once = "once", Continue = "continue" }
     AskIn { Scratch = "scratch", Here = "here" }
     // The three below run from the narrowest to the widest, so `>` says one is wider than another.
     Oversee { None = "none", Reports = "reports", Team = "team" }
@@ -898,24 +886,6 @@ impl ConfigValue for ModelOptions {
     }
 }
 
-/// The keys bound to one action. Empty unbinds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyBinding(pub Vec<String>);
-
-impl ConfigValue for KeyBinding {
-    const KIND: Kind = Kind::Binding;
-    fn parse(value: &Value) -> Result<Self, String> {
-        Self::KIND.check(value)?;
-        Ok(Self(match value {
-            Value::Array(a) => a
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect(),
-            v => v.as_str().map(str::to_owned).into_iter().collect(),
-        }))
-    }
-}
-
 /// One way to reach a server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
@@ -947,17 +917,17 @@ pub const ROUTES: KindedTable = KindedTable::new(
             "command",
             Kind::List(StrRule::Any),
             UsedBy::Kind("bridge"),
-            "A command whose standard input and output become the connection. `bot host add --ssh <host>` writes `[\"ssh\", \"<host>\", \"bot\", \"bridge\"]`.",
+            "A command whose standard input and output become the connection. `botd host add --ssh <host>` writes `[\"ssh\", \"<host>\", \"botd\", \"bridge\"]`.",
         ),
         TableKey::new(
             "address",
             Kind::Str(StrRule::HostPort),
             UsedBy::Kind("tcp"),
-            "`host:port` of a server's TCP listener. Needs pairing first: `bot host add` pairs and adds the route. Until this client has paired with the host, `bot` passes over it.",
+            "`host:port` of a server's TCP listener. Needs pairing first: `botd host add` pairs and adds the route. Until this client has paired with the host, the client passes over it.",
         ),
     ],
     false,
-    r#"[{ kind = "bridge", command = ["ssh", "box", "bot", "bridge"] }]"#,
+    r#"[{ kind = "bridge", command = ["ssh", "box", "botd", "bridge"] }]"#,
     |value| Route::parse_all(value).map(drop),
 );
 

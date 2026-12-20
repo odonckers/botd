@@ -1,19 +1,19 @@
 #!/bin/sh
-# Installs botd, bot and botmemd from a GitHub release of odonckers/botd.
+# Installs botd from a GitHub release of odonckers/botd.
 #
 #   curl -fsSL https://botd.sh/install.sh | sh
 #
 # It downloads the archive for this machine, checks it against the release's
-# SHA-256, and copies the three commands into $XDG_BIN_HOME, or ~/.local/bin
-# when that is unset, and their manual pages into share/man/man1 beside that
-# folder, where `man` looks for the commands on PATH. It never uses sudo and
-# writes nothing else.
+# SHA-256, and copies the command into $XDG_BIN_HOME, or ~/.local/bin
+# when that is unset, and its manual pages into share/man/man1 beside that
+# folder, where `man` looks for the command on PATH. It never uses sudo and
+# writes nothing else but to remove the `bot` command an earlier release put there.
 #
 # Settings, as environment variables:
 #   BOTD_VERSION      A release, such as 0.1.0. The latest when unset.
-#   BOTD_INSTALL_DIR  Where the commands go. Wins over XDG_BIN_HOME.
+#   BOTD_INSTALL_DIR  Where the command goes. Wins over XDG_BIN_HOME.
 #   BOTD_MAN_DIR      Where the manual pages go, as a folder holding man1.
-#                     The share/man folder beside the commands' when unset.
+#                     The share/man folder beside the command's when unset.
 #
 # Pass them to sh, not curl:
 #   curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
@@ -26,7 +26,7 @@
 set -eu
 
 repo="https://github.com/odonckers/botd"
-commands="bot botd botmemd"
+commands="botd"
 
 say() {
   printf 'botd: %s\n' "$*"
@@ -142,6 +142,9 @@ main() {
     mv -f "$dir/.$cmd.new" "$dir/$cmd"
   done
 
+  # An earlier release installed the TUI and the command line as `bot`.
+  rm -f "$dir/bot"
+
   installed="$("$dir/botd" --version 2> /dev/null || true)"
   say "installed ${installed:-botd}: $commands in $dir"
 
@@ -149,8 +152,9 @@ main() {
   if [ -d "$tmp/out/man/man1" ]; then
     man_dir="${BOTD_MAN_DIR:-$(dirname "$dir")/share/man}"
     mkdir -p "$man_dir/man1"
+    rm -f "$man_dir/man1/bot.1" "$man_dir/man1/"bot-*.1
     cp "$tmp/out/man/man1/"*.1 "$man_dir/man1/"
-    say "installed the manual pages in $man_dir/man1: try 'man bot'"
+    say "installed the manual pages in $man_dir/man1: try 'man botd'"
   fi
 
   case ":${PATH:-}:" in
@@ -169,8 +173,15 @@ main() {
       ;;
   esac
 
+  # botd-mem, the memory server, has its own repository and no releases yet.
+  if ! command -v botd-mem > /dev/null 2>&1; then
+    say "botd-mem, the memory server bots remember with, is installed separately until it has releases:"
+    say "  cargo install --locked --git https://github.com/odonckers/botd-mem botd-mem"
+  fi
+
   say "if botd runs as a user service, run 'botd service restart' so it starts this version"
-  say "next: run 'bot'. Docs: https://botd.sh"
+  say "next: run 'botd serve', then 'botd ask hello'. The terminal UI is botui: https://github.com/odonckers/botd-tui"
+  say "Docs: https://botd.sh"
 }
 
 main "$@"

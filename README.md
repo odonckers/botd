@@ -11,7 +11,7 @@
 
 botd is a backing daemon for bots that anyone, a person or an agent, can attach to. It is for people who want their own system: bots that run on hardware you own, call the inference provider you choose with your own API key, and keep their memory in files you can read. Point it at Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API, and botd runs the agent loop itself.
 
-botd keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. Attach from any terminal, on that machine or another, with the [ratatui](https://ratatui.rs) client, or build your own front end on its open protocols.
+botd keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. Attach from any terminal, on that machine or another, with [botui](https://github.com/odonckers/botd-tui), the [ratatui](https://ratatui.rs) client, or build your own front end on its open protocols.
 
 Where we are going: a household runs one botd on a NAS, with a set of family bots. One keeps the budget and pays attention to the bills, and the kids can ask it how much is left for the month. You can trust it with that because you hold every piece: the machine, the inference account, the rules for who may ask what, and a log of everything each bot did. [Bots for a household](./docs/household.md) walks through that setup and says which parts work today.
 
@@ -24,10 +24,10 @@ Why a daemon? We think AI agents should be a part of the operating system, not s
 - **Your own inference.** botd's own agent loop calls the provider you choose, with your key, and runs the tools itself, asking you first. No vendor app sits between you and the model.
 - **A system you control.** Run it on your laptop, a home server or a NAS. Every setting is a file you can read, and every step a bot takes is in a log you can query.
 - **Safe to share.** Each bot's file says exactly whom it may reach and what it may do, and changes to that wait for your yes. That is what lets a family or a team share bots.
-- **Memory you own.** Memory comes from botmemd, a small memory server that ships with botd, as plain files you can read, move and back up. Any server that speaks the open [Priming](docs/specs/priming.md) standard can replace it.
+- **Memory you own.** Memory comes from [botd-mem](https://github.com/odonckers/botd-mem), a small memory server botd uses by default, as plain files you can read, move and back up. Any server that speaks the open [Priming](docs/specs/priming.md) standard can replace it.
 - **Open protocols.** The protocols between the daemon, its front ends and its agents are published specifications. Anyone can write another front end, or another daemon.
 - **Wrapped agents too.** botd can also drive Claude Code, Codex, pi and Agent Client Protocol agents such as Mistral Vibe. They run on their vendor's sign-in, so we suggest them only for one person on their own machine.
-- **Terminal first.** A focused TUI with vim motions, mouse and tap everywhere. No browser, no Electron, no Node.
+- **Terminal first.** A focused TUI, [botui](https://github.com/odonckers/botd-tui), with vim motions, mouse and tap everywhere. No browser, no Electron, no Node.
 - **Nothing phones home.** No telemetry.
 - **Standard locations.** Config, data and state live in XDG directories under `botd`.
 
@@ -37,10 +37,10 @@ botd is split across repositories by layer. Each one builds only on the publishe
 
 | Repository | Layer | Job | Builds on | Status |
 | --- | --- | --- | --- | --- |
-| [botd](https://github.com/odonckers/botd) | Daemon | The `botd` daemon and its command line, the open protocols and their specs, harness adapters, and the Rust packages for clients (`botd-client`) and memory servers (`botd-memory-server`). | botd-loop, and any memory server by protocol | Here today, with `bot`, botmemd and Bitloop still inside |
-| [botd-loop](https://github.com/odonckers/botd-loop) | Agent loop | botd's own agent loop as a library, in Rust and Swift: model providers, tools and conversation files. It knows nothing about botd, so an app can use it with no daemon. | Nothing of botd's | Planned; Bitloop in botd today |
-| [botd-mem](https://github.com/odonckers/botd-mem) | Memory server | `botd-mem`, the memory server botd uses by default, and the example of a memory server. | `botd-memory-server` | Planned; botmemd in botd today |
-| [botd-tui](https://github.com/odonckers/botd-tui) | Front end | `botui`, the terminal client, and the example of a front end. | `botd-client` | Planned; `bot` in botd today |
+| [botd](https://github.com/odonckers/botd) | Daemon | The `botd` daemon and its command line, the open protocols and their specs, harness adapters, and the Rust packages for clients (`botd-client`) and memory servers (`botd-memory-server`). | botd-loop, and any memory server by protocol | Here |
+| [botd-loop](https://github.com/odonckers/botd-loop) | Agent loop | botd's own agent loop as a library, in Rust and Swift: model providers, tools and conversation files. It knows nothing about botd, so an app can use it with no daemon. | Nothing of botd's | Here |
+| [botd-mem](https://github.com/odonckers/botd-mem) | Memory server | `botd-mem`, the memory server botd uses by default, and the example of a memory server. | `botd-memory-server` | Here |
+| [botd-tui](https://github.com/odonckers/botd-tui) | Front end | `botui`, the terminal client, and the example of a front end. | `botd-client` | Here |
 | [botd-raycast](https://github.com/odonckers/botd-raycast) | Front end | The Raycast extension. | The wire protocol, moving to the TypeScript client | Here |
 | [botd-sdk](https://github.com/odonckers/botd-sdk) | Client packages | Client packages in TypeScript, Python, Go and Swift, which keep the behavior and names of `botd-client`. | The wire protocol | Here |
 | botd-docs | Docs | The shared look of every docs site, as the `@botd/docs` package. Each repository has its own site at `<project>.botd.sh`. | Blume | Planned |
@@ -100,16 +100,16 @@ Install [rustup](https://rustup.rs). The toolchain is pinned in `rust-toolchain.
 cargo build --workspace
 ```
 
-The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./docs/botmemd.md) bots remember with.
+The `botd` package installs one command, `botd`: the daemon, which `botd serve` runs, and the command line. Bots remember with [botd-mem](https://github.com/odonckers/botd-mem), which installs apart: `cargo install --locked --git https://github.com/odonckers/botd-mem botd-mem`.
 
 ```sh
 cargo install --locked --path crates/botd
-bot
+botd ask "what can you do?"
 ```
 
-`bot` with no command opens the TUI. Pick **New session** in the picker, write a message and press enter. Press `?` for every key. To start a session from a script, run `bot new "explain this repository"`.
+The terminal client is a program of its own, [botui](https://github.com/odonckers/botd-tui). Install it, run `botui`, pick **New session** in the picker, write a message and press enter. Press `?` for every key. To start a session from a script, run `botd new "explain this repository"`.
 
-`bot` starts `botd` in the background when none is running. To run it as a user service instead, run `botd service install`, which installs botmemd's service too.
+Every `botd` command that needs a daemon starts one in the background, as `botd serve`, when none is running. To run it as a user service instead, run `botd service install`, which runs `botd-mem service install` too.
 
 To run on your own inference, save your API key in a file only you can read and name it in `~/.config/botd/config.toml`:
 
@@ -121,7 +121,7 @@ key_file = "~/.config/botd/keys/fireworks"
 model = "accounts/fireworks/models/<model>"
 
 [profiles.fireworks]
-harness = "bitloop"
+harness = "botd"
 provider = "fireworks"
 ```
 
@@ -129,7 +129,7 @@ Any provider works the same way. [Harnesses](./docs/harnesses.md#providers) list
 
 ## Works well with
 
-botd does not redraw what your terminal already does well. `bot` opens your own diff viewer, Git client and Markdown reader beside the conversation. We suggest [ydiff](https://github.com/ymattw/ydiff) for diffs, [lazygit](https://github.com/jesseduffield/lazygit) for Git and [leaf](https://github.com/RivoLink/leaf) for Markdown. See [Work with bots](./docs/working-with-bots.md#your-own-tools) for the full list.
+botd does not redraw what your terminal already does well. `botui` opens your own diff viewer, Git client and Markdown reader beside the conversation. We suggest [ydiff](https://github.com/ymattw/ydiff) for diffs, [lazygit](https://github.com/jesseduffield/lazygit) for Git and [leaf](https://github.com/RivoLink/leaf) for Markdown. See [Work with bots](./docs/working-with-bots.md#your-own-tools) for the full list.
 
 ## License
 

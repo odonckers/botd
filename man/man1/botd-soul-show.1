@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-soul-show 1 "" botd "botd manual"
+.SH NAME
+botd\-soul\-show \- Print a bot\*(Aqs soul
+.SH SYNOPSIS
+\fBbotd soul show\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIBOT\fR> 
+.SH DESCRIPTION
+Print a bot\*(Aqs soul
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIBOT\fR>
+The bot
+.SH "SEE ALSO"
+.BR botd\-soul (1)
+.PP
+The documentation at https://botd.sh.

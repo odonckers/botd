@@ -134,7 +134,7 @@ fn no_origin(id: CallId) -> ServerFrame {
 ///
 /// An agent may describe the server and read the activity of its own
 /// thread, which the request handler scopes to the thread the ledger names
-/// for its process. It may also run a command of `bot` with `agent_command`,
+/// for its process. It may also run a command of `botd` with `agent_command`,
 /// which the engine checks against the access of its bot. It reads nothing
 /// else, and changes nothing but that.
 ///
@@ -957,7 +957,7 @@ mod tests {
         let change = RequestBody::Configure {
             change: ConfigChange::Unset {
                 file: ConfigFile::Settings,
-                key: "tui.mouse".to_owned(),
+                key: "schedule.missed".to_owned(),
             },
         };
         for (role, may) in [

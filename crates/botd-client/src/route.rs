@@ -30,7 +30,7 @@ pub enum Route {
     /// The server's local socket on this machine.
     Socket(PathBuf),
     /// A command whose standard input and output become the connection,
-    /// such as `ssh nas bot bridge`. It runs with this process's
+    /// such as `ssh nas botd bridge`. It runs with this process's
     /// environment, so SSH finds its agent, and is killed when the
     /// connection ends.
     Bridge(Vec<OsString>),
@@ -110,7 +110,7 @@ impl Route {
 }
 
 /// Connects to a local socket, first starting a server when none answers
-/// and `autostart` says how. `bot bridge` uses this to reach the server on
+/// and `autostart` says how. `botd bridge` uses this to reach the server on
 /// its own machine.
 pub async fn open_socket(path: &Path, autostart: Option<&AutoStart>) -> io::Result<UnixStream> {
     match UnixStream::connect(path).await {

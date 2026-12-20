@@ -1,4 +1,4 @@
-//! `bot run`, `bot tasks` and `bot task` against a real server whose fake
+//! `botd run`, `botd tasks` and `botd task` against a real server whose fake
 //! harness holds each turn open. The test plays the agent: it reads the
 //! token the fake logged for the bot's thread and calls the tool endpoint
 //! with it, as the bot would.
@@ -263,7 +263,7 @@ async fn the_bot_and_the_project_are_named_as_the_page_says() {
     let folder = home.path().join("notes");
     std::fs::create_dir(&folder).unwrap();
 
-    // A path, relative to where `bot` ran, opens a project there.
+    // A path, relative to where `botd` ran, opens a project there.
     let by_path = run(
         &home,
         &["--project", "./notes", "--title", "Notes work", "Write."],

@@ -65,13 +65,13 @@ pub const STDERR_KEPT: usize = 16 * 1024;
 const UNREADABLE_KEPT: usize = 16;
 
 /// The variable set, to `1`, in the environment of every process botd runs
-/// for a thread, whatever the harness. A `bot` command that finds it knows
+/// for a thread, whatever the harness. A `botd` command that finds it knows
 /// an agent runs it, and does not change files on its own word.
 pub const AGENT_MARKER: &str = "BOTD_AGENT";
 
 /// Whether the process `pid`, or a process above it, was started with
 /// [`AGENT_MARKER`] in its environment, as `/proc` reads it: an agent that
-/// removes the variable from its own `bot` command still has the shell it
+/// removes the variable from its own `botd` command still has the shell it
 /// ran in above it. Where there is no `/proc`, it is `false`.
 pub fn runs_under_agent(pid: i32) -> bool {
     let mut at = pid;

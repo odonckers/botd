@@ -10,9 +10,9 @@ use std::time::Duration;
 /// How to start a local server in the background.
 #[derive(Clone, Debug)]
 pub struct AutoStart {
-    /// The server executable, usually the `botd` installed beside the client.
+    /// The server executable: the `botd` binary.
     pub program: PathBuf,
-    /// Its arguments, usually none: `botd` with no arguments serves.
+    /// Its arguments: `serve`, since `botd` with no arguments prints its help.
     pub args: Vec<OsString>,
     /// The only variables passed on besides what the login shell sets, such
     /// as the `XDG_*` directories that place the socket.

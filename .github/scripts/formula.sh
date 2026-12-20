@@ -32,6 +32,7 @@ class Botd < Formula
 
   # botd runs its own PostgreSQL cluster with these programs.
   depends_on "postgresql@17"
+  depends_on "odonckers/tap/botd-mem"
 
   on_macos do
     on_arm do
@@ -52,14 +53,14 @@ $(target linux-x64)
   end
 
   def install
-    bin.install "bot", "botd", "botmemd"
+    bin.install "botd"
     man1.install Dir["man/man1/*.1"]
   end
 
   def caveats
     <<~EOS
-      bot starts botd in the background when none is running.
-      To run botd and botmemd as user services instead:
+      botd commands start the daemon in the background when none is running.
+      To run botd and botd-mem as user services instead:
         botd service install
       After brew upgrade botd, restart them so they run the new version:
         botd service restart
@@ -67,9 +68,7 @@ $(target linux-x64)
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/bot --version")
     assert_match version.to_s, shell_output("#{bin}/botd --version")
-    assert_match version.to_s, shell_output("#{bin}/botmemd --version")
   end
 end
 RUBY

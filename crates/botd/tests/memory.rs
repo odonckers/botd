@@ -1,4 +1,4 @@
-//! `bot memory` as a process, through a botd server in this process, to a
+//! `botd memory` as a process, through a botd server in this process, to a
 //! fake memory server on the memory socket `memory.server` names by
 //! default.
 
@@ -20,7 +20,7 @@ mod support;
 
 impl Home {
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bot"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_botd"));
         command
             .arg("memory")
             .args(args)
@@ -31,7 +31,7 @@ impl Home {
         command
     }
 
-    /// `bot memory` with `args`, on a blocking thread so the server in
+    /// `botd memory` with `args`, on a blocking thread so the server in
     /// this process keeps serving.
     async fn bot(&self, args: &[&str]) -> Output {
         let mut command = self.command(args);
@@ -55,7 +55,6 @@ async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>
         project_root: None,
         env: &[],
         flags: &[],
-        key_names: None,
     })
     .unwrap()
     .config;
@@ -82,9 +81,9 @@ async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>
     (stop, task)
 }
 
-/// What `bot log` prints for `args`, on a blocking thread, as rows of JSON.
+/// What `botd log` prints for `args`, on a blocking thread, as rows of JSON.
 async fn log(home: &Home, args: &[&str]) -> Vec<serde_json::Value> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bot"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_botd"));
     command
         .args(["log", "--json"])
         .args(args)
@@ -336,7 +335,7 @@ async fn a_curated_memory_is_a_step_of_the_bots_id_which_bot_log_takes_by_name()
     );
 
     // Listed for people, it reads as the name.
-    let mut human = Command::new(env!("CARGO_BIN_EXE_bot"));
+    let mut human = Command::new(env!("CARGO_BIN_EXE_botd"));
     human
         .args(["log", "--bot", "chief", "--kind", "memory.*"])
         .env_clear()

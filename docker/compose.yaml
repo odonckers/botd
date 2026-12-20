@@ -1,4 +1,4 @@
-# botd, its managed PostgreSQL and botmemd, for a NAS or any machine that
+# botd, its managed PostgreSQL and botd-mem, for a NAS or any machine that
 # runs Docker. Copy env.example to .env beside this file and change it, then
 #
 #   docker compose up -d
@@ -25,10 +25,10 @@ x-botd: &botd
     - runtime:/run/botd
 
 services:
-  botmemd:
+  botd-mem:
     <<: *botd
-    container_name: botmemd
-    command: ["botmemd"]
+    container_name: botd-mem
+    command: ["botd-mem", "serve"]
 
   botd:
     <<: *botd
@@ -36,8 +36,8 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    command: ["botd"]
-    depends_on: [botmemd]
+    command: ["botd", "serve"]
+    depends_on: [botd-mem]
     # For phones and paired TCP: set [server] listen = ["0.0.0.0:7443"] in
     # config.toml, then publish the port on your tailnet address only.
     # ports:
@@ -46,7 +46,7 @@ services:
     stop_grace_period: 1m
 
 volumes:
-  # The sockets botd and botmemd share. Memory only: gone when the stack stops.
+  # The sockets botd and botd-mem share. Memory only: gone when the stack stops.
   runtime:
     driver_opts:
       type: tmpfs

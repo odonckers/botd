@@ -9,7 +9,7 @@ key_file = "~/.config/botd/keys/mistral"
 model = "mistral-medium-latest"
 
 [profiles.mistral-api]
-harness = "bitloop"
+harness = "botd"
 provider = "mistral"
 
 # Or any OpenAI-compatible service, such as Fireworks AI, with its key in
@@ -21,10 +21,10 @@ provider = "mistral"
 # model = "accounts/fireworks/models/<model>"
 #
 # [profiles.fireworks]
-# harness = "bitloop"
+# harness = "botd"
 # provider = "fireworks"
 
 # Let phones and other machines connect over TCP with TLS, after pairing
-# with `bot pair`. Publish the port in compose.yaml too.
+# with `botd pair`. Publish the port in compose.yaml too.
 # [server]
 # listen = ["0.0.0.0:7443"]

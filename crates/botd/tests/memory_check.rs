@@ -1,5 +1,5 @@
-//! `bot memory check` as a process, against botmemd, a minimal server built
-//! on botd-memory-server, and servers that break one rule each.
+//! `botd memory check` as a process, against a minimal server built on
+//! botd-memory-server, and servers that break one rule each.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -7,12 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Mutex;
 
-use botd_config::{Location, XdgPaths};
 use botd_memory_server::body::RememberBody;
 use botd_memory_server::memory::{Kind, Mind, SourceType, WrittenBy};
 use botd_memory_server::priming::{Item, Layers, PrimeRequest, refs};
 use botd_memory_server::{ApiError, Call, Server, ServerInfo, Socket, serve};
-use botmemd::{Daemon, Layout, Settings};
 use serde_json::Value;
 use time::OffsetDateTime;
 use tokio::sync::oneshot;
@@ -42,19 +40,9 @@ impl Home {
         ]
     }
 
-    fn paths(&self) -> XdgPaths {
-        let vars = self.vars();
-        XdgPaths::resolve(self.dir.path(), |name| {
-            vars.iter()
-                .find(|(k, _)| *k == name)
-                .map(|(_, v)| v.clone().into_os_string())
-        })
-        .unwrap()
-    }
-
-    /// `bot memory check` with `args`.
+    /// `botd memory check` with `args`.
     fn check(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_bot"))
+        Command::new(env!("CARGO_BIN_EXE_botd"))
             .args(["memory", "check"])
             .args(args)
             .env_clear()
@@ -64,7 +52,7 @@ impl Home {
             .unwrap()
     }
 
-    /// The report `bot memory check --json` prints for the server at
+    /// The report `botd memory check --json` prints for the server at
     /// `socket`, and whether it exited 0.
     fn report(&self, socket: &Path) -> (bool, Value) {
         let output = self.check(&[socket.to_str().unwrap(), "--json"]);
@@ -189,65 +177,6 @@ impl Server for ListsReadOnly {
 
     fn remember(&self, agent: &Mind, body: RememberBody) -> Result<Uuid, ApiError> {
         self.0.remember(agent, body)
-    }
-}
-
-#[test]
-fn botmemd_passes_every_rule_and_keeps_no_memory_of_the_check() {
-    let home = Home::new();
-    let paths = home.paths();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let layout = Layout::new(&paths);
-    let config = botd_config::load(&botd_config::Sources {
-        paths: &paths,
-        project_root: None,
-        env: &[],
-        flags: &[],
-        key_names: None,
-    })
-    .unwrap();
-    let daemon = {
-        let _guard = runtime.enter();
-        Daemon::start(&layout, Settings::from(&config.config.botmemd)).unwrap()
-    };
-    let (_stop, stopped) = oneshot::channel::<()>();
-    runtime.spawn(daemon.run(async {
-        let _ = stopped.await;
-    }));
-
-    // With no server named, the check goes to the one `memory.server`
-    // names: botmemd's socket.
-    let output = home.check(&[]);
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{text}");
-    assert!(text.starts_with("botmemd "), "{text}");
-    assert!(text.contains("12 passed, 0 failed, 1 skipped."), "{text}");
-
-    let (passed, report) = home.report(&paths.path(Location::MemorySocket));
-    assert!(passed, "{report}");
-    let outcomes = outcomes(&report);
-    for (rule, outcome) in &outcomes {
-        let expected = if rule == "unlisted-calls" {
-            "skip"
-        } else {
-            "pass"
-        };
-        assert_eq!(outcome, expected, "{rule}: {report}");
-    }
-    assert_eq!(report["cleanup"]["state"], "forgot", "{report}");
-
-    // The person's mind is untouched, and the check's own holds nothing
-    // it did not forget.
-    let minds = paths.path(Location::MemoryMinds);
-    for mind in ["person", "botd-check"] {
-        let left: Vec<_> = std::fs::read_dir(minds.join(mind))
-            .map(|dir| {
-                dir.filter_map(Result::ok)
-                    .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
-                    .collect()
-            })
-            .unwrap_or_default();
-        assert!(left.is_empty(), "{mind} holds {left:?}");
     }
 }
 

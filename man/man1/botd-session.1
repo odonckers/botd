@@ -1,0 +1,33 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-session 1 "" botd "botd manual"
+.SH NAME
+botd\-session \- Read, message and stop a plain session. For a bot\*(Aqs agent
+.SH SYNOPSIS
+\fBbotd session\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Read, message and stop a plain session. For a bot\*(Aqs agent
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+botd\-session\-show(1)
+Read a session\*(Aqs latest messages. For a bot\*(Aqs agent
+.TP
+botd\-session\-send(1)
+Send a message into a session. For a bot\*(Aqs agent
+.TP
+botd\-session\-stop(1)
+Stop a session\*(Aqs work. For a bot\*(Aqs agent
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

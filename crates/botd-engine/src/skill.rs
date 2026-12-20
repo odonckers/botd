@@ -2,7 +2,7 @@
 //!
 //! It is built from the bot's declaration each time a session opens, so it
 //! says what the bot may do when the session opens: a change to the bot's
-//! file applies from the next session. It points at `bot help --agent` for
+//! file applies from the next session. It points at `botd help --agent` for
 //! the commands and for how access works, which the CLI generates, and so it
 //! never lists commands or states the rules itself.
 
@@ -49,7 +49,7 @@ pub(crate) fn botd(bot: Option<&BotDecl>, worker: bool) -> Skill {
     }
     Skill {
         name: NAME.to_owned(),
-        description: "How to use the `bot` command to work with botd and, if your access allows, \
+        description: "How to use the `botd` command to work with botd and, if your access allows, \
                       change its settings. Use it when asked about botd, bots, tasks or botd's configuration."
             .to_owned(),
         body,
@@ -57,17 +57,17 @@ pub(crate) fn botd(bot: Option<&BotDecl>, worker: bool) -> Skill {
 }
 
 const INTRO: &str = "# botd\n\n\
-botd is the daemon that runs you. `bot` is its command line. Run `bot help --agent` first: it \
+botd is the daemon that runs you, and `botd` is also its command line. Run `botd help --agent` first: it \
 prints every command, generated from the program, so it is always current.\n\n\
-Every `bot` call you make from your shell is checked against your bot's `[access]` \
+Every `botd` call you make from your shell is checked against your bot's `[access]` \
 table before it runs. A refusal names the key that would allow it. Do not look for a way \
 around a refusal; ask the person.\n";
 
 const OUTRO: &str = "\n## Changing settings\n\n\
-`bot config set`, `bot config unset` and `bot soul edit` change botd's files. What waits for \
-the person's yes, and what you may never change, is in `bot help --agent`. Every change you \
-make is in `bot log` with its diff and your name. Never edit botd's files with a shell \
-command: `bot config` checks the change against your access, and a file written by hand \
+`botd config set`, `botd config unset` and `botd soul edit` change botd's files. What waits for \
+the person's yes, and what you may never change, is in `botd help --agent`. Every change you \
+make is in `botd log` with its diff and your name. Never edit botd's files with a shell \
+command: `botd config` checks the change against your access, and a file written by hand \
 goes round that check, which is not what the person allowed.\n";
 
 /// What the bot's access allows, in words.
@@ -82,7 +82,7 @@ fn reach(access: &Access) -> String {
         lines.push("You may not change any settings (`configure` is empty).".to_owned());
     } else {
         lines.push(format!(
-            "You may change settings through `bot` for: {}.",
+            "You may change settings through `botd` for: {}.",
             configure.join(", ")
         ));
         lines.push(format!(
@@ -94,9 +94,9 @@ fn reach(access: &Access) -> String {
         Sessions::None => {
             lines.push("You may not open sessions (`sessions` is `none`).".to_owned());
         }
-        Sessions::Start => lines.push("You may open plain sessions with `bot new`.".to_owned()),
+        Sessions::Start => lines.push("You may open plain sessions with `botd new`.".to_owned()),
         Sessions::Manage => lines.push(
-            "You may open plain sessions with `bot new` and list them all with `bot sessions`."
+            "You may open plain sessions with `botd new` and list them all with `botd sessions`."
                 .to_owned(),
         ),
     }
@@ -122,13 +122,13 @@ mod tests {
     fn a_plain_session_is_told_it_cannot_configure() {
         let skill = botd(None, false);
         assert_eq!(skill.name, "botd");
-        assert!(skill.body.contains("bot help --agent"));
+        assert!(skill.body.contains("botd help --agent"));
         assert!(skill.body.contains("cannot change botd's settings"));
     }
 
     #[test]
     fn the_skill_never_lists_commands() {
-        assert!(!botd(None, false).body.contains("bot new"));
+        assert!(!botd(None, false).body.contains("botd new"));
     }
 
     #[test]
@@ -137,9 +137,9 @@ mod tests {
         let skill = botd(Some(&bot), true);
         assert!(skill.body.contains("worker of the bot `scout`"));
         assert!(skill.body.contains("cannot change botd's settings"));
-        assert!(!skill.body.contains("bot config set"));
+        assert!(!skill.body.contains("botd config set"));
         let own = botd(Some(&bot), false);
-        assert!(own.body.contains("bot config set"));
+        assert!(own.body.contains("botd config set"));
         assert!(
             !own.body.contains("always waits"),
             "the rules are said once"

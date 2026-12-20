@@ -108,7 +108,7 @@ ael.State(ref.component("server"), "links") {
 
 ael.Operation(ref.component("server"), "manage_links") {
     title = "Link and unlink daemons"
-    statement = "Creates a one-time link code, exchanges a presented code for a link between two daemons, lists links with `bot links`, and removes them. Linking works like pairing a device: the two daemons prove the code against each other's TLS certificates and daemon keys, pin both, and each issues the other a link token."
+    statement = "Creates a one-time link code, exchanges a presented code for a link between two daemons, lists links with `botd links`, and removes them. Linking works like pairing a device: the two daemons prove the code against each other's TLS certificates and daemon keys, pin both, and each issues the other a link token."
     interface = ref.interface("wire_protocol")
     writes = [ref.component("server").state("links")]
     effects = ["io"]
@@ -161,13 +161,13 @@ ael.Operation(ref.component("server"), "manage_members") {
     effects = ["io"]
     pre = ["Only an owner adds, promotes or removes a member."]
     post = [
-        "Adding a second member is refused while any profile is signed in with a personal plan, or while `[memory] server` is botmemd, and the refusal names what to change."
+        "Adding a second member is refused while any profile is signed in with a personal plan, or while `[memory] server` is botd-mem, and the refusal names what to change."
         "Removing a member revokes their devices and closes their connections at once. What they wrote stays on the record under their address."
         "A daemon always keeps at least one owner."
     ]
     errors = {
         PlanLogin = "A profile runs on a personal plan login, which serves only the person who signed in. Use an API key or a cloud account first."
-        SinglePersonMemory = "botmemd serves one person. Point `[memory] server` at a server built for several readers first."
+        SinglePersonMemory = "botd-mem serves one person. Point `[memory] server` at a server built for several readers first."
         LastOwner = "The daemon would have no owner."
     }
     preserves = [ref.invariant("members_reach_only_what_bots_allow")]
@@ -210,7 +210,7 @@ ael.Flow("link_two_daemons") {
 ael.Decision("addresses_are_name_at_daemon") {
     title = "Addresses are `name@daemon`, backed by the daemon's key"
     statement = "A person or bot is named `name@daemon`. The daemon part is a name its owner chose, made unique by the key it is pinned with wherever it is linked or paired."
-    rationale = "People read and type these addresses in bot files, access rules and `bot log` filters, so they must be short and plain. The key, not the name, carries the trust, so no registry or certificate authority is needed."
+    rationale = "People read and type these addresses in bot files, access rules and `botd log` filters, so they must be short and plain. The key, not the name, carries the trust, so no registry or certificate authority is needed."
     rejected_alternatives = {
         bare_key_fingerprints = "Unreadable in a bot file or a log, and no one can tell two bots apart by sight."
         uuids_per_person_and_bot = "Unique but meaningless, and still needs a way to say which daemon holds them."

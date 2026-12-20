@@ -1,4 +1,4 @@
-//! `bot backup`, `bot restore` and the database in `botd status`, as
+//! `botd backup`, `botd restore` and the database in `botd status`, as
 //! processes on a temporary XDG tree.
 //!
 //! The tests that run the managed cluster need PostgreSQL 16 or newer and a
@@ -27,10 +27,6 @@ impl Home {
             .current_dir(self.path())
             .output()
             .expect("run botd")
-    }
-
-    fn bot(&self, args: &[&str]) -> Output {
-        self.run(env!("CARGO_BIN_EXE_bot"), args)
     }
 
     fn botd(&self, args: &[&str]) -> Output {
@@ -95,7 +91,7 @@ fn a_backup_holds_the_dump_and_the_attachments_and_never_replaces_one() {
     let dest = home.path().join("out/botd-backup");
     std::fs::create_dir(dest.parent().unwrap()).unwrap();
 
-    let made = home.bot(&["backup", dest.to_str().unwrap()]);
+    let made = home.botd(&["backup", dest.to_str().unwrap()]);
     let (out, err) = text(&made);
     assert!(made.status.success(), "{err}");
     assert!(
@@ -117,13 +113,13 @@ fn a_backup_holds_the_dump_and_the_attachments_and_never_replaces_one() {
     assert!(live.join(".tmp-unfinished").exists());
 
     let before = std::fs::read(dest.join("database.dump")).unwrap();
-    let again = home.bot(&["backup", dest.to_str().unwrap()]);
+    let again = home.botd(&["backup", dest.to_str().unwrap()]);
     let (_, err) = text(&again);
     assert_eq!(again.status.code(), Some(1), "{err}");
     assert!(err.contains("already exists"), "{err}");
     assert_eq!(std::fs::read(dest.join("database.dump")).unwrap(), before);
 
-    let nowhere = home.bot(&[
+    let nowhere = home.botd(&[
         "backup",
         home.path().join("missing/backup").to_str().unwrap(),
     ]);
@@ -135,7 +131,7 @@ fn a_backup_holds_the_dump_and_the_attachments_and_never_replaces_one() {
 fn a_backup_with_no_name_goes_under_the_data_directory_by_the_time() {
     let home = Home::new();
     home.fill();
-    let made = home.bot(&["backup"]);
+    let made = home.botd(&["backup"]);
     let (out, err) = text(&made);
     assert!(made.status.success(), "{err}");
     let folder = home.paths().path(Location::Backups);
@@ -161,13 +157,13 @@ fn a_restore_brings_back_the_tables_and_the_attachments_and_goes_over_nothing() 
     from.fill();
     let dest = from.path().join("backup");
     assert!(
-        from.bot(&["backup", dest.to_str().unwrap()])
+        from.botd(&["backup", dest.to_str().unwrap()])
             .status
             .success()
     );
 
     let into = Home::new();
-    let restored = into.bot(&["restore", dest.to_str().unwrap()]);
+    let restored = into.botd(&["restore", dest.to_str().unwrap()]);
     let (out, err) = text(&restored);
     assert!(restored.status.success(), "{err}");
     assert!(out.contains("attachments  2 files"), "{out}");
@@ -181,7 +177,7 @@ fn a_restore_brings_back_the_tables_and_the_attachments_and_goes_over_nothing() 
 
     // The database has tables now, and a second restore leaves them be.
     into.db.session().execute("INSERT INTO marker VALUES (4)");
-    let second = into.bot(&["restore", dest.to_str().unwrap()]);
+    let second = into.botd(&["restore", dest.to_str().unwrap()]);
     let (_, err) = text(&second);
     assert_eq!(second.status.code(), Some(1), "{err}");
     assert!(err.contains("already holds tables"), "{err}");
@@ -190,7 +186,7 @@ fn a_restore_brings_back_the_tables_and_the_attachments_and_goes_over_nothing() 
         .db
         .session()
         .execute("CREATE TABLE in_the_way (n int)");
-    let refused = other.bot(&["restore", dest.to_str().unwrap()]);
+    let refused = other.botd(&["restore", dest.to_str().unwrap()]);
     assert_eq!(refused.status.code(), Some(1), "{}", text(&refused).1);
     assert!(
         !other.paths().path(Location::Attachments).exists(),
@@ -208,7 +204,7 @@ fn a_restore_waits_for_the_server_and_a_folder_that_is_not_a_backup_is_refused()
     from.fill();
     let dest = from.path().join("backup");
     assert!(
-        from.bot(&["backup", dest.to_str().unwrap()])
+        from.botd(&["backup", dest.to_str().unwrap()])
             .status
             .success()
     );
@@ -218,7 +214,7 @@ fn a_restore_waits_for_the_server_and_a_folder_that_is_not_a_backup_is_refused()
     std::fs::create_dir_all(lock_path.parent().unwrap()).unwrap();
     let server = File::create(&lock_path).unwrap();
     server.lock().unwrap();
-    let refused = into.bot(&["restore", dest.to_str().unwrap()]);
+    let refused = into.botd(&["restore", dest.to_str().unwrap()]);
     let (_, err) = text(&refused);
     assert_eq!(refused.status.code(), Some(1), "{err}");
     assert!(err.contains("running"), "{err}");
@@ -233,7 +229,7 @@ fn a_restore_waits_for_the_server_and_a_folder_that_is_not_a_backup_is_refused()
 
     let empty = into.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
-    let not = into.bot(&["restore", empty.to_str().unwrap()]);
+    let not = into.botd(&["restore", empty.to_str().unwrap()]);
     let (_, err) = text(&not);
     assert_eq!(not.status.code(), Some(1), "{err}");
     assert!(err.contains("is not a backup"), "{err}");
@@ -353,7 +349,7 @@ fn the_managed_database_is_backed_up_and_restored_with_no_server_running() {
         return;
     }
     let from = Home::new();
-    let none = from.bot(&["-c", "store.database=managed", "backup"]);
+    let none = from.botd(&["-c", "store.database=managed", "backup"]);
     let (_, err) = text(&none);
     assert_eq!(none.status.code(), Some(1), "{err}");
     assert!(err.contains("no database to back up yet"), "{err}");
@@ -361,7 +357,7 @@ fn the_managed_database_is_backed_up_and_restored_with_no_server_running() {
     leave_a_managed_database(&from);
     let paths = from.paths();
     let dest = from.path().join("backup");
-    let made = from.bot(&[
+    let made = from.botd(&[
         "-c",
         "store.database=managed",
         "backup",
@@ -379,7 +375,7 @@ fn the_managed_database_is_backed_up_and_restored_with_no_server_running() {
     // A fresh home: the restore makes the cluster and its password.
     let into = Home::new();
     let into_paths = into.paths();
-    let restored = into.bot(&[
+    let restored = into.botd(&[
         "-c",
         "store.database=managed",
         "restore",
@@ -404,7 +400,7 @@ fn the_managed_database_is_backed_up_and_restored_with_no_server_running() {
 
     // It goes over nothing: a second restore into the same home stops first.
     let password = std::fs::read(into_paths.path(Location::DatabasePassword)).unwrap();
-    let second = into.bot(&[
+    let second = into.botd(&[
         "-c",
         "store.database=managed",
         "restore",
@@ -429,7 +425,7 @@ fn a_restore_that_fails_removes_the_cluster_it_made_so_the_next_can_make_another
     leave_a_managed_database(&from);
     let dest = from.path().join("backup");
     assert!(
-        from.bot(&[
+        from.botd(&[
             "-c",
             "store.database=managed",
             "backup",
@@ -444,7 +440,7 @@ fn a_restore_that_fails_removes_the_cluster_it_made_so_the_next_can_make_another
 
     let into = Home::new();
     let paths = into.paths();
-    let failed = into.bot(&[
+    let failed = into.botd(&[
         "-c",
         "store.database=managed",
         "restore",
@@ -459,7 +455,7 @@ fn a_restore_that_fails_removes_the_cluster_it_made_so_the_next_can_make_another
     assert!(!paths.path(Location::DatabasePassword).exists());
 
     std::fs::write(&dump, whole).unwrap();
-    let again = into.bot(&[
+    let again = into.botd(&[
         "-c",
         "store.database=managed",
         "restore",
@@ -493,7 +489,7 @@ fn a_backup_beside_a_running_server_uses_its_cluster_and_leaves_it_running() {
     let listener = UnixListener::bind(paths.path(Location::Socket)).unwrap();
 
     let dest: PathBuf = home.path().join("backup");
-    let made = home.bot(&[
+    let made = home.botd(&[
         "-c",
         "store.database=managed",
         "backup",
@@ -539,7 +535,7 @@ fn a_folder_named_with_a_trailing_slash_is_the_folder_and_not_one_inside_it() {
     std::fs::create_dir(dest.parent().unwrap()).unwrap();
     let named = format!("{}/", dest.display());
 
-    let made = home.bot(&["backup", &named]);
+    let made = home.botd(&["backup", &named]);
     let (out, err) = text(&made);
     assert!(made.status.success(), "{err}");
     assert!(
@@ -549,7 +545,7 @@ fn a_folder_named_with_a_trailing_slash_is_the_folder_and_not_one_inside_it() {
     assert_eq!(names(&dest), ["attachments", "database.dump"]);
     assert_eq!(names(dest.parent().unwrap()), ["botd-backup"]);
 
-    let nameless = home.bot(&["backup", "/"]);
+    let nameless = home.botd(&["backup", "/"]);
     assert_eq!(nameless.status.code(), Some(1));
     assert!(text(&nameless).1.contains("does not name a new folder"));
 }
@@ -558,7 +554,7 @@ fn a_folder_named_with_a_trailing_slash_is_the_folder_and_not_one_inside_it() {
 fn a_backup_of_a_database_with_no_store_is_refused_and_leaves_nothing() {
     let home = Home::new();
     let dest = home.path().join("backup");
-    let made = home.bot(&["backup", dest.to_str().unwrap()]);
+    let made = home.botd(&["backup", dest.to_str().unwrap()]);
     let (_, err) = text(&made);
     assert_eq!(made.status.code(), Some(1), "{err}");
     assert!(err.contains("holds no botd database yet"), "{err}");
@@ -573,7 +569,7 @@ fn a_name_in_the_attachments_that_is_no_hash_is_warned_of_and_left_out() {
     let live = home.paths().path(Location::Attachments);
     std::fs::write(live.join("notes.txt"), b"mine").unwrap();
     let dest = home.path().join("backup");
-    let made = home.bot(&["backup", dest.to_str().unwrap()]);
+    let made = home.botd(&["backup", dest.to_str().unwrap()]);
     let (out, err) = text(&made);
     assert!(made.status.success(), "{err}");
     assert!(err.contains("notes.txt"), "{err}");
@@ -587,14 +583,14 @@ fn a_restore_takes_a_folder_whose_name_starts_with_a_dash() {
     from.fill();
     let dest = from.path().join("-backup");
     assert!(
-        from.bot(&["backup", "--", dest.to_str().unwrap()])
+        from.botd(&["backup", "--", dest.to_str().unwrap()])
             .status
             .success()
     );
 
     let into = Home::new();
     std::fs::rename(&dest, into.path().join("-backup")).unwrap();
-    let restored = into.bot(&["restore", "--", "-backup"]);
+    let restored = into.botd(&["restore", "--", "-backup"]);
     assert!(restored.status.success(), "{}", text(&restored).1);
     assert_eq!(
         into.db.session().column("SELECT n FROM marker ORDER BY n"),
@@ -611,7 +607,7 @@ fn a_held_lock_with_no_server_behind_it_is_no_server_to_back_up_beside() {
     let other = File::create(paths.path(Location::ServerLock)).unwrap();
     other.lock().unwrap();
     let dest = home.path().join("backup");
-    let made = home.bot(&[
+    let made = home.botd(&[
         "-c",
         "store.database=managed",
         "backup",
@@ -633,7 +629,7 @@ fn a_restore_leaves_a_data_directory_that_holds_anything_exactly_as_it_was() {
     leave_a_managed_database(&from);
     let dest = from.path().join("backup");
     assert!(
-        from.bot(&[
+        from.botd(&[
             "-c",
             "store.database=managed",
             "backup",
@@ -648,7 +644,7 @@ fn a_restore_leaves_a_data_directory_that_holds_anything_exactly_as_it_was() {
     let data = paths.path(Location::Database);
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("mine.txt"), "not a cluster").unwrap();
-    let refused = into.bot(&[
+    let refused = into.botd(&[
         "-c",
         "store.database=managed",
         "restore",
@@ -666,7 +662,7 @@ fn a_restore_leaves_a_data_directory_that_holds_anything_exactly_as_it_was() {
     // A password file with no cluster is in the way as well.
     std::fs::remove_dir_all(&data).unwrap();
     std::fs::write(paths.path(Location::DatabasePassword), "kept\n").unwrap();
-    let refused = into.bot(&[
+    let refused = into.botd(&[
         "-c",
         "store.database=managed",
         "restore",

@@ -17,7 +17,6 @@ pub fn load(paths: &XdgPaths) -> Result<Effective, botd_config::Error> {
         project_root: None,
         env: &[],
         flags: &[],
-        key_names: None,
     })
 }
 
@@ -75,7 +74,6 @@ pub fn sample(def: &KeyDef) -> String {
         Kind::Map(rule) => format!("{{ SAMPLE = {} }}", string_sample(rule, None)),
         Kind::Options => r#"{ effort = "high" }"#.into(),
         Kind::Table(table) => table.sample.into(),
-        Kind::Binding => r#"["ctrl+k", "g g"]"#.into(),
     }
 }
 

@@ -40,7 +40,7 @@ pub enum Origin {
     /// A `-c key=value` command-line flag, by its key: the value is left
     /// out, since it may be a secret. See [`Origin::flag`].
     Flag(String),
-    /// A command-line argument, such as the value of `bot config set`.
+    /// A command-line argument, such as the value of `botd config set`.
     Argument,
 }
 

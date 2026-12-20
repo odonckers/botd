@@ -2,15 +2,18 @@
 .el .ds Aq '
 .TH botd-service-restart 1 "" botd "botd manual"
 .SH NAME
-botd\-service\-restart \- Restart the installed services, botd\*(Aqs and botmemd\*(Aqs, so they run the installed version with the settings that apply only at start
+botd\-service\-restart \- Restart the installed services, botd\*(Aqs and botd\-mem\*(Aqs, so they run the installed version with the settings that apply only at start
 .SH SYNOPSIS
-\fBbotd service restart\fR [\fB\-c \fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBbotd service restart\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Restart the installed services, botd\*(Aqs and botmemd\*(Aqs, so they run the installed version with the settings that apply only at start
+Restart the installed services, botd\*(Aqs and botd\-mem\*(Aqs, so they run the installed version with the settings that apply only at start
 .SH OPTIONS
 .TP
 \fB\-c\fR \fI<KEY=VALUE>\fR
 Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help

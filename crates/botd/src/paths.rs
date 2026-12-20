@@ -1,4 +1,4 @@
-//! `bot paths`: where botd's files are on this machine.
+//! `botd paths`: where botd's files are on this machine.
 
 use std::fmt::Write as _;
 use std::process::ExitCode;

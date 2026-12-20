@@ -41,7 +41,6 @@ const LAYOUT: &[(Location, &str, &str)] = &[
     ),
     (Location::Logs, "XDG_STATE_HOME", "log"),
     (Location::ProcessLedger, "XDG_STATE_HOME", "processes.toml"),
-    (Location::TuiState, "XDG_STATE_HOME", "tui.toml"),
     (Location::Cache, "XDG_CACHE_HOME", ""),
     (Location::Socket, "XDG_RUNTIME_DIR", "server.sock"),
     (Location::RuntimeRecord, "XDG_RUNTIME_DIR", "server.json"),
@@ -50,10 +49,6 @@ const LAYOUT: &[(Location, &str, &str)] = &[
         "XDG_DATA_HOME",
         "client/memory-tokens.toml",
     ),
-    (Location::MemoryMinds, "XDG_DATA_HOME", "memory/minds"),
-    (Location::MemoryLog, "XDG_STATE_HOME", "memory"),
-    (Location::MemoryIndex, "XDG_CACHE_HOME", "memory"),
-    (Location::MemorySocket, "XDG_RUNTIME_DIR", "memory.sock"),
 ];
 
 /// botd's directory under a base-directory variable, by the XDG Base Directory
@@ -90,8 +85,12 @@ fn expected(home: &Path, vars: &BTreeMap<String, String>, location: Location) ->
 
 #[test]
 fn the_layout_table_names_every_location_once() {
-    assert_eq!(LAYOUT.len(), Location::ALL.len());
-    for location in Location::ALL {
+    // botd-mem's socket is not under botd's folders; see the test below.
+    assert_eq!(LAYOUT.len() + 1, Location::ALL.len());
+    for location in Location::ALL
+        .iter()
+        .filter(|l| **l != Location::MemorySocket)
+    {
         let count = LAYOUT.iter().filter(|(l, ..)| l == location).count();
         assert_eq!(count, 1, "{location:?}");
     }
@@ -129,7 +128,7 @@ proptest! {
     ) {
         let home = PathBuf::from(home);
         let paths = XdgPaths::resolve(&home, |var| vars.get(var).map(OsString::from)).unwrap();
-        for location in Location::ALL {
+        for location in Location::ALL.iter().filter(|l| **l != Location::MemorySocket) {
             prop_assert_eq!(paths.path(*location), expected(&home, &vars, *location), "{:?}", location);
         }
         let dirs: Vec<PathBuf> = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"]
@@ -137,7 +136,11 @@ proptest! {
             .map(|var| botd_dir(&home, &vars, var))
             .collect();
 
-        let mut every: Vec<PathBuf> = Location::ALL.iter().map(|l| paths.path(*l)).collect();
+        let mut every: Vec<PathBuf> = Location::ALL
+            .iter()
+            .filter(|l| **l != Location::MemorySocket)
+            .map(|l| paths.path(*l))
+            .collect();
         for name in names.iter().filter_map(|n| Name::new(n).ok()) {
             every.push(paths.bot_file(&name));
             every.push(paths.preset_file(&name));
@@ -180,6 +183,37 @@ fn defaults_apply_on_every_platform() {
     assert_eq!(
         paths.path(Location::Socket),
         Path::new("/home/u/.local/state/botd/run/server.sock")
+    );
+}
+
+/// botd-mem's socket is where botd-mem puts it: in its own folder under
+/// `XDG_RUNTIME_DIR` when that is set and absolute, else under
+/// `XDG_STATE_HOME`.
+#[test]
+fn the_memory_socket_is_where_botd_mem_puts_it() {
+    let resolve = |vars: &'static [(&'static str, &'static str)]| {
+        XdgPaths::resolve(Path::new("/home/u"), |var| {
+            vars.iter()
+                .find(|(k, _)| *k == var)
+                .map(|(_, v)| OsString::from(v))
+        })
+        .unwrap()
+        .path(Location::MemorySocket)
+    };
+    assert_eq!(
+        resolve(&[]),
+        Path::new("/home/u/.local/state/botd-mem/run/memory.sock")
+    );
+    assert_eq!(
+        resolve(&[("XDG_STATE_HOME", "/s"), ("XDG_RUNTIME_DIR", "run")]),
+        Path::new("/s/botd-mem/run/memory.sock")
+    );
+    assert_eq!(
+        resolve(&[
+            ("XDG_STATE_HOME", "/s"),
+            ("XDG_RUNTIME_DIR", "/run/user/501")
+        ]),
+        Path::new("/run/user/501/botd-mem/memory.sock")
     );
 }
 

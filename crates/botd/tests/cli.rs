@@ -1,11 +1,11 @@
-//! `bot config` run as a process, in a temporary XDG environment.
+//! `botd config` run as a process, in a temporary XDG environment.
 
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
 fn bot(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bot"))
+    Command::new(env!("CARGO_BIN_EXE_botd"))
         .args(args)
         .env_clear()
         .env("HOME", home)
@@ -68,16 +68,52 @@ fn an_unknown_key_in_the_file_fails_check_with_its_position() {
     let home = home.path();
     let file = home.join("config/botd/config.toml");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "[tui]\nmouse = true\nmose = false\n").unwrap();
+    fs::write(&file, "[schedule]\nenabled = true\nenabeld = false\n").unwrap();
     let check = bot(home, &["config", "check"]);
     assert_eq!(check.status.code(), Some(3));
     assert_eq!(
         stderr(&check),
         format!(
-            "{}:3:1: unknown key `tui.mose`; did you mean `tui.mouse`?\n",
+            "{}:3:1: unknown key `schedule.enabeld`; did you mean `schedule.enabled`?\n",
             file.display()
         )
     );
+}
+
+/// A bare `botd` no longer runs the server: it prints the commands, and
+/// `botd serve` is the one that serves.
+#[test]
+fn bare_botd_prints_help_and_serves_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let out = bot(home.path(), &[]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = stderr(&out);
+    assert!(err.contains("Usage: botd"), "{err}");
+    assert!(err.contains("serve"), "{err}");
+    assert!(!home.path().join("state").exists(), "{err}");
+}
+
+/// The TUI's tables and `ask.mode = "tui"` went to botui, and a file that
+/// still has them says where.
+#[test]
+fn what_moved_to_botui_fails_check_and_names_it() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let file = home.join("config/botd/config.toml");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "[tui]\nmouse = true\n").unwrap();
+    let check = bot(home, &["config", "check"]);
+    assert_eq!(check.status.code(), Some(3));
+    let err = stderr(&check);
+    assert!(err.contains("`tui`: moved to botui's config"), "{err}");
+    assert!(err.contains("~/.config/botui/config.toml"), "{err}");
+
+    fs::write(&file, "[ask]\nmode = \"tui\"\n").unwrap();
+    let check = bot(home, &["config", "check"]);
+    assert_eq!(check.status.code(), Some(3));
+    let err = stderr(&check);
+    assert!(err.contains("ask.mode"), "{err}");
+    assert!(err.contains("`botui ask`"), "{err}");
 }
 
 #[test]
@@ -85,13 +121,13 @@ fn usage_errors_and_invalid_config_exit_differently() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     assert_eq!(
-        bot(home, &["config", "set", "tui.mose", "false"])
+        bot(home, &["config", "set", "schedule.mised", "skip"])
             .status
             .code(),
         Some(2)
     );
     assert_eq!(
-        bot(home, &["config", "set", "tui.mouse", "maybe"])
+        bot(home, &["config", "set", "schedule.missed", "maybe"])
             .status
             .code(),
         Some(2)
@@ -133,11 +169,14 @@ fn path_and_schema() {
 fn version() {
     let home = tempfile::tempdir().unwrap();
     let out = bot(home.path(), &["--version"]);
-    assert_eq!(stdout(&out), format!("bot {}\n", env!("CARGO_PKG_VERSION")));
+    assert_eq!(
+        stdout(&out),
+        format!("botd {}\n", env!("CARGO_PKG_VERSION"))
+    );
 }
 
 fn botd_in(home: &Path, cwd: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bot"))
+    Command::new(env!("CARGO_BIN_EXE_botd"))
         .args(args)
         .env_clear()
         .env("HOME", home)
@@ -153,17 +192,17 @@ fn a_bad_flag_is_a_usage_error() {
     let home = home.path();
     for flag in [
         "nokv",
-        "tui.mose=true",
-        "tui.mouse=maybe",
+        "schedule.mised=skip",
+        "schedule.missed=maybe",
         "profiles.claude.args=[--x, --y]",
     ] {
-        let out = bot(home, &["-c", flag, "config", "get", "tui.mouse"]);
+        let out = bot(home, &["-c", flag, "config", "get", "schedule.enabled"]);
         assert_eq!(out.status.code(), Some(2), "{flag}: {}", stderr(&out));
         assert!(!stderr(&out).contains("``"), "{flag}: {}", stderr(&out));
     }
     let out = bot(
         home,
-        &["-c", "sk-ant-mistyped", "config", "get", "tui.mouse"],
+        &["-c", "sk-ant-mistyped", "config", "get", "schedule.enabled"],
     );
     assert_eq!(stderr(&out), "-c: expected `key=value`\n");
 }
@@ -204,12 +243,12 @@ fn concurrent_set_processes_keep_every_key() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let keys: Vec<(String, String)> = (0..8)
-        .map(|i| (format!("keys.global.action{i}"), format!("f{}", i + 1)))
+        .map(|i| (format!("profiles.p{i}.harness"), "claude".to_owned()))
         .collect();
     let children: Vec<_> = keys
         .iter()
         .map(|(key, value)| {
-            Command::new(env!("CARGO_BIN_EXE_bot"))
+            Command::new(env!("CARGO_BIN_EXE_botd"))
                 .args(["config", "set", key, value])
                 .env_clear()
                 .env("HOME", home)
@@ -242,9 +281,9 @@ fn a_project_file_linked_to_a_device_is_ignored_with_a_warning() {
     let repo = home.join("repo");
     fs::create_dir_all(repo.join(".git")).unwrap();
     std::os::unix::fs::symlink("/dev/zero", repo.join(".botd.toml")).unwrap();
-    let out = botd_in(home, &repo, &["config", "get", "tui.mouse"]);
+    let out = botd_in(home, &repo, &["config", "get", "schedule.enabled"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert_eq!(stdout(&out), "tui.mouse = true  # default\n");
+    assert_eq!(stdout(&out), "schedule.enabled = true  # default\n");
     let err = stderr(&out);
     assert!(err.starts_with("warning: "), "{err}");
     assert!(err.contains("symbolic link"), "{err}");
@@ -305,8 +344,8 @@ fn help_agent_names_every_command_the_program_has() {
             if name != "help" {
                 commands += 1;
                 assert!(
-                    reference.contains(&format!("## `bot {name}`")),
-                    "`bot {name}` is not in the reference"
+                    reference.contains(&format!("## `botd {name}`")),
+                    "`botd {name}` is not in the reference"
                 );
             }
         } else if in_commands && !line.starts_with(' ') && !line.is_empty() {
@@ -314,7 +353,7 @@ fn help_agent_names_every_command_the_program_has() {
         }
     }
     assert!(commands > 5, "{commands} commands found in {listing:?}");
-    for sub in ["bot config set", "bot soul edit"] {
+    for sub in ["botd config set", "botd soul edit"] {
         assert!(reference.contains(&format!("## `{sub}`")), "{sub}");
     }
     assert!(reference.contains("`[access]`"));
@@ -397,8 +436,8 @@ fn a_bot_file_and_a_preset_are_changed_with_a_diff_and_never_made_up() {
 fn an_agent_with_no_server_to_answer_changes_nothing_on_the_files() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    let run = Command::new(env!("CARGO_BIN_EXE_bot"))
-        .args(["config", "set", "tui.mouse", "false"])
+    let run = Command::new(env!("CARGO_BIN_EXE_botd"))
+        .args(["config", "set", "schedule.missed", "skip"])
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
@@ -429,8 +468,8 @@ fn a_live_server_record_without_an_answer_refuses_the_file_fallback() {
         format!("{{\"pid\":{}}}", std::process::id()),
     )
     .unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_bot"))
-        .args(["config", "set", "tui.mouse", "false"])
+    let run = Command::new(env!("CARGO_BIN_EXE_botd"))
+        .args(["config", "set", "schedule.missed", "skip"])
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
@@ -452,9 +491,9 @@ fn an_agent_that_unsets_its_marker_for_one_command_is_still_an_agent() {
     let run = Command::new("sh")
         .arg("-c")
         .arg(format!(
-            "env -u BOTD_AGENT XDG_RUNTIME_DIR={} {} config set tui.mouse false",
+            "env -u BOTD_AGENT XDG_RUNTIME_DIR={} {} config set schedule.missed skip",
             home.join("elsewhere").display(),
-            env!("CARGO_BIN_EXE_bot")
+            env!("CARGO_BIN_EXE_botd")
         ))
         .env_clear()
         .env("HOME", home)
@@ -482,8 +521,8 @@ fn a_held_server_lock_refuses_the_file_fallback_whatever_the_runtime_folder() {
     fs::create_dir_all(&data).unwrap();
     let lock = fs::File::create(data.join("server.lock")).unwrap();
     lock.lock().unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_bot"))
-        .args(["config", "set", "tui.mouse", "false"])
+    let run = Command::new(env!("CARGO_BIN_EXE_botd"))
+        .args(["config", "set", "schedule.missed", "skip"])
         .env_clear()
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))

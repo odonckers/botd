@@ -11,17 +11,15 @@ use crate::load::{Entries, FileKind, KeyPath, dotted, read_document};
 use crate::read::{Links, read_text};
 #[allow(clippy::wildcard_imports)]
 use crate::schema::*;
-use crate::value::{
-    Api, CommitStyle, ConfigValue, EnvName, HarnessKind, HttpUrl, KeyBinding, Name, Route, Routes,
-};
+use crate::value::{Api, CommitStyle, EnvName, HarnessKind, HttpUrl, Name, Route, Routes};
 
 /// A profile with its harness, binary and provider resolved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub harness: HarnessKind,
-    /// The program to run. Empty for Bitloop, which runs none.
+    /// The program to run. Empty for the botd harness, which runs none.
     pub binary: String,
-    /// The provider a `bitloop` profile sends its model calls to, resolved.
+    /// The provider a `botd` profile sends its model calls to, resolved.
     /// `None` for every other harness.
     pub provider: Option<Provider>,
     pub settings: ProfileTable,
@@ -60,17 +58,11 @@ pub struct Config {
     pub providers: BTreeMap<String, Provider>,
     /// Always holds `local`.
     pub hosts: BTreeMap<String, HostEntry>,
-    pub tui: Tui,
-    /// Bindings by context, then action. Holds only bindings the user set.
-    pub keys: BTreeMap<String, BTreeMap<String, KeyBinding>>,
-    pub tools: Tools,
-    pub notifications: Notifications,
     pub notify: Notify,
     pub schedule: Schedule,
     pub bots: Bots,
     pub ask: Ask,
     pub memory: Memory,
-    pub botmemd: Botmemd,
 }
 
 /// What a project's `.botd.toml` adds beyond overrides.
@@ -263,12 +255,12 @@ fn build_profiles(
             }
         }
         let provider = match (harness, settings.provider.as_str()) {
-            (HarnessKind::Bitloop, "") => {
-                let message = "is required for a `bitloop` profile: it names the `[providers.<provider>]` table the profile's model calls go to";
+            (HarnessKind::Botd, "") => {
+                let message = "is required for a `botd` profile: it names the `[providers.<provider>]` table the profile's model calls go to";
                 c.report(&prefix, "provider", message.into());
                 continue;
             }
-            (HarnessKind::Bitloop, wanted) => {
+            (HarnessKind::Botd, wanted) => {
                 if let Some(provider) = providers.get(wanted) {
                     Some(provider.clone())
                 } else {
@@ -281,7 +273,7 @@ fn build_profiles(
             (_, "") => None,
             (_, _) => {
                 let message =
-                    "is only for a `bitloop` profile: every other harness reaches its own models";
+                    "is only for a `botd` profile: every other harness reaches its own models";
                 c.report(&prefix, "provider", message.into());
                 continue;
             }
@@ -293,7 +285,7 @@ fn build_profiles(
             continue;
         }
         let binary = settings.binary.clone().unwrap_or_else(|| {
-            if harness == HarnessKind::Bitloop {
+            if harness == HarnessKind::Botd {
                 return String::new();
             }
             default_binary
@@ -340,37 +332,6 @@ fn build_hosts(c: &mut Conflicts<'_>) -> Result<BTreeMap<String, HostEntry>, Vec
     Ok(hosts)
 }
 
-type Bindings = BTreeMap<String, BTreeMap<String, KeyBinding>>;
-
-fn build_keys(c: &mut Conflicts<'_>) -> Result<Bindings, Vec<Diagnostic>> {
-    let mut keys = Bindings::new();
-    for (path, entry) in c.entries.iter().filter(|(k, _)| k[0] == "keys") {
-        let binding = <KeyBinding as ConfigValue>::parse(&entry.value).map_err(|e| {
-            let key = Some(dotted(path));
-            vec![Diagnostic {
-                origin: entry.origin.clone(),
-                key,
-                problem: Problem::Invalid(e),
-            }]
-        })?;
-        keys.entry(path[1].clone())
-            .or_default()
-            .insert(path[2].clone(), binding);
-    }
-    for (context, actions) in &keys {
-        let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
-        for (action, binding) in actions {
-            for key in &binding.0 {
-                if let Some(other) = seen.insert(key, action) {
-                    let message = format!("`{key}` is also bound to `{other}`");
-                    c.report(&["keys", context], action, message);
-                }
-            }
-        }
-    }
-    Ok(keys)
-}
-
 pub(crate) fn build_config(entries: &Entries) -> Result<Config, Vec<Diagnostic>> {
     let mut c = Conflicts {
         entries,
@@ -386,16 +347,11 @@ pub(crate) fn build_config(entries: &Entries) -> Result<Config, Vec<Diagnostic>>
         profiles: build_profiles(&mut c, &providers)?,
         providers,
         hosts: build_hosts(&mut c)?,
-        tui: fixed(entries, "tui", Tui::build)?,
-        keys: build_keys(&mut c)?,
-        tools: fixed(entries, "tools", Tools::build)?,
-        notifications: fixed(entries, "notifications", Notifications::build)?,
         notify: fixed(entries, "notify", Notify::build)?,
         schedule: fixed(entries, "schedule", Schedule::build)?,
         bots: fixed(entries, "bots", Bots::build)?,
         ask: fixed(entries, "ask", Ask::build)?,
         memory: fixed(entries, "memory", Memory::build)?,
-        botmemd: fixed(entries, "botmemd", Botmemd::build)?,
     };
     if config.git.commit_style == CommitStyle::Custom
         && config.git.commit_instructions.trim().is_empty()

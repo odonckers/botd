@@ -697,7 +697,7 @@ fn project(event: ProjectEvent) -> Event {
     }
 }
 
-/// A thread started by `bot ask`, sampled from version 2 on.
+/// A thread started by `botd ask`, sampled from version 2 on.
 const ASK: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xa5);
 
 /// A bot's standing thread, sampled from version 3 on.

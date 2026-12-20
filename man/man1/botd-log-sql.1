@@ -1,0 +1,32 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-log-sql 1 "" botd "botd manual"
+.SH NAME
+botd\-log\-sql \- Run one read\-only SQL statement against the `activity` and `spans` views, and the `events` and `steps` tables
+.SH SYNOPSIS
+\fBbotd log sql\fR [\fB\-c \fR] [\fB\-\-limit\fR] [\fB\-\-host\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fISTATEMENT\fR> 
+.SH DESCRIPTION
+Run one read\-only SQL statement against the `activity` and `spans` views, and the `events` and `steps` tables
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-limit\fR \fI<LIMIT>\fR
+At most this many rows, 1 to 1000. Default 1000
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-json\fR
+Print the columns and rows as JSON
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fISTATEMENT\fR>
+The statement, which may only read
+.SH "SEE ALSO"
+.BR botd\-log (1)
+.PP
+The documentation at https://botd.sh.

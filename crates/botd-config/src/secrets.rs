@@ -78,13 +78,13 @@ fn whole(item: &Item, spans: &mut Vec<Range<usize>>) {
 mod tests {
     use super::*;
 
-    const FILE: &str = "[tui]\nmouse = true\n\n[profiles.work]\nbinary = \"claude\"\nenv = { KEY = \"sk-secret\", OTHER = \"x\" }\n\n[profiles.home.env]\nTOKEN = \"sk-more\"\n\n[ask]\nmode = \"once\"\n";
+    const FILE: &str = "[schedule]\nenabled = true\n\n[profiles.work]\nbinary = \"claude\"\nenv = { KEY = \"sk-secret\", OTHER = \"x\" }\n\n[profiles.home.env]\nTOKEN = \"sk-more\"\n\n[ask]\nmode = \"once\"\n";
 
     #[test]
     fn a_secret_value_is_not_in_the_text_that_is_shown() {
         let shown = hide(FileKind::Config, FILE);
         assert!(!shown.contains("sk-"), "{shown}");
-        assert!(shown.contains("mouse = true"));
+        assert!(shown.contains("enabled = true"));
         assert!(shown.contains("binary = \"claude\""));
         assert!(shown.contains("mode = \"once\""));
         assert_eq!(shown.lines().count(), FILE.lines().count());

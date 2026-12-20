@@ -1,5 +1,5 @@
 //! `configure`: a bot changes a setting, a key of a bot's file or a soul,
-//! through `bot`.
+//! through `botd`.
 //!
 //! The call is checked in this order: whether the bot's `configure` reaches
 //! the file, then what the change is, as the schema and the files say it:

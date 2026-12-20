@@ -248,7 +248,6 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
         ["store", "durability"] => format!("{:?}", config.store.durability),
         ["store", "database"] => format!("{:?}", config.store.database),
         ["store", "postgres_bin"] => format!("{:?}", config.store.postgres_bin),
-        ["tui", "rex"] => format!("{:?}", config.tui.rex),
         ["profiles", name, "harness"] => format!("{:?}", config.profiles.get(name)?.harness),
         ["profiles", name, "provider"] => {
             format!("{:?}", config.profiles.get(name)?.settings.provider)
@@ -287,11 +286,6 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
         ["hosts", name, "default"] => host(name)?.default.to_string(),
         ["hosts", name, "autostart"] => host(name)?.autostart.to_string(),
         ["memory", "server"] => format!("{:?}", config.memory.server),
-        ["botmemd", "citation_weight"] => config.botmemd.citation_weight.get().to_string(),
-        ["botmemd", "citation_half_life"] => format!("{:?}", config.botmemd.citation_half_life),
-        ["botmemd", "recent_window"] => format!("{:?}", config.botmemd.recent_window),
-        ["botmemd", "due_window"] => format!("{:?}", config.botmemd.due_window),
-        ["botmemd", "search_chars"] => config.botmemd.search_chars.to_string(),
         _ => return None,
     })
 }

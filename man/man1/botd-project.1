@@ -1,0 +1,30 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-project 1 "" botd "botd manual"
+.SH NAME
+botd\-project \- Trust a project, or take trust back
+.SH SYNOPSIS
+\fBbotd project\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Trust a project, or take trust back
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+botd\-project\-trust(1)
+Let sessions in the project load its own agent configuration: its Claude Code settings, their hooks and its `.mcp.json` servers
+.TP
+botd\-project\-untrust(1)
+Take trust back: sessions in the project run without its own agent configuration again
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

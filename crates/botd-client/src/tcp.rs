@@ -50,7 +50,7 @@ impl fmt::Display for CertificateChanged {
         write!(
             f,
             "the server's certificate changed: pinned {}, presented {}; nothing was sent to it. \
-             If you made the server a new certificate, pair again with `bot host add`",
+             If you made the server a new certificate, pair again with `botd host add`",
             self.pinned, self.presented
         )
     }

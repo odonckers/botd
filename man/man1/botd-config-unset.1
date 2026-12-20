@@ -1,0 +1,32 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-config-unset 1 "" botd "botd manual"
+.SH NAME
+botd\-config\-unset \- Remove a key from config.toml, or from a bot or preset file, so its default applies
+.SH SYNOPSIS
+\fBbotd config unset\fR [\fB\-\-bot\fR] [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-\-preset\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIKEY\fR> 
+.SH DESCRIPTION
+Remove a key from config.toml, or from a bot or preset file, so its default applies
+.SH OPTIONS
+.TP
+\fB\-\-bot\fR \fI<NAME>\fR
+Change this bot\*(Aqs file, `bots/<name>.toml`, such as `instructions` or `access.talk_to`
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-preset\fR \fI<NAME>\fR
+Change this preset\*(Aqs file, `presets/<name>.toml`
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIKEY\fR>
+The key, as `table.key`, such as `threads.permission_mode`
+.SH "SEE ALSO"
+.BR botd\-config (1)
+.PP
+The documentation at https://botd.sh.

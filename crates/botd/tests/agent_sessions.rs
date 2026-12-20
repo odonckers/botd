@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn bot(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bot"))
+    Command::new(env!("CARGO_BIN_EXE_botd"))
         .args(args)
         .env_clear()
         .env("HOME", home)
@@ -23,7 +23,7 @@ fn the_agent_reference_says_how_to_open_a_session_and_what_it_needs() {
     assert!(reference.status.success());
     let text = String::from_utf8_lossy(&reference.stdout).into_owned();
     for needle in [
-        "Sessions: `bot new [--project <folder>] <prompt>`",
+        "Sessions: `botd new [--project <folder>] <prompt>`",
         "at most 3 open sessions",
         "`sessions` is `start`",
         "`start_session`",
@@ -38,10 +38,10 @@ fn the_agent_reference_says_how_to_read_message_and_stop_a_session() {
     let reference = bot(home.path(), &["help", "--agent"]);
     let text = String::from_utf8_lossy(&reference.stdout).into_owned();
     for needle in [
-        "`bot session show <id>`",
+        "`botd session show <id>`",
         "`message_session`",
-        "## `bot session show`",
-        "## `bot session stop`",
+        "## `botd session show`",
+        "## `botd session stop`",
     ] {
         assert!(text.contains(needle), "{needle} is missing from\n{text}");
     }
@@ -55,7 +55,7 @@ fn a_person_is_pointed_to_the_ways_they_have_to_reach_a_session() {
     assert!(!out.status.success());
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(
-        said.contains("bot attach --session") || said.contains("server"),
+        said.contains("botui attach --session") || said.contains("server"),
         "{said}"
     );
 }
@@ -87,7 +87,7 @@ fn bot_paths_lists_every_location_under_the_resolved_directories() {
         "attachments",
         "logs",
         "socket",
-        "memory_minds",
+        "memory_socket",
         "database",
     ] {
         assert!(names.contains(&wanted), "{wanted} in {names:?}");
@@ -157,11 +157,11 @@ fn bot_paths_still_lists_the_files_when_the_configuration_does_not_load() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("config_file"));
 }
 
-/// Runs `bot session send <id> -` with `input` on standard input.
+/// Runs `botd session send <id> -` with `input` on standard input.
 fn send_dash(home: &Path, input: &str) -> Output {
     use std::io::Write as _;
     use std::process::Stdio;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_bot"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_botd"))
         .args([
             "session",
             "send",

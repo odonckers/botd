@@ -3,7 +3,7 @@
 //!
 //! With a server running, the change goes to it: the server knows who is
 //! asking, from the process the connection comes from, so a bot's agent is
-//! held to the bot's `[access]` and every change is a step in `bot log` with
+//! held to the bot's `[access]` and every change is a step in `botd log` with
 //! its diff. With none running, only the person can be asking, so the change
 //! is made on the files, by the same planner the server uses.
 
@@ -33,7 +33,7 @@ pub(crate) fn make(paths: &XdgPaths, change: &ConfigChange) -> ExitCode {
 }
 
 fn refused(message: &str) -> ExitCode {
-    eprintln!("bot: {message}");
+    eprintln!("botd: {message}");
     ExitCode::from(exit::FAILURE)
 }
 
@@ -46,7 +46,7 @@ fn refused(message: &str) -> ExitCode {
 /// above it, and a server by the lock it holds and by its runtime record, each
 /// looked for where the agent's own environment says and where it does not:
 /// under the account's home directory and in `/run/user/<uid>`. An agent that
-/// can run a shell can still edit the files directly; this keeps a `bot`
+/// can run a shell can still edit the files directly; this keeps a `botd`
 /// command from doing it for it by accident or by a redirected variable.
 fn files_allowed(paths: &XdgPaths) -> Result<(), String> {
     if std::env::var_os(AGENT_MARKER).is_some()

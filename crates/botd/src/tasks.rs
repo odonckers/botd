@@ -1,4 +1,4 @@
-//! `bot run`, `bot tasks` and `bot task`: handing a bot work and following it.
+//! `botd run`, `botd tasks` and `botd task`: handing a bot work and following it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -82,7 +82,7 @@ pub struct Task {
     json: bool,
 }
 
-/// `bot run`: files the work with a bot and prints the task's id.
+/// `botd run`: files the work with a bot and prints the task's id.
 pub fn hand_over(args: Run, flags: &[String]) -> ExitCode {
     let prompt = match session::prompt(&args.prompt) {
         Ok(Some(prompt)) => prompt,
@@ -212,7 +212,7 @@ async fn follow(client: &Client, task: TaskId) -> Result<(), Failed> {
                 && now.as_ref().is_some_and(|n| n.needs_user)
                 && seen.as_ref().is_none_or(|s| !s.needs_user)
             {
-                eprintln!("the task is waiting on you; `bot decide` lists what");
+                eprintln!("the task is waiting on you; `botd decide` lists what");
             }
             if let Some(outcome) = &detail.outcome {
                 return outcome_of(outcome);
@@ -240,7 +240,7 @@ fn outcome_of(outcome: &TaskResult) -> Result<(), Failed> {
     }
 }
 
-/// `bot tasks`: the tasks as a tree.
+/// `botd tasks`: the tasks as a tree.
 pub fn list(args: &Tasks, flags: &[String]) -> ExitCode {
     run(flags, async move |client| {
         let shell = shell(&client).await?;
@@ -268,7 +268,7 @@ pub fn list(args: &Tasks, flags: &[String]) -> ExitCode {
             return Ok(());
         }
         if shown.is_empty() {
-            eprintln!("no tasks; hand a bot work with `bot run`");
+            eprintln!("no tasks; hand a bot work with `botd run`");
         }
         for line in render(&shell, &shown) {
             println!("{line}");
@@ -373,7 +373,7 @@ fn abbreviate<I: std::fmt::Display + PartialEq + Copy>(
     full[..len].to_owned()
 }
 
-/// `bot task`: one task in full, or cancels it.
+/// `botd task`: one task in full, or cancels it.
 pub fn show(args: Task, flags: &[String]) -> ExitCode {
     run(flags, async move |client| {
         let shell = shell(&client).await?;
@@ -526,7 +526,7 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
     lines
 }
 
-/// What `kind` makes a task do, as `bot task` says it.
+/// What `kind` makes a task do, as `botd task` says it.
 const fn kind_words(kind: OrderKind) -> &'static str {
     match kind {
         OrderKind::StartAfter => "starts after",

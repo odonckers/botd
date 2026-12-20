@@ -4,15 +4,16 @@ Follow [odonckers/conventions](https://github.com/odonckers/conventions) for the
 
 botd is a backing daemon for bots that anyone, a person or an agent, can attach to: a Rust daemon that runs bots, tasks and sessions on its own agent loop with the inference provider each owner chooses, or on wrapped agent CLIs such as Claude Code and Codex, and a ratatui terminal client that attaches to it. It is defined by open protocols that other daemons and front ends can implement. See `ROADMAP.md` for the plan.
 
-The framing behind it: agents should be a part of the operating system, not shut inside one app, and people should be able to run their own system on inference they choose. The end goal to design for is a household's bots on a home server, such as one that keeps the family budget and that the kids can ask, safe because the owner holds the machine, the inference, the rules and the log (`docs/household.md`). Bitloop and providers are primary. Wrapped CLIs are secondary, for one person on their own machine. botd runs them as a service anyone can reach through open protocols and endpoints, and their memory belongs to the person or organization that owns the data. `docs/why.md` makes the case; keep the docs and the design true to it.
+The framing behind it: agents should be a part of the operating system, not shut inside one app, and people should be able to run their own system on inference they choose. The end goal to design for is a household's bots on a home server, such as one that keeps the family budget and that the kids can ask, safe because the owner holds the machine, the inference, the rules and the log (`docs/household.md`). The botd harness and providers are primary. Wrapped CLIs are secondary, for one person on their own machine. botd runs them as a service anyone can reach through open protocols and endpoints, and their memory belongs to the person or organization that owns the data. `docs/why.md` makes the case; keep the docs and the design true to it.
 
 ## Shape
 
 - **Server.** `botd`, a long-lived daemon that owns bots, tasks, threads and sessions, harness adapters, the event store, git, checkpoints, scheduled tasks and workflows. Several clients can attach at once, locally or over the network.
 - **Bots, tasks and sessions.** A bot is a named agent with memory. A task is a described chunk of work; the bot it is handed to coordinates it and starts as many threads as it needs. A session is one agent on one project, with no bot or task.
-- **Memory.** Bots remember through a memory server, botmemd by default, reached with Priming and the memory protocol. Both are specified in `docs/specs/`, and souls in `docs/souls.md`, so a bot's declaration, its soul and its memory are all defined here.
+- **Memory.** Bots remember through a memory server, botd-mem by default, reached with Priming and the memory protocol. Both are specified in `docs/specs/`, and souls in `docs/souls.md`, so a bot's declaration, its soul and its memory are all defined here.
 - **Protocols.** The wire protocol and the agent tool endpoint are open specifications. A change a front end or another server could observe is written into the specification first.
-- **TUI.** `bot`, the ratatui client and command line that connects to a local or remote server. Rex is the first-class terminal. Every other terminal must work with standard sequences.
+- **Command line.** `botd` is one binary: `botd serve` runs the daemon, and every other subcommand is a client of it, built on `botd-client`. A bare `botd` prints help.
+- **TUI.** `botui`, the ratatui client, lives in [odonckers/botd-tui](https://github.com/odonckers/botd-tui) and is built only on `botd-client`. This repository holds no front end.
 - **Storage and config.** XDG directories under the name `botd`. The store format is botd's own. Every config key is documented in the config spec.
 
 ## Rules
@@ -20,9 +21,7 @@ The framing behind it: agents should be a part of the operating system, not shut
 - Rust only. No Node, no Electron, no web or mobile front ends in this repository. Other front ends belong outside it, built on the published protocols.
 - The docs site in `site/` is the one exception: a Blume build (Astro underneath) that renders `docs/` for botd.sh; its config is `site/blume.config.ts` and its colors are in `site/theme.css`. Node builds it and never ships with botd.
 - No telemetry. Nothing leaves the machine unless the user configures it.
-- The TUI has no colors of its own. It draws with the terminal's palette.
-- The TUI is focused: one bot or session in the main pane, its tasks on the right, and a picker that floats over the middle to switch. No sidebar on the left. It keeps a context options bar, `?` for keys, mouse and tap everywhere, and is usable at phone width. Navigation uses vim motions.
-- Harness adapters share one interface designed for every harness. Bitloop comes first; adapters that wrap an agent CLI come after it, in docs and in the default order.
+- Harness adapters share one interface designed for every harness. The botd harness comes first; adapters that wrap an agent CLI come after it, in docs and in the default order.
 - Commit messages and pull request titles follow Conventional Commits. See `CONTRIBUTING.md`.
 
 ## Reference

@@ -269,7 +269,7 @@ pub enum RequestBody {
     /// that touches access waits in the decision queue for the person.
     /// Setting the same value again changes nothing.
     Configure { change: ConfigChange },
-    /// Runs one command of `bot` as the bot an agent runs for: `configure`,
+    /// Runs one command of `botd` as the bot an agent runs for: `configure`,
     /// `start_session`, `list_sessions`, `read_session`, `message_session` or
     /// `stop_session`, with the arguments the tool takes.
     /// It is an agent's request, answered by the same code the agent tool

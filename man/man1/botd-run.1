@@ -1,0 +1,44 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-run 1 "" botd "botd manual"
+.SH NAME
+botd\-run \- Hand a bot work. It files the work as a task and starts threads for it
+.SH SYNOPSIS
+\fBbotd run\fR [\fB\-\-bot\fR] [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-\-project\fR] [\fB\-\-title\fR] [\fB\-\-wait\fR] [\fB\-\-after\fR] [\fB\-\-finish\-after\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPROMPT\fR] 
+.SH DESCRIPTION
+Hand a bot work. It files the work as a task and starts threads for it
+.SH OPTIONS
+.TP
+\fB\-\-bot\fR \fI<NAME>\fR
+The bot to hand the work to. Defaults to the bot `[bots] default` names
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-project\fR \fI<NAME OR PATH>\fR
+Where the work happens: the title of a project, or a path to a folder. A value with a `/` in it, or that starts with `.` or `~`, is a path. Defaults to the project around the current directory
+.TP
+\fB\-\-title\fR \fI<TITLE>\fR
+A line to show for the task. Defaults to the first line of the prompt
+.TP
+\fB\-\-wait\fR
+Stay attached, print each status line the bot reports, then the outcome. The exit status is 0 when the task is done
+.TP
+\fB\-\-after\fR \fI<TASK>\fR
+A task of the same bot this one starts after: it gets no worker until that task is done. Give it more than once for more tasks
+.TP
+\fB\-\-finish\-after\fR \fI<TASK>\fR
+A task of the same bot this one finishes after: it is worked on at once, and reported done only once that task is done
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fIPROMPT\fR]
+The work, in your own words. `\-`, or nothing on a command line whose input is not a terminal, reads it from standard input
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

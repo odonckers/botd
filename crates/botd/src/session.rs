@@ -1,5 +1,5 @@
-//! `bot new`, a scripted client of a local server,
-//! and bare `bot`, the TUI.
+//! `botd new`, a scripted client of a local server, and what the commands
+//! that connect to one share.
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
@@ -44,7 +44,7 @@ pub struct New {
 pub(crate) struct Failed(pub(crate) ExitCode);
 
 pub(crate) fn fail(message: impl std::fmt::Display) -> Failed {
-    eprintln!("bot: {message}");
+    eprintln!("botd: {message}");
     Failed(ExitCode::from(exit::FAILURE))
 }
 
@@ -60,7 +60,7 @@ pub(crate) fn run_configured(
     flags: &[String],
     body: impl AsyncFnOnce(Client, XdgPaths, Config) -> Result<(), Failed>,
 ) -> ExitCode {
-    let (paths, config) = match crate::serve::load("bot", flags) {
+    let (paths, config) = match crate::serve::load("botd", flags) {
         Ok((paths, effective)) => (paths, effective.config),
         Err(code) => return code,
     };
@@ -123,7 +123,7 @@ pub(crate) fn remote_host() -> Option<String> {
 pub fn this_machine_only(command: &str) -> Result<(), ExitCode> {
     match HOST.get().filter(|name| *name != LOCAL) {
         Some(host) => Err(fail(format!(
-            "`bot {command}` works on this machine only; run it on `{host}` itself, as `ssh <machine> bot {command}`"
+            "`botd {command}` works on this machine only; run it on `{host}` itself, as `ssh <machine> botd {command}`"
         ))
         .0),
         None => Ok(()),
@@ -148,40 +148,39 @@ fn options(paths: &XdgPaths, config: &Config) -> Result<ConnectOptions, HostErro
             .then(|| autostart(paths, config, &socket))
             .flatten(),
         routes: host.routes,
-        name: format!("bot {}", env!("CARGO_PKG_VERSION")),
+        name: format!("botd {}", env!("CARGO_PKG_VERSION")),
     })
 }
 
-/// How to start the `botd` installed beside this executable in the
-/// background, when one is. When no botd answers on `socket`, the bots
-/// remember with botmemd, and botmemd has no user service to start it, the
-/// botmemd installed beside it is started first, so a first `bot` has
-/// memory without one.
+/// How to start this executable as the server, `botd serve`, in the
+/// background. When no botd answers on `socket`, the bots remember with
+/// botd-mem, and botd-mem has no user service to start it, `botd-mem serve`
+/// from `PATH` is started first, so a first `botd` command has memory
+/// without one.
 pub(crate) fn autostart(paths: &XdgPaths, config: &Config, socket: &Path) -> Option<AutoStart> {
-    let botd = beside("botd")?;
+    let botd = std::env::current_exe().ok()?;
     let has_service = std::env::var_os("HOME").is_some_and(|home| {
-        crate::service::Unit::Botmemd
+        crate::service::Unit::BotdMem
             .path(Path::new(&home))
             .exists()
     });
-    if matches!(config.memory.server, MemoryServer::Botmemd)
+    if matches!(config.memory.server, MemoryServer::BotdMem)
         && !has_service
         && !answers(socket)
         && !answers(&paths.path(Location::MemorySocket))
-        && let Some(botmemd) = beside("botmemd")
     {
-        // botd works without memory and says so, so a failed start is
-        // left to `botd status` to show.
-        let _ = in_background(botmemd, paths, "botmemd.log").spawn();
+        // botd works without memory and says so, so a failed start, or no
+        // botd-mem on PATH, is left to `botd status` to show.
+        let _ = in_background(PathBuf::from("botd-mem"), paths, "botd-mem.log").spawn();
     }
     Some(in_background(botd, paths, "server.log"))
 }
 
-/// Starts `program` detached, logging to `log` in botd's log folder.
+/// Starts `program serve` detached, logging to `log` in botd's log folder.
 fn in_background(program: PathBuf, paths: &XdgPaths, log: &str) -> AutoStart {
     AutoStart {
         program,
-        args: Vec::new(),
+        args: vec![OsString::from("serve")],
         // The directories that place the socket, and nothing else of
         // this process's environment.
         env: [
@@ -201,14 +200,6 @@ fn in_background(program: PathBuf, paths: &XdgPaths, log: &str) -> AutoStart {
 /// Whether a daemon takes a connection on `socket`.
 fn answers(socket: &Path) -> bool {
     std::os::unix::net::UnixStream::connect(socket).is_ok()
-}
-
-/// The command `name` installed beside this executable, as `bot`, `botd`
-/// and `botmemd` are installed together.
-fn beside(name: &str) -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let program = exe.with_file_name(name);
-    program.is_file().then_some(program)
 }
 
 /// The shell, once its first snapshot arrived.
@@ -316,7 +307,7 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
         let title = args
             .title
             .clone()
-            .unwrap_or_else(|| botd_tui::title_from(prompt.as_deref().unwrap_or("")));
+            .unwrap_or_else(|| title_from(prompt.as_deref().unwrap_or("")));
         let create = ThreadCommand::Create {
             spec: botd_client::domain::ThreadSpec {
                 project,
@@ -380,65 +371,6 @@ pub(crate) async fn ensure_project(
     Ok(id)
 }
 
-#[derive(Args)]
-pub struct Attach {
-    /// The bot to open: its standing thread.
-    #[arg(conflicts_with_all = ["session", "thread"])]
-    bot: Option<String>,
-    /// The session to open: its id, or a unique prefix of it.
-    #[arg(long, value_name = "ID", conflicts_with = "thread")]
-    session: Option<String>,
-    /// The thread to open: its id, or a unique prefix of it.
-    #[arg(long, value_name = "ID")]
-    thread: Option<String>,
-}
-
-/// `bot attach`: the TUI on the bot, session or thread the command names,
-/// or as bare `bot` opens it when it names none. A session or a bot opens
-/// with its own project as home, so what the instance shows never depends
-/// on the directory it ran in.
-pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
-    let target = match (args.bot, args.session, args.thread) {
-        (Some(bot), _, _) => Target::Bot(bot),
-        (None, Some(session), _) => Target::Thread(session, Scope::Sessions),
-        (None, None, Some(thread)) => Target::Thread(thread, Scope::Threads),
-        (None, None, None) => return tui(flags),
-    };
-    run_configured(flags, async move |client, _, config| {
-        let shell = shell(&client).await?;
-        let (thread, home) = match &target {
-            Target::Bot(name) => crate::bots::standing(&shell, name)?,
-            Target::Thread(wanted, scope) => {
-                let thread = find(&shell, wanted, *scope)?;
-                let home = home_of(&shell, thread)
-                    .ok_or_else(|| fail(format!("{thread} has no project")))?;
-                (thread, home)
-            }
-        };
-        // Checked after the lookup on purpose, so a script learns whether
-        // the id names a session before it learns it needs a terminal.
-        if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
-            return Err(fail(format!(
-                "the TUI needs a terminal; use `bot ask -r {thread}` in scripts"
-            )));
-        }
-        botd_tui::run_on(
-            client,
-            home,
-            Some(thread),
-            botd_tui::Setup::from_config(&config),
-        )
-        .await
-        .map_err(|e| fail(format!("the terminal failed: {e}")))
-    })
-}
-
-/// What `bot attach` was asked to open.
-enum Target {
-    Bot(String),
-    Thread(String, Scope),
-}
-
 /// Which threads an id names first. A bot's standing thread is no session,
 /// and its id, made when the server started, may begin as a session's does.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -459,14 +391,6 @@ impl Scope {
             Self::Threads => "thread",
         }
     }
-}
-
-/// The root of the project the thread runs in, which the TUI takes as home.
-pub(crate) fn home_of(shell: &ShellSnapshot, thread: ThreadId) -> Option<String> {
-    shell
-        .thread(thread)
-        .and_then(|t| shell.project(t.project))
-        .map(|p| p.root.clone())
 }
 
 /// The thread whose id is `wanted` or starts with it. Within `scope` first,
@@ -497,37 +421,17 @@ pub(crate) fn find(shell: &ShellSnapshot, wanted: &str, scope: Scope) -> Result<
     }
 }
 
-/// Opens the TUI on the local server, starting one if none answers. It
-/// opens on the standing thread of `[bots] default` when that bot exists, and
-/// with the picker open otherwise.
-pub fn tui(flags: &[String]) -> ExitCode {
-    if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
-        return fail("the TUI needs a terminal; use `bot new` or `bot decide` in scripts").0;
+/// The first line of a prompt, cut to a title's length.
+pub(crate) fn title_from(prompt: &str) -> String {
+    const MAX: usize = 60;
+    let line = prompt.lines().next().unwrap_or("").trim();
+    if line.is_empty() {
+        return "New session".to_owned();
     }
-    // On another machine, this folder means nothing: the picker offers the
-    // projects that daemon knows instead.
-    let home = match remote_host() {
-        Some(_) => String::new(),
-        None => match project_folder(None) {
-            Ok(home) => home.to_string_lossy().into_owned(),
-            Err(e) => return fail(e).0,
-        },
-    };
-    run_configured(flags, async move |client, _, config| {
-        let setup = botd_tui::Setup::from_config(&config);
-        let bot = match client.describe_server().await.map_err(fail)?.default_bot {
-            Some(default) => {
-                let shell = shell(&client).await?;
-                crate::bots::standing(&shell, &default).ok()
-            }
-            None => None,
-        };
-        match bot {
-            Some((thread, _)) => botd_tui::run_on(client, home, Some(thread), setup).await,
-            None => botd_tui::run(client, home, setup).await,
-        }
-        .map_err(|e| fail(format!("the terminal failed: {e}")))
-    })
+    match line.char_indices().nth(MAX) {
+        Some((at, _)) => format!("{}…", line[..at].trim_end()),
+        None => line.to_owned(),
+    }
 }
 
 /// The prompt from the arguments, or from standard input for `-` and, when
