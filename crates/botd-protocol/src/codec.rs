@@ -39,7 +39,10 @@ impl Frame for ServerFrame {
 /// schema.
 pub const METHODS: &[&str] = &[
     "subscribe",
+    "subscribe_management",
     "unsubscribe",
+    "list_contacts",
+    "resolve_contact",
     "describe_server",
     "thread_command",
     "project_command",

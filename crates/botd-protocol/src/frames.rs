@@ -170,6 +170,12 @@ pub struct RequestFrame {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum RequestBody {
+    /// Only bots explicitly offered in the authenticated directory.
+    ListContacts,
+    /// One exact human address on this daemon. Never prefix search.
+    ResolveContact { address: Address },
+    /// Full administrative shell for operators only.
+    SubscribeManagement { subscription: SubscriptionId },
     /// Starts a subscription. Without `after`, or when the server cannot
     /// resume from it, a snapshot follows; otherwise only the events after
     /// `after` follow. The response says which.
@@ -405,10 +411,22 @@ pub struct ResponseFrame {
     pub body: ResponseBody,
 }
 
+/// One authenticated lookup result. Separate from administrative bot summaries.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ContactEntry {
+    pub id: BotId,
+    pub name: BotName,
+    #[serde(default)]
+    pub standing_thread: Option<ThreadId>,
+}
+
 /// What a request got. Its `kind` matches the request's method.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResponseBody {
+    Contacts {
+        entries: Vec<ContactEntry>,
+    },
     /// The subscription started. With `resumed`, the events after the
     /// request's `after` follow; otherwise a snapshot follows.
     Subscribed {

@@ -615,7 +615,7 @@ impl Server {
             .filter_map(|l| l.local_addr().ok())
             .map(|a| a.to_string())
             .collect();
-        let (hub, hub_task) = hub::start(engine.clone(), settings)
+        let (hub, hub_task) = hub::start(paths.path(Location::BotHomes), engine.clone(), settings)
             .await
             .map_err(ServeError::Engine)?;
         let (listener, record) = bind(paths, socket, &addresses)?;

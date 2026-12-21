@@ -230,3 +230,33 @@ async fn a_person_changes_what_an_agent_may_not() {
     assert_eq!(steps(&engine, &env, "config.changed").await.len(), 1);
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_owner_can_offer_a_contact() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, [alice, ..]) = team(
+        &env,
+        dir.path(),
+        ["[access]\nconfigure = ['bob']\n", "", ""],
+    )
+    .await;
+    let before = bot_file(dir.path(), "bob");
+    let tried = configure(&engine, alice, set(&bot("bob"), "contact", "public")).await;
+    assert!(matches!(tried, Err(ToolError::Refused(_))), "{tried:?}");
+    assert_eq!(bot_file(dir.path(), "bob"), before);
+    let change = ConfigChange::Set {
+        file: ConfigFile::Bot {
+            name: botd_domain::BotName::new("bob").unwrap(),
+        },
+        key: "contact".to_owned(),
+        value: "public".to_owned(),
+    };
+    let done = engine
+        .configure_as_person(botd_store::testing::origin(), change)
+        .await
+        .unwrap();
+    assert!(matches!(done, ConfigOutcome::Changed { .. }));
+    assert!(bot_file(dir.path(), "bob").contains("public"));
+    engine.shutdown().await;
+}

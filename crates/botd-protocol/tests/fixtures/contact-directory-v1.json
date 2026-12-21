@@ -1,0 +1,167 @@
+{
+  "server": "home",
+  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+  "configured": {
+    "chief": "public",
+    "hidden": "private"
+  },
+  "queries": [
+    {
+      "request": {
+        "method": "list_contacts"
+      },
+      "response": {
+        "kind": "contacts",
+        "entries": [
+          {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "name": "chief",
+            "standing_thread": "00000000-0000-4000-8000-000000000017"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "resolve_contact",
+        "address": "chief@home"
+      },
+      "response": {
+        "kind": "contacts",
+        "entries": [
+          {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "name": "chief",
+            "standing_thread": "00000000-0000-4000-8000-000000000017"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "resolve_contact",
+        "address": "hidden@home"
+      },
+      "response": {
+        "kind": "contacts",
+        "entries": [
+          {
+            "id": "00000000-0000-4000-8000-000000000008",
+            "name": "hidden",
+            "standing_thread": "00000000-0000-4000-8000-000000000018"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "resolve_contact",
+        "address": "hid@home"
+      },
+      "response": {
+        "kind": "contacts",
+        "entries": []
+      }
+    },
+    {
+      "request": {
+        "method": "resolve_contact",
+        "address": "hidden@office"
+      },
+      "response": {
+        "kind": "contacts",
+        "entries": []
+      }
+    },
+    {
+      "request": {
+        "method": "resolve_contact",
+        "address": "missing@home"
+      },
+      "response": {
+        "kind": "contacts",
+        "entries": []
+      }
+    }
+  ],
+  "access": {
+    "operator": "read_and_send",
+    "observer": "read_only",
+    "agent": "forbidden",
+    "revoked": "authentication_failed",
+    "unknown_method": "unsupported_no_shell_fallback"
+  },
+  "changes": [
+    {
+      "set_contact": "chief",
+      "value": "private",
+      "then": [
+        {
+          "request": {
+            "method": "list_contacts"
+          },
+          "response": {
+            "kind": "contacts",
+            "entries": []
+          }
+        },
+        {
+          "request": {
+            "method": "resolve_contact",
+            "address": "chief@home"
+          },
+          "response": {
+            "kind": "contacts",
+            "entries": [
+              {
+                "id": "00000000-0000-4000-8000-000000000007",
+                "name": "chief",
+                "standing_thread": "00000000-0000-4000-8000-000000000017"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "replace": "hidden",
+      "then": {
+        "request": {
+          "method": "resolve_contact",
+          "address": "hidden@home"
+        },
+        "response": {
+          "kind": "contacts",
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000009",
+              "name": "hidden",
+              "standing_thread": "00000000-0000-4000-8000-000000000019"
+            }
+          ]
+        }
+      },
+      "saved_key_result": "unavailable"
+    }
+  ],
+  "pending_owner_approval": {
+    "configured": {
+      "worker": "internal"
+    },
+    "exact": {
+      "request": {
+        "method": "resolve_contact",
+        "address": "worker@home"
+      },
+      "response": {
+        "kind": "contacts",
+        "entries": []
+      }
+    },
+    "stored_id_send": "reject_as_missing",
+    "bot_sender": {
+      "talk_to_worker": "allowed_subject_to_existing_gates",
+      "reply_without_talk_to": "denied"
+    }
+  }
+}

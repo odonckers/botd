@@ -210,7 +210,19 @@ pub(crate) async fn shell(client: &Client) -> Result<ShellSnapshot, Failed> {
 /// The shell as [`shell`] reads it, with the reason in place of a printed
 /// failure, for a caller that can do without it.
 pub(crate) async fn try_shell(client: &Client) -> Result<ShellSnapshot, String> {
-    let mut shell = client.subscribe_shell();
+    shell_view(client.subscribe_shell()).await
+}
+
+/// Full task and decision queue, requested only by management commands.
+pub(crate) async fn management(client: &Client) -> Result<ShellSnapshot, Failed> {
+    shell_view(client.subscribe_management())
+        .await
+        .map_err(fail)
+}
+
+async fn shell_view(
+    mut shell: botd_client::Subscription<botd_client::ShellMirror>,
+) -> Result<ShellSnapshot, String> {
     let view = tokio::time::timeout(
         PATIENCE,
         shell.wait_for(|v| v.sync == SyncState::Live || matches!(v.sync, SyncState::Failed(_))),

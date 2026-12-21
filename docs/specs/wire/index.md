@@ -22,5 +22,6 @@ The protocol needs only an ordered, reliable byte stream, such as a Unix socket,
 - [Wire framing](./framing.md): how frames are encoded, the hello exchange, heartbeats, and how old and new peers stay compatible.
 - [Wire frames](./frames.md): every frame type, request method and error code.
 - [Wire over TCP](./tcp.md): TLS with a pinned certificate, pairing a device, device tokens, roles, and the requests that manage devices.
+- [Bot contacts](./contacts.md) explains how clients address a bot on a paired daemon.
 - [Wire notifications](./notifications.md): how a front end reports whether it is in use, and how the server tells the person when something waits on them.
 - [Agent tool endpoint](../agent-tools.md): the other protocol, which connects the daemon to its agents.

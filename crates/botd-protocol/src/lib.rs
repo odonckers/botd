@@ -44,11 +44,12 @@ pub use botd_domain::{
     Origin, ProjectSelector, SpanRow, Via,
 };
 pub use frames::{
-    CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, DeviceInfo, DeviceRole,
-    DeviceToken, ErrorCode, ErrorFrame, EventBody, EventFrame, PairRequest, Paired, PairingCode,
-    ProfileInfo, ProfileSessions, RequestBody, RequestFrame, ResponseBody, ResponseFrame,
-    ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo, SnapshotBody,
-    SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord, ThreadSnapshot,
+    CallId, ClientFrame, ClientHello, CommandOutcome, ContactEntry, Credit, DeltaFrame, DeviceInfo,
+    DeviceRole, DeviceToken, ErrorCode, ErrorFrame, EventBody, EventFrame, PairRequest, Paired,
+    PairingCode, ProfileInfo, ProfileSessions, RequestBody, RequestFrame, ResponseBody,
+    ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
+    SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord,
+    ThreadSnapshot,
 };
 pub use notify::{Ask, Notification, NotificationFrame, NotifiedEvent, Presence};
 pub use shell::{

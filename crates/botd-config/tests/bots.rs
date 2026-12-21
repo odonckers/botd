@@ -570,3 +570,38 @@ fn a_written_bot_file_reads_back_as_the_document_it_was_made_from() {
     );
     assert_eq!(BotDocument::parse(path, &written).unwrap(), document);
 }
+
+#[test]
+fn contacts_are_private_unless_the_owner_opts_in() {
+    use botd_config::value::ContactMode;
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    assert!(bots::write_chief(&paths, ID).unwrap());
+    write(&paths, "old.toml", "instructions = 'existing'");
+    write(
+        &paths,
+        "shown.toml",
+        "instructions = 'shown'\ncontact = 'public'",
+    );
+    write(
+        &paths,
+        "bad.toml",
+        "instructions = 'bad'\ncontact = 'unknown'",
+    );
+    let loaded = bots::load(&paths).unwrap();
+    assert_eq!(loaded.bots.len(), 3);
+    assert_eq!(loaded.problems.len(), 1);
+    for bot in loaded.bots {
+        let expected = if bot.name.as_str() == "shown" {
+            ContactMode::Public
+        } else {
+            ContactMode::Private
+        };
+        assert_eq!(bot.file.contact, expected);
+        let path = bots_dir(&paths).join(format!("{}.toml", bot.name.as_str()));
+        let doc =
+            botd_config::BotDocument::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+        let again = botd_config::BotDocument::parse(&path, &doc.to_toml("")).unwrap();
+        assert_eq!(again.file.contact, expected);
+    }
+}
