@@ -148,6 +148,8 @@ What stays where it is:
 
 ## Docs sites
 
+> **Superseded.** The manual and shared styling stay in botd. The separate documentation package and site rollout below, including their later checklist entries, are retired. See [the current repository map](../docs/architecture.md#repositories).
+
 Every repo in the family gets its own docs site, built and deployed on its own, in the same look as botd.sh, and every site links to the others:
 
 | Repo | Site |
