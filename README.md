@@ -45,7 +45,7 @@ This [component map](https://botd.sh/architecture/#repositories) defines where e
 | Memory server | memd | [botd-mem](https://github.com/odonckers/botd-mem) | Serves Markdown memories as the default server, `botd-mem`. | `botd-memory-server` | Source |
 | Front end | botui | [botd-tui](https://github.com/odonckers/botd-tui) | Opens chats, follows tasks and handles decisions in a terminal. | Pinned `botd-client` and `botd-config` for hosts | Standalone source |
 | Front end | raybot | [botd-raycast](https://github.com/odonckers/botd-raycast) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
-| Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client in draft | Draft only, no release |
+| Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client | Source, no app release |
 | Client libraries | botlib | [botd-sdk](https://github.com/odonckers/botd-sdk) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
 | Documentation | botbook | [botd-docs](https://github.com/odonckers/botd-docs) | Reserves a home for shared tooling. The manual builds in botd. | Blume in botd | Starter |
 | Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the bundled daemon and clients. | Published releases | `botd` formula for v0.2.0 |
