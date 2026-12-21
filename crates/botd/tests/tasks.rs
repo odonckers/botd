@@ -352,3 +352,48 @@ async fn a_task_comes_after_another_from_the_command_line() {
     assert!(text(&looped).1.contains("loop"), "{}", text(&looped).1);
     stop(served).await;
 }
+
+/// Only a completed prerequisite releases an existing link. A restart must
+/// retain each blocked task and the reason it cannot proceed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn order_after_restart_keeps_failed_and_cancelled_prerequisites() {
+    let home = Home::new();
+    home.write_config("[memory]\nserver = \"off\"\n");
+    let served = serve(&home).await;
+    let failed = run(&home, &["Check draft"]);
+    let cancelled = run(&home, &["Check notes"]);
+    let start = run(&home, &["--after", &failed.to_string(), "Prepare copy"]);
+    let finish = run(
+        &home,
+        &["--finish-after", &cancelled.to_string(), "Review copy"],
+    );
+    home.agent().report(failed, "failed", "Draft missing.");
+    let cancel = home.bot(&["task", &cancelled.to_string(), "--cancel"]);
+    assert!(cancel.status.success(), "{}", text(&cancel).1);
+
+    let detail = |id: TaskId| {
+        let result = home.bot(&["task", &id.to_string(), "--json"]);
+        assert!(result.status.success(), "{}", text(&result).1);
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let check = || {
+        for (id, prerequisite, kind, phase) in [
+            (start, failed, "start_after", "failed"),
+            (finish, cancelled, "finish_after", "cancelled"),
+        ] {
+            let expected = json!([{"task": prerequisite, "kind": kind}]);
+            let task = detail(id);
+            assert_eq!(task["summary"]["id"], json!(id));
+            assert_eq!(task["summary"]["after"], expected);
+            assert_eq!(task["summary"]["waiting_on"], expected);
+            let prior = detail(prerequisite);
+            assert_eq!(prior["summary"]["phase"], phase);
+            assert_eq!(prior["before"], json!([id]));
+        }
+    };
+    check();
+    stop(served).await;
+    let restarted = serve(&home).await;
+    check();
+    stop(restarted).await;
+}

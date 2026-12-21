@@ -1594,3 +1594,53 @@ async fn tasks_in_order_start_and_finish_after_the_tasks_they_name() {
         .unwrap();
     engine.shutdown().await;
 }
+
+/// Repeating the same final report must release both kinds of dependent
+/// exactly once, even when the standing thread has yet to read the notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn order_report_retry_leaves_one_notice_for_both_gates() {
+    use botd_domain::{OrderKind, TaskLink};
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
+    let first = engine
+        .submit_task(command(1), origin(), request("Check draft."))
+        .await
+        .unwrap()
+        .task;
+    wait_task(&engine, bot.id, first, "draft taken", |t| {
+        t.phase() == TaskPhase::Working
+    })
+    .await;
+    for (n, title, kind) in [
+        (2, "Prepare copy", OrderKind::StartAfter),
+        (3, "Review copy", OrderKind::FinishAfter),
+    ] {
+        let mut work = request(title);
+        work.after.push(TaskLink { task: first, kind });
+        engine
+            .submit_task(command(n), origin(), work)
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        report(&engine, standing, first, "done", "Draft ready.")
+            .await
+            .unwrap();
+        wait_no_pending_effects(&engine).await;
+    }
+    let state = state_of(&engine, standing).await;
+    let notices = state
+        .thread()
+        .unwrap()
+        .inbox()
+        .iter()
+        .filter(|entry| matches!(entry.source(), InboxSource::TaskOrder { task } if task == first))
+        .map(botd_domain::InboxEntry::text)
+        .collect::<Vec<_>>();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].matches("can start now").count(), 1);
+    assert_eq!(notices[0].matches("no longer waits to finish").count(), 1);
+    engine.shutdown().await;
+}
