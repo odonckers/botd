@@ -1261,3 +1261,121 @@ async fn observer_cannot_administer(observer: &Client) {
     assert!(failure.mirror.is_none());
     drop(failure);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn internal_reload_blocks_the_saved_thread_locally_and_on_paired_devices() {
+    use botd_client::ContactError;
+    let server = Home::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    server.write_config(&format!(
+        "[server]\nname='home'\nlisten=['127.0.0.1:{port}']\n"
+    ));
+    let bots = server.paths().path(Location::Bots);
+    std::fs::create_dir_all(&bots).unwrap();
+    let path = bots.join("chief.toml");
+    std::fs::write(&path, "instructions='hello'\ncontact='public'").unwrap();
+    let (stop, runner) = serve(&server).await;
+    let local = client(&server).await;
+    let remote = paired_client(&server, "operator", true).await;
+    let observer = paired_client(&server, "observer", true).await;
+    let old = remote.contacts().await.unwrap().pop().unwrap();
+    let saved = remote.contact_thread(&old).await.unwrap();
+    std::fs::write(&path,"instructions='bot only'\ncontact='internal'\ninternal_senders=['0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7']").unwrap();
+    tokio::time::timeout(PATIENCE, async {
+        while !remote.contacts().await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    for reader in [&remote, &observer] {
+        assert_eq!(
+            reader.add_contact(old.address.clone()).await,
+            Err(ContactError::Unavailable)
+        );
+        assert_eq!(reader.contacts().await.unwrap().len(), 0);
+        assert!(
+            reader
+                .describe_server()
+                .await
+                .unwrap()
+                .default_bot
+                .is_none()
+        );
+    }
+    assert_eq!(
+        remote.contact_thread(&old).await,
+        Err(ContactError::Unavailable)
+    );
+    for operator in [&local, &remote] {
+        assert_eq!(
+            operator
+                .session_contacts(Some(&old.address))
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+        let mut admin = operator.subscribe_management();
+        let view = admin.wait_for(|v| v.sync == SyncState::Live).await.unwrap();
+        assert_eq!(view.mirror.as_ref().unwrap().shell.bots.len(), 1);
+        drop(view);
+        internal_human_send_denied(operator, saved).await;
+    }
+    observer_cannot_administer(&observer).await;
+    stop.send(()).unwrap();
+    runner.await.unwrap();
+}
+
+async fn internal_human_send_denied(operator: &Client, saved: ThreadId) {
+    use botd_client::{CommandError, domain::Rejection, protocol::ErrorCode};
+    let command = ThreadCommand::SendMessage {
+        turn: TurnId::from_u128(7),
+        item: ItemId::from_u128(9),
+        message: UserMessage {
+            text: "no delivery".into(),
+            attachments: vec![],
+        },
+    };
+    assert!(matches!(
+        operator
+            .thread_command(saved, botd_client::command_id(), command)
+            .await
+            .unwrap(),
+        CommandOutcome::Rejected {
+            rejection: Rejection::NotCreated
+        }
+    ));
+    for bot in [None, Some("chief".parse().unwrap())] {
+        let capture = botd_client::NewCapture {
+            text: "no delivery".into(),
+            bot: bot.clone(),
+            project: None,
+        };
+        assert!(matches!(
+            operator.capture(botd_client::command_id(), capture).await,
+            Err(CommandError::Server {
+                code: ErrorCode::NoSuchBot,
+                ..
+            })
+        ));
+        let task = botd_client::NewTask {
+            prompt: "no delivery".into(),
+            bot,
+            project: None,
+            title: None,
+            after: vec![],
+        };
+        assert!(matches!(
+            operator.submit_task(botd_client::command_id(), task).await,
+            Err(CommandError::Server {
+                code: ErrorCode::NoSuchBot,
+                ..
+            })
+        ));
+    }
+}

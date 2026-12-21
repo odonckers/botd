@@ -367,6 +367,14 @@ impl Engine {
             let raised = RaiseDecision::of(question, call.task);
             return self.raise_decision(caller, raised).await;
         };
+        if !caller.directory.admits(caller.bot_id(), manager.id) {
+            return self.refuse_towards(
+                caller,
+                manager,
+                "Internal escalation requires individual approval and a literal talk_to entry."
+                    .into(),
+            );
+        }
         if let Some(task) = call.task
             && caller
                 .state

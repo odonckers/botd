@@ -144,7 +144,7 @@
       "saved_key_result": "unavailable"
     }
   ],
-  "pending_owner_approval": {
+  "internal": {
     "configured": {
       "worker": "internal"
     },
@@ -160,7 +160,11 @@
     },
     "stored_id_send": "reject_as_missing",
     "bot_sender": {
-      "talk_to_worker": "allowed_subject_to_existing_gates",
+      "recipient_internal_senders": ["00000000-0000-4000-8000-000000000007"],
+      "listed_uuid_and_literal_talk_to_worker": "allowed_subject_to_existing_gates",
+      "group_only": "denied",
+      "unlisted_or_revoked_uuid": "denied",
+      "wrong_daemon": "denied",
       "reply_without_talk_to": "denied"
     }
   }

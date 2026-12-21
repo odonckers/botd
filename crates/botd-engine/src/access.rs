@@ -234,8 +234,64 @@ impl Directory {
         }
     }
 
+    /// Resolve both halves of an identity. Duplicate IDs or names cannot
+    /// authorize an internal delivery, even across a broken file reload.
+    pub(crate) fn unique(&self, id: BotId) -> Option<&BotDecl> {
+        let bot = self.decl(id)?;
+        (self
+            .bots
+            .iter()
+            .filter(|b| b.id == id || b.name == bot.name)
+            .count()
+            == 1)
+            .then_some(bot)
+    }
+
+    pub(crate) fn human_target(&self, id: BotId) -> bool {
+        self.unique(id).is_some_and(|b| !b.internal())
+    }
+
+    /// The receiving file admits a specific local identity. The sender's
+    /// own file must independently name this destination without expansion.
+    fn individual(&self, from: BotId, to: &BotDecl) -> bool {
+        from != to.id
+            && to.internal_senders.contains(&from)
+            && self.unique(from).is_some_and(|sender| {
+                sender
+                    .access
+                    .talk_to
+                    .iter()
+                    .any(|t| matches!(t, Target::Bot(name) if name.as_str() == to.name.as_str()))
+            })
+    }
+
+    pub(crate) fn admits(&self, from: BotId, to: BotId) -> bool {
+        self.unique(to)
+            .is_some_and(|target| !target.internal() || self.individual(from, target))
+    }
+
+    pub(crate) fn authenticated_sender(
+        &self,
+        from: BotId,
+        identity: &botd_domain::Identity,
+        origin: &botd_domain::Origin,
+    ) -> bool {
+        matches!(origin.via(), botd_domain::Via::Tool)
+            && self
+                .unique(from)
+                .is_some_and(|sender| identity.bot(&sender.name).as_ref() == Ok(origin.author()))
+    }
+
     /// What `of` may do with `other`, from the `[access]` table of `of`.
     pub(crate) fn reach(&self, of: &BotDecl, other: &BotDecl) -> Reach {
+        if other.internal() && !self.admits(of.id, other.id) {
+            return Reach {
+                message: Messaging::No,
+                hand_off: false,
+                escalate: false,
+                oversee: false,
+            };
+        }
         let manager = self.manager_of(of).is_some_and(|m| m.id == other.id);
         let oversee = self.overseen(of).contains(&other.id);
         let message = if self.resolve(of, &of.access.talk_to).contains(&other.id) {
@@ -257,6 +313,9 @@ impl Directory {
     /// to a message from `to`, about a task handed between them, or about a
     /// task they share when `to` is its manager or a bot it oversees.
     pub(crate) fn may_message(&self, from: &BotDecl, to: &BotDecl, context: Context) -> bool {
+        if to.internal() {
+            return self.admits(from.id, to.id);
+        }
         let message = self.reach(from, to).message;
         message == Messaging::Always
             || context.replying_to == Some(to.id)
@@ -628,6 +687,31 @@ mod tests {
             ..BotsConfig::default()
         };
         Directory::new(&config, None)
+    }
+
+    #[test]
+    fn internal_grants_require_a_unique_local_tool_identity() {
+        use botd_domain::{DaemonName, Identity};
+        let alice = bot("alice", "[access]\ntalk_to=['bob']");
+        let mut bob = bot("bob", "");
+        bob.contact = botd_config::value::ContactMode::Internal;
+        bob.internal_senders = vec![alice.id];
+        let local = Identity::new(DaemonName::new("home").unwrap(), "owner");
+        let away = Identity::new(DaemonName::new("office").unwrap(), "owner");
+        let tool = |server: &Identity| server.tool_origin(server.bot(&alice.name).unwrap(), &[]);
+        let d = directory(&[&alice, &bob]);
+        assert!(d.authenticated_sender(alice.id, &local, &tool(&local)));
+        assert!(!d.authenticated_sender(alice.id, &local, &tool(&away)));
+        assert!(!d.authenticated_sender(alice.id, &local, &local.local_origin()));
+        assert!(!d.authenticated_sender(bob.id, &local, &tool(&local)));
+        assert!(!d.admits(BotId::from_u128(999), bob.id));
+        let mut replacement = alice.clone();
+        replacement.id = BotId::from_u128(888);
+        assert!(!directory(&[&replacement, &bob]).admits(replacement.id, bob.id));
+        assert!(!directory(&[&replacement, &alice, &bob]).admits(alice.id, bob.id));
+        let mut other = bot("other", "");
+        other.id = alice.id;
+        assert!(!directory(&[&other, &alice, &bob]).admits(alice.id, bob.id));
     }
 
     /// `boss` reports to the person, `mid` to boss, `low` to mid.
