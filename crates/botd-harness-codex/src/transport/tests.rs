@@ -76,6 +76,9 @@ async fn unexpected_calls_wrong_ids_and_ambiguous_frames_retire_the_process() {
         r#"{"id":1,"result":{},"emittedAtMs":1}"#,
         r#"{"method":"progress","params":{},"emittedAtMs":"1"}"#,
         r#"{"id":2,"id":1,"result":{}}"#,
+        r#"{"id":1,"result":{"turn":{"id":"first","id":"second"}}}"#,
+        r#"{"method":"turn/completed","params":{"threadId":"first","threadId":"second"}}"#,
+        r#"{"method":"item","params":[{"x":1,"\u0078":2}]}"#,
         r#"{"id":1,"result":{},"error":{}}"#,
         "not json",
     ] {
@@ -181,4 +184,188 @@ async fn dropping_transport_retires_the_ledger_process() {
     })
     .await
     .unwrap();
+}
+
+const TOOL: &str = r#"{"id":9,"method":"item/tool/call","params":{"supportedResultFormat":"structuredContent","threadId":"t","turnId":"u","callId":"c","namespace":null,"tool":"botd_read","arguments":{"path":"sample"}}}"#;
+
+async fn callback(frame: &str) -> Fixture {
+    Fixture::new(&format!("echo '{frame}'; read -r answer; echo '{{\"method\":\"observed\",\"params\":'\"$answer\"'}}'; read -r done")).await
+}
+
+async fn prompt(io: &mut Transport) -> super::Prompt {
+    let super::Incoming::Approval(prompt) = io.receive_fixture("t", "u").await.unwrap() else {
+        panic!("expected approval")
+    };
+    assert_eq!(prompt.call_id(), "c");
+    assert_eq!(prompt.path(), "sample");
+    prompt
+}
+
+#[tokio::test]
+async fn only_one_matching_approval_can_read_the_fixture() {
+    use super::Decision::{Accept, Cancel, Decline};
+    for (decision, success, text) in [
+        (Accept, true, "original"),
+        (Decline, false, "denied"),
+        (Cancel, false, "denied"),
+    ] {
+        let mut f = callback(TOOL).await;
+        let token = prompt(&mut f.io).await;
+        let mut opened = false;
+        f.io.answer_fixture(token, decision, |path| {
+            assert_eq!(path, "sample");
+            opened = true;
+            Ok("original".into())
+        })
+        .await
+        .unwrap();
+        assert_eq!(opened, success);
+        let frame: serde_json::Value =
+            serde_json::from_str(&f.io.receive().await.unwrap()).unwrap();
+        assert_eq!(
+            frame["params"],
+            serde_json::json!({"id":9,"result":{"success":success,"contentItems":[{"type":"inputText","text":text}]}})
+        );
+    }
+}
+
+#[tokio::test]
+async fn ordinary_receives_and_unexpected_tool_calls_fail_closed() {
+    let mut f = callback(TOOL).await;
+    assert!(f.io.receive().await.is_err());
+    f.stopped();
+    for bad in [
+        TOOL.replace("item/tool/call", "other"),
+        TOOL.replace("\"t\"", "\"other\""),
+        TOOL.replace("\"u\"", "\"other\""),
+        TOOL.replace("\"c\"", "\" \""),
+        TOOL.replace("null", "\"other\""),
+        TOOL.replace("botd_read", "botd_write"),
+        TOOL.replace("sample", "../sample"),
+        TOOL.replace("\"path\"", "\"path\":\"other\",\"path\""),
+        TOOL.replace("{\"path\":\"sample\"}", "[\"sample\"]"),
+        TOOL.replace("\"path\"", "\"persist\":true,\"path\""),
+    ] {
+        let mut f = callback(&bad).await;
+        assert!(f.io.receive_fixture("t", "u").await.is_err());
+        f.stopped();
+    }
+}
+
+#[tokio::test]
+async fn prompt_cannot_cross_processes_or_recycle_an_id() {
+    use super::Decision::{Accept, Decline};
+    let mut a = callback(TOOL).await;
+    let old = prompt(&mut a.io).await;
+    drop(a.io);
+    let mut b = callback(TOOL).await;
+    let _current = prompt(&mut b.io).await;
+    assert!(
+        b.io.answer_fixture(old, Accept, |_| panic!("stale"))
+            .await
+            .is_err()
+    );
+    b.stopped();
+    for next in [
+        TOOL.replace(":9,", ":10,"),
+        TOOL.replace("\"c\"", "\"fresh\""),
+    ] {
+        let mut f = Fixture::new(&format!(
+            "echo '{TOOL}'; read -r answer; echo '{next}'; read -r more"
+        ))
+        .await;
+        let token = prompt(&mut f.io).await;
+        f.io.answer_fixture(token, Decline, |_| panic!("declined"))
+            .await
+            .unwrap();
+        assert!(f.io.receive_fixture("t", "u").await.is_err());
+        f.stopped();
+    }
+}
+
+#[tokio::test]
+async fn prompt_from_an_exited_child_cannot_trigger_a_read() {
+    let mut f = Fixture::new(&format!("echo '{TOOL}'")).await;
+    let token = prompt(&mut f.io).await;
+    let child = f.io.0.as_mut().unwrap().process.child_mut();
+    timeout(Duration::from_secs(3), child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        f.io.answer_fixture(token, super::Decision::Accept, |_| panic!("exited"))
+            .await
+            .is_err()
+    );
+    f.stopped();
+}
+
+#[tokio::test]
+async fn pending_withdrawals_and_eof_disarm_the_reader() {
+    for frame in [
+        "serverRequest/resolved",
+        "turn/completed",
+        "turn/started",
+        "thread/closed",
+        "item/completed",
+        "error",
+        "eof",
+        "duplicate",
+        "malformed",
+    ] {
+        let next = match frame {
+            "eof" => "exit 0".to_owned(),
+            "duplicate" => format!("echo '{TOOL}'; read -r done"),
+            "malformed" => "echo broken; read -r done".into(),
+            _ => format!("echo '{{\"method\":\"{frame}\",\"params\":{{}}}}'; read -r done"),
+        };
+        let mut f = Fixture::new(&format!("echo '{TOOL}'; {next}")).await;
+        let token = prompt(&mut f.io).await;
+        assert!(f.io.receive_pending().await.is_err());
+        f.stopped();
+        assert!(
+            f.io.answer_fixture(token, super::Decision::Accept, |_| panic!("stale"))
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn pending_monitor_preserves_approval_only_after_complete_notifications() {
+    let progress = r#"{"method":"thread/tokenUsage/updated","params":{}}"#;
+    for partial in [false, true] {
+        let prefix = if partial { "{" } else { "" };
+        let mut f = Fixture::new(&format!(
+            "echo '{TOOL}'; echo '{progress}'; printf '%s' '{prefix}'; read -r done"
+        ))
+        .await;
+        let token = prompt(&mut f.io).await;
+        assert_eq!(f.io.receive_pending().await.unwrap(), progress);
+        assert!(
+            timeout(Duration::from_millis(100), f.io.receive_pending())
+                .await
+                .is_err()
+        );
+        let result =
+            f.io.answer_fixture(token, super::Decision::Accept, |_| {
+                assert!(!partial);
+                Ok("original".to_owned())
+            })
+            .await;
+        assert_eq!(result.is_err(), partial);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn killed_server_ends_the_pending_monitor() {
+    let mut f = callback(TOOL).await;
+    let _token = prompt(&mut f.io).await;
+    f.io.stop_fixture();
+    timeout(Duration::from_secs(3), f.io.receive_pending())
+        .await
+        .unwrap()
+        .unwrap_err();
+    f.stopped();
 }

@@ -3,16 +3,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_harness::{HarnessError, OwnedProcess, ProcessLedger, ProgramSpec, Stderr};
-use serde::{Deserialize, de::IgnoredAny};
+use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::time::timeout;
 
+mod fixture;
+mod payload;
+pub(crate) use fixture::{Decision, Incoming, Prompt};
+use payload::Payload;
+
 const MAX_FRAME: usize = 4 * 1024 * 1024;
 const WRITE_LIMIT: Duration = Duration::from_secs(10);
 
-// Only the envelope belongs here. The driver needs the original JSON bytes
-// to check the payload, including duplicate fields.
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Frame {
@@ -20,24 +23,24 @@ enum Frame {
         id: u64,
         method: String,
         #[serde(rename = "params")]
-        _params: Option<IgnoredAny>,
+        _params: Option<Payload>,
     },
     Notification {
         #[serde(rename = "emittedAtMs", default)]
         _timestamp: i64,
         method: String,
         #[serde(rename = "params")]
-        _params: Option<IgnoredAny>,
+        _params: Option<Payload>,
     },
     Result {
         id: u64,
         #[serde(rename = "result")]
-        _result: IgnoredAny,
+        _result: Payload,
     },
     Error {
         id: u64,
         #[serde(rename = "error")]
-        _error: IgnoredAny,
+        _error: Payload,
     },
 }
 
@@ -52,6 +55,12 @@ fn parse(line: &str) -> Result<Frame, HarnessError> {
     serde_json::from_str(line).map_err(|_| invalid())
 }
 
+enum Mode<'a> {
+    Ordinary,
+    Fixture(&'a str, &'a str),
+    Pending,
+}
+
 struct Session {
     process: OwnedProcess,
     input: ChildStdin,
@@ -59,10 +68,14 @@ struct Session {
     partial: Vec<u8>,
     last: u64,
     waiting: bool,
+    callbacks: fixture::Calls,
 }
 
 impl Session {
-    async fn read(&mut self) -> Result<String, HarnessError> {
+    async fn read(&mut self, context: Mode<'_>) -> Result<Incoming, HarnessError> {
+        if matches!(context, Mode::Pending) != self.callbacks.pending() {
+            return Err(invalid());
+        }
         loop {
             // Keep partial bytes across a cancelled receive, e.g. an interrupt
             // racing the next notification. Never commit a partial line on EOF.
@@ -87,16 +100,37 @@ impl Session {
         }
         let line = String::from_utf8(std::mem::take(&mut self.partial)).map_err(|_| invalid())?;
         match parse(&line)? {
-            Frame::Notification { method, .. } if !method.is_empty() => {}
+            Frame::Notification { method, .. } if !method.is_empty() => {
+                if matches!(context, Mode::Pending)
+                    && matches!(
+                        method.as_str(),
+                        "serverRequest/resolved"
+                            | "turn/completed"
+                            | "turn/started"
+                            | "thread/closed"
+                            | "thread/deleted"
+                            | "thread/archived"
+                            | "item/completed"
+                            | "error"
+                    )
+                {
+                    return Err(invalid());
+                }
+            }
             Frame::Result { id, .. } | Frame::Error { id, .. }
                 if self.waiting && id == self.last =>
             {
                 self.waiting = false;
             }
-            // No server-initiated request can be answered by this transport.
+            Frame::Request { .. } if !self.waiting => {
+                let Mode::Fixture(thread, turn) = context else {
+                    return Err(invalid());
+                };
+                return self.callbacks.begin(&line, thread, turn);
+            }
             _ => return Err(invalid()),
         }
-        Ok(line)
+        Ok(Incoming::Frame(line))
     }
 }
 
@@ -122,6 +156,7 @@ impl Transport {
             partial: Vec::new(),
             last: 0,
             waiting: false,
+            callbacks: fixture::Calls::default(),
         })))
     }
 
@@ -129,6 +164,9 @@ impl Transport {
         // A cancelled write may leave a partial command on the pipe. Drop the
         // process unless the complete line was written.
         let mut session = self.0.take().ok_or(HarnessError::SessionStopped)?;
+        if session.callbacks.pending() {
+            return Err(invalid());
+        }
         match parse(frame)? {
             Frame::Request { id, method, .. }
                 if !session.waiting && id > session.last && !method.is_empty() =>
@@ -139,6 +177,10 @@ impl Transport {
             Frame::Notification { method, .. } if !method.is_empty() => {}
             _ => return Err(invalid()),
         }
+        self.write(session, frame).await
+    }
+
+    async fn write(&mut self, mut session: Session, frame: &str) -> Result<(), HarnessError> {
         timeout(WRITE_LIMIT, async {
             session.input.write_all(frame.as_bytes()).await?;
             session.input.write_all(b"\n").await
@@ -151,16 +193,60 @@ impl Transport {
     }
 
     pub(crate) async fn receive(&mut self) -> Result<String, HarnessError> {
+        self.receive_frame(Mode::Ordinary).await
+    }
+
+    pub(crate) async fn receive_pending(&mut self) -> Result<String, HarnessError> {
+        self.receive_frame(Mode::Pending).await
+    }
+
+    async fn receive_frame(&mut self, mode: Mode<'_>) -> Result<String, HarnessError> {
+        match self.next(mode).await? {
+            Incoming::Frame(line) => Ok(line),
+            Incoming::Approval(_) => Err(invalid()),
+        }
+    }
+
+    async fn next(&mut self, context: Mode<'_>) -> Result<Incoming, HarnessError> {
         let result = self
             .0
             .as_mut()
             .ok_or(HarnessError::SessionStopped)?
-            .read()
+            .read(context)
             .await;
         if result.is_err() {
             self.0 = None;
         }
         result
+    }
+
+    pub(crate) async fn answer_fixture(
+        &mut self,
+        prompt: Prompt,
+        decision: Decision,
+        read: impl FnOnce(&str) -> std::io::Result<String>,
+    ) -> Result<(), HarnessError> {
+        let mut session = self.0.take().ok_or(HarnessError::SessionStopped)?;
+        // A cancelled monitor may have consumed part of a withdrawal.
+        if !session.partial.is_empty()
+            || !session.output.buffer().is_empty()
+            || !matches!(session.process.child_mut().try_wait(), Ok(None))
+        {
+            return Err(HarnessError::SessionStopped);
+        }
+        let frame = session.callbacks.resolve(&prompt, &decision, read)?;
+        self.write(session, &frame).await
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn stop_fixture(&mut self) {
+        self.0
+            .as_mut()
+            .unwrap()
+            .process
+            .child_mut()
+            .start_kill()
+            .unwrap();
     }
 
     pub(crate) async fn shutdown(&mut self) {

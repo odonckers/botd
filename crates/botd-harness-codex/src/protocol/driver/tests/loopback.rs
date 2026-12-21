@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-fn request(listener: &TcpListener) -> TcpStream {
+fn request_with_body(listener: &TcpListener) -> (TcpStream, Value) {
     let start = Instant::now();
     let mut stream = loop {
         if let Ok((stream, _)) = listener.accept() {
@@ -38,12 +38,23 @@ fn request(listener: &TcpListener) -> TcpStream {
     let mut body = vec![0; length.unwrap()];
     reader.read_exact(&mut body).unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
+    (stream, body)
+}
+
+fn request(listener: &TcpListener) -> TcpStream {
+    let (stream, body) = request_with_body(listener);
     assert!(body["tools"].is_null() || body["tools"] == json!([]));
     stream
 }
 
 fn serve(listener: &TcpListener, ready: tokio::sync::oneshot::Sender<()>) {
-    let mut stream = request(listener);
+    answer(request(listener));
+    let mut hanging = request(listener);
+    ready.send(()).unwrap();
+    assert_eq!(hanging.read(&mut [0]).unwrap_or(1), 0);
+}
+
+fn answer(mut stream: TcpStream) {
     write!(
         stream,
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
@@ -64,10 +75,6 @@ fn serve(listener: &TcpListener, ready: tokio::sync::oneshot::Sender<()>) {
         )
         .unwrap();
     }
-    drop(stream);
-    let mut hanging = request(listener);
-    ready.send(()).unwrap();
-    assert_eq!(hanging.read(&mut [0]).unwrap_or(1), 0);
 }
 
 #[tokio::test]
@@ -131,11 +138,7 @@ async fn persistent_resume_attests_exact_identity_and_policy_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
     let restriction = Arc::new(Restricted::offline(ledger.clone(), isolation));
-    let mut profile = Profile::launch(restriction.clone()).await.unwrap();
-    let native = profile.create(THREAD, false).await.unwrap();
-    profile.call("thread/inject_items",json!({"threadId":native,"items":[{"type":"message","role":"user","content":[{"type":"input_text","text":"fixture"}]}]})).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    profile.retire().await;
+    let native = seed(&restriction).await;
     let mut profile = Profile::launch(restriction.clone()).await.unwrap();
     let before = profile.id;
     assert_eq!(profile.resume(THREAD, &native).await.unwrap(), native);
@@ -143,3 +146,18 @@ async fn persistent_resume_attests_exact_identity_and_policy_after_restart() {
     profile.retire().await;
     assert_eq!(ledger.entries().unwrap().len(), 0);
 }
+
+async fn seed(restriction: &Arc<Restricted>) -> String {
+    let mut profile = Profile::launch(restriction.clone()).await.unwrap();
+    let native = profile.create(THREAD, false).await.unwrap();
+    profile.call("thread/inject_items", json!({
+        "threadId":native,
+        "items":[{"type":"message","role":"user","content":[{"type":"input_text","text":"fixture"}]}]
+    })).await.unwrap();
+    profile.retire().await;
+    native
+}
+
+mod approval;
+mod read;
+mod sessions;

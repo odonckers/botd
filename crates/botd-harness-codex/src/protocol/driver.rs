@@ -18,7 +18,9 @@ use std::{
 };
 use tokio::time::timeout;
 
+mod approval;
 mod restricted;
+mod runtime;
 
 type Result<T> = std::result::Result<T, HarnessError>;
 
@@ -48,6 +50,7 @@ struct Thread {
 struct Routes {
     threads: HashMap<String, Thread>,
     events: VecDeque<HarnessEvent>,
+    expected_read: Option<(String, bool, String)>,
 }
 
 impl Routes {
@@ -77,6 +80,39 @@ impl Routes {
         self.events.push_back(HarnessEvent::TurnStarted {
             thread: thread.id,
             turn,
+        });
+        Ok(())
+    }
+
+    fn finish_read(&mut self, thread: ThreadId, turn: TurnId, item: &Value) -> Result<()> {
+        let (id, success, text) = self.expected_read.take().ok_or_else(invalid)?;
+        if item["id"] != id
+            || item["tool"] != "botd_read"
+            || item["arguments"] != json!({"path":"sample"})
+            || item["success"] != success
+            || !item["namespace"].is_null()
+        {
+            return Err(invalid());
+        }
+        self.events.push_back(HarnessEvent::Item {
+            thread,
+            turn,
+            item: ids::item(thread, turn, &id),
+            content: HarnessContent::Tool {
+                name: "botd_read".into(),
+                input: item["arguments"].clone(),
+            },
+            outcome: Some(ItemOutcome {
+                status: if success {
+                    ClosedStatus::Completed
+                } else {
+                    ClosedStatus::Failed
+                },
+                result: Some(botd_harness::domain::ItemResult::Tool {
+                    output: json!([{"type":"inputText","text":text}]),
+                    is_error: !success,
+                }),
+            }),
         });
         Ok(())
     }
@@ -119,6 +155,7 @@ impl Routes {
                 let item = &p["item"];
                 match identity(&item["type"])? {
                     "userMessage" | "reasoning" => return Ok(()),
+                    "dynamicToolCall" => return self.finish_read(thread, turn, item),
                     "agentMessage" => {}
                     _ => return Err(invalid()),
                 }
@@ -136,6 +173,9 @@ impl Routes {
                 }
             }
             _ => {
+                if self.expected_read.is_some() {
+                    return Err(invalid());
+                }
                 let outcome = match identity(&p["turn"]["status"])? {
                     "completed" => TurnOutcome::Completed,
                     "interrupted" => TurnOutcome::Interrupted,
@@ -181,6 +221,7 @@ struct Profile {
     restriction: Arc<Restricted>,
     id: i64,
     routes: Routes,
+    pending: Option<approval::Pending>,
 }
 
 impl Profile {
@@ -191,8 +232,17 @@ impl Profile {
             restriction,
             id: 0,
             routes: Routes::default(),
+            pending: None,
         };
-        profile.call("initialize",json!({"clientInfo":{"name":"botd","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}})).await?;
+        profile
+            .call(
+                "initialize",
+                json!({
+                    "clientInfo":{"name":"botd","version":env!("CARGO_PKG_VERSION")},
+                    "capabilities":{"experimentalApi":true}
+                }),
+            )
+            .await?;
         profile
             .transport
             .send(r#"{"method":"initialized"}"#)
@@ -204,6 +254,9 @@ impl Profile {
     }
 
     async fn retire(&mut self) {
+        if let Some(p) = self.pending.take() {
+            self.routes.events.push_back(p.withdrawn());
+        }
         self.routes.retire();
         self.transport.shutdown().await;
     }
@@ -223,6 +276,17 @@ impl Profile {
                         return Err(invalid());
                     }
                     return Ok(raw);
+                }
+                // Until turn/start confirms the native ID, an early item
+                // cannot be attributed. Never silently lose its completion.
+                if frame["method"] == "turn/start"
+                    && msg["params"]["threadId"] == frame["params"]["threadId"]
+                    && matches!(
+                        msg["method"].as_str(),
+                        Some("item/agentMessage/delta" | "item/completed" | "turn/completed")
+                    )
+                {
+                    return Err(invalid());
                 }
                 self.routes.notify(&msg)?;
                 if self.routes.events.len() >= SESSION_EVENT_BUFFER {
@@ -247,7 +311,7 @@ impl Profile {
     }
 
     async fn create(&mut self, id: ThreadId, ephemeral: bool) -> Result<String> {
-        let mut params = json!({"cwd":self.restriction.home(),"model":"gpt-5.4","ephemeral":ephemeral,"approvalPolicy":"untrusted","approvalsReviewer":"user","sandbox":"read-only","environments":[]});
+        let mut params = self.settings(ephemeral);
         if ephemeral {
             params["isolatedDynamicTools"] = json!(true);
             params["dynamicTools"] = json!([]);
@@ -255,6 +319,25 @@ impl Profile {
             params["baseInstructions"] = json!("Answer in text.");
             params["developerInstructions"] = json!("No tools.");
         }
+        if self.restriction.sample.is_some() {
+            params["dynamicTools"] = json!([{
+                "type":"function","name":"botd_read","description":"Read the test sample",
+                "inputSchema":{"type":"object","additionalProperties":false,
+                    "required":["path"],"properties":{"path":{"type":"string","enum":["sample"]}}}
+            }]);
+        }
+        self.bind_new(id, params).await
+    }
+
+    fn settings(&self, ephemeral: bool) -> Value {
+        json!({
+            "cwd":self.restriction.home(),"model":"gpt-5.4","ephemeral":ephemeral,
+            "approvalPolicy":"untrusted","approvalsReviewer":"user",
+            "sandbox":"read-only","environments":[]
+        })
+    }
+
+    async fn bind_new(&mut self, id: ThreadId, params: Value) -> Result<String> {
         let request_id = self.id + 1;
         let raw = self
             .exchange(json!({"id":request_id,"method":"thread/start","params":params}))
@@ -326,6 +409,11 @@ impl Profile {
     }
 
     async fn pump(&mut self) -> Result<()> {
+        if self.restriction.sample.is_some()
+            && self.routes.threads.values().any(|r| r.running.is_some())
+        {
+            return self.read_next().await;
+        }
         let raw = self.transport.receive().await?;
         let msg = serde_json::from_str(&raw).map_err(|_| invalid())?;
         self.routes.notify(&msg)
@@ -354,6 +442,9 @@ impl Profile {
         };
         if route.running != Some(turn) {
             return Err(invalid());
+        }
+        if self.pending.is_some() {
+            return self.cancel_read(route.id, turn).await;
         }
         let params = json!({"threadId":native,"turnId":actual});
         let stop = async {

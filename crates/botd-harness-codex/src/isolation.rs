@@ -50,6 +50,12 @@ impl Isolation {
                 "app-server".into(),
                 "--disable".into(),
                 "shell_tool".into(),
+                "--disable".into(),
+                "multi_agent".into(),
+                "-c".into(),
+                r#"web_search="disabled""#.into(),
+                "-c".into(),
+                "features.goals=false".into(),
                 "-c".into(),
                 "model_provider=\"offline\"".into(),
                 "-c".into(),
@@ -68,4 +74,6 @@ impl Isolation {
     }
 }
 
+mod scope;
 mod tests;
+pub(crate) use scope::Scope;

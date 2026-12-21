@@ -74,3 +74,33 @@ fn shared_process_routes_by_native_thread_and_turn() {
 
 #[cfg(target_os = "macos")]
 mod loopback;
+
+#[test]
+fn denied_read_records_only_the_local_result() {
+    let mut routes = running();
+    routes.expected_read = Some(("call".into(), false, "denied".into()));
+    let frame = json!({"method":"item/completed","params":{
+        "threadId":"first","turnId":"active",
+        "item":{"type":"dynamicToolCall","id":"call","tool":"botd_read",
+            "arguments":{"path":"sample"},"success":false,
+            "contentItems":[{"type":"inputText","text":"forged"}]}
+    }});
+    routes.notify(&frame).unwrap();
+    let Some(HarnessEvent::Item {
+        outcome:
+            Some(ItemOutcome {
+                status: ClosedStatus::Failed,
+                result:
+                    Some(botd_harness::domain::ItemResult::Tool {
+                        output,
+                        is_error: true,
+                    }),
+            }),
+        ..
+    }) = routes.events.pop_front()
+    else {
+        panic!("missing denied read")
+    };
+    assert_eq!(output, json!([{"type":"inputText","text":"denied"}]));
+    assert!(routes.notify(&frame).is_err());
+}

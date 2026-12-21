@@ -1,0 +1,236 @@
+//! Drive a decision through the same channels the engine uses.
+use super::{
+    sessions::{ensure, event, open, start},
+    *,
+};
+use crate::isolation::Scope;
+use botd_harness::{
+    HarnessDriver, Session,
+    domain::{ApprovalAction, ProfileId, RequestAnswer, RequestDetails, RequestId},
+};
+use std::sync::Mutex;
+
+#[derive(PartialEq)]
+enum Scenario {
+    Decide,
+    Interrupt,
+    Cancel,
+    Conflict(&'static str, &'static str),
+    Expire,
+    Exit,
+}
+
+async fn request_id(session: &mut Session) -> RequestId {
+    let HarnessEvent::RequestOpened {
+        thread: THREAD,
+        turn: TURN,
+        request,
+        details:
+            RequestDetails::Approval {
+                action: ApprovalAction::FileRead,
+                summary,
+                options,
+            },
+    } = event(session).await
+    else {
+        panic!("expected a sample read prompt")
+    };
+    assert!(summary.contains("sample"));
+    for id in ["accept", "decline", "cancel"] {
+        assert!(options.iter().any(|o| o.id == id));
+    }
+    request
+}
+
+async fn answer(session: &Session, request: RequestId, option: &str) -> Result<()> {
+    session
+        .runtime
+        .answer(
+            THREAD,
+            request,
+            RequestAnswer::Choose {
+                option: option.into(),
+            },
+        )
+        .await
+}
+
+async fn tool_result(session: &mut Session, status: ClosedStatus, text: &str) {
+    let HarnessEvent::Item {
+        thread: THREAD,
+        turn: TURN,
+        content: HarnessContent::Tool { .. },
+        outcome: Some(outcome),
+        ..
+    } = event(session).await
+    else {
+        panic!("expected a tool result")
+    };
+    assert_eq!(outcome.status, status);
+    let Some(botd_harness::domain::ItemResult::Tool { is_error, output }) = outcome.result else {
+        panic!("expected a tool output")
+    };
+    assert_eq!(is_error, status == ClosedStatus::Failed);
+    assert_eq!(output, json!([{"type":"inputText","text":text}]));
+}
+
+async fn withdraw(
+    driver: &runtime::Driver,
+    session: &mut Session,
+    case: Scenario,
+    first: RequestId,
+) {
+    if case == Scenario::Interrupt {
+        // Queue an acceptance behind the interrupt before either returns.
+        let (interrupted, late) = tokio::join!(
+            biased;
+            session.runtime.interrupt(THREAD,TURN,Duration::from_secs(3)),
+            answer(session,first,"accept")
+        );
+        interrupted.unwrap();
+        assert!(late.is_err());
+    } else if let Scenario::Conflict(one, two) = case {
+        let (a, b) = tokio::join!(
+            biased;
+            answer(session,first,one),
+            answer(session,first,two)
+        );
+        assert!(a.is_err() && b.is_err());
+    } else if case == Scenario::Cancel {
+        answer(session, first, "cancel").await.unwrap();
+    } else if case == Scenario::Exit {
+        driver.stop_fixture().await;
+    }
+    let HarnessEvent::RequestWithdrawn {
+        thread: THREAD,
+        turn: TURN,
+        request,
+    } = event(session).await
+    else {
+        panic!("expected withdrawal")
+    };
+    assert_eq!(request, first);
+    let HarnessEvent::TurnEnded {
+        thread: THREAD,
+        turn: TURN,
+        outcome,
+        ..
+    } = event(session).await
+    else {
+        panic!("expected turn end")
+    };
+    assert!(matches!(
+        (case, outcome),
+        (
+            Scenario::Interrupt | Scenario::Cancel,
+            TurnOutcome::Interrupted
+        ) | (
+            Scenario::Exit | Scenario::Expire | Scenario::Conflict(..),
+            TurnOutcome::Failed { .. }
+        )
+    ));
+    assert!(answer(session, first, "accept").await.is_err());
+}
+
+async fn exercise(case: Scenario) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let isolation = Isolation::new(listener.local_addr().unwrap().port()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
+    let scope = Arc::new(Mutex::new(Scope::new().unwrap()));
+    let limit = if case == Scenario::Expire {
+        Duration::from_millis(300)
+    } else {
+        Duration::from_secs(20)
+    };
+    let restriction = Restricted::offline_reads(ledger.clone(), isolation, scope.clone(), limit);
+    let restriction = Arc::new(restriction);
+    let resume = if case == Scenario::Decide {
+        Some(botd_harness::domain::NativeThreadRef(
+            seed(&restriction).await,
+        ))
+    } else {
+        None
+    };
+    let driver = runtime::Driver::new(ProfileId("fixture".into()), restriction);
+    let mut session = driver.open_session(open(THREAD)).await.unwrap();
+    let native = session
+        .runtime
+        .ensure_thread(ensure(THREAD, resume.clone()))
+        .await
+        .unwrap();
+    if let Some(original) = resume {
+        assert_eq!(native, original);
+    }
+    let responses = if case == Scenario::Decide { 3 } else { 1 };
+    let server = std::thread::spawn(move || read::serve_reads(&listener, responses));
+    start(&session, THREAD).await;
+    assert!(matches!(
+        event(&mut session).await,
+        HarnessEvent::TurnStarted {
+            thread: THREAD,
+            turn: TURN
+        }
+    ));
+    let first = request_id(&mut session).await;
+    assert_eq!(scope.lock().unwrap().reads(), 0);
+    if case == Scenario::Decide {
+        answer(&session, first, "decline").await.unwrap();
+        tool_result(&mut session, ClosedStatus::Failed, "denied").await;
+        let second = request_id(&mut session).await;
+        assert_ne!(first, second);
+        assert!(answer(&session, first, "accept").await.is_err());
+        assert!(answer(&session, second, "always").await.is_err());
+        assert_eq!(scope.lock().unwrap().reads(), 0);
+        answer(&session, second, "accept").await.unwrap();
+        assert!(answer(&session, second, "accept").await.is_err());
+        tool_result(&mut session, ClosedStatus::Completed, "original").await;
+        loop {
+            match event(&mut session).await {
+                HarnessEvent::Delta(_) | HarnessEvent::Item { .. } => {}
+                HarnessEvent::TurnEnded {
+                    thread: THREAD,
+                    turn: TURN,
+                    outcome: TurnOutcome::Completed,
+                    ..
+                } => break,
+                _ => panic!("unexpected event after the second decision"),
+            }
+        }
+        assert_eq!(scope.lock().unwrap().reads(), 1);
+    } else {
+        withdraw(&driver, &mut session, case, first).await;
+        assert_eq!(scope.lock().unwrap().reads(), 0);
+    }
+    session.runtime.close().await;
+    server.join().unwrap();
+    assert_eq!(ledger.entries().unwrap().len(), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn resumed_session_requires_a_fresh_choice_for_each_sample_read() {
+    exercise(Scenario::Decide).await;
+}
+
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn interrupted_or_expired_requests_cannot_read() {
+    exercise(Scenario::Interrupt).await;
+    exercise(Scenario::Cancel).await;
+    exercise(Scenario::Expire).await;
+    exercise(Scenario::Exit).await;
+}
+
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn conflicting_answers_never_read_the_sample() {
+    for (a, b) in [
+        ("decline", "accept"),
+        ("accept", "decline"),
+        ("accept", "accept"),
+    ] {
+        exercise(Scenario::Conflict(a, b)).await;
+    }
+}
