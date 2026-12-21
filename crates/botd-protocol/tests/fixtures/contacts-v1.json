@@ -1,0 +1,74 @@
+{
+  "now": 1800000000000,
+  "daemons": [
+    {
+      "configured": "home.tailnet.ts.net:7443",
+      "announcement": {
+        "v": 1,
+        "endpoint": "home.tailnet.ts.net:7443",
+        "expires_at": 1800000060000
+      },
+      "authenticated": {
+        "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+        "server": "home",
+        "bot": "00000000-0000-4000-8000-000000000007",
+        "name": "chief",
+        "role": "operator"
+      },
+      "address": "chief@home",
+      "may_send": true
+    },
+    {
+      "configured": "office.tailnet.ts.net:7443",
+      "announcement": {
+        "v": 1,
+        "endpoint": "office.tailnet.ts.net:7443",
+        "expires_at": 1800000060000
+      },
+      "authenticated": {
+        "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+        "server": "office",
+        "bot": "00000000-0000-4000-8000-000000000007",
+        "name": "chief",
+        "role": "observer"
+      },
+      "address": "chief@office",
+      "may_send": false
+    },
+    {
+      "configured": "quiet.tailnet.ts.net:7443",
+      "announcement": null,
+      "authenticated": {
+        "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+        "server": "quiet",
+        "bot": "00000000-0000-4000-8000-000000000007",
+        "name": "chief",
+        "role": "operator"
+      },
+      "address": "chief@quiet",
+      "may_send": true
+    }
+  ],
+  "checks": [
+    {
+      "saved": "home",
+      "connected": "office",
+      "expect": "wrong_daemon"
+    },
+    {
+      "saved": "home",
+      "connected": "home",
+      "expect": "resolve"
+    },
+    {
+      "saved": "office",
+      "connected": "office",
+      "expect": "forbidden"
+    },
+    {
+      "saved": "quiet",
+      "connected": "quiet",
+      "expect": "resolve"
+    }
+  ]
+}
