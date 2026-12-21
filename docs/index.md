@@ -16,7 +16,7 @@ Run bots on a machine you control. Choose the model, decide what tools may do an
 
 Start a task on your laptop and follow it from another client. The daemon owns the work, so closing a terminal leaves the task running on the server. If a tool needs your approval, you can return to the decision later. [Follow a turn](./turn-lifecycle.md) from your message to the recorded result.
 
-## What do you want to do?
+## Where to start
 
 - **[Get started](./basics.md)** with the [published release or a source build](./install.md). The command names differ.
 - **[Use clients](./clients.md)** to open a conversation, check a tool result or answer a decision.

@@ -1,15 +1,15 @@
 ---
-title: Upgrade to 0.3.0
+title: Preview the 0.3.0 upgrade
 description: What changes when you move from botd 0.2 to 0.3, where the TUI, the memory server and the agent loop went, and the steps that keep your setup working.
 ---
 
 > **Migration preview.** The published daemon release is [v0.2.0](https://github.com/odonckers/botd/releases/tag/v0.2.0). The changes below describe current source and the planned split release. Check [installation options](./install.md) before changing an existing setup.
 
-botd 0.3.0 splits botd into four repositories. The daemon and its command line stay in botd, now as one command, `botd`. The TUI moved to [botd-tui](https://github.com/odonckers/botd-tui) as `botui`, the memory server to [botd-mem](https://github.com/odonckers/botd-mem) as `botd-mem`, and botd's own agent loop to [botd-loop](https://github.com/odonckers/botd-loop).
+Current main previews the planned 0.3.0 split. The daemon and its command line stay in botd, now as one command, `botd`. The TUI moved to [botd-tui](https://github.com/odonckers/botd-tui) as `botui`, the memory server to [botd-mem](https://github.com/odonckers/botd-mem) as `botd-mem`, and botd's own agent loop to [botd-loop](https://github.com/odonckers/botd-loop).
 
 ## What changed
 
-| Before 0.3.0 | From 0.3.0 |
+| Published v0.2.0 | Current main (0.3.0 preview) |
 | --- | --- |
 | `bot`, the command line and the TUI | `botd` for every command, `botui` for the TUI |
 | `botd` with no arguments runs the daemon | `botd serve` runs the daemon, and a bare `botd` prints help |
@@ -23,7 +23,9 @@ botd reads `[hosts]` and `[memory]` as before. `[keys]` is gone.
 
 ## Upgrade
 
-1. Install botd 0.3.0. If you use Homebrew, wait for the botd-mem formula before running `brew upgrade botd`, which installs botd-mem too. For the TUI, run `brew install odonckers/tap/botd-tui` once its formula is available.
+These steps apply to a source build. For the published release, stay with the [bundled Homebrew formula](./install.md#install-with-homebrew). The tap has no standalone memory server or terminal client formula.
+
+1. [Back up your data](./backup.md). In a separate setup, [build botd from main](./install.md#build-from-source), [install the memory server](./install.md#install-the-memory-server) and [build botui](./clients.md#botui).
 2. Move `[tui]`, `[tools]` and `[notifications]` from `~/.config/botd/config.toml` to `~/.config/botui/config.toml`, and delete `[keys]`. botd refuses to start while those tables are in its file, and its error names each one.
 3. Move the keys of `[botmemd]` to `[priming]` in `~/.config/botd-mem/config.toml`. On its first start, botd-mem moves botmemd's memories and priming log into its own folders and says so.
 4. Change `harness = "bitloop"` to `harness = "botd"` in every bot and profile that names it.

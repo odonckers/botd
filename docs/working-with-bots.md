@@ -110,6 +110,10 @@ rex.bind("alt+cmd+c", "bot_capture")
 
 The key opens a text field in Rex's command palette. Press return, and the thought goes to your default bot. To send it to another bot, add `"--bot", "writer"` before `"-"`. If Rex cannot find `botd`, write its full path, which `command -v botd` prints.
 
+## Your own tools
+
+Set `[tools]` in `~/.config/botui/config.toml` to choose a diff viewer, Git client or Markdown reader. The commands run in the current thread’s folder. Leave a setting unset to disable that action. See the [botui settings](https://github.com/odonckers/botd-tui#configuration) for examples using ydiff, lazygit and leaf.
+
 ## Next
 
 - [Commands](./commands.md): every command `botd` has.

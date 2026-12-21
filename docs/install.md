@@ -7,7 +7,7 @@ description: Choose a published botd release or a source build, check your CLI v
 
 | Goal | Start here |
 | --- | --- |
-| Use the published release | [Homebrew](#install-with-homebrew), [Cargo](#install-with-cargo) or [Docker](./docker.md), then the [v0.2.0 guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md) |
+| Use the published release | [Homebrew](#install-with-homebrew), [Cargo](#install-with-cargo) or [Docker](./docker.md), then the [v0.2.0 guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start) |
 | Follow the current source examples | [Build from source](#build-from-source), then [install the memory server](#install-the-memory-server) and [choose a client](./clients.md) |
 | Move an existing setup | [Review the changes](./upgrading.md) and [back up](./backup.md) first |
 
@@ -43,7 +43,7 @@ botd status
 bot --help
 ```
 
-The service can be stopped on first install. Use [the release guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md) to set up the bundled programs.
+The service can be stopped on first install. Use [the release guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start) to set up the bundled programs.
 
 ## Install with Cargo
 

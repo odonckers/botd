@@ -15,7 +15,7 @@ A client needs a running daemon. [Learn how a session and a thread differ](./con
 | Go | [`github.com/odonckers/botd-sdk/go`](https://github.com/odonckers/botd-sdk/tree/main/go) | Socket or bridge |
 | Swift | [`BotdClient`](https://github.com/odonckers/botd-sdk/tree/main/swift) | Explicit trusted socket on macOS or paired TLS on Apple platforms |
 
-The four non-Rust clients live in [botlib](./architecture.md#botlib). Use the source tree and check its [schema revision](https://github.com/odonckers/botd-sdk/blob/main/protocol/SOURCE) against the target server. A newer feature may be unavailable even when the wire version matches.
+The TypeScript name `@botd/client` identifies the source package. It is unavailable on the public npm registry. The four non-Rust clients live in [botlib](./architecture.md#botlib). Use the source tree and check its [schema revision](https://github.com/odonckers/botd-sdk/blob/main/protocol/SOURCE) against the target server. A newer feature may be unavailable even when the wire version matches.
 
 ## Read a snapshot
 

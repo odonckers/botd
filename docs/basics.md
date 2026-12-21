@@ -7,7 +7,7 @@ Already have a daemon? [Choose a client](./clients.md) and connect to it. You on
 
 ## Choose a version
 
-- **Published v0.2.0** includes the `bot` client. [Install with Homebrew](./install.md#install-with-homebrew) or [use Docker](./docker.md). Follow [the v0.2.0 manual](https://github.com/odonckers/botd/tree/v0.2.0/docs) for that release.
+- **Published v0.2.0** includes the `bot` client. [Install with Homebrew](./install.md#install-with-homebrew) or [use Docker](./docker.md). Then [start the bundled client](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start).
 - **Current source** uses `botd` for the CLI and `botui` for the terminal. The examples on this site follow source unless they name a release. [Compare the commands](./upgrading.md#what-changed).
 
 ## Try the source version

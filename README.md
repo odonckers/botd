@@ -11,6 +11,8 @@
 
 **botd runs your agents in the background.** Start a task in a terminal, close it and come back from another client. The daemon keeps working while it is running, records the result and waits for you when a tool needs approval.
 
+## Goals
+
 Run it on macOS or Linux with a [model provider or an ACP agent](https://botd.sh/harnesses/). You control the machine, the credentials and the memory files. [See how a turn runs](https://botd.sh/turn-lifecycle/).
 
 ## Install
@@ -24,7 +26,9 @@ botd status
 bot --help
 ```
 
-A stopped service is normal on first install. Run `bot` for the terminal UI. See the [v0.2.0 manual](https://github.com/odonckers/botd/tree/v0.2.0/docs).
+A stopped service is normal on first install. Run `bot` for the terminal UI. See the [v0.2.0 startup guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start).
+
+## Build
 
 **Building from main?** [Build from source](https://botd.sh/install/#build-from-source) with PostgreSQL 16 or newer. Check for `serve` in `botd --help`, then start `botd serve` and open the separate `botui` client in another terminal. Both builds can report 0.2.0.
 
@@ -32,19 +36,23 @@ A stopped service is normal on first install. Run `bot` for the terminal UI. See
 
 ## Repositories
 
-This [component map](https://botd.sh/architecture/#repositories) defines where each layer belongs. Use the published interfaces between layers. Changes to this table need maintainer approval. See [the split plan](./plans/split.md) for pending moves.
+This [component map](https://botd.sh/architecture/#repositories) defines where each layer belongs. Each layer builds only on published packages and open protocols of the layers below it. Never read another repository's files directly. Changes to this table need maintainer approval. See [the split plan](./plans/split.md) for pending moves.
 
 | Layer | Component | Repository | Responsibility | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Runs bots, enforces permissions and records events. Owns the protocols, harness adapters and Rust client and memory server packages. | bitloop and the memory protocol | v0.2.0 bundled, split on main |
+| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Runs bots, enforces permissions and records events. Owns the protocols, harness adapters, `botd-client` and `botd-memory-server`. | bitloop (`botd-loop`, `botd-loop-tools`) and any memory server by protocol | v0.2.0 bundled, split on main |
 | Agent loop | bitloop | [botd-loop](https://github.com/odonckers/botd-loop) | Runs model conversations and tool calls in Rust and Swift. | Independent of botd | v0.3.0 |
 | Memory server | memd | [botd-mem](https://github.com/odonckers/botd-mem) | Serves Markdown memories as the default server, `botd-mem`. | `botd-memory-server` | Source |
-| Front end | botui | [botd-tui](https://github.com/odonckers/botd-tui) | Opens chats, follows tasks and handles decisions in a terminal. | `botd-client` | Standalone source |
-| Front end | raybot | [botd-raycast](https://github.com/odonckers/botd-raycast) | Lists sessions, sends messages and handles decisions in Raycast. | Wire protocol over a local socket | Source |
-| Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client planned | Preview, no app release |
+| Front end | botui | [botd-tui](https://github.com/odonckers/botd-tui) | Opens chats, follows tasks and handles decisions in a terminal. | Pinned `botd-client` and `botd-config` for hosts | Standalone source |
+| Front end | raybot | [botd-raycast](https://github.com/odonckers/botd-raycast) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
+| Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client in draft | Draft only, no release |
 | Client libraries | botlib | [botd-sdk](https://github.com/odonckers/botd-sdk) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
 | Documentation | botbook | [botd-docs](https://github.com/odonckers/botd-docs) | Reserves a home for shared tooling. The manual builds in botd. | Blume in botd | Starter |
-| Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Provides Homebrew formulas. | Published releases | Available |
+| Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the bundled daemon and clients. | Published releases | `botd` formula for v0.2.0 |
+
+## Works well with
+
+Open diffs, Git and Markdown alongside botui with tools such as ydiff, lazygit and leaf. See [your own tools](https://botd.sh/working-with-bots/#your-own-tools).
 
 ## Contributing
 
