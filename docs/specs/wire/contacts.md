@@ -1,0 +1,41 @@
+---
+title: Bot contacts
+description: Find bots through an authenticated daemon, retain their identity across connections and resolve a standing thread before messaging.
+---
+
+A front end can follow several daemons. Each conversation stays on the daemon that owns the bot. This client convention uses [wire version 1](./index.md) without adding frames, peer connections or server federation.
+
+## Choose a daemon
+
+Start with a host the user configured or an invitation the user chose. Across networks, a configured Tailscale DNS name such as `nas.tailnet.ts.net:7443` works wherever the device has DNS, routing and access to that host. Do not assume broadcast discovery crosses a tailnet. Never scan for hosts.
+
+Use [pairing](./tcp.md#pairing) and the existing TLS certificate check. A host alias selects routes. Only a verified connection with a saved certificate pin and an accepted device token can supply durable contacts. A change of certificate requires an explicit pairing decision. Keep old contacts separate even if the new server offers identical names and bot IDs. A bridge or local socket alone gives no TLS pin.
+
+## Directory policy
+
+In a bot file the owner may set top-level `contact = "public"` to offer the bot to authenticated readers. Omitting it or setting `"private"` excludes the bot from the directory and its search results. Existing files, generated chief and agent-created bots default to private. Agents cannot edit this key. Both values permit exact address lookup and preserve existing message permissions. Public does not enable daemon discovery. Private controls listing only. It cannot conceal an address someone has already seen or prevent guessing an exact name. The proposed `internal` value is unsupported pending the access rule change. Never rely on an invalid setting to disable a bot.
+
+### Administrative inventory
+
+The local operator shell, including an authenticated bridge to that socket, remains a management view. It includes the configured bots and tasks. Do not use it as a contact list. Paired devices and local observers receive session summaries, session decisions and non-bot projects in their general shell, without the management inventory. Use the directory for bots. For administration only, an operator can request `{"method":"subscribe_management","subscription":1}` to receive the full shell snapshot and subsequent updates. This follows the existing subscribe and unsubscribe protocol. The role check precedes the snapshot. Observers and agents receive `forbidden`. Never use this method as a contact source or fallback. Task management and decision commands use it on paired operators. This affects older paired clients that used the shell for task and bot navigation. Specific authorized thread reads still work. Owner administration, existing transcripts and arbitrary text are outside directory privacy.
+
+## Choose a bot
+
+After authentication an operator or observer may send either request body. Agents and unknown roles receive `forbidden`. An observer can read an existing conversation. Only operators may send messages. The authenticated device role remains authoritative.
+
+- `{"method":"list_contacts"}` returns only explicitly public bots. Search only this list. Never merge it with recent chats, the configured default, an administrative shell or saved contacts.
+- `{"method":"resolve_contact","address":"helper@home"}` requires an exact address, including the server name from the authenticated hello. It returns at most one public or private bot. A valid but unavailable address, wrong host, hidden target or missing name gives an empty list with no suggestions. A malformed address is a malformed request. Never probe partial names.
+- Both return `{"kind":"contacts","entries":[{"id":"00000000-0000-4000-8000-000000000007","name":"helper","standing_thread":null}]}`. A missing or null thread means the contact cannot currently be opened. The server checks live declarations, current bot identity and standing thread ownership. No notes, descriptions, permissions or credentials are included.
+- An older daemon can return `unknown_method`. Show directory unavailable and never fall back to the shell. Discard directory results on disconnect or change. Refresh on opening the picker and before acting. These are point-in-time responses, without a push or cache lifetime.
+
+Display `bot@host` from the returned name and hello. Persist the lowercase 64-digit TLS certificate fingerprint and advertised bot UUID as the key. Retain the exact address separately. An address match with another key requires a new user choice. If a bot is renamed, ask for its current address. Recheck the binding, address, ID, role and thread every time. Use the same paired client to send. Never retry an unknown outcome with a new command ID.
+
+For a transient view use `Client::session_contacts(None)` or `session_contacts(Some(&address))` and discard the result on disconnect. Only the verified pin and UUID form a durable key. A client that stores only that key can match a fresh public list or prompt again for an exact private address.
+
+In Rust call `Client::contacts()` or `client.add_contact(address)`. The latter resolves one address without writing a contact store. Pass the resulting `&Contact` to `subscribe_contact` for reading or `contact_thread` before sending. Mixed pins, bridges and sockets give `Unbound` for these durable contacts. A client may use manually configured local administration independently.
+
+## Open an existing conversation
+
+Use the selected client's `subscribe_contact(&contact)` to resolve the current standing thread and subscribe on that same connection as an operator or observer. Never open a child thread. Wait for a live subscription before displaying it as connected. A disconnected client, stale view, missing thread, changed target since selection or refused subscription cannot authorize an action. Discard the selection and refresh in those cases. Retain the displayed thread ID for comparison before sending. A subscription grants no write access. Resolve `contact_thread(&contact)` again for a send and check that it still describes the open conversation.
+
+Each client can represent a configured but disconnected host, an untrusted hint, and a live paired host separately. Use `Client::status()` for connection state and role. Do not promote a socket or bridge address into a durable TLS identity. A picker must keep inactive aliases disconnected and use the explicit directory even when viewing a local socket.

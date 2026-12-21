@@ -17,6 +17,7 @@ impl BotDocument {
         if let Some(id) = &file.id {
             root.insert("id", value(id.as_str()));
         }
+        root.insert("contact", value(file.contact.as_str()));
         root.insert("description", value(file.description.as_str()));
         root.insert("instructions", value(file.instructions.as_str()));
         if let Some(model) = &file.model {

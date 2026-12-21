@@ -928,3 +928,336 @@ autostart = false
     stop.send(()).unwrap();
     served.await.unwrap();
 }
+
+/// Pair through the public CLI, then open the host as a Rust front end does.
+async fn paired_client(server: &Home, role: &str, check_cli: bool) -> Client {
+    let device = Home::new();
+    let code = server.botd(&["pair", "--role", role, "--json"]);
+    assert!(code.status.success(), "{}", text(&code).1);
+    let code: serde_json::Value = serde_json::from_slice(&code.stdout).unwrap();
+    let add = device.botd(&[
+        "host",
+        "add",
+        "fixture",
+        code["uri"].as_str().unwrap(),
+        "--device",
+        role,
+    ]);
+    assert!(add.status.success(), "{}", text(&add).1);
+    if check_cli {
+        let listed = device.botd(&["--host", "fixture", "bots", "--json"]);
+        assert!(listed.status.success(), "{}", text(&listed).1);
+        let rows: Vec<botd_client::protocol::ContactEntry> =
+            serde_json::from_slice(&listed.stdout).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name.as_str(), "chief");
+    }
+    let paths = device.paths();
+    let config = botd_config::load(&Sources {
+        paths: &paths,
+        project_root: None,
+        env: &[],
+        flags: &[],
+    })
+    .unwrap()
+    .config;
+    let host = botd_client::Host::pick(&config, &paths, Some("fixture")).unwrap();
+    Client::connect(ConnectOptions {
+        routes: host.routes,
+        autostart: None,
+        name: "contacts".to_owned(),
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paired_contacts_do_not_follow_a_name_to_another_daemon() {
+    use botd_client::{ContactError, domain::BotId};
+
+    let mut servers = Vec::new();
+    for name in ["home", "office"] {
+        let home = Home::new();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        home.write_config(&format!(
+            "[server]\nname = \"{name}\"\nlisten = [\"127.0.0.1:{port}\"]\n"
+        ));
+        let bots = home.paths().path(Location::Bots);
+        std::fs::create_dir_all(&bots).unwrap();
+        std::fs::write(
+            bots.join("chief.toml"),
+            "instructions='hi'\ncontact='public'",
+        )
+        .unwrap();
+        std::fs::write(bots.join("hidden.toml"), "instructions='private'").unwrap();
+        let served = serve(&home).await;
+        servers.push((home, served));
+    }
+    let home = paired_client(&servers[0].0, "operator", true).await;
+    let office = paired_client(&servers[1].0, "operator", true).await;
+    let observer = paired_client(&servers[0].0, "observer", true).await;
+    let first = home.contacts().await.unwrap();
+    let second = office.contacts().await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert_eq!(first[0].address.to_string(), "chief@home");
+    assert_eq!(second[0].address.to_string(), "chief@office");
+    assert_ne!(first[0].key.fingerprint, second[0].key.fingerprint);
+    assert_eq!(observer.contacts().await.unwrap(), first);
+    observer_cannot_administer(&observer).await;
+    let contact = &first[0];
+    let private = home
+        .add_contact("hidden@home".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        observer.add_contact(private.address.clone()).await.unwrap(),
+        private
+    );
+    assert_eq!(
+        home.add_contact("hid@home".parse().unwrap()).await,
+        Err(ContactError::Unavailable)
+    );
+    assert_eq!(
+        home.add_contact("hidden@office".parse().unwrap()).await,
+        Err(ContactError::WrongDaemon)
+    );
+    let mut stale = contact.clone();
+    stale.key.bot = BotId::from_u128(42);
+    assert_eq!(
+        office.contact_thread(contact).await,
+        Err(ContactError::WrongDaemon)
+    );
+    assert_eq!(
+        home.contact_thread(&stale).await,
+        Err(ContactError::Unavailable)
+    );
+    assert_eq!(
+        observer.contact_thread(contact).await,
+        Err(ContactError::Forbidden)
+    );
+    assert_eq!(
+        client(&servers[0].0).await.contacts().await,
+        Err(ContactError::Unbound)
+    );
+    let thread = home.contact_thread(contact).await.unwrap();
+    for c in [&home, &observer] {
+        let mut shell = c.subscribe_shell();
+        let view = shell.wait_for(|v| v.sync == SyncState::Live).await.unwrap();
+        let snapshot = &view.mirror.as_ref().unwrap().shell;
+        assert!(!serde_json::to_string(snapshot).unwrap().contains("hidden"));
+    }
+    assert!(matches!(
+        office.subscribe_contact(contact).await,
+        Err(ContactError::WrongDaemon)
+    ));
+    verify_contact_message(&home, &observer, thread, contact).await;
+    verify_contact_message(
+        &home,
+        &observer,
+        home.contact_thread(&private).await.unwrap(),
+        &private,
+    )
+    .await;
+    check_directory_reload(&servers[0].0, &home, contact).await;
+    verify_revoked(&servers[0].0, &home, &private).await;
+    for (_, (stop, served)) in servers {
+        stop.send(()).unwrap();
+        served.await.unwrap();
+    }
+}
+
+async fn verify_contact_message(
+    home: &Client,
+    observer: &Client,
+    thread: ThreadId,
+    contact: &botd_client::Contact,
+) {
+    use botd_client::{CommandError, protocol::ErrorCode};
+
+    let turn = TurnId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0001);
+    let command = ThreadCommand::SendMessage {
+        turn,
+        item: ItemId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0002),
+        message: UserMessage {
+            text: "hello from the paired device".into(),
+            attachments: vec![],
+        },
+    };
+    assert!(matches!(
+        observer
+            .thread_command(thread, botd_client::command_id(), command.clone())
+            .await,
+        Err(CommandError::Server {
+            code: ErrorCode::Forbidden,
+            ..
+        })
+    ));
+    let sent = home
+        .thread_command(thread, botd_client::command_id(), command)
+        .await
+        .unwrap();
+    assert!(matches!(sent, CommandOutcome::Accepted { .. }), "{sent:?}");
+    let mut transcript = observer.subscribe_contact(contact).await.unwrap();
+    tokio::time::timeout(
+        PATIENCE,
+        transcript.wait_for(|v| {
+            v.mirror
+                .as_ref()
+                .and_then(|m| m.stream.thread())
+                .and_then(|t| t.turn(turn))
+                .is_some()
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+async fn check_directory_reload(server: &Home, client: &Client, old: &botd_client::Contact) {
+    let mut admin = client.subscribe_management();
+    let owners = admin.wait_for(|v| v.sync == SyncState::Live).await.unwrap();
+    assert_eq!(owners.mirror.as_ref().unwrap().shell.bots.len(), 2);
+    drop(owners);
+    let mut live = client.subscribe_shell();
+    drop(live.wait_for(|v| v.sync == SyncState::Live).await.unwrap());
+    let missing = client
+        .capture(
+            botd_client::command_id(),
+            botd_client::NewCapture {
+                text: "test".into(),
+                bot: Some("missing".parse().unwrap()),
+                project: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(!missing.to_string().contains("hidden"));
+    let local = crate::client(server).await;
+    let rows = local.session_contacts(None).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name.as_str(), "chief");
+    let path = server.paths().path(Location::Bots).join("chief.toml");
+    std::fs::write(&path, "instructions='same'\ncontact='private'").unwrap();
+    tokio::time::timeout(PATIENCE, async {
+        while !client.contacts().await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(client.add_contact(old.address.clone()).await.unwrap(), *old);
+    assert!(
+        client
+            .describe_server()
+            .await
+            .unwrap()
+            .default_bot
+            .is_none()
+    );
+    std::fs::write(
+        server.paths().path(Location::Bots).join("later.toml"),
+        "instructions='added'",
+    )
+    .unwrap();
+    std::fs::write(
+        &path,
+        "id='0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7'\ninstructions='new'\ncontact='public'",
+    )
+    .unwrap();
+    tokio::time::timeout(PATIENCE, async {
+        while !client
+            .contacts()
+            .await
+            .unwrap()
+            .iter()
+            .any(|c| c.key != old.key)
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(client.contact_thread(old).await.is_err());
+    let view = live.view();
+    let shell = &view.mirror.as_ref().unwrap().shell;
+    assert_eq!(shell.bots.len(), 0);
+    assert!(!serde_json::to_string(shell).unwrap().contains("later"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "set BOTD_LEGACY_BIN to a daemon before list_contacts"]
+async fn older_daemon_has_no_directory_fallback() {
+    use botd_client::ContactError;
+    let home = Home::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    home.write_config(&format!(
+        "[server]\nname='legacy'\nlisten=['127.0.0.1:{port}']\n[memory]\nserver='off'"
+    ));
+    let mut daemon = tokio::process::Command::new(std::env::var_os("BOTD_LEGACY_BIN").unwrap())
+        .arg("serve")
+        .env_clear()
+        .envs(home.vars())
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .current_dir(home.path())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(PATIENCE, async {
+        while !home.paths().path(Location::Socket).exists() {
+            assert!(daemon.try_wait().unwrap().is_none());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let device = paired_client(&home, "operator", false).await;
+    assert_eq!(device.contacts().await, Err(ContactError::Unsupported));
+    assert_eq!(
+        device.add_contact("chief@legacy".parse().unwrap()).await,
+        Err(ContactError::Unsupported)
+    );
+    assert_eq!(device.describe_server().await.unwrap().name, "legacy");
+    daemon.kill().await.unwrap();
+}
+
+async fn verify_revoked(server: &Home, home: &Client, private: &botd_client::Contact) {
+    let admin = client(server).await;
+    let device = home
+        .list_devices()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|d| d.device.as_str() == "operator")
+        .unwrap();
+    assert!(admin.revoke_device(device.device).await.unwrap() > 0);
+    tokio::time::timeout(PATIENCE, async {
+        while home.contacts().await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(home.contact_thread(private).await.is_err());
+}
+
+async fn observer_cannot_administer(observer: &Client) {
+    let mut denied = observer.subscribe_management();
+    let failure = tokio::time::timeout(
+        PATIENCE,
+        denied.wait_for(|v| matches!(v.sync, SyncState::Failed(_))),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(failure.mirror.is_none());
+    drop(failure);
+}

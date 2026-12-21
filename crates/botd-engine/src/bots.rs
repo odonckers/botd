@@ -65,6 +65,7 @@ const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d62_6f74_7300_0000_0000_000
 pub struct BotDecl {
     pub id: BotId,
     pub name: BotName,
+    pub contact: botd_config::value::ContactMode,
     pub description: String,
     pub instructions: String,
     /// The profile, model and permission mode the standing
@@ -96,6 +97,7 @@ impl BotDecl {
                 name.as_bytes(),
             )),
             name: BotName::new(name).expect("a test bot has a valid name"),
+            contact: botd_config::value::ContactMode::Private,
             description: String::new(),
             instructions: String::new(),
             profile: ProfileId("fake".to_owned()),
@@ -118,6 +120,7 @@ impl BotDecl {
     /// The steps it holds for approval stay held.
     pub(crate) fn narrowed(&self) -> Self {
         let mut bot = self.clone();
+        bot.contact = botd_config::value::ContactMode::Private;
         bot.access.talk_to.clear();
         bot.access.delegate_to.clear();
         bot.access.oversee = Oversee::None;
@@ -221,6 +224,22 @@ impl Registry {
 }
 
 impl Engine {
+    /// Current human directory or one exact name. Never derive visibility
+    /// from a historical declaration in the log.
+    pub fn contact_bots(&self, exact: Option<&str>) -> Vec<(BotId, BotName)> {
+        self.shared
+            .bots
+            .directory()
+            .all()
+            .iter()
+            .filter(|bot| match exact {
+                Some(name) => bot.name.as_str() == name,
+                None => bot.contact == botd_config::value::ContactMode::Public,
+            })
+            .map(|bot| (bot.id, bot.name.clone()))
+            .collect()
+    }
+
     /// Makes these the bots, and sees that each has what it needs: a stream
     /// that knows its name, a home project and its standing thread. A bot
     /// that is no longer declared is removed, and keeps its history.

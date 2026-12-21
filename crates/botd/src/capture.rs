@@ -6,7 +6,7 @@ use botd_client::domain::{BotName, CommandId};
 use botd_client::{NewCapture, command_id};
 use clap::Args;
 
-use crate::session::{fail, retried, run, shell};
+use crate::session::{fail, management, retried, run};
 use crate::tasks;
 
 #[derive(Args)]
@@ -54,7 +54,7 @@ pub fn capture(args: &Capture, flags: &[String]) -> ExitCode {
         })
         .await?;
         println!("{capture}");
-        let shell = shell(&client).await?;
+        let shell = management(&client).await?;
         let name = shell.bot(owner).map_or("the bot", |b| b.name.as_str());
         eprintln!("{name} took the thought");
         Ok(())

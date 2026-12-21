@@ -47,6 +47,51 @@ pub(crate) struct Shell {
 }
 
 impl Shell {
+    fn session(&self, id: ThreadId) -> bool {
+        self.threads
+            .get(&id)
+            .is_some_and(|thread| thread.bot.is_none())
+    }
+
+    /// The general shell never doubles as a bot name index. Even the title
+    /// and path of a bot's home project can reveal its name.
+    pub(crate) fn sessions(&self, homes: &std::path::Path) -> ShellSnapshot {
+        let mut view = self.snapshot();
+        view.projects
+            .retain(|p| !std::path::Path::new(&p.root).starts_with(homes));
+        view.threads.retain(|t| t.bot.is_none());
+        view.decisions.retain(|d| self.session(d.thread));
+        view.agent_decisions.retain(|d| self.session(d.thread));
+        view.bots.clear();
+        view.tasks.clear();
+        view
+    }
+
+    pub(crate) fn session_changes(
+        &self,
+        event: &botd_protocol::ShellEvent,
+        homes: &std::path::Path,
+    ) -> botd_protocol::ShellEvent {
+        let changes = event
+            .changes
+            .iter()
+            .filter(|change| match change {
+                ShellChange::ProjectUpserted { project } => {
+                    !std::path::Path::new(&project.root).starts_with(homes)
+                }
+                ShellChange::ThreadUpserted { thread } => thread.bot.is_none(),
+                ShellChange::DecisionOpened { decision } => self.session(decision.thread),
+                ShellChange::AgentDecisionOpened { decision } => self.session(decision.thread),
+                ShellChange::ProjectRemoved { .. }
+                | ShellChange::DecisionClosed { .. }
+                | ShellChange::AgentDecisionClosed { .. } => true,
+                _ => false,
+            })
+            .cloned()
+            .collect();
+        botd_protocol::ShellEvent { changes }
+    }
+
     pub(crate) fn snapshot(&self) -> ShellSnapshot {
         ShellSnapshot {
             projects: self.projects.values().cloned().collect(),

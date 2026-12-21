@@ -35,7 +35,7 @@ botd bots
 botd bots --json   # names and ids, for scripts
 ```
 
-Lists the bots and what each is doing. To add or change a bot, edit its [bot file](./configuration.md#bot-files); botd picks the change up from the bot's next turn.
+On the local operator socket this is an administrative inventory of bots and their state. A bridge to the operator socket has the same access. For a paired host it lists the [public directory](./specs/wire/contacts.md) only. An older host without directory support returns an error. To add or change a bot, edit its [bot file](./configuration.md#bot-files); botd picks the change up from the bot's next turn.
 
 ## `botd ask`
 

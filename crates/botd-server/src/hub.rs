@@ -57,6 +57,7 @@ pub(crate) type ConnId = u64;
 /// told to take again.
 #[derive(Clone)]
 pub(crate) struct Outbox {
+    pub(crate) management: bool,
     frames: mpsc::Sender<ServerFrame>,
     resync: Lost,
 }
@@ -75,11 +76,12 @@ pub(crate) struct Inbox {
 }
 
 impl Outbox {
-    pub(crate) fn new() -> (Self, Inbox) {
+    pub(crate) fn new(management: bool) -> (Self, Inbox) {
         let (tx, rx) = mpsc::channel(OUTBOX_FRAMES);
         let lost = Lost::default();
         (
             Self {
+                management,
                 frames: tx,
                 resync: lost.clone(),
             },
@@ -133,6 +135,10 @@ impl Lost {
 
 /// What connections ask of the hub.
 pub(crate) enum Msg {
+    Contacts {
+        address: Option<botd_domain::Address>,
+        reply: oneshot::Sender<Answer>,
+    },
     Subscribe {
         conn: ConnId,
         outbox: Outbox,
@@ -195,6 +201,7 @@ struct Sub {
 }
 
 struct Hub {
+    homes: std::path::PathBuf,
     engine: Engine,
     model: ReadModel,
     shell: Shell,
@@ -207,12 +214,14 @@ struct Hub {
 /// Starts the hub. Returns once it has folded the log, with the task, which
 /// ends when every sender is dropped.
 pub(crate) async fn start(
+    homes: std::path::PathBuf,
     engine: Engine,
     settings: watch::Receiver<notify::Settings>,
 ) -> Result<(mpsc::UnboundedSender<Msg>, tokio::task::JoinHandle<()>), EngineError> {
     let committed = engine.subscribe();
     let deltas = engine.subscribe_deltas();
     let mut hub = Hub {
+        homes,
         router: Router::new(engine.clone(), settings),
         engine,
         model: ReadModel::default(),
@@ -329,10 +338,22 @@ impl Hub {
         };
         // Built and measured once, for the first subscriber that wants it.
         let mut shell_body = None;
+        let mut sessions = None;
         let mut thread_body = None;
         let mut lost = Vec::new();
         for (key, sub) in &mut self.subs {
             let body = match (&sub.target, thread) {
+                (Target::Shell, _) if !sub.outbox.management => {
+                    let Some(changes) = shell.as_ref() else {
+                        continue;
+                    };
+                    let filtered = sessions
+                        .get_or_insert_with(|| self.shell.session_changes(changes, &self.homes));
+                    if filtered.changes.is_empty() {
+                        continue;
+                    }
+                    fits(filtered).then(|| EventBody::Shell(filtered.clone()))
+                }
                 (Target::Shell, _) if shell.is_some() => shell_body
                     .get_or_insert_with(|| {
                         let shell = shell.clone().expect("checked above");
@@ -386,8 +407,38 @@ impl Hub {
         }
     }
 
+    fn contacts(&self, address: Option<&botd_domain::Address>) -> Vec<botd_protocol::ContactEntry> {
+        if address.is_some_and(|a| a.daemon_name() != self.engine.identity().daemon()) {
+            return Vec::new();
+        }
+        self.engine
+            .contact_bots(address.map(botd_domain::Address::name))
+            .into_iter()
+            .filter_map(|(id, name)| {
+                let bot = self.model.bot(id)?;
+                if bot.is_removed() || bot.name() != &name {
+                    return None;
+                }
+                let standing_thread = bot.standing().map(|s| s.thread).filter(|thread| {
+                    self.model
+                        .thread(*thread)
+                        .is_some_and(|t| t.role().standing_bot() == Some(id) && !t.is_archived())
+                });
+                Some(botd_protocol::ContactEntry {
+                    id,
+                    name,
+                    standing_thread,
+                })
+            })
+            .collect()
+    }
+
     async fn handle(&mut self, msg: Msg) {
         match msg {
+            Msg::Contacts { address, reply } => {
+                let entries = self.contacts(address.as_ref());
+                let _ = reply.send(Ok(ResponseBody::Contacts { entries }));
+            }
             Msg::Subscribe {
                 conn,
                 outbox,
@@ -503,7 +554,11 @@ impl Hub {
         let resumed = match (target, after.filter(|a| high.is_some_and(|h| *a <= h))) {
             // The shell keeps no history to resume from.
             (Target::Shell, _) => {
-                let shell = self.shell.snapshot();
+                let shell = if outbox.management {
+                    self.shell.snapshot()
+                } else {
+                    self.shell.sessions(&self.homes)
+                };
                 if !fits(&shell) {
                     return too_large("the shell");
                 }

@@ -472,6 +472,9 @@ table! {
         /// The bot's stable id, which keeps its standing thread and its history when the file is
         /// renamed. Without it the id comes from the file name. No two files may have one id.
         id: Uuid = (? "derived from the name"), Live, Machine, Never("the id makes a bot the bot it is, with its history and memory");
+        /// Whether to list this bot in the authenticated contact directory. Public lists it.
+        /// Private requires an exact address. Neither grants permission to send.
+        contact: ContactMode = r#""private""#, Live, Machine, Never("only the owner may list a bot in the contact directory");
         /// Shown beside the bot in front ends and in `botd run --help`.
         description: String = r#""""#, Live, Machine, Free;
         /// Standing instructions, given to the agent ahead of everything else in its thread.
