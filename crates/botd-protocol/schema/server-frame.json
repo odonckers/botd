@@ -561,6 +561,10 @@
       "description": "A projection of the saved file, separate from the running bot.",
       "type": "object",
       "properties": {
+        "atomic_description_avatar": {
+          "description": "Exactly one description operation and one animation operation together.",
+          "type": "boolean"
+        },
         "avatar": {
           "anyOf": [
             {

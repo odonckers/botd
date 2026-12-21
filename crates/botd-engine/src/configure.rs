@@ -100,6 +100,7 @@ impl Subject<'_> {
 enum Write {
     /// A key of a file with a schema.
     Key(ResolvedKey, Change),
+    Presentation(std::sync::Arc<botd_config::BotPresentation>),
     /// The whole text of a soul.
     Soul(String),
 }
@@ -123,7 +124,7 @@ impl Planned {
     pub(crate) fn key(&self) -> Option<&ResolvedKey> {
         match &self.write {
             Write::Key(key, _) => Some(key),
-            Write::Soul(_) => None,
+            Write::Presentation(_) | Write::Soul(_) => None,
         }
     }
 
@@ -149,6 +150,7 @@ impl Planned {
         let what = match &self.write {
             Write::Key(key, Change::Set { .. }) => format!("Set `{}`", key.path()),
             Write::Key(key, Change::Unset { .. }) => format!("Remove `{}`", key.path()),
+            Write::Presentation(_) => "Edit description and animation".to_owned(),
             Write::Soul(_) => "Replace the soul".to_owned(),
         };
         format!("{what} in `{}`:\n\n{}", self.shown_file, self.diff)
@@ -162,6 +164,9 @@ impl Planned {
             }
             Write::Key(key, Change::Unset { .. }) => {
                 format!("removed `{}` from {}", key.path(), self.shown_file)
+            }
+            Write::Presentation(_) => {
+                format!("edited description and animation in {}", self.shown_file)
             }
             Write::Soul(_) => format!("replaced the soul in {}", self.shown_file),
         }
@@ -183,6 +188,16 @@ impl Planned {
                     applied.after,
                     applied.diff,
                     applied.restricted,
+                )
+            }
+            Write::Presentation(plan) => {
+                plan.apply(waiting)
+                    .map_err(|e| ConfigError::from_config(&e))?;
+                (
+                    self.before.clone(),
+                    self.after.clone(),
+                    self.diff.clone(),
+                    false,
                 )
             }
             Write::Soul(text) => {
@@ -453,6 +468,10 @@ impl Engine {
 pub enum FormEdit {
     Description(Option<String>),
     Avatar(Option<botd_config::value::Avatar>),
+    Presentation {
+        description: Option<String>,
+        avatar: Option<botd_config::value::Avatar>,
+    },
 }
 
 /// One outstanding form per authenticated connection. Never serialize or
@@ -545,6 +564,36 @@ impl Engine {
                 return Err(conflict());
             }
             let (field, value) = match edit {
+                FormEdit::Presentation {
+                    description,
+                    avatar,
+                } => {
+                    let located = folder.locate(&file)?;
+                    if let Some(text) = &description {
+                        ConfigChange::Set {
+                            file,
+                            key: "description".into(),
+                            value: botd_config::quote_string(text),
+                        }
+                        .check()
+                        .map_err(|e| ConfigError::invalid(e.to_string()))?;
+                    }
+                    let plan = botd_config::BotPresentation::plan(
+                        &located.path,
+                        &form.before,
+                        description,
+                        avatar,
+                    )
+                    .map_err(|e| ConfigError::from_config(&e))?;
+                    return Ok(Planned {
+                        file: located.path,
+                        shown_file: located.shown,
+                        before: form.before,
+                        after: plan.after().to_owned(),
+                        diff: plan.diff(),
+                        write: Write::Presentation(std::sync::Arc::new(plan)),
+                    });
+                }
                 FormEdit::Description(text) => ("description", text),
                 FormEdit::Avatar(icon) => ("avatar", icon.map(|v| v.as_str().to_owned())),
             };

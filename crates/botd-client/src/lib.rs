@@ -136,6 +136,8 @@ pub enum CommandError {
     /// The connection dropped after the request was sent. Retry a command
     /// with the same id.
     OutcomeUnknown,
+    /// This snapshot cannot be submitted as a combined edit. Nothing was sent.
+    UnsupportedBatch,
     /// The server answered with an error.
     Server { code: ErrorCode, message: String },
 }
@@ -146,6 +148,9 @@ impl fmt::Display for CommandError {
             Self::NotConnected => f.write_str("not connected to the server; nothing was sent"),
             Self::OutcomeUnknown => f.write_str(
                 "the connection dropped before the server answered; retry with the same command id",
+            ),
+            Self::UnsupportedBatch => f.write_str(
+                "This server cannot save description and animation together. Nothing was sent.",
             ),
             Self::Server { message, .. } => f.write_str(message),
         }
@@ -461,6 +466,9 @@ impl Client {
         form: &botd_protocol::BotSettings,
         edits: Vec<botd_protocol::BotSettingEdit>,
     ) -> Result<(), CommandError> {
+        if edits.len() > 1 && (!form.atomic_description_avatar || form.avatar.is_none()) {
+            return Err(CommandError::UnsupportedBatch);
+        }
         match self
             .request(RequestBody::SaveBotSettings {
                 bot: form.bot,
