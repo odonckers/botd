@@ -1,0 +1,15 @@
+services:
+  botd:
+    image: ${LAB_IMAGE:?}
+    container_name: ${COMPOSE_PROJECT_NAME}-botd
+    restart: "no"
+    ports:
+      - "127.0.0.1::7443"
+  botd-mem:
+    image: ${LAB_IMAGE:?}
+    container_name: ${COMPOSE_PROJECT_NAME}-mem
+    restart: "no"
+
+volumes:
+  home:
+  projects:
