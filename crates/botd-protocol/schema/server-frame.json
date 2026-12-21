@@ -523,6 +523,27 @@
         "media_type"
       ]
     },
+    "AvatarSetting": {
+      "description": "Supported built-in animations for this server. Never includes the poster.",
+      "type": "object",
+      "properties": {
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "choices"
+      ]
+    },
     "BotId": {
       "description": "A bot: a named agent with a stream, a standing thread and a memory.\nIt comes from the bot's file, so renaming the file keeps it.",
       "type": "string",
@@ -540,6 +561,16 @@
       "description": "A projection of the saved file, separate from the running bot.",
       "type": "object",
       "properties": {
+        "avatar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AvatarSetting"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "bot": {
           "$ref": "#/$defs/BotId"
         },

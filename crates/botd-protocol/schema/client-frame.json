@@ -376,7 +376,7 @@
       "pattern": "^[a-z0-9-]{1,64}$"
     },
     "BotSettingEdit": {
-      "description": "The only fields a conditional description form may submit.",
+      "description": "The only fields a conditional bot form may submit.",
       "oneOf": [
         {
           "type": "object",
@@ -400,6 +400,34 @@
             "op": {
               "type": "string",
               "const": "clear_description"
+            }
+          },
+          "required": [
+            "op"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "set_avatar"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clear_avatar"
             }
           },
           "required": [
