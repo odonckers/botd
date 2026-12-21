@@ -61,7 +61,14 @@ impl Engine {
             text: request.text,
             project,
         };
-        match stream::bot_fact(&self.shared, bot, command, origin, move |s| s.decide(&fact)).await?
+        let shared = std::sync::Arc::clone(&self.shared);
+        match stream::bot_fact(&self.shared, bot, command, origin, move |s| {
+            if !shared.bots.directory().human_target(bot) {
+                return Err(botd_domain::Rejection::NotCreated);
+            }
+            s.decide(&fact)
+        })
+        .await?
         {
             Outcome::Accepted { .. } => Ok(Captured { capture, bot }),
             Outcome::Rejected(rejection) => Err(SubmitError::Rejected {

@@ -826,7 +826,7 @@ impl Scalar for botd_domain::NotifiedEvent {
 
 choice! {
     Avatar { Orbit = "orbit", Blink = "blink", Bounce = "bounce" }
-    ContactMode { Private = "private", Public = "public" }
+    ContactMode { Private = "private", Public = "public", Internal = "internal" }
     DeviceRole { Operator = "operator", Observer = "observer" }
     LogLevel { Error = "error", Warn = "warn", Info = "info", Debug = "debug", Trace = "trace" }
     Durability { Full = "full", Normal = "normal" }

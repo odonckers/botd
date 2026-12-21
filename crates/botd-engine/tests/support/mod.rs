@@ -53,6 +53,7 @@ pub fn bot(root: &Path, name: &str, id: BotId, soul: Option<&str>) -> BotDecl {
         name: BotName::new(name).unwrap(),
         avatar: declaration.file.avatar,
         contact: declaration.file.contact,
+        internal_senders: Vec::new(),
         description: format!("The bot {name}."),
         instructions: format!("You are {name}."),
         profile: ProfileId(HARNESS.to_owned()),

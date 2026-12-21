@@ -9,14 +9,15 @@ Offer “Connect to your server” with an invitation or a saved host. Verify th
 
 ## Coverage
 
-Generate the matching build's [configuration](../../configuration.md) schema with `botd config schema --file bot --format json`. The CLI reads its own build's schema. A remote server may differ. Disable unfamiliar edits until support is known. These 20 keys are machine scoped and marked live. The file name supplies the bot name. Omission restores the default or inheritance. Only instructions is required.
+Generate the matching build's [configuration](../../configuration.md) schema with `botd config schema --file bot --format json`. The CLI reads its own build's schema. A remote server may differ. Disable unfamiliar edits until support is known. These 21 keys are machine scoped and marked live. The file name supplies the bot name. Omission restores the default or inheritance. Only instructions is required.
 
 | Key | Type and constraints | When omitted |
 | --- | --- | --- |
 | `id` | Unique UUID string. Treat as identity and keep read-only in a normal editor | Derived from name |
-| `contact` | String, private or public | private |
+| `contact` | String, private, public or internal | private |
 | `avatar` | String, orbit, blink or bounce | No animation |
 | `avatar_still` | Write-only local [PNG path](./contacts.md#contact-icons), avatars/ plus 1–64 lowercase ASCII letters, digits or hyphens and .png | No still |
+| `internal_senders` | Owner-only list of explicit local sender UUIDs for an internal bot. Each sender must literally name the recipient in talk_to | Empty list |
 | `description` | String | Empty |
 | `instructions` | String | Required |
 | `model` | String, profile/model or empty | threads.default_model |
@@ -47,7 +48,7 @@ Names in access lists use lowercase ASCII letters, digits and hyphens. The serve
 | Restore defaults | Unset an optional key. Removing instructions fails validation |
 | Soul content | Separate whole-text replacement on a bot with a soul path. Distinct from changing the path or its access policy |
 
-The daemon identifies the caller. Agent configuration follows separate grants and approvals. Agents cannot change identity, contact visibility or icons. Permission and access edits by agents require approval. Keep management controls separate from contact search.
+The daemon identifies the caller. Agent configuration follows separate grants and approvals. Agents cannot change identity, contact visibility, internal senders or icons. Permission and access edits by agents require approval. Keep management controls separate from contact search.
 
 Example request body for a known supporting server and an existing bot:
 

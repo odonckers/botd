@@ -643,3 +643,23 @@ fn avatar_settings_are_optional_and_confined() {
         assert!(parse(&format!("avatar_still='{name}'")).is_err());
     }
 }
+
+#[test]
+fn internal_grants_are_uuids_and_default_to_nobody() {
+    let path = std::path::Path::new("worker.toml");
+    let parse = |s: &str| {
+        botd_config::BotDocument::parse(
+            path,
+            &format!("instructions='work'\ncontact='internal'\n{s}"),
+        )
+    };
+    assert_eq!(parse("").unwrap().file.internal_senders.len(), 0);
+    for invalid in ["all", "manager", "chief", "chief@office", ""] {
+        assert!(parse(&format!("internal_senders=['{invalid}']")).is_err());
+    }
+    let doc = parse("internal_senders=['0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7']").unwrap();
+    assert_eq!(
+        botd_config::BotDocument::parse(path, &doc.to_toml("")).unwrap(),
+        doc
+    );
+}

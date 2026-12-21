@@ -75,7 +75,20 @@ impl Actor {
         };
         let id = effects::derived("receive", self.id, handed.as_uuid());
         let origin = effect.origin.clone();
-        match stream::bot_fact(&self.shared, spec.to, id, origin, move |s| {
+        let shared = std::sync::Arc::clone(&self.shared);
+        match stream::bot_fact(&self.shared, spec.to, id, origin.clone(), move |s| {
+            let dir = shared.bots.directory();
+            let to = dir
+                .unique(s.id())
+                .ok_or(botd_domain::Rejection::NotCreated)?;
+            if to.internal()
+                && (!dir.authenticated_sender(bot, &shared.identity, &origin)
+                    || !dir
+                        .unique(bot)
+                        .is_some_and(|sender| dir.reach(sender, to).hand_off))
+            {
+                return Err(botd_domain::Rejection::NotCreated);
+            }
             s.decide(&command)
         })
         .await
@@ -110,6 +123,11 @@ impl Actor {
             })
         else {
             return Ok(None);
+        };
+        let outcome = if self.shared.bots.directory().admits(bot, origin) {
+            outcome
+        } else {
+            "outcome withheld".into()
         };
         Ok(Some(Handout::BotFact(
             origin,

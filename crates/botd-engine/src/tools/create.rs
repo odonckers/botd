@@ -244,6 +244,7 @@ fn file_of(
             avatar: None,
             avatar_still: None,
             contact: botd_config::value::ContactMode::Private,
+            internal_senders: Vec::new(),
             id: None,
             description: call.description.clone().unwrap_or_default(),
             instructions: call.instructions.clone(),
