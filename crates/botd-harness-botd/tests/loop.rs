@@ -2238,3 +2238,80 @@ async fn a_fetch_in_approval_required_waits_for_the_user_and_a_denial_keeps_it_f
     assert!(fake.all().iter().all(|r| r.path != "/page"));
     assert!(history_text(&fake.chats()[1]).contains("denied"));
 }
+
+#[tokio::test]
+async fn a_fork_of_a_closed_thread_keeps_both_histories_separate_on_reopen() {
+    let fake = Fake::start(scripted(vec![
+        say("shared reply"),
+        say("parent reply"),
+        say("child reply"),
+        say("parent later"),
+        say("child later"),
+    ]))
+    .await;
+    let rig = rig_with(Api::Openai, fake.url(), None, None);
+    let mode = PermissionMode::ApprovalRequired;
+    let child = ThreadId::from_u128(0x78);
+    let mut original = rig.open().await;
+    let parent_id = ensure(&original, THREAD, mode, Tools::all(), None).await;
+    for (n, prompt) in [(1, "shared prompt"), (2, "parent prompt")] {
+        turn(&original, THREAD, n, mode, prompt).await;
+        assert_eq!(
+            outcome(&until_end(&mut original.events).await),
+            TurnOutcome::Completed
+        );
+    }
+    original.runtime.close().await;
+    drop(original);
+
+    // No thread is hosted here. The fork must find the source on disk.
+    let fork = rig.open().await;
+    let child_id = fork
+        .runtime
+        .fork(ForkThread {
+            source: THREAD,
+            up_to: Some(TurnId::from_u128(1)),
+            target: child,
+        })
+        .await
+        .unwrap()
+        .0;
+    assert_ne!(parent_id, child_id);
+    fork.runtime.close().await;
+    drop(fork);
+
+    for (thread, id, n, prompt) in [
+        (child, &child_id, 3, "child prompt"),
+        (THREAD, &parent_id, 4, "parent follow-up"),
+        (child, &child_id, 5, "child follow-up"),
+    ] {
+        let mut reopened = rig.open().await;
+        assert_eq!(
+            ensure(&reopened, thread, mode, Tools::all(), Some(id)).await,
+            *id
+        );
+        turn(&reopened, thread, n, mode, prompt).await;
+        assert_eq!(
+            outcome(&until_end(&mut reopened.events).await),
+            TurnOutcome::Completed
+        );
+        reopened.runtime.close().await;
+    }
+    let chats = fake.chats();
+    assert_eq!(chats.len(), 5);
+    let initial = history_text(&chats[2]);
+    assert!(initial.contains("shared reply") && initial.contains("child prompt"));
+    assert!(!initial.contains("parent prompt") && !initial.contains("parent reply"));
+    for (index, own, other) in [(3, "parent", "child"), (4, "child", "parent")] {
+        let history = history_text(&chats[index]);
+        for marker in ["shared prompt", "shared reply"] {
+            assert_eq!(history.matches(marker).count(), 1, "{marker}");
+        }
+        for suffix in ["prompt", "reply", "follow-up", "later"] {
+            assert!(!history.contains(&format!("{other} {suffix}")));
+        }
+        for suffix in ["prompt", "reply", "follow-up"] {
+            assert!(history.contains(&format!("{own} {suffix}")));
+        }
+    }
+}
