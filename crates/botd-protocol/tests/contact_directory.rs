@@ -1,4 +1,4 @@
-//! Shared wire examples. Internal policy is a pending expectation only.
+//! Shared wire examples. Only an exact, human-addressable entry may resolve.
 use botd_protocol::{RequestBody, ResponseBody};
 use serde_json::Value;
 
@@ -10,7 +10,10 @@ fn directory_examples_use_the_published_wire() {
     for case in cases
         .iter()
         .chain(fixture["changes"][0]["then"].as_array().unwrap())
-        .chain([&fixture["changes"][1]["then"]])
+        .chain([
+            &fixture["changes"][1]["then"],
+            &fixture["internal"]["exact"],
+        ])
     {
         let request: RequestBody = serde_json::from_value(case["request"].clone()).unwrap();
         assert_eq!(serde_json::to_value(&request).unwrap(), case["request"]);
@@ -35,6 +38,10 @@ fn directory_examples_use_the_published_wire() {
             _ => panic!("expected a directory request"),
         }
     }
+    assert_eq!(
+        fixture["internal"]["exact"]["response"]["entries"],
+        serde_json::json!([])
+    );
     assert_ne!(
         cases[2]["response"]["entries"][0]["id"],
         fixture["changes"][1]["then"]["response"]["entries"][0]["id"]

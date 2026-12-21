@@ -473,8 +473,11 @@ table! {
         /// renamed. Without it the id comes from the file name. No two files may have one id.
         id: Uuid = (? "derived from the name"), Live, Machine, Never("the id makes a bot the bot it is, with its history and memory");
         /// Whether to list this bot in the authenticated contact directory. Public lists it.
-        /// Private requires an exact address. Neither grants permission to send.
+        /// Private requires an exact address. Internal excludes human contact and messaging.
         contact: ContactMode = r#""private""#, Live, Machine, Never("only the owner may list a bot in the contact directory");
+        /// Individually approved local sender UUIDs for an internal bot. A sender must declare its own `id` and
+        /// also name this bot directly in `talk_to`. Groups and replies do not count.
+        internal_senders: Vec<Uuid> = "[]", Live, Machine, Never("only the owner approves individual senders");
         /// Shown beside the bot in front ends and in `botd run --help`.
         description: String = r#""""#, Live, Machine, Free;
         /// Standing instructions, given to the agent ahead of everything else in its thread.
@@ -500,7 +503,7 @@ table! {
         /// bot file, makes the file unusable and names the bots involved.
         reports_to: ReportsTo = r#""""#, Live, Machine, ACCESS;
         /// Bots it may message on its own: names, and the groups `manager`, `reports`, `team`,
-        /// `peers` and `all`. A bot may always answer a message it received.
+        /// `peers` and `all`. A bot may always answer a public or private bot that messaged it.
         talk_to: Vec<Target> = "[]", Live, Machine, ACCESS;
         /// Bots it may hand tasks to, named as in `talk_to`. The outcome comes back to it, and its
         /// own task waits for it. Empty by default: a bot hands a task to no bot until its file

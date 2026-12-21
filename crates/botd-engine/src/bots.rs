@@ -66,6 +66,7 @@ pub struct BotDecl {
     pub id: BotId,
     pub name: BotName,
     pub contact: botd_config::value::ContactMode,
+    pub internal_senders: Vec<BotId>,
     pub description: String,
     pub instructions: String,
     /// The profile, model and permission mode the standing
@@ -87,6 +88,10 @@ pub struct BotDecl {
 }
 
 impl BotDecl {
+    pub(crate) fn internal(&self) -> bool {
+        self.contact == botd_config::value::ContactMode::Internal
+    }
+
     /// A bot called `name` with no soul and no access, for unit tests.
     #[cfg(test)]
     pub(crate) fn for_tests(name: &str) -> Self {
@@ -98,6 +103,7 @@ impl BotDecl {
             )),
             name: BotName::new(name).expect("a test bot has a valid name"),
             contact: botd_config::value::ContactMode::Private,
+            internal_senders: Vec::new(),
             description: String::new(),
             instructions: String::new(),
             profile: ProfileId("fake".to_owned()),
@@ -120,7 +126,10 @@ impl BotDecl {
     /// The steps it holds for approval stay held.
     pub(crate) fn narrowed(&self) -> Self {
         let mut bot = self.clone();
-        bot.contact = botd_config::value::ContactMode::Private;
+        if !bot.internal() {
+            bot.contact = botd_config::value::ContactMode::Private;
+        }
+        bot.internal_senders.clear();
         bot.access.talk_to.clear();
         bot.access.delegate_to.clear();
         bot.access.oversee = Oversee::None;
@@ -233,7 +242,7 @@ impl Engine {
             .all()
             .iter()
             .filter(|bot| match exact {
-                Some(name) => bot.name.as_str() == name,
+                Some(name) => !bot.internal() && bot.name.as_str() == name,
                 None => bot.contact == botd_config::value::ContactMode::Public,
             })
             .map(|bot| (bot.id, bot.name.clone()))
