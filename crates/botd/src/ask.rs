@@ -579,7 +579,7 @@ async fn inspect(client: &Client, wanted: &str) -> Result<(), Failed> {
             Some(p) => json!({"advertised": p.capabilities}),
             None => json!({"unavailable": "the session profile is no longer registered"}),
         },
-        Err(e) => json!({"unavailable": format!("describe_server failed: {e}")}),
+        Err(e) => describe_failure(&e),
     };
     let requests = shell
         .decisions
@@ -603,6 +603,21 @@ async fn inspect(client: &Client, wanted: &str) -> Result<(), Failed> {
     });
     println!("{report:#}");
     Ok(())
+}
+
+// Inspection reports may be shared. Keep the wire error code, never the
+// server's free-form diagnostic, which can contain private configuration.
+fn describe_failure(error: &botd_client::CommandError) -> serde_json::Value {
+    use botd_client::CommandError;
+    use serde_json::json;
+
+    let reason = match error {
+        CommandError::Server { code, .. } => json!(code),
+        CommandError::NotConnected => json!("not_connected"),
+        CommandError::OutcomeUnknown => json!("connection_lost"),
+        CommandError::UnsupportedBatch => json!("unsupported"),
+    };
+    json!({"unavailable": format!("describe_server failed: {}", reason.as_str().unwrap_or("unknown"))})
 }
 
 fn approval_command(role: Role, requests: &[RequestId]) -> serde_json::Value {
@@ -662,6 +677,18 @@ async fn sessions_saying(client: &Client, text: &str) -> Result<BTreeSet<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspection_keeps_only_the_server_error_code() {
+        let report = describe_failure(&botd_client::CommandError::Server {
+            code: botd_client::protocol::ErrorCode::UnknownMethod,
+            message: "private fixture detail".into(),
+        });
+        assert_eq!(
+            report,
+            serde_json::json!({"unavailable": "describe_server failed: unknown_method"})
+        );
+    }
 
     #[test]
     fn an_edit_preview_preserves_case_and_does_not_claim_success() {
