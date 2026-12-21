@@ -4,7 +4,7 @@
 .SH NAME
 botd\-tasks \- List the tasks, as a tree
 .SH SYNOPSIS
-\fBbotd tasks\fR [\fB\-\-all\fR] [\fB\-c \fR] [\fB\-\-bot\fR] [\fB\-\-host\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBbotd tasks\fR [\fB\-\-all\fR] [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-\-title\fR] [\fB\-\-bot\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
 List the tasks, as a tree
 .SH OPTIONS
@@ -15,11 +15,14 @@ Show finished tasks too
 \fB\-c\fR \fI<KEY=VALUE>\fR
 Set a configuration key for this run, as `table.key=value`. Repeatable
 .TP
-\fB\-\-bot\fR \fI<NAME>\fR
-Show only this bot\*(Aqs tasks
-.TP
 \fB\-\-host\fR \fI<NAME>\fR
 Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-title\fR \fI<TEXT>\fR
+Show only tasks whose title contains this literal text, ignoring case
+.TP
+\fB\-\-bot\fR \fI<NAME>\fR
+Show only this bot\*(Aqs tasks
 .TP
 \fB\-\-json\fR
 Print JSON, for scripts

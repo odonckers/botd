@@ -352,3 +352,37 @@ async fn a_task_comes_after_another_from_the_command_line() {
     assert!(text(&looped).1.contains("loop"), "{}", text(&looped).1);
     stop(served).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn title_filter_matches_only_visible_task_titles() {
+    let home = Home::new();
+    let served = serve(&home).await;
+    let task = run(&home, &["Plan the trip."]);
+    until(&home, &["tasks"], "working");
+    let child = home.agent().call(
+        "create_subtask",
+        &json!({"parent": task, "title": "Café [A]", "brief": "Book the train."}),
+    );
+    until(&home, &["tasks"], "Café [A]");
+    let output = home.bot(&["tasks", "--title", "FÉ [a]", "--bot", "chief"]);
+    let (out, err) = text(&output);
+    assert!(output.status.success(), "{err}");
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.contains("Café [A]") && !out.starts_with(' '), "{out}");
+    let (out, err) = text(&home.bot(&["tasks", "--title", "train"]));
+    assert!(out.is_empty() && err.contains("no matching tasks"), "{err}");
+    assert!(!home.bot(&["tasks", "--title", "  "]).status.success());
+    let cancelled = home.bot(&["task", &task.to_string(), "--cancel"]);
+    assert!(cancelled.status.success(), "{}", text(&cancelled).1);
+    until(&home, &["tasks", "--all"], "cancelled");
+    let list = |extra: &[&str]| -> Value {
+        let output = home.bot(&[&["tasks", "--title", "café", "--json"], extra].concat());
+        assert!(output.status.success(), "{}", text(&output).1);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    assert_eq!(list(&[]), json!([]));
+    let all = list(&["--all"]);
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    assert_eq!(all[0]["id"], child["task"]);
+    stop(served).await;
+}

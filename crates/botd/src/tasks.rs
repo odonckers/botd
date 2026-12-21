@@ -53,12 +53,22 @@ pub struct Tasks {
     /// Show finished tasks too.
     #[arg(long)]
     all: bool,
+    /// Show only tasks whose title contains this literal text, ignoring case.
+    #[arg(long, value_name = "TEXT", value_parser = title_filter)]
+    title: Option<String>,
     /// Show only this bot's tasks.
     #[arg(long, value_name = "NAME")]
     bot: Option<String>,
     /// Print JSON, for scripts.
     #[arg(long)]
     json: bool,
+}
+
+fn title_filter(text: &str) -> Result<String, &'static str> {
+    if text.trim().is_empty() {
+        return Err("give a non-blank part of the task title");
+    }
+    Ok(text.to_lowercase())
 }
 
 #[derive(Args)]
@@ -260,6 +270,11 @@ pub fn list(args: &Tasks, flags: &[String]) -> ExitCode {
             .iter()
             .filter(|t| args.all || t.phase.is_open())
             .filter(|t| wanted.is_none_or(|bot| t.bot == bot))
+            .filter(|t| {
+                args.title
+                    .as_ref()
+                    .is_none_or(|title| t.title.to_lowercase().contains(title))
+            })
             .collect();
         if args.json {
             let json = serde_json::to_string_pretty(&shown)
@@ -268,7 +283,11 @@ pub fn list(args: &Tasks, flags: &[String]) -> ExitCode {
             return Ok(());
         }
         if shown.is_empty() {
-            eprintln!("no tasks; hand a bot work with `botd run`");
+            if args.title.is_some() {
+                eprintln!("no matching tasks");
+            } else {
+                eprintln!("no tasks; hand a bot work with `botd run`");
+            }
         }
         for line in render(&shell, &shown) {
             println!("{line}");
