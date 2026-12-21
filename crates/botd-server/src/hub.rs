@@ -414,7 +414,9 @@ impl Hub {
         self.engine
             .contact_bots(address.map(botd_domain::Address::name))
             .into_iter()
-            .filter_map(|(id, name)| {
+            .filter_map(|(id, name, icon)| {
+                use botd_config::value::Avatar;
+                use botd_protocol::ContactAvatar;
                 let bot = self.model.bot(id)?;
                 if bot.is_removed() || bot.name() != &name {
                     return None;
@@ -425,6 +427,11 @@ impl Hub {
                         .is_some_and(|t| t.role().standing_bot() == Some(id) && !t.is_archived())
                 });
                 Some(botd_protocol::ContactEntry {
+                    avatar: icon.map(|id| match id {
+                        Avatar::Orbit => ContactAvatar::Orbit,
+                        Avatar::Bounce => ContactAvatar::Bounce,
+                        Avatar::Blink => ContactAvatar::Blink,
+                    }),
                     id,
                     name,
                     standing_thread,

@@ -18,6 +18,12 @@ impl BotDocument {
             root.insert("id", value(id.as_str()));
         }
         root.insert("contact", value(file.contact.as_str()));
+        if let Some(icon) = file.avatar {
+            root.insert("avatar", value(icon.as_str()));
+        }
+        if let Some(path) = &file.avatar_still {
+            root.insert("avatar_still", value(path.as_str()));
+        }
         root.insert("description", value(file.description.as_str()));
         root.insert("instructions", value(file.instructions.as_str()));
         if let Some(model) = &file.model {

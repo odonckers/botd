@@ -65,6 +65,7 @@ const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d62_6f74_7300_0000_0000_000
 pub struct BotDecl {
     pub id: BotId,
     pub name: BotName,
+    pub avatar: Option<botd_config::value::Avatar>,
     pub contact: botd_config::value::ContactMode,
     pub description: String,
     pub instructions: String,
@@ -97,6 +98,7 @@ impl BotDecl {
                 name.as_bytes(),
             )),
             name: BotName::new(name).expect("a test bot has a valid name"),
+            avatar: None,
             contact: botd_config::value::ContactMode::Private,
             description: String::new(),
             instructions: String::new(),
@@ -120,6 +122,7 @@ impl BotDecl {
     /// The steps it holds for approval stay held.
     pub(crate) fn narrowed(&self) -> Self {
         let mut bot = self.clone();
+        bot.avatar = None;
         bot.contact = botd_config::value::ContactMode::Private;
         bot.access.talk_to.clear();
         bot.access.delegate_to.clear();
@@ -226,7 +229,10 @@ impl Registry {
 impl Engine {
     /// Current human directory or one exact name. Never derive visibility
     /// from a historical declaration in the log.
-    pub fn contact_bots(&self, exact: Option<&str>) -> Vec<(BotId, BotName)> {
+    pub fn contact_bots(
+        &self,
+        exact: Option<&str>,
+    ) -> Vec<(BotId, BotName, Option<botd_config::value::Avatar>)> {
         self.shared
             .bots
             .directory()
@@ -236,7 +242,7 @@ impl Engine {
                 Some(name) => bot.name.as_str() == name,
                 None => bot.contact == botd_config::value::ContactMode::Public,
             })
-            .map(|bot| (bot.id, bot.name.clone()))
+            .map(|bot| (bot.id, bot.name.clone(), bot.avatar))
             .collect()
     }
 
