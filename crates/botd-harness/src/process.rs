@@ -856,13 +856,23 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn only_an_exact_environment_entry_marks_a_process() {
+        use std::io::Read as _;
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
         use std::os::unix::process::CommandExt as _;
 
         if std::env::args_os().next().unwrap() == "BOTD_AGENT=1" {
+            io::stderr().write_all(b"R").unwrap();
             io::stdin().read_line(&mut String::new()).unwrap();
             return;
         }
         for (value, expected) in [("1", true), ("10", false)] {
+            // Spawn can return before the new process environment is readable.
+            // The child signals on its own stderr and stays alive on stdin.
+            let (mut ready, signal) = UnixStream::pair().unwrap();
+            ready
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut child = std::process::Command::new(std::env::current_exe().unwrap())
                 .arg0("BOTD_AGENT=1")
                 .args([
@@ -871,9 +881,17 @@ mod tests {
                 ])
                 .env(AGENT_MARKER, value)
                 .env("OTHER", "text BOTD_AGENT=1")
+                .stderr(Stdio::from(OwnedFd::from(signal)))
                 .stdin(Stdio::piped())
                 .spawn()
                 .unwrap();
+            let mut byte = [0];
+            let result = ready.read_exact(&mut byte);
+            if result.is_err() || byte != *b"R" {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("marker child did not signal readiness: {result:?}, {byte:?}");
+            }
             let pid = child.id().cast_signed();
             let marked = agent_and_parent(pid).0;
             let parent = parent_of(pid);
