@@ -147,7 +147,9 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
     match request {
         RequestBody::DescribeServer { project: None } => true,
         RequestBody::DescribeServer { project: Some(_) } => matches!(role, Role::Operator),
-        RequestBody::Subscribe { .. }
+        RequestBody::ListContacts
+        | RequestBody::ResolveContact { .. }
+        | RequestBody::Subscribe { .. }
         | RequestBody::Unsubscribe { .. }
         | RequestBody::ItemOutput { .. }
         | RequestBody::ReadTask { .. }
@@ -155,7 +157,8 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
         RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
         RequestBody::AgentCommand { .. } => role == Role::Agent,
-        RequestBody::ThreadCommand { .. }
+        RequestBody::SubscribeManagement { .. }
+        | RequestBody::ThreadCommand { .. }
         | RequestBody::ProjectCommand { .. }
         | RequestBody::BotCommand { .. }
         | RequestBody::SubmitTask { .. }
@@ -181,7 +184,7 @@ pub(crate) async fn serve(
     peer: Peer,
 ) {
     let conn = context.next.fetch_add(1, Ordering::Relaxed);
-    let (outbox, inbox) = Outbox::new();
+    let (outbox, inbox) = Outbox::new(matches!(peer, Peer::Local(Caller::Operator)));
     let revoked = Arc::new(Notify::new());
     // One task, so aborting the connection stops both halves.
     // Requests end with the connection's task, as when the server stops.
@@ -374,6 +377,7 @@ async fn read(
     requests: &mut tokio::task::JoinSet<()>,
 ) {
     let silence = context.heartbeat * 3;
+    let unidentified = matches!(peer.0, Peer::Local(Caller::Observer));
     let Some((caller, by)) = greet(context, conn, &mut reader, outbox, peer).await else {
         return;
     };
@@ -410,7 +414,13 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
-                if !allowed(caller.role(), &body) {
+                if !allowed(caller.role(), &body)
+                    || (unidentified
+                        && matches!(
+                            body,
+                            RequestBody::ListContacts | RequestBody::ResolveContact { .. }
+                        ))
+                {
                     let message = format!(
                         "a connection with the {:?} role cannot do this",
                         caller.role()
@@ -441,6 +451,7 @@ async fn read(
 async fn describe(
     context: &Context,
     project: Option<ProjectSelector>,
+    management: bool,
 ) -> Result<ServerInfo, (ErrorCode, String)> {
     let mut info = context.info.get();
     if let Some(project) = project {
@@ -474,7 +485,54 @@ async fn describe(
             max: u32::try_from(max.get()).unwrap_or(u32::MAX),
         });
     }
+    if !management
+        && !context
+            .engine
+            .contact_bots(None)
+            .iter()
+            .any(|(_, n)| Some(n.as_str()) == info.default_bot.as_deref())
+    {
+        info.default_bot = None;
+    }
     Ok(info)
+}
+
+async fn ask(
+    context: &Context,
+    id: CallId,
+    msg: hub::Msg,
+    rx: oneshot::Receiver<Answer>,
+) -> ServerFrame {
+    let _ = context.hub.send(msg);
+    reply(
+        id,
+        rx.await.unwrap_or_else(|_| {
+            Err((
+                ErrorCode::Internal,
+                "the server is shutting down".to_owned(),
+            ))
+        }),
+    )
+}
+
+async fn subscribe(
+    context: &Context,
+    channel: (ConnId, Outbox, CallId),
+    subscription: botd_protocol::SubscriptionId,
+    target: botd_protocol::Target,
+    after: Option<botd_domain::Sequence>,
+) -> ServerFrame {
+    let (conn, outbox, id) = channel;
+    let (reply, rx) = oneshot::channel();
+    let msg = hub::Msg::Subscribe {
+        conn,
+        outbox,
+        subscription,
+        target,
+        after,
+        reply,
+    };
+    ask(context, id, msg, rx).await
 }
 
 /// Answers one request. Each runs on its own, so a slow one does not hold
@@ -489,35 +547,41 @@ async fn request(
     body: RequestBody,
 ) -> ServerFrame {
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
-    let ask = |msg: hub::Msg, rx: oneshot::Receiver<Answer>| async move {
-        let _ = context.hub.send(msg);
-        let answer = rx.await.unwrap_or_else(|_| {
-            Err((
-                ErrorCode::Internal,
-                "the server is shutting down".to_owned(),
-            ))
-        });
-        match answer {
-            Ok(body) => respond(body),
-            Err((code, message)) => error(id, code, message),
-        }
-    };
     match body {
+        RequestBody::ListContacts | RequestBody::ResolveContact { .. } => {
+            let address = if let RequestBody::ResolveContact { address } = body {
+                Some(address)
+            } else {
+                None
+            };
+            let (reply, rx) = oneshot::channel();
+            ask(context, id, hub::Msg::Contacts { address, reply }, rx).await
+        }
+        RequestBody::SubscribeManagement { subscription } => {
+            let mut admin = outbox.clone();
+            admin.management = true;
+            subscribe(
+                context,
+                (conn, admin, id),
+                subscription,
+                botd_protocol::Target::Shell,
+                None,
+            )
+            .await
+        }
         RequestBody::Subscribe {
             subscription,
             target,
             after,
         } => {
-            let (reply, rx) = oneshot::channel();
-            let msg = hub::Msg::Subscribe {
-                conn,
-                outbox: outbox.clone(),
+            subscribe(
+                context,
+                (conn, outbox.clone(), id),
                 subscription,
                 target,
                 after,
-                reply,
-            };
-            ask(msg, rx).await
+            )
+            .await
         }
         RequestBody::Unsubscribe { subscription } => {
             let (reply, rx) = oneshot::channel();
@@ -526,12 +590,14 @@ async fn request(
                 subscription,
                 reply,
             };
-            ask(msg, rx).await
+            ask(context, id, msg, rx).await
         }
-        RequestBody::DescribeServer { project } => match describe(context, project).await {
-            Ok(info) => respond(ResponseBody::Server(info)),
-            Err((code, message)) => error(id, code, message),
-        },
+        RequestBody::DescribeServer { project } => {
+            match describe(context, project, outbox.management).await {
+                Ok(info) => respond(ResponseBody::Server(info)),
+                Err((code, message)) => error(id, code, message),
+            }
+        }
         RequestBody::ItemOutput { thread, item } => item_output(context, id, thread, item).await,
         RequestBody::CurateMemory { bot, mind, call } => {
             curate(context, id, by, bot, mind, call).await
@@ -554,7 +620,7 @@ async fn request(
         | RequestBody::Capture { .. }
         | RequestBody::BotCommand { .. }
         | RequestBody::ProjectCommand { .. }) => match by {
-            Some(by) => change(context, id, by, body).await,
+            Some(by) => redact(change(context, id, by, body).await, id, outbox.management),
             None => no_origin(id),
         },
         RequestBody::ReadTask { task } => tasks::read(context, id, task).await,
@@ -574,6 +640,15 @@ async fn request(
             Ok(closed) => respond(ResponseBody::DeviceRevoked { device, closed }),
             Err((code, message)) => error(id, code, message),
         },
+    }
+}
+
+/// Keep the engine's administrative name suggestions out of paired refusals.
+fn redact(frame: ServerFrame, id: CallId, management: bool) -> ServerFrame {
+    if !management && matches!(&frame, ServerFrame::Error(e) if e.code == ErrorCode::NoSuchBot) {
+        error(id, ErrorCode::NoSuchBot, "bot unavailable".to_owned())
+    } else {
+        frame
     }
 }
 

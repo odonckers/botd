@@ -146,6 +146,7 @@ fn declare(
     Ok(BotDecl {
         id: BotId::from_uuid(declaration.id),
         name,
+        contact: file.contact,
         description: file.description.clone(),
         instructions: file.instructions.clone(),
         profile,

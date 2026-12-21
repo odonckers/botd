@@ -13,7 +13,7 @@ use clap::Args;
 
 use crate::decisions::waiting_on;
 use crate::log::plain;
-use crate::session::{self, Failed, accepted, fail, project_folder, run, shell};
+use crate::session::{self, Failed, accepted, fail, management, project_folder, run};
 use crate::time::utc;
 
 #[derive(Args)]
@@ -100,7 +100,7 @@ pub fn hand_over(args: Run, flags: &[String]) -> ExitCode {
     run(flags, async move |client| {
         let mut after = Vec::new();
         if !args.after.is_empty() || !args.finish_after.is_empty() {
-            let shell = shell(&client).await?;
+            let shell = management(&client).await?;
             for (named, kind) in args.after.iter().map(|n| (n, OrderKind::StartAfter)).chain(
                 args.finish_after
                     .iter()
@@ -121,7 +121,7 @@ pub fn hand_over(args: Run, flags: &[String]) -> ExitCode {
         };
         let (task, owner) = client.submit_task(command_id(), new).await.map_err(fail)?;
         println!("{task}");
-        let shell = shell(&client).await?;
+        let shell = management(&client).await?;
         let name = shell.bot(owner).map_or("the bot", |b| b.name.as_str());
         eprintln!("{name} took the task");
         if args.wait {
@@ -171,7 +171,7 @@ fn folder(given: Option<&Path>) -> Result<ProjectSelector, String> {
 /// A status line goes to standard output. A decision is for you rather than
 /// for a script's data, and goes to standard error.
 async fn follow(client: &Client, task: TaskId) -> Result<(), Failed> {
-    let mut shell = client.subscribe_shell();
+    let mut shell = client.subscribe_management();
     let mut seen: Option<TaskSummary> = None;
     let mut printed = 0;
     let mut announced = BTreeSet::new();
@@ -243,7 +243,7 @@ fn outcome_of(outcome: &TaskResult) -> Result<(), Failed> {
 /// `botd tasks`: the tasks as a tree.
 pub fn list(args: &Tasks, flags: &[String]) -> ExitCode {
     run(flags, async move |client| {
-        let shell = shell(&client).await?;
+        let shell = management(&client).await?;
         let wanted = match args.bot.as_deref() {
             Some(name) => Some(
                 shell
@@ -376,7 +376,7 @@ fn abbreviate<I: std::fmt::Display + PartialEq + Copy>(
 /// `botd task`: one task in full, or cancels it.
 pub fn show(args: Task, flags: &[String]) -> ExitCode {
     run(flags, async move |client| {
-        let shell = shell(&client).await?;
+        let shell = management(&client).await?;
         let task = find(&shell, &args.id)?;
         if args.cancel {
             let command = BotCommand::CancelTask { task: task.id };

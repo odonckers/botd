@@ -528,6 +528,14 @@
       "type": "string",
       "format": "uuid"
     },
+    "BotName": {
+      "description": "A bot's name as the memory server knows the bot's agent: 1 to 64\nlowercase ASCII letters, digits and `-`, and never `person`, which names\nthe person's mind.",
+      "type": "string",
+      "not": {
+        "const": "person"
+      },
+      "pattern": "^[a-z0-9-]{1,64}$"
+    },
     "BotSummary": {
       "description": "A bot as the shell shows it.",
       "type": "object",
@@ -728,6 +736,33 @@
             "decision"
           ]
         }
+      ]
+    },
+    "ContactEntry": {
+      "description": "One authenticated lookup result. Separate from administrative bot summaries.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "name": {
+          "$ref": "#/$defs/BotName"
+        },
+        "standing_thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ]
     },
     "ContentHash": {
@@ -3843,6 +3878,25 @@
     "ResponseBody": {
       "description": "What a request got. Its `kind` matches the request's method.",
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "entries": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ContactEntry"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "contacts"
+            }
+          },
+          "required": [
+            "kind",
+            "entries"
+          ]
+        },
         {
           "description": "The subscription started. With `resumed`, the events after the\nrequest's `after` follow; otherwise a snapshot follows.",
           "type": "object",

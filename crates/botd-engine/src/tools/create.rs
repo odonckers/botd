@@ -241,6 +241,7 @@ fn file_of(
     };
     Ok(BotDocument {
         file: BotFile {
+            contact: botd_config::value::ContactMode::Private,
             id: None,
             description: call.description.clone().unwrap_or_default(),
             instructions: call.instructions.clone(),

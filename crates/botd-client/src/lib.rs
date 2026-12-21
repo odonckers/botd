@@ -20,6 +20,7 @@
 
 mod agent;
 mod autostart;
+mod contacts;
 mod credentials;
 mod host;
 mod mirror;
@@ -51,6 +52,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout};
 
 pub use autostart::AutoStart;
+pub use contacts::{Contact, ContactError, ContactKey};
 pub use credentials::{Credential, Credentials};
 pub use host::{Host, HostError, LOCAL};
 pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
@@ -171,6 +173,8 @@ pub enum Status {
 /// closes when every clone and every subscription is dropped.
 #[derive(Clone)]
 pub struct Client {
+    local_routes_only: bool,
+    contact_pin: Option<botd_protocol::pairing::Fingerprint>,
     commands: mpsc::UnboundedSender<Cmd>,
     status: watch::Receiver<Status>,
     role: Role,
@@ -239,9 +243,15 @@ impl Client {
     /// on, and keeps the connection up in the background from then on.
     pub async fn connect(options: ConnectOptions) -> Result<Self, ConnectError> {
         let (stream, hello) = open(&options, true).await?;
-        let (status_tx, status) = watch::channel(Status::Connecting);
+        let (status_tx, status) = watch::channel(Status::Connected {
+            server: hello.server.clone(),
+            log_id: hello.log_id,
+            role: hello.role,
+        });
+        let local_routes_only = options.routes.iter().all(|r| !matches!(r, Route::Tcp(_)));
         let (commands, inbox) = mpsc::unbounded_channel();
         let role = hello.role;
+        let contact_pin = contacts::binding(&options.routes);
         let (notices, _) = broadcast::channel(notify::BACKLOG);
         tokio::spawn(run(
             options,
@@ -252,6 +262,8 @@ impl Client {
             notices.clone(),
         ));
         Ok(Self {
+            local_routes_only,
+            contact_pin,
             commands,
             status,
             role,
@@ -273,6 +285,15 @@ impl Client {
     /// Follows the shell: projects, thread summaries and the decision queue.
     pub fn subscribe_shell(&self) -> Subscription<ShellMirror> {
         self.subscribe(Kind::Shell, Views::Shell)
+    }
+
+    /// Operator-only inventory for task and decision administration.
+    /// Never use this subscription to search for contacts.
+    pub fn subscribe_management(&self) -> Subscription<ShellMirror> {
+        if self.management_shell() {
+            return self.subscribe_shell();
+        }
+        self.subscribe(Kind::Management, Views::Shell)
     }
 
     /// Follows one thread's stream.
@@ -497,6 +518,7 @@ enum Cmd {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Shell,
+    Management,
     Thread(ThreadId),
 }
 
@@ -954,7 +976,7 @@ impl Conn {
         sub.spent = 0;
         sub.views.set_sync(SyncState::Syncing);
         let (target, after) = match sub.kind {
-            Kind::Shell => (Target::Shell, None),
+            Kind::Shell | Kind::Management => (Target::Shell, None),
             Kind::Thread(thread) => (
                 Target::Thread { thread },
                 sub.views
@@ -966,10 +988,14 @@ impl Conn {
         self.pending.insert(id, Pending::Subscribe(key));
         out.push(ClientFrame::Request(RequestFrame {
             id,
-            body: RequestBody::Subscribe {
-                subscription: wire,
-                target,
-                after,
+            body: if sub.kind == Kind::Management {
+                RequestBody::SubscribeManagement { subscription: wire }
+            } else {
+                RequestBody::Subscribe {
+                    subscription: wire,
+                    target,
+                    after,
+                }
             },
         }));
         if let Kind::Thread(_) = sub.kind {

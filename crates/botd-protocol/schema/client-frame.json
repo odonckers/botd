@@ -1289,6 +1289,53 @@
       "description": "What a request asks for. Its `method` names it.\n\nA server answers a request whose method it does not know with an\n`unknown_method` error under the request's id, and one whose fields do\nnot fit its method with `malformed`, and keeps the connection open.",
       "oneOf": [
         {
+          "description": "Only bots explicitly offered in the authenticated directory.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "list_contacts"
+            }
+          },
+          "required": [
+            "method"
+          ]
+        },
+        {
+          "description": "One exact human address on this daemon. Never prefix search.",
+          "type": "object",
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/Address"
+            },
+            "method": {
+              "type": "string",
+              "const": "resolve_contact"
+            }
+          },
+          "required": [
+            "method",
+            "address"
+          ]
+        },
+        {
+          "description": "Full administrative shell for operators only.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "subscribe_management"
+            },
+            "subscription": {
+              "$ref": "#/$defs/SubscriptionId"
+            }
+          },
+          "required": [
+            "method",
+            "subscription"
+          ]
+        },
+        {
           "description": "Starts a subscription. Without `after`, or when the server cannot\nresume from it, a snapshot follows; otherwise only the events after\n`after` follow. The response says which.",
           "type": "object",
           "properties": {

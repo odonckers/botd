@@ -807,6 +807,7 @@ impl Scalar for botd_domain::NotifiedEvent {
 }
 
 choice! {
+    ContactMode { Private = "private", Public = "public" }
     DeviceRole { Operator = "operator", Observer = "observer" }
     LogLevel { Error = "error", Warn = "warn", Info = "info", Debug = "debug", Trace = "trace" }
     Durability { Full = "full", Normal = "normal" }

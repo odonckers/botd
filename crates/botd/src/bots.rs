@@ -16,6 +16,17 @@ pub struct Bots {
 
 pub fn list(args: &Bots, flags: &[String]) -> ExitCode {
     run(flags, async move |client| {
+        if !client.management_shell() {
+            let entries = client.session_contacts(None).await.map_err(fail)?;
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&entries).map_err(fail)?);
+            } else {
+                for entry in entries {
+                    println!("{}", entry.name);
+                }
+            }
+            return Ok(());
+        }
         let shell = shell(&client).await?;
         if args.json {
             let json = serde_json::to_string_pretty(&shell.bots)

@@ -18,7 +18,7 @@ use botd_client::{Status, command_id};
 use clap::Args;
 
 use crate::log::plain;
-use crate::session::{Failed, fail, retried, run, shell};
+use crate::session::{Failed, fail, management, retried, run};
 use crate::tasks::task_id;
 
 #[derive(Args)]
@@ -49,7 +49,7 @@ enum Item<'a> {
 
 pub fn decide(args: Decide, flags: &[String]) -> ExitCode {
     run(flags, async move |client| {
-        let shell = shell(&client).await?;
+        let shell = management(&client).await?;
         let Some(wanted) = args.request.as_deref() else {
             list(&shell);
             return Ok(());
