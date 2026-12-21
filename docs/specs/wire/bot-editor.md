@@ -37,7 +37,7 @@ Generate the matching build's [configuration](../../configuration.md) schema wit
 
 Names in access lists use lowercase ASCII letters, digits and hyphens. The server resolves references and checks the graph at load. Treat instructions, soul text, access lists and change diffs as private. Never prefill a redaction, echo it on save, or retain secret values in previews or analytics. No provider credential belongs in a bot file. For other file kinds respect `writeOnly`, `x-botd-secret-values` and `x-botd-names-credential`. A credential reference takes only its designated name or path.
 
-## Available operations
+## Management inventory and legacy configure
 
 | Operation | Current capability |
 | --- | --- |
@@ -66,9 +66,9 @@ For legacy configure, send only the explicit change. The editor preserves unrela
 
 ## Conditional form v1
 
-Use only on an authenticated management connection with the same identified operator authority as configure. Observers and agents get forbidden before lookup. Never populate this form from contact results. Probe the installed server with `read_bot_settings` and the managed bot UUID in `bot`. Only a successful `bot_settings` response with the matching bot enables the description field. A null description means inherited and an empty string means explicitly empty. Keep id read-only, avatar_still write-only and unavailable, and the remaining 18 keys disabled. There is no file, path, credential, instructions, access list or diff in this projection.
+Use only on an authenticated management connection with the same identified operator authority as configure. Observers and agents get forbidden before lookup. Never populate this form from contact results. Probe the installed server with `read_bot_settings` and the managed bot UUID in `bot`. Only a successful `bot_settings` response with the matching bot enables the description field. A null description means inherited and an empty string means explicitly empty. Keep id read-only, avatar_still write-only and unavailable, and all other keys disabled unless the server offers the extension below. There is no file, path, credential, instructions, access list or diff in this projection.
 
-Keep the opaque revision in memory. Only the most recent successful read on the connection is usable. Submit `save_bot_settings` with the same bot, expected_revision and an edits array. This version accepts exactly one explicit set_description with literal value or clear_description. Never send a replacement file. Future fields require explicit support and a single validation and commit of all edits. Unknown operations and unsupported batches fail as a whole. The existing 8,000 character limit applies after TOML quoting.
+Keep the opaque revision in memory. Only the most recent successful read on the connection is usable. Submit `save_bot_settings` with the same bot, expected_revision and an edits array. The base form accepts exactly one explicit set_description with literal value or clear_description. Never send a replacement file. Future fields require explicit support and a single validation and commit of all edits. Unknown operations and unsupported batches fail as a whole. The existing 8,000 character limit applies after TOML quoting.
 
 The daemon consumes the revision on a save attempt and compares the entire file, including comments, under its normal writer lock. Reconnect, wrong identity, missing revision state or stale text require a fresh read after config_conflict. Unknown server-side syntax or validation failure leaves the file untouched. On invalid_config or unavailable disable saving until refreshed. On unknown_method keep the form read-only without retrying through configure. A bot_settings_saved response confirms persistence only. Read again before another edit and verify reload separately. Never automatically reapply a stale draft.
 
@@ -76,9 +76,9 @@ The daemon consumes the revision on a save attempt and compares the entire file,
 
 A newer operator form adds an optional `settings.avatar` object. Its presence enables editing a built-in animation. Absence means unsupported, including on description-only servers. Within that object, `value` is the saved identifier or null for no animation. The server derives `choices` from the bot configuration schema. Offer only choices the client understands. Preserve an unfamiliar value until the owner explicitly replaces it. Do not infer support from a contact icon or from a local schema.
 
-Send one `set_avatar` edit with a literal identifier from choices or one `clear_avatar` edit without a value. The same revision, connection, role, conflict and reload rules apply. An unknown identifier, path, URL, empty string or mixed batch cannot change the file. Clearing removes only the animation. The poster remains local and write-only. Changing an animation never changes contact visibility. The directory projects an icon only where the contact is already visible.
+Send one `set_avatar` edit with a literal identifier from choices or one `clear_avatar` edit without a value. The same revision, connection, role, conflict and reload rules apply. An unknown identifier, path, URL or empty string cannot change the file. Mixed batches require the explicit capability below. Clearing removes only the animation. The poster remains local and write-only. Changing an animation never changes contact visibility. The directory projects an icon only where the contact is already visible.
 
-This extension enables two independent controls out of 21. Save one change at a time and reload before another. The accompanying coverage fixture derives field metadata from the bot schema for client tests. It contains no installed values and grants no access.
+This extension enables two independent controls out of 21. Without atomic save support, submit only a single-field draft and reload before another. The accompanying coverage fixture derives field metadata from the bot schema for client tests. It contains no installed values and grants no access.
 
 ## Saving description and animation together
 
@@ -97,3 +97,33 @@ The server retains settings the client cannot see, including local poster paths.
 | id | Identity remains read-only. |
 | avatar_still, soul | Keep local paths and file contents outside this projection. |
 | contact, internal_senders, permission_mode, all ten access keys | Require separate authorization, graph and disclosure review. Never extend this two-field capability to these controls. |
+
+## Model validation before editing
+
+Keep `model` and `model_options` disabled in the conditional form. A running thread describes its current selection. It cannot reconstruct the original bot file. In particular, option values in a running selection are strings, so their original TOML types are lost.
+
+| Saved setting | Interpretation when the daemon declares the bot |
+| --- | --- |
+| Model absent or empty | Use the default profile and model |
+| Explicit profile/model | Require that profile on this server. A slash inside the model name is allowed |
+| Options absent | Inherit the full default option map, even with an explicit model |
+| Explicit options | Replace the entire map. An empty map clears inherited options |
+| Malformed values or unregistered profile | Refuse the new declaration. A previously running bot can still show the older selection |
+
+A profile listed by `describe_server` tells the editor which harness is registered. The list does not validate arbitrary model names or provider option combinations. A model change within a profile can update the existing standing thread. Changing the profile archives the old thread and creates a new standing thread for the same bot. Warn before committing, then resolve the bot UUID on the same authenticated server after reload. Wait for the new thread and its expected profile before resuming. Never send to the cached thread or replay a pending message automatically. Never test support by changing a real bot or invoking a provider. Keep permission, tool and access settings separate.
+
+### What the editor can verify offline
+
+Use the connected daemon's registered profiles. A disabled profile or a profile whose required key file is missing can appear in configuration but be absent from that list. Do not request credentials, enumerate key files or probe a provider. A registered profile can accept an unfamiliar model name and option into a declaration even when the provider cannot run them. Label this state **Profile available. Model and options unverified.** If the current profile is missing, keep the saved choice and show **Profile unavailable on this server.** Never substitute the first profile.
+
+An option can be a string, Boolean, signed 64-bit integer or float. Preserve unknown keys and their original types. For example, the string `"2"`, integer `2` and float `2.0` can all appear as `"2"` on the running thread. A client must never serialize that view back as the saved map. An explicit value equal to today's default is still an override. The offline cases in `crates/botd-server/tests/fixtures/editor-model-validation.json` distinguish these states.
+
+### Explaining a future change
+
+Determine the effective destination after inheritance, including when clearing a model. If saved and active settings disagree or the destination cannot be established, keep the draft and withhold confirmation. Otherwise preview the effect before offering a save.
+
+- For a different profile, show **Changing profiles starts a new conversation. Your current conversation will be archived. Its messages won’t move to the new conversation.** Offer Cancel and Change profile. Never send a draft on confirmation.
+- For a model or options change on the same profile, show **This changes how the bot handles future turns in the current conversation.** Recheck the active settings after reload.
+- When resetting options, distinguish **Use server defaults** from **Clear all options**. The latter overrides defaults with an empty map.
+
+These are requirements for a future control. The current form supplies no model edits or provider verification.
