@@ -62,8 +62,10 @@ provider = "local"
 TOML
     compose up -d --no-build --pull never
     for attempt in {1..30}; do
-        status=$(compose exec -T -u lab botd botd status) || break
-        healthy "$status" && break
+        # The entrypoint creates the lab account after the container starts.
+        if status=$(compose exec -T -u lab botd botd status 2>&1) && healthy "$status"; then
+            break
+        fi
         sleep 1
     done
     echo "$status"
