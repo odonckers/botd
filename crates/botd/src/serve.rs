@@ -513,12 +513,21 @@ mod tests {
         let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
         let file = paths.path(Location::ConfigFile);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let fixture = home.path().join("claude fixture");
+        std::fs::write(&fixture, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fixture, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let missing = home.path().join("missing fixture");
+        let fixture = serde_json::to_string(fixture.to_str().unwrap()).unwrap();
+        let missing = serde_json::to_string(missing.to_str().unwrap()).unwrap();
         // `mine` sorts after `claude` by name, so only the harness puts it first.
         std::fs::write(
             &file,
-            "[providers.local]\napi = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\n\
-             [profiles.mine]\nharness = \"botd\"\nprovider = \"local\"\n\
-             [profiles.claude]\nbinary = \"/bin/true\"\n",
+            format!(
+                "[providers.local]\napi = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\n\
+                 [profiles.mine]\nharness = \"botd\"\nprovider = \"local\"\n\
+                 [profiles.claude]\nbinary = {fixture}\n\
+                 [profiles.missing]\nharness = \"claude\"\nbinary = {missing}\n",
+            ),
         )
         .unwrap();
         let effective = botd_config::load(&botd_config::Sources {
@@ -541,6 +550,11 @@ mod tests {
         );
         let names: Vec<_> = drivers.iter().map(|d| d.profile().0.as_str()).collect();
         assert_eq!(names, ["mine", "claude"]);
+        let profile = &effective.config.profiles["missing"];
+        assert_eq!(
+            claude("missing", profile, &ledger).err().as_deref(),
+            Some(format!("{} is not an executable file", profile.binary).as_str()),
+        );
     }
 
     #[test]

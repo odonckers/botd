@@ -40,6 +40,16 @@ impl Home {
             .unwrap()
     }
 
+    async fn edit(&self, prefix: &str, program: &str) -> Output {
+        let editor = self.path().join("editor.sh");
+        write_program(&editor, program);
+        let mut edit = self.command(&["edit", "scout", prefix]);
+        edit.env("EDITOR", &editor);
+        tokio::task::spawn_blocking(move || edit.output().unwrap())
+            .await
+            .unwrap()
+    }
+
     /// A fake memory server on the default memory socket.
     fn memory(&self, calls: &[&str]) -> FakeMemoryServer {
         let socket = self.paths().path(Location::MemorySocket);
@@ -184,19 +194,29 @@ async fn a_bots_memory_is_listed_shown_pinned_edited_forgotten_and_moved() {
     assert!(unpin.status.success(), "{}", err(&unpin));
     assert!(!fake.memories("scout")[0].pinned);
 
-    // An editor that rewrites the text as `sed` would.
-    let editor = home.path().join("editor.sh");
-    write_program(&editor, "#!/bin/sh\nsed -i 's/shared drive/wiki/' \"$1\"\n");
-    let mut edit = home.command(&["edit", "scout", prefix]);
-    edit.env("EDITOR", &editor);
-    let edit = tokio::task::spawn_blocking(move || edit.output().unwrap())
-        .await
-        .unwrap();
+    let edit = home
+        .edit(
+            prefix,
+            "#!/bin/sh\nsed 's/shared drive/wiki/' \"$1\" > \"$1.new\" && mv \"$1.new\" \"$1\"\n",
+        )
+        .await;
     assert!(edit.status.success(), "{}", err(&edit));
     assert_eq!(
         fake.memories("scout")[0].content,
         "Owen keeps the seed list in the wiki."
     );
+
+    let edit = home
+        .edit(
+            prefix,
+            "#!/bin/sh\nprintf \"should not be saved\\n\" > \"$1\"\nexit 1\n",
+        )
+        .await;
+    assert!(!edit.status.success());
+    let reopened = home.bot(&["show", "scout", prefix]).await;
+    assert!(reopened.status.success(), "{}", err(&reopened));
+    assert!(out(&reopened).contains("Owen keeps the seed list in the wiki."));
+    assert!(!out(&reopened).contains("should not be saved"));
 
     let folder = home.path().join("export");
     let export = home

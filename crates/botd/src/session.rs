@@ -476,6 +476,10 @@ pub(crate) fn project_folder(given: Option<&Path>) -> Result<PathBuf, String> {
             )),
         };
     }
+    local_project_folder(given)
+}
+
+fn local_project_folder(given: Option<&Path>) -> Result<PathBuf, String> {
     let start = match given {
         Some(path) => path.to_owned(),
         None => {
@@ -496,6 +500,19 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    #[test]
+    fn local_project_paths_use_the_same_root_through_a_symlink() {
+        let home = tempfile::tempdir().unwrap();
+        let real = home.path().join("real project");
+        let alias = home.path().join("alias project");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+        let canonical = real.canonicalize().unwrap();
+        assert_eq!(local_project_folder(Some(&real)).unwrap(), canonical);
+        assert_eq!(local_project_folder(Some(&alias)).unwrap(), canonical);
+    }
 
     #[tokio::test]
     async fn a_command_with_no_answer_is_sent_again_under_its_id_and_then_reported() {
