@@ -5,6 +5,8 @@ description: "The layers of botd, from the front ends you attach with down to th
 
 botd is one daemon in the middle of a few open protocols. Front ends attach to it from above. It drives coding agents, a memory server, a database and Git below. Everything that crosses a line between two parts crosses it through a published protocol or a plain command, so you can swap any part out.
 
+[Follow a turn](./turn-lifecycle.md) from the terminal to the model and back, then check what finished while you were away.
+
 ## The layers
 
 ```mermaid
