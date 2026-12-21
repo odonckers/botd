@@ -255,3 +255,5 @@ fn request_ids_cannot_be_recycled_across_turns() {
     );
     assert!(connection.answer(&old, Decision::Accept).is_none());
 }
+
+mod restart;

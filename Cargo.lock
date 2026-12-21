@@ -346,6 +346,7 @@ dependencies = [
  "botd-harness",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
