@@ -1,0 +1,60 @@
+{
+  "read": {
+    "method": "read_bot_settings",
+    "bot": "00000000-0000-4000-8000-000000000007"
+  },
+  "snapshot": {
+    "kind": "bot_settings",
+    "settings": {
+      "bot": "00000000-0000-4000-8000-000000000007",
+      "revision": "fixture-only",
+      "description": null,
+      "avatar": {
+        "value": null,
+        "choices": [
+          "orbit",
+          "blink",
+          "bounce"
+        ]
+      },
+      "atomic_description_avatar": true
+    }
+  },
+  "save": {
+    "method": "save_bot_settings",
+    "bot": "00000000-0000-4000-8000-000000000007",
+    "expected_revision": "fixture-only",
+    "edits": [
+      {
+        "op": "set_avatar",
+        "value": "orbit"
+      },
+      {
+        "op": "set_description",
+        "value": "Plan the day"
+      }
+    ]
+  },
+  "saved": {
+    "kind": "bot_settings_saved"
+  },
+  "clear": [
+    {
+      "op": "clear_description"
+    },
+    {
+      "op": "clear_avatar"
+    }
+  ],
+  "errors": [
+    "config_conflict",
+    "unknown_method",
+    "forbidden",
+    "invalid_config",
+    "unavailable"
+  ],
+  "unsupported": {
+    "feature": "atomic_description_avatar",
+    "action": "keep_draft_without_submitting"
+  }
+}

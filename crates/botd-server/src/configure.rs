@@ -47,7 +47,7 @@ pub(crate) async fn dispatch(
     slot: &tokio::sync::Mutex<Option<botd_engine::BotForm>>,
     request: botd_protocol::RequestBody,
 ) -> Result<ResponseBody, (ErrorCode, String)> {
-    use botd_protocol::{BotSettingEdit, BotSettings, RequestBody};
+    use botd_protocol::{BotSettings, RequestBody};
     if let RequestBody::Configure { change } = request {
         return answer(engine, caller, by, change).await;
     }
@@ -63,6 +63,7 @@ pub(crate) async fn dispatch(
                 bot,
                 revision: form.revision.clone(),
                 description: form.description.clone(),
+                atomic_description_avatar: true,
                 avatar: Some(botd_protocol::AvatarSetting {
                     value: form.avatar.map(|v| v.as_str().to_owned()),
                     choices: Avatar::ALL.iter().map(|v| (*v).to_owned()).collect(),
@@ -82,27 +83,7 @@ pub(crate) async fn dispatch(
                     "Read the bot settings again.".to_owned(),
                 )
             })?;
-            let edit = match edits.as_slice() {
-                [BotSettingEdit::SetDescription { value }] => {
-                    FormEdit::Description(Some(value.clone()))
-                }
-                [BotSettingEdit::ClearDescription] => FormEdit::Description(None),
-                [BotSettingEdit::SetAvatar { value }] => {
-                    FormEdit::Avatar(Some(Avatar::parse_str(value).map_err(|_| {
-                        (
-                            ErrorCode::InvalidConfig,
-                            "Choose a supported animation.".to_owned(),
-                        )
-                    })?))
-                }
-                [BotSettingEdit::ClearAvatar] => FormEdit::Avatar(None),
-                _ => {
-                    return Err((
-                        ErrorCode::InvalidConfig,
-                        "Submit one supported edit.".into(),
-                    ));
-                }
-            };
+            let edit = parse_edits(edits)?;
             engine
                 .save_bot_settings(origin, form, bot, &expected_revision, edit)
                 .await
@@ -110,6 +91,43 @@ pub(crate) async fn dispatch(
             Ok(ResponseBody::BotSettingsSaved)
         }
         _ => unreachable!(),
+    }
+}
+
+fn parse_edits(edits: Vec<botd_protocol::BotSettingEdit>) -> Result<FormEdit, (ErrorCode, String)> {
+    use botd_protocol::BotSettingEdit::{ClearAvatar, ClearDescription, SetAvatar, SetDescription};
+    // The outer option tracks presence, the inner option distinguishes set from clear.
+    let (mut description, mut avatar) = (None, None);
+    let invalid = || {
+        (
+            ErrorCode::InvalidConfig,
+            "Submit each supported field at most once.".to_owned(),
+        )
+    };
+    for edit in edits {
+        match edit {
+            SetDescription { value } if description.is_none() => description = Some(Some(value)),
+            ClearDescription if description.is_none() => description = Some(None),
+            SetAvatar { value } if avatar.is_none() => {
+                avatar = Some(Some(Avatar::parse_str(&value).map_err(|_| {
+                    (
+                        ErrorCode::InvalidConfig,
+                        "Choose a supported animation.".to_owned(),
+                    )
+                })?));
+            }
+            ClearAvatar if avatar.is_none() => avatar = Some(None),
+            _ => return Err(invalid()),
+        }
+    }
+    match (description, avatar) {
+        (Some(description), Some(avatar)) => Ok(FormEdit::Presentation {
+            description,
+            avatar,
+        }),
+        (Some(value), None) => Ok(FormEdit::Description(value)),
+        (None, Some(value)) => Ok(FormEdit::Avatar(value)),
+        (None, None) => Err(invalid()),
     }
 }
 

@@ -1651,7 +1651,7 @@ async fn conditional_avatar_preserves_the_poster_and_private_visibility() {
     let current = operator.read_bot_settings(bot).await.unwrap();
     assert!(
         operator
-            .save_bot_settings(&current, vec![ClearAvatar, ClearDescription])
+            .save_bot_settings(&current, vec![ClearAvatar, ClearAvatar])
             .await
             .is_err()
     );
@@ -1729,4 +1729,235 @@ async fn reject_invalid_avatars(operator: &Client, bot: botd_client::domain::Bot
             })
         ));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn atomic_bot_form_commits_only_one_complete_pair() {
+    use botd_client::{
+        CommandError,
+        protocol::{BotSettingEdit::*, ErrorCode},
+    };
+    let server = Home::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    server.write_config(&format!(
+        "[server]\nname='home'\nlisten=['127.0.0.1:{port}']\n"
+    ));
+    write_contact_bots(&server);
+    let path = server.paths().path(Location::Bots).join("chief.toml");
+    let initial = "# retained\ncontact='public'\ninstructions='unchanged'\navatar_still='avatars/poster.png'\n[access]\nescalate=false # retain\n";
+    std::fs::write(&path, initial).unwrap();
+    let (stop, runner) = serve(&server).await;
+    let local = client(&server).await;
+    let owner = paired_client(&server, "operator", false).await;
+    let observer = paired_client(&server, "observer", false).await;
+    let bot = owner.contacts().await.unwrap().pop().unwrap().key.bot;
+    let form = owner.read_bot_settings(bot).await.unwrap();
+    assert!(form.atomic_description_avatar);
+    let both = || paired_changes("alpha", "blink");
+    assert!(matches!(
+        observer.save_bot_settings(&form, both()).await,
+        Err(CommandError::Server {
+            code: ErrorCode::Forbidden,
+            ..
+        })
+    ));
+    let mut old = form.clone();
+    old.atomic_description_avatar = false;
+    assert_eq!(
+        owner.save_bot_settings(&old, both()).await,
+        Err(CommandError::UnsupportedBatch)
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), initial);
+    let other = local.read_bot_settings(bot).await.unwrap();
+    let reverse = paired_changes("beta", "orbit").into_iter().rev().collect();
+    let (a, b) = tokio::join!(
+        owner.save_bot_settings(&form, both()),
+        local.save_bot_settings(&other, reverse)
+    );
+    let conflict = |r| {
+        matches!(
+            r,
+            Err(CommandError::Server {
+                code: ErrorCode::ConfigConflict,
+                ..
+            })
+        )
+    };
+    let expected = if a.is_ok() {
+        assert!(conflict(b));
+        ("alpha", "blink")
+    } else {
+        assert!(conflict(a));
+        b.unwrap();
+        ("beta", "orbit")
+    };
+    let fresh = owner.read_bot_settings(bot).await.unwrap();
+    assert_eq!(fresh.description.as_deref(), Some(expected.0));
+    assert_eq!(
+        fresh.avatar.as_ref().unwrap().value.as_deref(),
+        Some(expected.1)
+    );
+    let saved = std::fs::read_to_string(&path).unwrap();
+    for line in initial.lines() {
+        assert!(saved.lines().any(|l| l == line));
+    }
+    reject_partial_forms(&owner, bot, &path, &saved).await;
+    let clear = owner.read_bot_settings(bot).await.unwrap();
+    owner
+        .save_bot_settings(&clear, vec![ClearAvatar, ClearDescription])
+        .await
+        .unwrap();
+    let empty = owner.read_bot_settings(bot).await.unwrap();
+    assert_eq!(empty.description, None);
+    assert_eq!(empty.avatar.unwrap().value, None);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), initial);
+    stop.send(()).unwrap();
+    runner.await.unwrap();
+}
+
+async fn reject_partial_forms(
+    owner: &Client,
+    bot: botd_client::domain::BotId,
+    path: &Path,
+    saved: &str,
+) {
+    use botd_client::{
+        CommandError,
+        protocol::{BotSettingEdit::*, ErrorCode},
+    };
+    for edits in [
+        vec![
+            ClearDescription,
+            SetAvatar {
+                value: "unknown".into(),
+            },
+        ],
+        vec![
+            ClearAvatar,
+            SetDescription {
+                value: "x".repeat(8001),
+            },
+        ],
+        vec![
+            ClearAvatar,
+            ClearDescription,
+            SetDescription {
+                value: "wrong".into(),
+            },
+        ],
+        vec![],
+    ] {
+        let form = owner.read_bot_settings(bot).await.unwrap();
+        assert!(matches!(
+            owner.save_bot_settings(&form, edits).await,
+            Err(CommandError::Server {
+                code: ErrorCode::InvalidConfig,
+                ..
+            })
+        ));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+    }
+    let form = owner.read_bot_settings(bot).await.unwrap();
+    let future = format!("future_flag=true\n{saved}");
+    std::fs::write(path, &future).unwrap();
+    assert!(matches!(
+        owner
+            .save_bot_settings(&form, vec![ClearDescription, ClearAvatar])
+            .await,
+        Err(CommandError::Server {
+            code: ErrorCode::ConfigConflict,
+            ..
+        })
+    ));
+    assert!(owner.read_bot_settings(bot).await.is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), future);
+    std::fs::write(path, saved).unwrap();
+}
+
+fn paired_changes(description: &str, avatar: &str) -> Vec<botd_client::protocol::BotSettingEdit> {
+    use botd_client::protocol::BotSettingEdit::*;
+    vec![
+        SetDescription {
+            value: description.into(),
+        },
+        SetAvatar {
+            value: avatar.into(),
+        },
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(unix)]
+#[ignore = "set BOTD_SINGLE_FORM_BIN to a description and avatar server before atomic saves"]
+async fn single_field_server_never_receives_a_split_save() {
+    use botd_client::{CommandError, protocol::BotSettingEdit::ClearAvatar};
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    home.write_config(
+        "[server]\nname='home'\n[memory]\nserver='off'\n[profiles.fake]\nharness='claude'\n",
+    );
+    write_contact_bots(&home);
+    let file = home.paths().path(Location::Bots).join("chief.toml");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let fake = home.path().join("claude");
+    std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut daemon =
+        tokio::process::Command::new(std::env::var_os("BOTD_SINGLE_FORM_BIN").unwrap())
+            .arg("serve")
+            .env_clear()
+            .envs(home.vars())
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    home.path().display(),
+                    std::env::var("PATH").unwrap()
+                ),
+            )
+            .current_dir(home.path())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+    tokio::time::timeout(PATIENCE, async {
+        while !home.paths().path(Location::Socket).exists() {
+            assert!(daemon.try_wait().unwrap().is_none());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let owner = client(&home).await;
+    let mut admin = owner.subscribe_management();
+    let view = admin.wait_for(|v| v.sync == SyncState::Live).await.unwrap();
+    let bot = view
+        .mirror
+        .as_ref()
+        .unwrap()
+        .shell
+        .bots
+        .iter()
+        .find(|b| b.name == "chief")
+        .unwrap()
+        .id;
+    drop(view);
+    let form = owner.read_bot_settings(bot).await.unwrap();
+    assert!(form.avatar.is_some() && !form.atomic_description_avatar);
+    assert_eq!(
+        owner
+            .save_bot_settings(&form, paired_changes("never", "bounce"))
+            .await,
+        Err(CommandError::UnsupportedBatch)
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    // The same one-use revision still works, so the refusal was local.
+    owner
+        .save_bot_settings(&form, vec![ClearAvatar])
+        .await
+        .unwrap();
+    daemon.kill().await.unwrap();
 }

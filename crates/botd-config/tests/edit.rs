@@ -563,3 +563,30 @@ fn bot_editor_checks_every_schema_key_locally() {
         assert_eq!(result.is_err(), required, "{unset:?}");
     }
 }
+
+#[test]
+fn presentation_rechecks_the_entire_file_after_waiting_for_the_lock() {
+    use botd_config::{BotPresentation, value::Avatar};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("chief.toml");
+    let original = "description='old' # private\ninstructions='hidden'\navatar_still='avatars/poster.png'\navatar='orbit'\n";
+    fs::write(&path, original).unwrap();
+    let planned =
+        BotPresentation::plan(&path, original, Some("new".into()), Some(Avatar::Blink)).unwrap();
+    let diff = planned.diff();
+    assert!(diff.contains("new") && diff.contains("blink"));
+    for hidden in ["private", "hidden", "poster"] {
+        assert!(!diff.contains(hidden));
+    }
+    let lock = fs::File::create(root.path().join(".chief.toml.lock")).unwrap();
+    lock.lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let save = std::thread::spawn(move || planned.apply(|| tx.send(()).unwrap()));
+    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let concurrent = original.replace("poster", "updated");
+    fs::write(&path, &concurrent).unwrap();
+    drop(lock);
+    assert!(matches!(save.join().unwrap(), Err(Error::Changed(_))));
+    assert_eq!(fs::read_to_string(&path).unwrap(), concurrent);
+}
