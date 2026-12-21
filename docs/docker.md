@@ -148,6 +148,30 @@ docker compose -f docker/compose.yaml up -d --build
 
 This compiles botd, which takes many minutes on a NAS's processor. Released images come from the release's own Linux binaries, for Intel and Arm.
 
+## Test two locations on a Mac
+
+Use a clean clone on a Mac with Docker Desktop running on the `desktop-linux` context, Compose v5, Git, Bash, `timeout`, `uuidgen` and Rust from `rust-toolchain.toml`. Leave `DOCKER_HOST` unset. The first build needs internet access. Run this from the repository root.
+
+```sh
+bash docker/test-routing.sh
+```
+
+The script validates `docker/compose.yaml` with test settings and builds the image from the Git commit at `HEAD`. It prints the commit and image ID. The published `latest` image with digest starting `9829bd19e20f` lacks `botd-mem` and rejects `botd serve`. The source build uses the repository's Dockerfile and its pinned memory server.
+
+Each location gets a separate Compose project with fresh volumes for the home, projects and sockets. The override in `docker/routing.yaml` gives the containers unique names, disables restarts and publishes TLS on a temporary port on `127.0.0.1`. Check for PostgreSQL running and memory answering in both status reports.
+
+The host Rust client [pairs](./specs/wire/tcp.md#pairing) as an observer, keeps its credentials in memory and reconnects with each pinned certificate. The default bot is private, so the client [resolves each exact address](./specs/wire/contacts.md#choose-a-bot) and opens its standing thread. Expect `Opened chief@lab-nas` and `Opened chief@lab-local`. The bots and their standing threads must have different IDs. The last check points the first connection at the second daemon and expects a certificate rejection. No prompt or provider key is needed.
+
+If startup fails, check `docker context show`, `docker info` and the service logs printed by the script. Rerun the same command to start fresh. On exit the script runs `down -v` for its two projects and keeps the image. After a hard stop, match the printed project names against `docker compose ls -a`. For each matching project, set `project` to its full `botd-test-…` name and run the following from the repository root.
+
+```sh
+if [[ $project =~ ^botd-test-[0-9a-f-]{36}-lab-(nas|local)$ ]]; then
+  BOTD_DATA=home BOTD_PROJECTS=projects LAB_IMAGE=botd-lab:$(git rev-parse HEAD) \
+    docker --context desktop-linux compose --env-file /dev/null -p "$project" \
+    -f docker/compose.yaml -f docker/routing.yaml down -v
+fi
+```
+
 ## What runs
 
 - **botd**, in the `botd` container, which starts PostgreSQL 16 as its own child process, on a Unix socket only. See [`[store]`](./configuration.md#store).
