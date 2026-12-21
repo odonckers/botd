@@ -5,6 +5,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::Arc};
 
+#[cfg_attr(
+    all(test, not(target_os = "macos")),
+    allow(dead_code, reason = "Only the macOS fixture can launch the driver")
+)]
+mod driver;
+
 fn known(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
@@ -33,7 +39,16 @@ struct Resumed {
 #[derive(Deserialize)]
 struct Thread {
     id: String,
-    environments: Vec<serde::de::IgnoredAny>,
+    environments: Vec<Environment>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Environment {
+    #[serde(rename = "environmentId")]
+    id: String,
+    cwd: String,
+    runtime_workspace_roots: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -62,23 +77,35 @@ impl Resume {
         ))
     }
 
-    fn finish(self, frame: &str) -> Option<Connection> {
+    fn checked(&self, frame: &str) -> Option<Thread> {
         // Serde also accepts positional arrays for structs. Require JSON objects,
         // then decode the original bytes so duplicate fields are still rejected.
         let wire: Value = serde_json::from_str(frame).ok()?;
-        if !wire["result"]["thread"].is_object() || !wire["result"]["sandbox"].is_object() {
+        if !wire["result"]["thread"].is_object()
+            || !wire["result"]["sandbox"].is_object()
+            || wire["result"]["thread"]["environments"]
+                .as_array()?
+                .iter()
+                .any(|env| !env.is_object())
+        {
             return None;
         }
         let reply: Reply = serde_json::from_str(frame).ok()?;
         let result = reply.result;
         if reply.id != self.id
             || result.thread.id != self.thread
-            || !result.thread.environments.is_empty()
             || result.approval_policy != "untrusted"
             || result.approvals_reviewer != "user"
             || result.sandbox.r#type != "readOnly"
             || result.sandbox.network
         {
+            return None;
+        }
+        Some(result.thread)
+    }
+
+    fn finish(self, frame: &str) -> Option<Connection> {
+        if !self.checked(frame)?.environments.is_empty() {
             return None;
         }
         Some(Connection {

@@ -1,0 +1,145 @@
+use super::*;
+use crate::isolation::Isolation;
+use botd_harness::{ProcessLedger, ServerInstanceId};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    time::Instant,
+};
+
+fn request(listener: &TcpListener) -> TcpStream {
+    let start = Instant::now();
+    let mut stream = loop {
+        if let Ok((stream, _)) = listener.accept() {
+            break stream;
+        }
+        assert!(start.elapsed() < Duration::from_secs(12));
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut reader = BufReader::new(&mut stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.starts_with("POST /v1/responses "));
+    let mut length = None;
+    loop {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = Some(n.trim().parse::<usize>().unwrap());
+        }
+    }
+    let mut body = vec![0; length.unwrap()];
+    reader.read_exact(&mut body).unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert!(body["tools"].is_null() || body["tools"] == json!([]));
+    stream
+}
+
+fn serve(listener: &TcpListener, ready: tokio::sync::oneshot::Sender<()>) {
+    let mut stream = request(listener);
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let item = json!({"type":"message","id":"msg","role":"assistant","content":[{"type":"output_text","text":"Done"}]});
+    for event in [
+        json!({"type":"response.created","response":{"id":"r","status":"in_progress"}}),
+        json!({"type":"response.output_item.added","item":item,"output_index":0}),
+        json!({"type":"response.output_text.delta","item_id":"msg","content_index":0,"output_index":0,"delta":"Done"}),
+        json!({"type":"response.output_item.done","item":item,"output_index":0}),
+        json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[item]}}),
+    ] {
+        write!(
+            stream,
+            "event: {}\ndata: {event}\n\n",
+            event["type"].as_str().unwrap()
+        )
+        .unwrap();
+    }
+    drop(stream);
+    let mut hanging = request(listener);
+    ready.send(()).unwrap();
+    assert_eq!(hanging.read(&mut [0]).unwrap_or(1), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn isolated_chat_streams_and_interrupts() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let isolation = Isolation::new(listener.local_addr().unwrap().port()).unwrap();
+    let (ready, pending) = tokio::sync::oneshot::channel();
+    let server = std::thread::spawn(move || serve(&listener, ready));
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
+    let restriction = Arc::new(Restricted::offline(ledger.clone(), isolation));
+    let mut profile = Profile::launch(restriction.clone()).await.unwrap();
+    let native = profile.create(THREAD, true).await.unwrap();
+    profile.start(&native, TURN, "fixture").await.unwrap();
+    let mut events = Vec::new();
+    for _ in 0..4 {
+        events.push(
+            timeout(Duration::from_secs(8), profile.next())
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    assert!(
+        matches!(&events[..],[
+        HarnessEvent::TurnStarted{thread:THREAD,turn:TURN},
+        HarnessEvent::Delta(Delta{thread:THREAD,turn:TURN,text,..}),
+        HarnessEvent::Item{content:HarnessContent::AssistantMessage{text:answer},..},
+        HarnessEvent::TurnEnded{outcome:TurnOutcome::Completed,..}
+    ] if text=="Done" && answer=="Done"),
+        "{events:?}"
+    );
+    let second = TurnId::from_u128(3);
+    profile.start(&native, second, "pending").await.unwrap();
+    timeout(Duration::from_secs(8), pending)
+        .await
+        .unwrap()
+        .unwrap();
+    profile
+        .interrupt(&native, second, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert!(
+        matches!(profile.next().await.unwrap(),HarnessEvent::TurnStarted{turn,..} if turn==second)
+    );
+    assert!(
+        matches!(profile.next().await.unwrap(),HarnessEvent::TurnEnded{turn,outcome:TurnOutcome::Interrupted,..} if turn==second)
+    );
+    profile.retire().await;
+    server.join().unwrap();
+    assert_eq!(ledger.entries().unwrap().len(), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn persistent_resume_attests_exact_identity_and_policy_after_restart() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let isolation = Isolation::new(listener.local_addr().unwrap().port()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
+    let restriction = Arc::new(Restricted::offline(ledger.clone(), isolation));
+    let mut profile = Profile::launch(restriction.clone()).await.unwrap();
+    let native = profile.create(THREAD, false).await.unwrap();
+    profile.call("thread/inject_items",json!({"threadId":native,"items":[{"type":"message","role":"user","content":[{"type":"input_text","text":"fixture"}]}]})).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    profile.retire().await;
+    let mut profile = Profile::launch(restriction.clone()).await.unwrap();
+    let before = profile.id;
+    assert_eq!(profile.resume(THREAD, &native).await.unwrap(), native);
+    assert_eq!(profile.id, before + 3);
+    profile.retire().await;
+    assert_eq!(ledger.entries().unwrap().len(), 0);
+}
