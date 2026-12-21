@@ -676,3 +676,58 @@ fn a_restore_leaves_a_data_directory_that_holds_anything_exactly_as_it_was() {
     );
     assert!(!data.exists());
 }
+
+#[test]
+fn status_explains_a_stale_socket_and_a_missing_configured_program_without_starting_anything() {
+    let home = Home::new();
+    let socket = home.paths().path(Location::Socket);
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    drop(UnixListener::bind(&socket).unwrap());
+    let bin = home.path().join("missing");
+    let output = home.botd(&[
+        "-c",
+        "store.database=managed",
+        "-c",
+        &format!("store.postgres_bin={}", bin.display()),
+        "status",
+    ]);
+    let (out, err) = text(&output);
+    assert!(output.status.success(), "{err}");
+    assert!(out.contains("botd serve"), "{out}");
+    assert!(out.contains("store.postgres_bin"), "{out}");
+    assert!(socket.exists());
+    assert!(!bin.exists());
+}
+
+#[test]
+fn status_gives_a_version_remedy_without_printing_the_peers_diagnostic() {
+    use std::io::{Read as _, Write as _};
+    use std::time::Duration;
+
+    let home = Home::new();
+    let socket = home.paths().path(Location::Socket);
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(socket).unwrap();
+    let peer = std::thread::spawn(move || {
+        drop(listener.accept().unwrap());
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut size = [0; 4];
+        stream.read_exact(&mut size).unwrap();
+        let mut hello = vec![0; u32::from_be_bytes(size) as usize];
+        stream.read_exact(&mut hello).unwrap();
+        let error = br#"{"type":"error","code":"version_mismatch","message":"private fixture"}"#;
+        stream
+            .write_all(&u32::try_from(error.len()).unwrap().to_be_bytes())
+            .unwrap();
+        stream.write_all(error).unwrap();
+    });
+    let output = home.botd(&["status"]);
+    let (out, err) = text(&output);
+    assert!(output.status.success(), "{err}");
+    assert!(!out.contains("private fixture") && !err.contains("private fixture"));
+    assert!(out.contains("same version"), "{out}");
+    peer.join().unwrap();
+}

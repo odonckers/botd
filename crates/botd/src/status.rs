@@ -4,11 +4,12 @@
 //! against its cap.
 
 use std::fmt::Write as _;
+use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use botd_client::{Client, ConnectOptions, Route};
+use botd_client::{Client, ConnectError, ConnectOptions, Route, protocol::ErrorCode};
 use botd_config::value::MemoryServer;
 use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_server::DatabaseSpec;
@@ -24,7 +25,8 @@ pub fn status(flags: &[String]) -> ExitCode {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let botd_socket = paths.path(Location::Socket);
     let mut out = String::new();
-    let botd_running = running(&botd_socket);
+    let connection = UnixStream::connect(&botd_socket).map(drop);
+    let botd_running = connection.is_ok();
     section(
         &mut out,
         Unit::Botd,
@@ -35,6 +37,15 @@ pub fn status(flags: &[String]) -> ExitCode {
     );
     if botd_running {
         let _ = writeln!(out, "  sessions {}", sessions(&botd_socket));
+    } else if connection.is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
+        && botd_socket
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_socket())
+    {
+        let _ = writeln!(
+            out,
+            "  problem  socket refused the connection. Check the service or run `botd serve`."
+        );
     }
     database(&mut out, &paths, &effective.config);
     memory(&mut out, &paths, &effective.config, home.as_deref());
@@ -59,8 +70,14 @@ fn sessions(socket: &Path) -> String {
             name: format!("botd {}", env!("CARGO_PKG_VERSION")),
         })
         .await
-        .map_err(|e| e.to_string())?;
-        client.describe_server().await.map_err(|e| e.to_string())
+        .map_err(|e| match e {
+            ConnectError::Refused { code: ErrorCode::VersionMismatch, .. } =>
+                "protocol mismatch. Use the same version of botd for the client and daemon, then restart the daemon.",
+            ConnectError::Refused { .. } | ConnectError::AuthFailed { .. } =>
+                "connection refused. Check access to the local daemon.",
+            _ => "handshake failed. Check the local daemon log.",
+        })?;
+        client.describe_server().await.map_err(|_| "profile query failed. Check access and the daemon log.")
     });
     let info = match info {
         Ok(info) => info,
@@ -213,6 +230,23 @@ fn database(out: &mut String, paths: &XdgPaths, config: &Config) {
             let _ = writeln!(out, "  running  {}", yes(answers));
             let _ = writeln!(out, "  data     {}", cluster.data_dir().display());
             let _ = writeln!(out, "  socket   {}", cluster.socket().display());
+            // Check only a configured location. Status never executes a
+            // program from a configuration file to discover its version.
+            if let Some(dir) = cluster.bin_dir() {
+                for program in ["postgres", "initdb", "pg_ctl"] {
+                    if !dir
+                        .join(program)
+                        .metadata()
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                    {
+                        let _ = writeln!(
+                            out,
+                            "  problem  cannot find executable `{program}`. Set `store.postgres_bin` to the PostgreSQL 16 or newer bin directory."
+                        );
+                        break;
+                    }
+                }
+            }
         }
         DatabaseSpec::External { target, .. } => {
             let _ = writeln!(out, "  kind     your own PostgreSQL");
