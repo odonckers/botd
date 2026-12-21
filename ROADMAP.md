@@ -10,7 +10,28 @@ The architecture is a typed spec in [`.ael/`](.ael). This page says what gets bu
 
 botd is early and moving fast. This is the one place the docs say what works. Docs pages show a short note at the top when they describe something that is not built yet, and link here.
 
-[Milestones](#milestones) says what each one holds and in what order they come.
+[Milestones](#milestones) describes the long-term project plan. For coding work, start with the [coding agent parity checklist](./plans/coding-parity.md).
+
+## Coding agent parity
+
+A developer should be able to use botd for the combined coding workflows of Codex, Claude Code, Grok Build, Grok Bot, OpenCode, pi, Gemini CLI, Aider and GitHub Copilot. The December 20, 2026 development audit found 16 available workflows, 33 partial implementations and 34 gaps. These counts describe the audited checkout. Release readiness requires a separate check.
+
+The [task list and acceptance criteria](./plans/coding-parity.md) give the order of work across the existing milestones. Start at **F01** or resume from [Progress](./plans/coding-parity.md#progress). The [Dot assignment](./plans/coding-parity-dot.md) explains how to keep the work moving across sessions.
+
+| Track | What a developer can do when it passes | Milestones |
+| --- | --- | --- |
+| 0 | Install a matched set of components and see which actions each profile supports. | 7, 9, 13 |
+| 1A | Approve a plan and enforce filesystem, network and spending limits across workers. | 7, 8, 13 |
+| 1B | Give two agents independent worktrees, review individual changes and undo only the agent's edits. | 5, 8 |
+| 1C | Steer, fork, rewind and compact a conversation through client controls. | 7, 8, 13 |
+| 2 | Fix a bug from a screenshot, delegate work, run checks and recover the session remotely. | 5, 7, 8, 13 |
+| 3 | Bring existing sessions, skills, hooks, plugins and MCP servers into botd. | 7, 8, 12, 13 |
+| 4 | Run scheduled and event-driven work, review pull requests and repair failed checks under a budget. | 5, 6, 7, 8 |
+| 5 | Work across editors, desktop, web, phone and team accounts. | 7, 10, 11 |
+| 6 | Run an isolated cloud job or take over a persistent agent computer. | 5, 10, 11 |
+| 7 | Reproduce the comparison on released builds and inspect evidence for every supported workflow. | 7, 9, 13 |
+
+**Q01** tests daily coding in a dirty repository. **Q02** compares outcomes and costs on the same assignments. **Q03** requires release evidence for every workflow and a fresh comparison before we claim complete parity. A feature supplied by a particular agent counts only for that route.
 
 ### What works today
 
@@ -55,7 +76,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Chats with a bot: each person alone, and group chats of several people and one bot | 10 | [Talking to a bot together](./plans/chats.md) |
 | A Linux desktop for bots | 11 | |
 | Skills and the marketplace | 12 | [Skills](./plans/skills.md), [Marketplace](./plans/marketplace.md) |
-| The `pi` harness | 13 | [Harnesses](./docs/harnesses.md) |
+| The `pi` adapter already runs with full access. Verify its limits alongside the other adapters in F08. | 13 | [Harnesses](./docs/harnesses.md) |
 
 ### Specifications
 
@@ -244,9 +265,9 @@ Some work has no command line: a web app with no API, a form, a desktop program.
 
 A bot thinks through a harness: the agent loop that runs its model and its tools. botd has two main ways to run one, and falls back to agents that bring their own sign-in. A thread that names no model takes the first profile on the botd harness, then an ACP agent, then a fallback. See [Harnesses](docs/harnesses.md) and the [Glossary](docs/glossary.md).
 
-- **The botd harness, direct to an API.** botd runs [botd-loop](https://github.com/odonckers/botd-loop), its own agent loop, modeled on pi's small loop and toolset and written in Rust. With `harness = "botd"`, botd keeps the conversation, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Fireworks AI, OpenRouter, Ollama and other local models.
+- **The botd harness, direct to an API.** botd runs [botd-loop](https://github.com/odonckers/botd-loop), its own agent loop, modeled on pi's small loop and toolset and written in Rust. With `harness = "botd"`, botd keeps the conversation, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. The driver supports resume, steering, conversation rollback, fork and compaction. Track 1C covers the controls that clients still need. The Mistral API comes first, then any OpenAI-compatible server, which covers Fireworks AI, OpenRouter, Ollama and other local models.
 - **Any ACP agent.** The `acp` harness drives any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com): Mistral Vibe first, and Gemini CLI, Goose, OpenCode and others with a few lines of config.
-- **Fallbacks: Claude Code and Codex.** Neither speaks ACP itself, so botd drives each through its own protocol, unmodified, on its vendor's sign-in, for one person on their own machine. Plan logins stay in their CLI. `pi` is a fallback too, through its RPC mode.
+- **Fallbacks: Claude Code and Codex.** botd drives Claude Code through its own protocol for one person on their own machine. The dedicated Codex adapter is planned in F07. A separately configured Codex bridge uses the ACP route. Plan logins stay in their CLI. `pi` is a fallback too, through its RPC mode.
 - **Mistral both ways.** The `mistral` profile drives `vibe-acp`. A profile with `harness = "botd"` and `provider = "mistral"` calls the Mistral API with the key file in `[providers.mistral]`.
 
 ## Milestones
@@ -342,6 +363,8 @@ Anyone can write a front end or a server from the docs alone.
 - A daemon's own key and name, and the address format in the protocol specifications.
 
 ### 8. Breadth
+
+The [coding agent checklist](./plans/coding-parity.md) breaks this milestone into independently verifiable changes. Work on policy, Git recovery and conversation controls can proceed in parallel once their prerequisites pass.
 
 - The Codex adapter.
 - Git checkpoints, worktrees, diffs and revert.
