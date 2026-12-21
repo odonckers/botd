@@ -3,7 +3,7 @@ title: Run botd in Docker
 description: Start the published botd image with its matching Docker Compose files, check PostgreSQL and memory, and test a source build separately.
 ---
 
-For a new installation, use the [v0.2.0 release](https://github.com/odonckers/botd/releases/tag/v0.2.0) on Linux AMD64 or ARM64. The same image runs two services, `botd` with managed PostgreSQL and `botmemd` for memory. Neither publishes a port.
+For a new installation, use the [v0.2.0 release](https://github.com/odonckers/botd/releases/tag/v0.2.0) on Linux AMD64 or ARM64. The same image runs two services, `botd` with managed PostgreSQL and a separate memory server. Neither publishes a port.
 
 Already running botd? Keep your existing files and data together. [Back up](#back-up) before changing versions. For a disposable test of current source, skip to [Test two locations on a Mac](#test-two-locations-on-a-mac).
 
@@ -14,7 +14,7 @@ Already running botd? Keep your existing files and data together. [Back up](#bac
 
 ## Get the files
 
-Start in a directory where you can create a new `botd` folder. Use a machine without an existing `botd` Compose project or containers named `botd` or `botmemd`. The Git tag has a leading `v`. The image tag in `.env` omits it.
+Start in a directory where you can create a new `botd` folder. Check that the `botd` project name and both `container_name` values in the [release Compose file](https://github.com/odonckers/botd/blob/v0.2.0/docker/compose.yaml) are free on that machine. The Git tag has a leading `v`. The image tag in `.env` omits it.
 
 ```sh
 mkdir botd && cd botd && (
@@ -69,7 +69,7 @@ docker compose exec -u me botd botd status
 docker compose exec -u me botd bot --version
 ```
 
-Look for `running  yes` under `botd`, `database` and `botmemd`, and for `bot 0.2.0`. The first start can report `no profile` until you configure a model. To stop the stack and keep the data folders, run `docker compose down`.
+The daemon, database and memory server should each report `running  yes`. The CLI should print `bot 0.2.0`. The first start can report `no profile` until you configure a model. To stop the stack and keep the data folders, run `docker compose down`.
 
 ## Give the bots a model
 
@@ -81,7 +81,7 @@ cp config.example.toml data/.config/botd/config.toml
 (umask 077 && "${EDITOR:-vi}" data/.config/botd/keys/mistral)
 ```
 
-The example uses Mistral's API. For Fireworks AI or any other OpenAI-compatible service, use the commented `[providers.fireworks]` table instead. A provider's `model` is the model bots run on when they name none. Keep `harness = "bitloop"` in the v0.2.0 profile.
+The example uses Mistral's API. For Fireworks AI or any other OpenAI-compatible service, use the commented `[providers.fireworks]` table instead. A provider's `model` is the model bots run on when they name none. Leave the `harness` value exactly as it appears in the v0.2.0 example.
 
 A key file must be readable by botd's account only. The container makes sure of that each time it starts: it gives everything in `keys/` to that account and closes it to everyone else.
 
@@ -193,7 +193,7 @@ fi
 ## What runs
 
 - **botd**, in the `botd` container, which starts PostgreSQL 16 as its own child process, on a Unix socket only. See [`[store]`](./configuration.md#store).
-- **Memory**, provided by `botmemd` in v0.2.0 and `botd-mem` in current source.
+- **Memory server**, which shares a socket directory with the daemon. Current source calls it `botd-mem`.
 - **A shared folder in memory**, `/run/botd`, where the two containers keep their sockets. It is gone when the stack stops.
 - **The entrypoint**, [`docker/entrypoint.sh`](https://github.com/odonckers/botd/blob/main/docker/entrypoint.sh), which runs before each container's command. It makes the `BOTD_USER` account from `PUID` and `PGID`, gives it the data folder when another owner has it and `/projects` when Docker made it for root, closes `keys/`, and runs the command as that account. It leaves nothing running.
 
