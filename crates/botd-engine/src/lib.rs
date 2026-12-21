@@ -444,6 +444,25 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// Query only an existing actor. Never resume a thread to inspect it.
+    pub async fn inspect_turn(
+        &self,
+        thread: ThreadId,
+    ) -> Option<(TurnId, botd_domain::TurnObservation)> {
+        let (reply, result) = oneshot::channel();
+        {
+            let actors = self.shared.actors();
+            let Slot::Live(tx) = actors.slots.get(&thread)? else {
+                return None;
+            };
+            if actors.stopping {
+                return None;
+            }
+            tx.send(Msg::Inspect(reply)).ok()?;
+        }
+        result.await.ok().flatten()
+    }
+
     /// Boots the engine: kills the process groups the last server left,
     /// opens the store, settles every unsettled turn, and hands on every
     /// pending effect. When it returns, no turn is unsettled except those

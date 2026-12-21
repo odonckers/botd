@@ -363,6 +363,17 @@ async fn until_request(
     (seen, found.0, found.1)
 }
 
+fn observation(events: &[HarnessEvent]) -> &botd_harness::TurnObservation {
+    events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            HarnessEvent::CapabilitiesObserved { observation, .. } => Some(observation),
+            _ => None,
+        })
+        .expect("observed capabilities")
+}
+
 fn outcome(events: &[HarnessEvent]) -> TurnOutcome {
     events
         .iter()
@@ -449,6 +460,15 @@ async fn a_turn_that_answers_text_streams_it_records_usage_and_settles() {
 
     assert_eq!(outcome(&events), TurnOutcome::Completed);
     assert_eq!(replies(&events), ["Hello there"]);
+    assert_eq!(
+        observation(&events).provider,
+        Ok([
+            botd_harness::domain::ProviderFeature::Streaming,
+            botd_harness::domain::ProviderFeature::Usage
+        ]
+        .into_iter()
+        .collect())
+    );
     assert!(
         events
             .iter()
@@ -570,6 +590,14 @@ async fn a_turn_that_calls_read_gets_the_file_and_then_answers() {
 
     assert_eq!(outcome(&events), TurnOutcome::Completed);
     assert_eq!(replies(&events), ["It says: alpha"]);
+    assert_eq!(
+        observation(&events).enforcement,
+        Ok(
+            [(ToolKind::Read, botd_harness::domain::ToolDecision::Allowed)]
+                .into_iter()
+                .collect()
+        )
+    );
     // Reading asks nothing in any mode.
     assert!(
         !events
@@ -623,7 +651,11 @@ async fn the_thread_s_tool_kinds_decide_which_tools_the_model_is_offered() {
         )
         .await;
         turn(&session, thread, 1, PermissionMode::FullAccess, "go").await;
-        until_end(&mut session.events).await;
+        let events = until_end(&mut session.events).await;
+        assert_eq!(
+            observation(&events).offered,
+            Ok(kinds.iter().copied().collect())
+        );
     }
     for ((_, expected), req) in cases.iter().zip(fake.chats()) {
         assert_eq!(tool_names(&req), *expected);
@@ -699,6 +731,21 @@ async fn a_tool_outside_the_kinds_is_not_run_even_if_the_model_asks_for_it() {
     ensure(&session, THREAD, PermissionMode::FullAccess, read, None).await;
     turn(&session, THREAD, 1, PermissionMode::FullAccess, "go").await;
     let events = until_end(&mut session.events).await;
+    let observed = observation(&events);
+    assert!(
+        observed
+            .enforcement
+            .as_ref()
+            .unwrap()
+            .contains(&(ToolKind::Shell, botd_harness::domain::ToolDecision::Refused))
+    );
+    assert!(
+        observed
+            .provider
+            .as_ref()
+            .unwrap()
+            .contains(&botd_harness::domain::ProviderFeature::ToolCall)
+    );
     assert_eq!(outcome(&events), TurnOutcome::Completed);
     assert!(!rig.cwd.join("escaped").exists());
     assert!(history_text(&fake.chats()[1]).contains("no tool called"));
@@ -729,7 +776,14 @@ async fn a_command_in_approval_required_waits_for_the_user_and_a_denial_keeps_it
         "make a file",
     )
     .await;
-    let (_, request, details) = until_request(&mut session.events).await;
+    let (seen, request, details) = until_request(&mut session.events).await;
+    assert!(
+        observation(&seen)
+            .enforcement
+            .as_ref()
+            .unwrap()
+            .contains(&(ToolKind::Shell, botd_harness::domain::ToolDecision::Asked))
+    );
     let RequestDetails::Approval {
         summary, options, ..
     } = details
@@ -756,6 +810,21 @@ async fn a_command_in_approval_required_waits_for_the_user_and_a_denial_keeps_it
         .await
         .unwrap();
     let events = until_end(&mut session.events).await;
+    let observed = observation(&events);
+    assert!(
+        observed
+            .enforcement
+            .as_ref()
+            .unwrap()
+            .contains(&(ToolKind::Shell, botd_harness::domain::ToolDecision::Refused))
+    );
+    assert!(
+        observed
+            .provider
+            .as_ref()
+            .unwrap()
+            .contains(&botd_harness::domain::ProviderFeature::ToolCall)
+    );
     assert_eq!(outcome(&events), TurnOutcome::Completed);
     assert!(!rig.cwd.join("ran").exists());
     assert!(history_text(&fake.chats()[1]).contains("denied"));
@@ -803,6 +872,21 @@ async fn an_allowed_command_runs_in_the_threads_folder_without_the_api_key() {
         .await
         .unwrap();
     let events = until_end(&mut session.events).await;
+    let observed = observation(&events);
+    assert!(
+        observed
+            .enforcement
+            .as_ref()
+            .unwrap()
+            .contains(&(ToolKind::Shell, botd_harness::domain::ToolDecision::Allowed))
+    );
+    assert!(
+        observed
+            .provider
+            .as_ref()
+            .unwrap()
+            .contains(&botd_harness::domain::ProviderFeature::ToolCall)
+    );
     let result = events
         .iter()
         .find_map(|e| match e {

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use botd_harness::domain::{
     ApprovalAction, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind, HarnessContent,
-    ItemOutcome, ItemResult, PermissionMode, RequestDetails, RequestOption, ThreadId, ToolKind,
-    TurnId, TurnOutcome, Usage,
+    ItemOutcome, ItemResult, ObservationGap, PermissionMode, ProviderFeature, RequestDetails,
+    RequestOption, ThreadId, ToolDecision, ToolKind, TurnId, TurnObservation, TurnOutcome, Usage,
 };
 use botd_harness::{HarnessEvent, SessionStatus, ThreadDisposition, ids};
 use botd_loop::{Event, Host, Message, Stop, ToolCall, ToolDef};
@@ -25,7 +25,20 @@ use crate::session::{Active, Inner, ThreadState, lock};
 pub const ALLOW: &str = "allow";
 pub const DENY: &str = "deny";
 
+fn record<T: Ord>(
+    field: &mut Result<std::collections::BTreeSet<T>, ObservationGap>,
+    value: T,
+) -> bool {
+    if let Ok(values) = field {
+        values.insert(value)
+    } else {
+        *field = Ok([value].into_iter().collect());
+        true
+    }
+}
+
 pub struct TurnCtx {
+    evidence: tokio::sync::Mutex<TurnObservation>,
     inner: Arc<Inner>,
     thread: Arc<ThreadState>,
     active: Arc<Active>,
@@ -43,6 +56,11 @@ impl TurnCtx {
         turn: TurnId,
     ) -> Self {
         Self {
+            evidence: tokio::sync::Mutex::new(TurnObservation {
+                offered: Err(ObservationGap::Unobserved),
+                enforcement: Err(ObservationGap::Unobserved),
+                provider: Err(ObservationGap::Unobserved),
+            }),
             thread_id: thread.id,
             inner,
             thread,
@@ -79,6 +97,30 @@ impl TurnCtx {
         ids::item(self.thread_id, self.turn, native)
     }
 
+    // Serialize updates with emission, including parallel tool calls.
+    async fn observe(&self, update: impl FnOnce(&mut TurnObservation) -> bool) {
+        let mut evidence = self.evidence.lock().await;
+        if update(&mut evidence) {
+            self.emit(HarnessEvent::CapabilitiesObserved {
+                thread: self.thread_id,
+                turn: self.turn,
+                observation: evidence.clone(),
+            })
+            .await;
+        }
+    }
+
+    async fn feature(&self, feature: ProviderFeature) {
+        self.observe(|e| record(&mut e.provider, feature)).await;
+    }
+
+    async fn decision(&self, name: &str, decision: ToolDecision) {
+        if let Some(kind) = catalog::kind_of(name) {
+            self.observe(|e| record(&mut e.enforcement, (kind, decision)))
+                .await;
+        }
+    }
+
     async fn tool_defs(&self) -> Result<(Vec<ToolDef>, Vec<McpTool>), Stop> {
         let settings = lock(&self.thread.settings).clone();
         let config = self.config();
@@ -109,6 +151,14 @@ impl TurnCtx {
 
     async fn drive(&self, prompt: String) -> Result<(), Stop> {
         let (defs, remote) = self.tool_defs().await?;
+        self.observe(|e| {
+            e.offered = Ok(defs
+                .iter()
+                .filter_map(|d| catalog::kind_of(&d.name))
+                .collect());
+            true
+        })
+        .await;
         let system = catalog::system_prompt(
             &defs,
             &self.inner.launch.cwd,
@@ -171,6 +221,7 @@ impl TurnCtx {
         call: &ToolCall,
         remote: &[McpTool],
     ) -> Result<(String, bool), Stop> {
+        self.feature(ProviderFeature::ToolCall).await;
         let native = format!("t{step}-{n}");
         let item = self.item_id(&native);
         let settings = lock(&self.thread.settings).clone();
@@ -247,6 +298,9 @@ impl TurnCtx {
             Some(_) => None,
         };
         if let Some(why) = rejected {
+            if !builtin_allowed {
+                self.decision(name, ToolDecision::Refused).await;
+            }
             // A command or file item has no tool result to carry the reason.
             let (event, why) = if is_command || is_file {
                 (close(ClosedStatus::Failed, None), why)
@@ -258,12 +312,15 @@ impl TurnCtx {
         }
         let input = input.unwrap_or_default();
         if needs_approval(settings.mode, name) {
+            self.decision(name, ToolDecision::Asked).await;
             let allowed = self.ask_user(&native, name, &content, &input).await?;
             if !allowed {
+                self.decision(name, ToolDecision::Refused).await;
                 self.emit(close(ClosedStatus::Failed, None)).await;
                 return Ok(("The user denied this tool call.".to_owned(), true));
             }
         }
+        self.decision(name, ToolDecision::Allowed).await;
         let (text, is_error, exit_code, interrupted) =
             self.execute(name, remote_name, &input, item).await;
         // Whatever the tool brought back goes to the model and into the
@@ -614,6 +671,13 @@ impl Host for TurnHost<'_> {
 
     async fn event(&self, event: Event) {
         let ctx = self.ctx;
+        match event {
+            Event::Text { .. } | Event::Reasoning { .. } => {
+                ctx.feature(ProviderFeature::Streaming).await;
+            }
+            Event::Usage(_) => ctx.feature(ProviderFeature::Usage).await,
+            Event::Reply { .. } => {}
+        }
         match event {
             Event::Text { step, text } => {
                 let item = ctx.item_id(&format!("a{step}"));

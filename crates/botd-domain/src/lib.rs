@@ -88,7 +88,8 @@ pub use thread::{
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,
     HarnessContent, InboxSource, ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection,
-    PermissionMode, Priming, ProjectSelector, Question, QuestionAnswer, RequestAnswer,
-    RequestDetails, RequestOption, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec,
-    ToolKind, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    ObservationGap, PermissionMode, Priming, ProjectSelector, ProviderFeature, Question,
+    QuestionAnswer, RequestAnswer, RequestDetails, RequestOption, RequestResolution, ThreadOrigin,
+    ThreadRole, ThreadSpec, ToolDecision, ToolKind, Tools, TurnCheckpoint, TurnObservation,
+    TurnOutcome, Usage, UserMessage,
 };

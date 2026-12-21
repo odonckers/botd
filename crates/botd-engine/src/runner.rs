@@ -850,6 +850,7 @@ impl Runner {
         event: HarnessEvent,
     ) {
         match &event {
+            HarnessEvent::CapabilitiesObserved { .. } => {}
             HarnessEvent::TurnEnded { turn, .. } if Some(*turn) == self.ending => {}
             HarnessEvent::TurnEnded { .. } => held.push(event),
             _ => forward(&self.actor, state, event).await,
@@ -860,6 +861,13 @@ impl Runner {
 /// Passes an event to the actor, noting a turn its harness ended. Waits
 /// for room: a busy actor slows the harness's reader.
 async fn forward(actor: &mpsc::Sender<Report>, state: &mut SessionState, event: HarnessEvent) {
+    // Session reports are ordered, but a peer can send late events.
+    // Do not pass evidence across a turn or session boundary.
+    if let HarnessEvent::CapabilitiesObserved { turn, .. } = &event
+        && (state.turn != Some(*turn) || state.ended || state.broken)
+    {
+        return;
+    }
     state.wait.on_event(&event);
     if let HarnessEvent::TurnEnded {
         turn, disposition, ..

@@ -26,6 +26,7 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `resolve_contact` | `address` | Looks up one exact address. See [bot contacts](./contacts.md). |
 | `subscribe_management` | `subscription` | Starts the full administrative shell for operators only. |
 | `unsubscribe` | `subscription` | Ends a subscription. No frame for it follows the response. |
+| `inspect_turn` | `thread` | Read the current observation of a plain session. See [Turn observations](#turn-observations). |
 | `describe_server` | `project` (optional) | Asks what the server is and what it offers. With `project`, the defaults it answers are the ones a new thread in that project takes. See [Defaults by project](#defaults-by-project). |
 | `thread_command` | `thread`, `command_id`, `command` | Sends a command to a thread. |
 | `project_command` | `project`, `command_id`, `command` | Sends a command to a project. |
@@ -86,6 +87,20 @@ An observer may send the calls that read only. Only an operator may send the oth
 `change` is one of: `{"change":"set","file":…,"key":…,"value":…}`, `{"change":"unset","file":…,"key":…}` or `{"change":"soul","bot":…,"text":…}`. `file` is `{"file":"settings"}` for `config.toml`, `{"file":"bot","name":…}` for a bot's file or `{"file":"preset","name":…}` for a preset. `value` is read as the key's type, as `botd config set` reads it. A `key` is at most 200 characters, a `value` 8,000 and a soul 16,000. The answer is `configured` with an `outcome` of `{"result":"changed","diff":…}`, `{"result":"unchanged"}` or `{"result":"waiting","decision":…}`: the change waits for the person's yes in the [decision queue](#decisions-agents-raise) and the file is not written. A change that is not valid, such as an unknown key, a value of the wrong type or a file that is not there, fails with `invalid_config` and the message says why, naming the file and line when it can.
 
 An operator may send it, and the server makes the change as asked. An agent and an observer may not: an agent changes settings with the [`configure` command](#commands-of-a-bots-agent). Every change writes a `config.changed` step, with the file, the key and the diff in its body, and the [origin](#origins) is the person's for an operator and the bot's, `via` `tool`, for an agent's.
+
+### Turn observations
+
+An operator or observer can ask for a plain session already visible in the shell. Agents cannot. The server neither starts a session nor probes a provider. Absent, inaccessible, idle and unobserved sessions all give `{"status":"unavailable"}`. An older server can return `unknown_method`. Treat either as unavailable.
+
+An observed result looks like this.
+
+```json
+{"status":"observed","turn":"0190a000-0000-7000-8000-000000000001","observation":{"offered":{"Ok":["read"]},"enforcement":{"Err":"unobserved"},"provider":{"Ok":["tool_call"]}}}
+```
+
+Each field contains `Ok` with a set or `Err` with `unsupported`, `unobserved` or `handshake_failed`. Offered kinds are built-ins in the actual catalog (`read`, `edit`, `shell`, `web`). Enforcement records pairs such as `["edit","asked"]`, with `allowed` and `refused` for decisions. Provider features are `tool_call`, `streaming` and `usage` witnessed directly. Absence proves no restriction. A decision about one call grants no rights over another. Never include names, arguments or diagnostics.
+
+Use only for the returned thread and turn. Discard on mismatch, cancellation, turn end, session loss or disconnect. The server keeps no history. Keep recorded settings and advertised profile capabilities separate.
 
 ### Defaults by project
 
@@ -235,6 +250,7 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `contacts` | `list_contacts`, `resolve_contact` | `entries` holds the ID, name and optional standing thread of each match. |
 | `subscribed` | `subscribe`, `subscribe_management` | `resumed`: true when the events after `after` follow, false when a snapshot follows. |
 | `unsubscribed` | `unsubscribe` | Nothing. |
+| `turn_observation` | `inspect_turn` | The requested `thread` and its `result`, described below. |
 | `server` | `describe_server` | The server, its profiles (`profiles`, each with its `profile` name and the `capabilities` of its harness), the defaults a new thread takes (`defaults`, with its `profile`), and `default_bot`, the name of the bot a client attaches to when the person names none. `default_bot` is the server's `[bots] default` and absent when that is empty. The server may have no bot of that name. The defaults and `default_bot` change when the server's configuration is loaded again. With `project` in the request, `defaults` are the project's. |
 | `outcome` | `thread_command`, `project_command`, `bot_command` | `result` is `accepted`, with `events`, the number of events recorded, and `through`, the highest committed sequence after them (absent for an empty log). Or `result` is `rejected`, with the `rejection`. The server keeps a rejection, so a retry under the same id gets it again. |
 | `task_submitted` | `submit_task` | `task`, the id of the task the bot will file, and `bot`, the id of the bot that took it. |

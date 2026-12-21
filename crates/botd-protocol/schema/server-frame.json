@@ -2731,6 +2731,14 @@
         }
       ]
     },
+    "ObservationGap": {
+      "type": "string",
+      "enum": [
+        "unsupported",
+        "unobserved",
+        "handshake_failed"
+      ]
+    },
     "OrderKind": {
       "description": "What a task waits for from a task it comes after. Only a task that is\ndone lets it go.",
       "oneOf": [
@@ -2960,6 +2968,14 @@
         "title",
         "root",
         "created_at"
+      ]
+    },
+    "ProviderFeature": {
+      "type": "string",
+      "enum": [
+        "tool_call",
+        "streaming",
+        "usage"
       ]
     },
     "Question": {
@@ -4069,6 +4085,26 @@
           ]
         },
         {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "turn_observation"
+            },
+            "result": {
+              "$ref": "#/$defs/TurnInspection"
+            },
+            "thread": {
+              "$ref": "#/$defs/ThreadId"
+            }
+          },
+          "required": [
+            "kind",
+            "thread",
+            "result"
+          ]
+        },
+        {
           "description": "A thread or project command's outcome.",
           "type": "object",
           "properties": {
@@ -4361,6 +4397,106 @@
       "required": [
         "id",
         "body"
+      ]
+    },
+    "Result_of_Set_of_ProviderFeature_or_ObservationGap": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ProviderFeature"
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "$ref": "#/$defs/ObservationGap"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
+    "Result_of_Set_of_ToolKind_or_ObservationGap": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ToolKind"
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "$ref": "#/$defs/ObservationGap"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
+    "Result_of_Set_of_Tuple_of_ToolKind_and_ToolDecision_or_ObservationGap": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "$ref": "#/$defs/ToolKind"
+                  },
+                  {
+                    "$ref": "#/$defs/ToolDecision"
+                  }
+                ]
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "$ref": "#/$defs/ObservationGap"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
       ]
     },
     "ResyncFrame": {
@@ -6505,6 +6641,14 @@
       "type": "integer",
       "format": "int64"
     },
+    "ToolDecision": {
+      "type": "string",
+      "enum": [
+        "asked",
+        "allowed",
+        "refused"
+      ]
+    },
     "ToolKind": {
       "description": "A kind of tool an agent may use, in botd's own terms. Each harness\nadapter maps a set of kinds to its CLI's own controls.",
       "oneOf": [
@@ -6680,6 +6824,63 @@
       "description": "One turn of a thread, started by one user message.",
       "type": "string",
       "format": "uuid"
+    },
+    "TurnInspection": {
+      "description": "One read of a live, plain session. Never replayed.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "observation": {
+              "$ref": "#/$defs/TurnObservation"
+            },
+            "status": {
+              "type": "string",
+              "const": "observed"
+            },
+            "turn": {
+              "$ref": "#/$defs/TurnId"
+            }
+          },
+          "required": [
+            "status",
+            "turn",
+            "observation"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "TurnObservation": {
+      "description": "Transient evidence, never a permission or an event in the thread log.",
+      "type": "object",
+      "properties": {
+        "enforcement": {
+          "$ref": "#/$defs/Result_of_Set_of_Tuple_of_ToolKind_and_ToolDecision_or_ObservationGap"
+        },
+        "offered": {
+          "$ref": "#/$defs/Result_of_Set_of_ToolKind_or_ObservationGap"
+        },
+        "provider": {
+          "$ref": "#/$defs/Result_of_Set_of_ProviderFeature_or_ObservationGap"
+        }
+      },
+      "required": [
+        "offered",
+        "enforcement",
+        "provider"
+      ]
     },
     "TurnOutcome": {
       "description": "How a turn ended, as the harness reported it or as recovery decided.",

@@ -51,7 +51,7 @@ pub use frames::{
     PairingCode, ProfileInfo, ProfileSessions, RequestBody, RequestFrame, ResponseBody,
     ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
     SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord,
-    ThreadSnapshot,
+    ThreadSnapshot, TurnInspection,
 };
 pub use notify::{Ask, Notification, NotificationFrame, NotifiedEvent, Presence};
 pub use shell::{

@@ -220,6 +220,9 @@ async fn an_approval_goes_back_to_the_cli_with_its_own_answer() {
         matches!(e, HarnessEvent::RequestOpened { .. })
     })
     .await;
+    assert!(events.iter().any(|e| matches!(e, HarnessEvent::CapabilitiesObserved { observation, .. }
+        if observation.offered.is_err() && observation.provider.is_err()
+        && observation.enforcement.as_ref().is_ok_and(|values| values.contains(&(botd_harness::domain::ToolKind::Shell, botd_harness::domain::ToolDecision::Asked))))));
     let Some(HarnessEvent::RequestOpened { request, .. }) = events.last() else {
         unreachable!()
     };

@@ -71,6 +71,7 @@ const RESTART_RESET: Duration = Duration::from_secs(60);
 
 /// What reaches an actor on its control mailbox.
 pub(crate) enum Msg {
+    Inspect(oneshot::Sender<Option<(TurnId, botd_domain::TurnObservation)>>),
     Client {
         id: CommandId,
         command: ThreadCommand,
@@ -128,7 +129,10 @@ impl Msg {
             }
             // The store still holds the effect pending; the next actor
             // picks it up.
-            Self::Settled { .. } | Self::Remembered { .. } | Self::Released { .. } => {}
+            Self::Inspect(_)
+            | Self::Settled { .. }
+            | Self::Remembered { .. }
+            | Self::Released { .. } => {}
         }
     }
 }
@@ -176,6 +180,7 @@ impl From<CommitFailure> for Fatal {
 }
 
 struct Actor {
+    observation: Option<(TurnId, botd_domain::TurnObservation)>,
     id: ThreadId,
     state: ThreadStream,
     shared: Arc<Shared>,
@@ -238,6 +243,7 @@ async fn run(
             let (reports_tx, mut reports) = mpsc::channel(REPORT_MAILBOX);
             let runner = Runner::spawn(id, Arc::clone(&shared), reports_tx);
             let mut actor = Actor {
+                observation: None,
                 id,
                 state,
                 shared: Arc::clone(&shared),
@@ -362,7 +368,10 @@ async fn stopped(control: &mut mpsc::UnboundedReceiver<Msg>, reason: &str) {
                 let _ = done.send(());
                 return;
             }
-            Msg::Settled { .. } | Msg::Remembered { .. } | Msg::Released { .. } => {}
+            Msg::Inspect(_)
+            | Msg::Settled { .. }
+            | Msg::Remembered { .. }
+            | Msg::Released { .. } => {}
         }
     }
 }
@@ -431,6 +440,14 @@ impl Actor {
                 biased;
                 msg = control.recv() => match msg {
                     Some(Msg::Shutdown { done }) => return Stop::Shutdown(done),
+                    Some(Msg::Inspect(reply)) => {
+                        // Reads never drive effects. If the runner already has
+                        // updates queued we cannot certify freshness.
+                        let current = self.observation.as_ref().filter(|(turn, _)|
+                            reports.is_empty() && !reports.is_closed() && self.observing(*turn));
+                        let _ = reply.send(current.cloned());
+                        continue;
+                    }
                     Some(msg) => self.handle(msg).await,
                     // The actor holds a sender itself, so this never happens.
                     None => return Stop::Fatal(Fatal::Storage),
@@ -439,6 +456,13 @@ impl Actor {
             };
             if let Err(fatal) = step {
                 return Stop::Fatal(fatal);
+            }
+            if self
+                .observation
+                .as_ref()
+                .is_some_and(|(turn, _)| !self.observing(*turn))
+            {
+                self.observation = None;
             }
             if let Err(fatal) = self.drain().await {
                 return Stop::Fatal(fatal);
@@ -513,7 +537,7 @@ impl Actor {
                 let command = EngineCommand::SettleTurn { turn, checkpoint };
                 self.record_done(&effect, &[command]).await?;
             }
-            Msg::Shutdown { .. } => {}
+            Msg::Inspect(_) | Msg::Shutdown { .. } => {}
         }
         Ok(())
     }
@@ -600,6 +624,7 @@ impl Actor {
                 self.record_done(&effect, &commands).await?;
             }
             Report::Ended { left_open } => {
+                self.observation = None;
                 if let Some(turn) = left_open {
                     self.session_ended(turn).await?;
                 }
@@ -848,6 +873,18 @@ impl Actor {
         EngineCommand::ReportTurnEnded { turn, outcome }
     }
 
+    fn observing(&self, turn: TurnId) -> bool {
+        self.state
+            .thread()
+            .filter(|t| t.role().is_session() && !t.is_archived())
+            .and_then(|t| t.in_flight_turn())
+            .is_some_and(|t| {
+                t.id() == turn
+                    && !t.interrupt_requested()
+                    && matches!(t.phase(), TurnPhase::Running | TurnPhase::WaitingOnUser)
+            })
+    }
+
     async fn ingest(&mut self, event: HarnessEvent) -> Result<(), Fatal> {
         if let Some(other) = event.thread().filter(|t| *t != self.id) {
             tracing::warn!(
@@ -857,6 +894,23 @@ impl Actor {
                 "dropped an event for another thread"
             );
             return Ok(());
+        }
+        match event {
+            HarnessEvent::CapabilitiesObserved {
+                turn, observation, ..
+            } => {
+                if self.observing(turn) {
+                    self.observation = Some((turn, observation));
+                }
+                return Ok(());
+            }
+            HarnessEvent::TurnEnded { turn, .. } if self.in_flight() == Some(turn) => {
+                self.observation = None;
+            }
+            HarnessEvent::Status(
+                botd_harness::SessionStatus::Stopped | botd_harness::SessionStatus::Error,
+            ) => self.observation = None,
+            _ => {}
         }
         if let HarnessEvent::Delta(delta) = event {
             let _ = self.shared.deltas.send(delta);

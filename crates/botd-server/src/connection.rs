@@ -15,7 +15,7 @@ use botd_protocol::pairing::Fingerprint;
 use botd_protocol::{
     CallId, ClientFrame, ClientHello, CommandOutcome, DeviceRole, ErrorCode, ErrorFrame,
     PROTOCOL_VERSION, ProfileSessions, RequestBody, RequestFrame, ResponseBody, ResponseFrame,
-    ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
+    ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
@@ -147,7 +147,8 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
     match request {
         RequestBody::DescribeServer { project: None } => true,
         RequestBody::DescribeServer { project: Some(_) } => matches!(role, Role::Operator),
-        RequestBody::ListContacts
+        RequestBody::InspectTurn { .. }
+        | RequestBody::ListContacts
         | RequestBody::ResolveContact { .. }
         | RequestBody::Subscribe { .. }
         | RequestBody::Unsubscribe { .. }
@@ -461,7 +462,7 @@ async fn describe(
     context: &Context,
     project: Option<ProjectSelector>,
     management: bool,
-) -> Result<ServerInfo, (ErrorCode, String)> {
+) -> Result<ResponseBody, (ErrorCode, String)> {
     let mut info = context.info.get();
     if let Some(project) = project {
         let root = context
@@ -503,7 +504,7 @@ async fn describe(
     {
         info.default_bot = None;
     }
-    Ok(info)
+    Ok(ResponseBody::Server(info))
 }
 
 async fn ask(
@@ -542,6 +543,18 @@ async fn subscribe(
         reply,
     };
     ask(context, id, msg, rx).await
+}
+
+async fn inspect_turn(context: &Context, thread: ThreadId) -> ResponseBody {
+    use botd_protocol::TurnInspection;
+    let result = context
+        .engine
+        .inspect_turn(thread)
+        .await
+        .map_or(TurnInspection::Unavailable, |(turn, observation)| {
+            TurnInspection::Observed { turn, observation }
+        });
+    ResponseBody::TurnObservation { thread, result }
 }
 
 /// Answers one request. Each runs on its own, so a slow one does not hold
@@ -601,11 +614,9 @@ async fn request(
             };
             ask(context, id, msg, rx).await
         }
+        RequestBody::InspectTurn { thread } => respond(inspect_turn(context, thread).await),
         RequestBody::DescribeServer { project } => {
-            match describe(context, project, outbox.management).await {
-                Ok(info) => respond(ResponseBody::Server(info)),
-                Err((code, message)) => error(id, code, message),
-            }
+            reply(id, describe(context, project, outbox.management).await)
         }
         RequestBody::ItemOutput { thread, item } => item_output(context, id, thread, item).await,
         RequestBody::CurateMemory { bot, mind, call } => {
@@ -949,6 +960,17 @@ mod tests {
     use botd_protocol::{SubscriptionId, Target};
 
     use super::*;
+
+    #[test]
+    fn turn_inspection_is_only_for_shell_readers() {
+        let read = RequestBody::InspectTurn {
+            thread: ThreadId::from_u128(7),
+        };
+        assert!(allowed(Role::Operator, &read));
+        assert!(allowed(Role::Observer, &read));
+        assert!(!allowed(Role::Agent, &read));
+        assert!(!allowed(Role::Unknown, &read));
+    }
 
     #[test]
     fn an_agent_may_describe_the_server_and_read_the_activity_but_not_the_events() {
