@@ -79,3 +79,21 @@ A newer operator form adds an optional `settings.avatar` object. Its presence en
 Send one `set_avatar` edit with a literal identifier from choices or one `clear_avatar` edit without a value. The same revision, connection, role, conflict and reload rules apply. An unknown identifier, path, URL, empty string or mixed batch cannot change the file. Clearing removes only the animation. The poster remains local and write-only. Changing an animation never changes contact visibility. The directory projects an icon only where the contact is already visible.
 
 This extension enables two independent controls out of 21. Save one change at a time and reload before another. The accompanying coverage fixture derives field metadata from the bot schema for client tests. It contains no installed values and grants no access.
+
+## Saving description and animation together
+
+Only a successful owner snapshot offering both the avatar control and `atomic_description_avatar: true` permits a combined save. Missing or false means unsupported. Keep the draft and explain that this server cannot save both together. Never split it into two requests. Single-field editing remains available according to the capabilities above.
+
+Submit one `save_bot_settings` with the original revision and exactly one description and one avatar operation in either order. Each can independently set or clear. Repeated fields, unknown operations, mixed unsupported controls and invalid values fail the entire request. A submitted save consumes the revision. Refresh after an error or an ambiguous response. A competing edit, including a change outside the projection, invalidates the entire draft. Successful writes replace one bot file once and record one change. Running state still needs to reload.
+
+The server retains settings the client cannot see, including local poster paths. An unknown server-side schema key prevents editing and leaves the original intact.
+
+### Remaining controls
+
+| Keys | Next gate |
+| --- | --- |
+| model, model_options | Resolve installed profile and option constraints, distinguish inherited from explicit values, and warn when a standing thread would be replaced. Do not offer arbitrary option values from a static schema. |
+| instructions | Required private prompt. Decide whether the owner form may reveal it and define a replacement preview before enabling it. |
+| id | Identity remains read-only. |
+| avatar_still, soul | Keep local paths and file contents outside this projection. |
+| contact, internal_senders, permission_mode, all ten access keys | Require separate authorization, graph and disclosure review. Never extend this two-field capability to these controls. |
