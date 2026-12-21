@@ -20,7 +20,7 @@ Each layer builds only on published packages and open protocols of the layers be
 | Front end | raybot | [botd-raycast](https://github.com/odonckers/botd-raycast) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
 | Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client in draft | Draft only, no release |
 | Client libraries | botlib | [botd-sdk](https://github.com/odonckers/botd-sdk) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
-| Documentation | botbook | [botd-docs](https://github.com/odonckers/botd-docs) | Reserves a home for shared tooling. The manual builds in botd. | Blume in botd | Starter |
+| Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | The shared manual for all components lives at [botd.sh](https://botd.sh/). | Blume in botd/site | Live |
 | Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the bundled daemon and clients. | Published releases | `botd` formula for v0.2.0 |
 
 ### botd
@@ -53,7 +53,7 @@ The macOS and iOS apps and shared SwiftUI code are in a [draft source import](ht
 
 ### botbook
 
-The [botbook repository](https://github.com/odonckers/botd-docs) is a placeholder. To fix a page, edit [botd/docs](https://github.com/odonckers/botd/tree/main/docs). The [Blume site](https://github.com/odonckers/botd/tree/main/site) builds those files for botd.sh. See [how to contribute](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md).
+The separate documentation project is retired. To fix a page, edit [botd/docs](https://github.com/odonckers/botd/tree/main/docs). The [Blume site](https://github.com/odonckers/botd/tree/main/site) builds those files for botd.sh. See [how to contribute](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md).
 
 ### Distribution
 
