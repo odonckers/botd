@@ -499,10 +499,10 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
             .map(|p| project_folder(Some(p)))
             .transpose()
             .map_err(fail)?;
-        let shell = shell(&client).await?;
         if let Some(wanted) = &args.inspect {
-            return inspect(&client, &shell, wanted).await;
+            return inspect(&client, wanted).await;
         }
+        let shell = shell(&client).await?;
         let project = match &project {
             None => None,
             Some(root) => Some(
@@ -559,15 +559,18 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
 
 /// The shell records thread settings. `DescribeServer` advertises what the
 /// current adapter implements, even when no harness process is running.
-async fn inspect(client: &Client, shell: &ShellSnapshot, wanted: &str) -> Result<(), Failed> {
+async fn inspect(client: &Client, wanted: &str) -> Result<(), Failed> {
     use serde_json::json;
 
-    let id = find(shell, wanted, Scope::Sessions)?;
+    // Both reads use the same connection and neither depends on the other.
+    let (snapshot, info) = tokio::join!(shell(client), client.describe_server());
+    let shell = snapshot?;
+    let id = find(&shell, wanted, Scope::Sessions)?;
     let thread = shell
         .thread(id)
         .filter(|t| t.bot.is_none())
         .ok_or_else(|| fail(format!("no session has the id {wanted}")))?;
-    let adapter = match client.describe_server().await {
+    let adapter = match info {
         Ok(info) => match info.profiles.iter().find(|p| p.profile == thread.profile) {
             Some(p) => json!({"advertised": p.capabilities}),
             None => json!({"unavailable": "the session profile is no longer registered"}),
