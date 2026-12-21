@@ -5,7 +5,6 @@ import { ansiDark, ansiLight } from "./ansi-themes";
 
 // Blume's default faces, Inter for text and a mono for code, read from
 // local files so the build fetches no fonts and readers ask no font host.
-// The code face is JetBrains Mono, the face of the logo.
 const files = "./node_modules/@fontsource-variable";
 const inter = {
   name: "Inter",

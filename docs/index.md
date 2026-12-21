@@ -5,7 +5,7 @@ mode: custom
 ---
 
 <div class="botd-hero">
-<svg class="botd-face" viewBox="0 0 32 32" role="img" aria-label="The botd mark, a screen whose eyes are a block cursor and an underline cursor"><path class="tile" d="M8 4h16a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V10a6 6 0 0 1 6-6z"/><rect class="eye block" x="8" y="9" width="6" height="9"/><rect class="eye under" x="18" y="14" width="6" height="4"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" class="botd-mark" aria-hidden="true" viewBox="0 0 32 32"><g transform="translate(0 0) scale(1.0)"><path fill-rule="evenodd" fill="currentColor" d="M11 2H21C27 2 30 5 30 11V21C30 27 27 30 21 30H18Q17.5 30 17 29.5L15 27.5Q14.5 27 14 27.5L12 29.5Q11.5 30 11 30C5 30 2 27 2 21V11C2 5 5 2 11 2Z M9.5 10H13Q14.5 10 14.5 11.5V18.5Q14.5 20 13 20H9.5Q8 20 8 18.5V11.5Q8 10 9.5 10Z M19.3 16.4H22.7A1.8 1.8 0 0 1 22.7 20H19.3A1.8 1.8 0 0 1 19.3 16.4Z"/></g></svg>
 <h1>botd</h1>
 
 Run bots on a machine you control. Choose the model, decide what tools may do and keep the memory files.

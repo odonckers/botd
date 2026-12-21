@@ -1,35 +1,35 @@
 ---
 title: Brand
-description: The botd mark, a screen whose eyes are a block cursor and an underline cursor, with its type, its colors and the rules for using them.
+description: Where to use the Relay cursor mark and the lowercase botd name on the site, in the README and at favicon size.
 ---
 
-botd looks modern and plain: black, white and grays, the terminal's ANSI colors for meaning, and a bot that winks. Front ends built on the botd protocols are welcome to use the mark to show that they speak to botd.
+The Relay cursor mark identifies the botd daemon. Front ends that speak the botd protocols may use it to identify the service they connect to. Keep each client’s own name visible.
 
 ## The mark
 
-The mark is a screen with two eyes. Both eyes are terminal cursors: the left is a block cursor and the right an underline cursor, so the bot winks. It reads as a face at 16 pixels and as a cursor in a line of text. On the site the bot blinks every few seconds, and the winking eye opens when you point at it.
+Use black (`#000000`) on light backgrounds and white (`#ffffff`) on dark backgrounds. Switch the ink with the page theme. The rounded square has a small notch in its lower edge. Keep the tall block and short wink on the same baseline. The mark stays still, including on page load and hover. Use the small drawing at 16 logical pixels even on high-density displays. At 24 pixels and above use the 32-unit drawing, scaled proportionally.
 
-| File | Use |
+| Placement | Artwork |
 | --- | --- |
-| [`mark-dark.svg`](https://github.com/odonckers/botd/blob/main/docs/brand/mark-dark.svg) | The mark in white, for dark backgrounds. |
-| [`mark-light.svg`](https://github.com/odonckers/botd/blob/main/docs/brand/mark-light.svg) | The mark in black, for light backgrounds. |
-| [`mark.svg`](https://github.com/odonckers/botd/blob/main/docs/brand/mark.svg) | Follows the reader's light or dark setting. The site's favicon. |
-| [`lockup-dark.svg`](https://github.com/odonckers/botd/blob/main/docs/brand/lockup-dark.svg), [`lockup-light.svg`](https://github.com/odonckers/botd/blob/main/docs/brand/lockup-light.svg) | The mark beside the name. |
-| [`icon.svg`](https://github.com/odonckers/botd/blob/main/docs/brand/icon.svg), [`icon-512.png`](https://github.com/odonckers/botd/blob/main/docs/brand/icon-512.png) | The mark on a square black tile, for avatars and app stores. |
-
-Keep the mark black or white, never in a color. Leave space around it at least as wide as one eye. Do not redraw the eyes, round the cursor corners, or add a mouth.
+| Browser tab | [Small SVG](./site/public/favicon.svg) for both themes and [ICO](./site/public/favicon.ico) for older light tabs |
+| Site header | [Horizontal lockup](./site/public/logo.svg) at 32 CSS pixels high, linking home |
+| Homepage | [Adaptive mark](./docs/brand/mark.svg) above the heading, using the page theme for ink |
+| README | [Black lockup](./docs/brand/lockup-light.svg) or [white lockup](./docs/brand/lockup-dark.svg) at 64 pixels high |
+| Standalone | [Black mark](./docs/brand/mark-light.svg) or [white mark](./docs/brand/mark-dark.svg) |
+| Repository avatar only | [Square tile](./docs/brand/icon.svg) or [512 px PNG](./docs/brand/icon-512.png) |
+| Shared links | [1200 × 630 card](./site/public/social-card.png) |
 
 ## The name
 
-The name is always lowercase: botd, bot, botd-mem. In the lockup it is set in JetBrains Mono ExtraBold and drawn as outlines, so the files need no font.
+Write **botd** in lowercase. Keep the name readable beside the mark. Give a standalone image the accessible name `botd`. Hide decorative duplicates from screen readers when the same name is already in the heading or link.
 
 ## Type
 
-The site uses Blume's default faces: Inter for text, and JetBrains Mono for code, the same face as the logo. Both are released under the SIL Open Font License, and the site serves them itself.
+The site serves Inter for text and JetBrains Mono for code. Both use the SIL Open Font License.
 
 ## Color
 
-The base is black, white and grays. The ANSI colors carry meaning, as they do in a terminal: links and notes are blue, tips green, cautions yellow and danger red, and code is colored by kind. Each color has a bright value for dark pages and a deep one for light pages. Every color and text gray clears a 4.5:1 contrast ratio against its background.
+Keep the symbol and wordmark monochrome. The following colors belong to the interface. They distinguish links, focus, code and notices. Keep text labels for decisions and errors.
 
 | Name | Dark pages | Light pages |
 | --- | --- | --- |
@@ -41,6 +41,4 @@ The base is black, white and grays. The ANSI colors carry meaning, as they do in
 | Magenta | `#d787ff` | `#8b2fb0` |
 | Cyan | `#5fd7d7` | `#0b6e78` |
 
-The mark stays black or white. The current page and the primary button swap ink and paper. Corners are softly rounded, and notes are tinted panels with a hairline border.
-
-The `botui` TUI has no colors of its own. It draws with the terminal's palette, so it takes the colors of whatever theme the terminal uses.
+The terminal client uses the user’s palette. Keep the plain text name and status labels available without graphics or color.
