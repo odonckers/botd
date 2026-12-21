@@ -1,0 +1,8 @@
+{"id":1,"method":"thread/resume","params":{"threadId":"thread-a","approvalPolicy":"untrusted","approvalsReviewer":"user","sandbox":"read-only"}}
+{"id":1,"result":{"thread":{"id":"thread-a","sessionId":"session-a","projectId":null,"preview":"","ephemeral":false,"modelProvider":"fixture","createdAt":1,"updatedAt":2,"status":{"type":"idle"},"cwd":"/fixture","cliVersion":"0.179.0","source":"cli","turns":[]},"model":"fixture","modelProvider":"fixture","cwd":"/fixture","approvalPolicy":"untrusted","approvalsReviewer":"user","sandbox":{"type":"readOnly","networkAccess":false}}}
+{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"thread-a","turnId":"turn-a","itemId":"item-a","startedAtMs":10,"kind":"command","command":"ls","cwd":"/fixture","approvalId":null}}
+{"id":7,"result":{"decision":"accept"}}
+{"id":"7","method":"item/commandExecution/requestApproval","params":{"threadId":"thread-a","turnId":"turn-a","itemId":"item-a","startedAtMs":11,"command":"ls","cwd":"/fixture","approvalId":"retry-a","reason":"sandbox retry"}}
+{"id":"7","result":{"decision":"decline"}}
+{"id":8,"method":"item/commandExecution/requestApproval","params":{"threadId":"thread-a","turnId":"turn-a","itemId":"item-b","startedAtMs":12,"command":"ls","cwd":"/fixture"}}
+{"id":8,"result":{"decision":"cancel"}}
