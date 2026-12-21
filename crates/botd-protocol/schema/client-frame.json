@@ -1043,6 +1043,51 @@
       "description": "A model name as the harness reports it.",
       "type": "string"
     },
+    "ModelPreviewChoice": {
+      "description": "A proposed selection, never the bot's saved options.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "select"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "model"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "inherit"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "options_only"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        }
+      ]
+    },
     "ModelSelection": {
       "description": "A model and its per-model options, such as reasoning effort.\n\nOptions are an open list of the descriptors the harness advertises, so a\nnew harness option needs no new field.",
       "type": "object",
@@ -1363,6 +1408,30 @@
           "required": [
             "method",
             "bot"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "choice": {
+              "$ref": "#/$defs/ModelPreviewChoice"
+            },
+            "expected_revision": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string",
+              "const": "preview_bot_model"
+            }
+          },
+          "required": [
+            "method",
+            "bot",
+            "expected_revision",
+            "choice"
           ]
         },
         {

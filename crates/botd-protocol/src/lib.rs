@@ -46,10 +46,11 @@ pub use botd_domain::{
 pub use frames::{
     AvatarSetting, BotSettingEdit, BotSettings, CallId, ClientFrame, ClientHello, CommandOutcome,
     ContactAvatar, ContactEntry, Credit, DeltaFrame, DeviceInfo, DeviceRole, DeviceToken,
-    ErrorCode, ErrorFrame, EventBody, EventFrame, PairRequest, Paired, PairingCode, ProfileInfo,
-    ProfileSessions, RequestBody, RequestFrame, ResponseBody, ResponseFrame, ResyncFrame,
-    ResyncReason, Role, ServerFrame, ServerHello, ServerInfo, SnapshotBody, SnapshotFrame,
-    SubscriptionId, Target, ThreadDefaults, ThreadRecord, ThreadSnapshot,
+    ErrorCode, ErrorFrame, EventBody, EventFrame, ModelPreviewChoice, PairRequest, Paired,
+    PairingCode, ProfileInfo, ProfileSessions, RequestBody, RequestFrame, ResponseBody,
+    ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
+    SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord,
+    ThreadSnapshot,
 };
 pub use notify::{Ask, Notification, NotificationFrame, NotifiedEvent, Presence};
 pub use shell::{

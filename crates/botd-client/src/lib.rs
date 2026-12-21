@@ -460,6 +460,29 @@ impl Client {
         }
     }
 
+    /// Predict thread replacement only. A successful preview neither verifies
+    /// provider support nor allows a save. Discard on any change to the draft.
+    pub async fn preview_bot_model(
+        &self,
+        form: &botd_protocol::BotSettings,
+        choice: botd_protocol::ModelPreviewChoice,
+    ) -> Result<bool, CommandError> {
+        match self
+            .request(RequestBody::PreviewBotModel {
+                bot: form.bot,
+                expected_revision: form.revision.clone(),
+                choice,
+            })
+            .await?
+        {
+            ResponseBody::BotModelImpact {
+                bot,
+                replace_thread,
+            } if bot == form.bot => Ok(replace_thread),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Submit once. Refresh after a conflict, disconnect or successful save.
     pub async fn save_bot_settings(
         &self,

@@ -158,3 +158,30 @@ fn atomic_pair_requires_an_explicit_capability() {
     future["edits"][1]["op"] = "set_contact".into();
     assert!(serde_json::from_value::<RequestBody>(future).is_err());
 }
+
+#[test]
+fn model_impact_examples_never_return_settings() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/model-impact-v1.json")).unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let request: RequestBody = serde_json::from_value(case["request"].clone()).unwrap();
+        let response: ResponseBody = serde_json::from_value(case["response"].clone()).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), case["request"]);
+        assert_eq!(serde_json::to_value(&response).unwrap(), case["response"]);
+        let RequestBody::PreviewBotModel { bot, .. } = request else {
+            panic!("expected preview")
+        };
+        let ResponseBody::BotModelImpact {
+            bot: target,
+            replace_thread,
+        } = response
+        else {
+            panic!("expected impact")
+        };
+        assert_eq!(target, bot);
+        assert_eq!(
+            case["response"],
+            serde_json::json!({"kind":"bot_model_impact","bot":bot,"replace_thread":replace_thread})
+        );
+    }
+}

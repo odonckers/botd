@@ -164,6 +164,7 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::SubmitTask { .. }
         | RequestBody::Capture { .. }
         | RequestBody::CurateMemory { .. }
+        | RequestBody::PreviewBotModel { .. }
         | RequestBody::ReadBotSettings { .. }
         | RequestBody::SaveBotSettings { .. }
         | RequestBody::Configure { .. }
@@ -373,7 +374,7 @@ async fn refused(refusal: devices::Refusal) -> devices::Refusal {
 #[derive(Default)]
 struct ConnectionState {
     log_turn: tokio::sync::Mutex<()>,
-    form: tokio::sync::Mutex<Option<botd_engine::BotForm>>,
+    form: configure::FormSlot,
 }
 
 async fn read(
@@ -611,10 +612,11 @@ async fn request(
             curate(context, id, by, bot, mind, call).await
         }
         RequestBody::Configure { .. }
+        | RequestBody::PreviewBotModel { .. }
         | RequestBody::ReadBotSettings { .. }
         | RequestBody::SaveBotSettings { .. } => reply(
             id,
-            configure::dispatch(&context.engine, caller, by, &state.form, body).await,
+            configure::dispatch(context, caller, by, &state.form, body).await,
         ),
         RequestBody::AgentCommand { tool, arguments } => reply(
             id,
@@ -1147,6 +1149,11 @@ mod form_roles {
         let bot = botd_domain::BotId::from_u128(7);
         for request in [
             RequestBody::ReadBotSettings { bot },
+            RequestBody::PreviewBotModel {
+                bot,
+                expected_revision: "example".into(),
+                choice: botd_protocol::ModelPreviewChoice::Inherit,
+            },
             RequestBody::SaveBotSettings {
                 bot,
                 expected_revision: "example".into(),

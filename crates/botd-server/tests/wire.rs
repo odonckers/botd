@@ -1543,6 +1543,14 @@ async fn editor_model_reload_distinguishes_saved_active_and_inherited_values() {
         ErrorCode::ConfigConflict
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+    let mismatched = read_presentation(&mut owner, 3, bot).await;
+    check_impact(
+        &mut owner,
+        &mismatched,
+        botd_protocol::ModelPreviewChoice::OptionsOnly,
+        Err(ErrorCode::ConfigConflict),
+    )
+    .await;
 
     write("", "");
     running.live.apply(&defaults).await;
@@ -1561,6 +1569,7 @@ async fn editor_model_reload_distinguishes_saved_active_and_inherited_values() {
 /// A contact survives a profile change but its cached standing thread does not.
 #[tokio::test(flavor = "multi_thread")]
 async fn editor_model_profile_change_replaces_the_standing_thread() {
+    use botd_protocol::ModelPreviewChoice::{Inherit, OptionsOnly};
     let db = TestDatabase::new();
     let (dir, paths, config) = setup(Some(&db), &["threads.default_model=fake/first".into()]);
     let running = Running::boot(dir, Some(db), paths, &config, Harness::Pair).await;
@@ -1574,6 +1583,12 @@ async fn editor_model_profile_change_replaces_the_standing_thread() {
     .await;
     let bot = before.bots[0].id;
     let old = before.bots[0].standing_thread.unwrap();
+    let mut owner = running.connect().await;
+    let form = read_presentation(&mut owner, 1, bot).await;
+    verify_initial_choices(&mut owner, &form).await;
+    let untouched = shell_snapshot(&mut running.connect().await, 1).await;
+    assert_eq!(untouched.bots, before.bots);
+    assert_eq!(untouched.thread(old), before.thread(old));
     let path = running.paths.path(Location::Bots).join("chief.toml");
     std::fs::write(
         path,
@@ -1605,6 +1620,16 @@ async fn editor_model_profile_change_replaces_the_standing_thread() {
     assert!(!thread.archived);
     assert!(after.thread(old).is_none_or(|t| t.archived));
 
+    check_impact(
+        &mut owner,
+        &form,
+        OptionsOnly,
+        Err(ErrorCode::ConfigConflict),
+    )
+    .await;
+    let form = read_presentation(&mut owner, 3, bot).await;
+    check_impact(&mut owner, &form, Inherit, Ok(true)).await;
+    check_impact(&mut owner, &form, OptionsOnly, Ok(false)).await;
     // Reloading the same file or changing options alone must not rotate again.
     running.live.apply(&config).await;
     let unchanged = shell_snapshot(&mut running.connect().await, 1).await;
@@ -1622,5 +1647,105 @@ async fn editor_model_profile_change_replaces_the_standing_thread() {
     assert_eq!(updated.bots[0].id, bot);
     assert_eq!(updated.bots[0].standing_thread, Some(new));
     assert_eq!(updated.thread(new).unwrap().turns, 0);
+    // The file and explicit selection stay unchanged, but Inherit would
+    // now predict a different result. A new read must be required.
+    let form = read_presentation(&mut owner, 4, bot).await;
+    let (_dir, _, changed) = setup(
+        running.database(),
+        &["threads.default_model=other/updated".into()],
+    );
+    running.live.apply(&changed).await;
+    check_impact(&mut owner, &form, Inherit, Err(ErrorCode::ConfigConflict)).await;
+    let refreshed = read_presentation(&mut owner, 5, bot).await;
+    check_impact(&mut owner, &refreshed, Inherit, Ok(false)).await;
+    running.stop().await;
+}
+
+async fn verify_initial_choices(owner: &mut UnixStream, form: &botd_protocol::BotSettings) {
+    use botd_protocol::ModelPreviewChoice::{Inherit, Select};
+    for (model, result) in [
+        ("other/second", Ok(true)),
+        ("fake/vendor/name", Ok(false)),
+        ("absent/invalid", Err(ErrorCode::Unavailable)),
+    ] {
+        check_impact(
+            owner,
+            form,
+            Select {
+                model: model.into(),
+            },
+            result,
+        )
+        .await;
+    }
+    check_impact(owner, form, Inherit, Ok(false)).await;
+    for model in ["bare", "fake/", "fake/line\nbreak", &"a".repeat(8001)] {
+        check_impact(
+            owner,
+            form,
+            Select {
+                model: model.into(),
+            },
+            Err(ErrorCode::InvalidConfig),
+        )
+        .await;
+    }
+}
+
+async fn check_impact(
+    owner: &mut UnixStream,
+    form: &botd_protocol::BotSettings,
+    choice: botd_protocol::ModelPreviewChoice,
+    expected: Result<bool, ErrorCode>,
+) {
+    let bot = form.bot;
+    send(
+        owner,
+        &request(
+            2,
+            RequestBody::PreviewBotModel {
+                bot,
+                expected_revision: form.revision.clone(),
+                choice,
+            },
+        ),
+    )
+    .await;
+    let frame = recv(owner).await;
+    match expected {
+        Ok(replace) => {
+            let ServerFrame::Response(response) = frame else {
+                panic!("preview refused: {frame:?}")
+            };
+            assert_eq!(
+                serde_json::to_value(response.body).unwrap(),
+                serde_json::json!({"kind":"bot_model_impact","bot":bot,"replace_thread":replace})
+            );
+        }
+        Err(code) => assert_eq!(error_code(&frame), code),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn model_preview_without_a_profile_or_revision_is_unavailable() {
+    let running = Running::start().await;
+    let mut owner = running.connect().await;
+    assert_eq!(describe(&running).await.profiles.len(), 0);
+    send(
+        &mut owner,
+        &request(
+            1,
+            RequestBody::PreviewBotModel {
+                bot: botd_domain::BotId::from_u128(7),
+                expected_revision: "unknown".into(),
+                choice: botd_protocol::ModelPreviewChoice::Inherit,
+            },
+        ),
+    )
+    .await;
+    assert_eq!(
+        error_code(&recv(&mut owner).await),
+        ErrorCode::ConfigConflict
+    );
     running.stop().await;
 }
