@@ -153,6 +153,53 @@ fn phase(view: &View<ThreadMirror>) -> Option<TurnPhase> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn session_start_explains_a_configured_but_unavailable_profile() {
+    let home = Home::new();
+    home.write_config(
+        r#"[threads]
+default_model = "offline/fixture"
+[profiles.offline]
+harness = "codex"
+binary = "/private-fixture/binary"
+[hosts.far]
+routes = [{kind = "socket"}]
+"#,
+    );
+    let (stop, served) = serve(&home).await;
+    for args in [&["new", "hello"][..], &["ask", "--here", "hello"]] {
+        let output = home.botd(args);
+        let (_, error) = text(&output);
+        assert!(!output.status.success());
+        assert!(
+            error.contains("profile `offline` is configured locally"),
+            "{error}"
+        );
+        assert!(error.contains("botd status"), "{error}");
+        assert!(!error.contains("private-fixture"));
+    }
+    let remote = home.botd(&[
+        "--host",
+        "far",
+        "new",
+        "--project",
+        home.path().to_str().unwrap(),
+        "hello",
+    ]);
+    let (_, error) = text(&remote);
+    assert!(!remote.status.success());
+    assert!(error.contains("Check the profile name"), "{error}");
+    assert!(!error.contains("configured locally"));
+    let unknown = home.botd(&["-c", "ask.model=missing/fixture", "ask", "--here", "hello"]);
+    let (_, error) = text(&unknown);
+    assert!(!unknown.status.success());
+    assert!(error.contains("Check the profile name"), "{error}");
+    assert!(!error.contains("configured locally"));
+    assert_eq!(text(&home.botd(&["sessions", "--json"])).0.trim(), "[]");
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cli_sessions_reuse_the_same_project_through_a_symlink() {
     let home = Home::new();
     let root = home.path().join("real project");
