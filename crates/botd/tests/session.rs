@@ -2348,6 +2348,158 @@ async fn model_preview_requires_a_current_identified_operator_and_file() {
     runner.await.unwrap();
 }
 
+async fn interrupt_pending(
+    operator: &Client,
+    id: ThreadId,
+    mirror: &mut botd_client::Subscription<ThreadMirror>,
+) -> (
+    botd_client::domain::RequestId,
+    botd_client::domain::NativeBinding,
+) {
+    use botd_client::domain::{RequestResolution, TurnOutcome};
+    let pending = tokio::time::timeout(
+        PATIENCE,
+        mirror.wait_for(|v| phase(v) == Some(TurnPhase::WaitingOnUser)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let thread = pending.mirror.as_ref().unwrap().stream.thread().unwrap();
+    let turn = thread.turns()[0].id();
+    let request = thread.requests()[0].id();
+    let original = thread.native_thread().unwrap().clone();
+    drop(pending);
+
+    assert!(matches!(
+        operator
+            .thread_command(
+                id,
+                botd_client::command_id(),
+                ThreadCommand::Interrupt { turn }
+            )
+            .await
+            .unwrap(),
+        CommandOutcome::Accepted { .. }
+    ));
+    let ended = tokio::time::timeout(
+        PATIENCE,
+        mirror.wait_for(|v| phase(v) == Some(TurnPhase::Interrupted)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let thread = ended.mirror.as_ref().unwrap().stream.thread().unwrap();
+    assert_eq!(
+        thread.turn(turn).unwrap().outcome(),
+        Some(&TurnOutcome::Interrupted)
+    );
+    assert_eq!(
+        thread.request(request).unwrap().resolution(),
+        Some(&RequestResolution::Expired)
+    );
+    drop(ended);
+
+    (request, original)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupt_expires_a_pending_decision_before_the_next_prompt() {
+    use botd_client::domain::{Rejection, RequestAnswer, TurnOutcome};
+
+    let home = Home::new();
+    home.write_config("[memory]\nserver = \"off\"\n");
+    let script = "started\nask first\nsay unexpected\ncomplete\n---\nstarted\nask second\nsay recovered\ncomplete";
+    let (stop, served) = serve_with(&home, script, botd_server::HEARTBEAT).await;
+    let created = home.botd(&["new", "--project", home.path().to_str().unwrap(), "one"]);
+    assert!(created.status.success(), "{}", text(&created).1);
+    let id: ThreadId = text(&created).0.trim().parse().unwrap();
+    let operator = client(&home).await;
+    let mut mirror = operator.subscribe_thread(id);
+    let (request, original) = interrupt_pending(&operator, id, &mut mirror).await;
+    let send = async |command| {
+        operator
+            .thread_command(id, botd_client::command_id(), command)
+            .await
+            .unwrap()
+    };
+    let next = TurnId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0011);
+    let command = ThreadCommand::SendMessage {
+        turn: next,
+        item: ItemId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0012),
+        message: UserMessage {
+            text: "two".into(),
+            attachments: vec![],
+        },
+    };
+    assert!(matches!(
+        send(command).await,
+        CommandOutcome::Accepted { .. }
+    ));
+    let wait = |v: &View<ThreadMirror>| {
+        v.mirror
+            .as_ref()
+            .and_then(|m| m.stream.thread())
+            .and_then(|t| t.turn(next))
+            .map(botd_client::domain::Turn::phase)
+    };
+    let second = tokio::time::timeout(
+        PATIENCE,
+        mirror.wait_for(|v| wait(v) == Some(TurnPhase::WaitingOnUser)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let current = second
+        .mirror
+        .as_ref()
+        .unwrap()
+        .stream
+        .thread()
+        .unwrap()
+        .requests()[1]
+        .id();
+    assert_ne!(request, current);
+    drop(second);
+    let late = send(ThreadCommand::AnswerRequest {
+        request,
+        answer: RequestAnswer::Choose {
+            option: "allow".into(),
+        },
+    })
+    .await;
+    assert_eq!(
+        late,
+        CommandOutcome::Rejected {
+            rejection: Rejection::RequestNotOpen { request }
+        }
+    );
+    let denied = home.botd(&["decide", &current.to_string(), "deny"]);
+    assert!(denied.status.success(), "{}", text(&denied).1);
+    let finished = tokio::time::timeout(
+        PATIENCE,
+        mirror.wait_for(|v| wait(v) == Some(TurnPhase::Completed)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(said(&finished), ["recovered"]);
+    let thread = finished.mirror.as_ref().unwrap().stream.thread().unwrap();
+    assert_eq!(thread.native_thread(), Some(&original));
+    assert_eq!(
+        thread.turn(next).unwrap().outcome(),
+        Some(&TurnOutcome::Completed)
+    );
+    drop(finished);
+    let log = std::fs::read_to_string(home.path().join("fake.log")).unwrap();
+    let replies = log
+        .lines()
+        .filter(|line| line.starts_with("answer "))
+        .collect::<Vec<_>>();
+    assert_eq!(replies, ["answer r2 deny"]);
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn inspect_session_separates_settings_from_adapter_claims() {
     let home = Home::new();
