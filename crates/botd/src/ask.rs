@@ -34,7 +34,7 @@ pub struct Ask {
     #[arg(long = "continue", conflicts_with = "resume")]
     last: bool,
     /// Continue any session: its id, or a unique prefix of it.
-    #[arg(short = 'r', long, value_name = "ID")]
+    #[arg(short = 'r', long, value_name = "ID", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     resume: Option<String>,
     /// What follows the first reply. Defaults to `[ask] mode`.
     #[arg(long, value_enum)]

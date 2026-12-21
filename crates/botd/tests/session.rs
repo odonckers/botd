@@ -2295,3 +2295,129 @@ async fn inspect_tracks_pending_harness_answers_for_one_session() {
     stop.send(()).unwrap();
     served.await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resume_and_search_keep_the_selected_session_across_restart() {
+    let home = Home::new();
+    home.write_config("[memory]\nserver = \"off\"\n");
+    let (stop, served) = serve_with(
+        &home,
+        "started\nsay Orchard reply\ncomplete",
+        botd_server::HEARTBEAT,
+    )
+    .await;
+    let run = |args: &[&str]| {
+        let result = home.botd(args);
+        let (out, err) = text(&result);
+        assert!(result.status.success(), "{args:?} {err}");
+        out.trim().to_owned()
+    };
+    let new = |name: &str| {
+        let folder = home.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        run(&[
+            "new",
+            "--project",
+            folder.to_str().unwrap(),
+            "--title",
+            name,
+        ])
+    };
+    let resume = |id: &str, prompt: &str| run(&["ask", "--mode", "once", "-r", id, prompt]);
+    let first = new("project A");
+    let empty = home.botd(&["ask", "--mode", "once", "--resume", "", "unintended"]);
+    assert!(
+        !empty.status.success(),
+        "empty selector picked the only session"
+    );
+    assert_eq!(resume(&first, "Common Nectarine"), "Orchard reply");
+    let second = new("project B");
+    assert_eq!(resume(&second, "Common Apricot"), "Orchard reply");
+    stop.send(()).unwrap();
+    served.await.unwrap();
+
+    let (stop, served) = serve_with(
+        &home,
+        "started\nsay Continued\ncomplete",
+        botd_server::HEARTBEAT,
+    )
+    .await;
+    let search = |query: &str| {
+        let rows = run(&["sessions", "--grep", query, "--json"]);
+        let results: Vec<serde_json::Value> = serde_json::from_str(&rows).unwrap();
+        let mut ids = results
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    };
+    let mut both = [first.clone(), second.clone()];
+    both.sort();
+    assert_eq!(search("COMMON"), both);
+    assert_eq!(search("orchard"), both);
+    assert_eq!(search("nectarine"), std::slice::from_ref(&first));
+    assert_eq!(search("apricot"), std::slice::from_ref(&second));
+    let ambiguous = &first[..1];
+    assert!(second.starts_with(ambiguous));
+    for (id, why) in [(ambiguous, "more than one"), ("missing", "no session")] {
+        let refused = home.botd(&["ask", "-r", id, "--mode", "once", "unintended"]);
+        assert!(!refused.status.success());
+        assert!(text(&refused).1.contains(why), "{:?}", text(&refused));
+    }
+    assert_eq!(resume(&first, "first followup"), "Continued");
+    // Activity indexing can trail the completed turn.
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            let hits = search("first followup");
+            if !hits.is_empty() {
+                assert_eq!(hits, std::slice::from_ref(&first));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    check_resumed_process(&home);
+    // This disposable home's activity index can be pruned independently
+    // of its transcript. No session should disappear with the search hit.
+    run(&["log", "prune", "--before", "0s"]);
+    assert_eq!(search("nectarine"), Vec::<String>::new());
+    let ids: Vec<serde_json::Value> = serde_json::from_str(&run(&["sessions", "--json"])).unwrap();
+    assert_eq!(ids.len(), 2);
+    let client = client(&home).await;
+    for (id, expected) in [
+        (first, vec!["Orchard reply", "Continued"]),
+        (second, vec!["Orchard reply"]),
+    ] {
+        let mut mirror = client.subscribe_thread(id.parse().unwrap());
+        let view = tokio::time::timeout(PATIENCE, mirror.wait_for(|v| v.sync == SyncState::Live))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(said(&view), expected);
+    }
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+fn check_resumed_process(home: &Home) {
+    let log = std::fs::read_to_string(home.path().join("fake.log")).unwrap();
+    let first_pid = log
+        .lines()
+        .find_map(|line| line.strip_prefix("pid "))
+        .unwrap();
+    let resumed = log
+        .lines()
+        .filter_map(|line| line.strip_prefix("ensure_thread fake-"))
+        .collect::<Vec<_>>();
+    assert_eq!(resumed, [first_pid]);
+    assert_eq!(
+        log.lines()
+            .filter(|line| line.starts_with("start_turn "))
+            .count(),
+        3
+    );
+    assert!(!log.contains("unintended"));
+}
