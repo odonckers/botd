@@ -444,8 +444,17 @@ fn write_program(path: &std::path::Path, text: &str) {
 
 #[tokio::test]
 async fn a_turn_that_answers_text_streams_it_records_usage_and_settles() {
+    check_streamed_usage(Api::Mistral, Some("sk-test-key")).await;
+}
+
+#[tokio::test]
+async fn keyless_openai_streams_and_reports_usage() {
+    check_streamed_usage(Api::Openai, None).await;
+}
+
+async fn check_streamed_usage(api: Api, key: Option<&str>) {
     let fake = Fake::start(scripted(vec![say("Hello there")])).await;
-    let rig = rig(&fake);
+    let rig = rig_with(api, fake.url(), key, None);
     let mut session = rig.open().await;
     ensure(
         &session,
@@ -486,7 +495,10 @@ async fn a_turn_that_answers_text_streams_it_records_usage_and_settles() {
 
     let chats = fake.chats();
     assert_eq!(chats.len(), 1);
-    assert_eq!(chats[0].header("authorization"), Some("Bearer sk-test-key"));
+    assert_eq!(
+        chats[0].header("authorization"),
+        key.map(|k| format!("Bearer {k}")).as_deref()
+    );
     assert_eq!(chats[0].body["model"], "small");
     assert_eq!(chats[0].body["stream"], true);
     assert_eq!(roles(&chats[0]), ["system", "user"]);
@@ -562,12 +574,21 @@ async fn a_thread_that_names_no_model_fails_when_the_provider_names_none() {
 
 #[tokio::test]
 async fn a_turn_that_calls_read_gets_the_file_and_then_answers() {
+    check_read_tool(Api::Mistral, Some("sk-test-key")).await;
+}
+
+#[tokio::test]
+async fn keyless_openai_completes_a_read_tool_call() {
+    check_read_tool(Api::Openai, None).await;
+}
+
+async fn check_read_tool(api: Api, key: Option<&str>) {
     let fake = Fake::start(scripted(vec![
         call("call00001", "read", &json!({"path": "notes.txt"})),
         say("It says: alpha"),
     ]))
     .await;
-    let rig = rig(&fake);
+    let rig = rig_with(api, fake.url(), key, None);
     std::fs::write(rig.cwd.join("notes.txt"), "alpha\nbeta\n").unwrap();
     let mut session = rig.open().await;
     ensure(
@@ -1042,6 +1063,15 @@ async fn an_interrupt_kills_a_running_commands_process_group_and_ends_the_turn()
 
 #[tokio::test]
 async fn an_interrupt_stops_a_model_call_that_is_still_streaming() {
+    check_stream_interrupt(Api::Mistral, Some("sk-test-key")).await;
+}
+
+#[tokio::test]
+async fn keyless_openai_can_be_interrupted_mid_stream() {
+    check_stream_interrupt(Api::Openai, None).await;
+}
+
+async fn check_stream_interrupt(api: Api, key: Option<&str>) {
     let fake = Fake::start(|req| {
         if req.path.ends_with("/chat/completions") {
             Reply::Hang("data: {\"choices\":[{\"delta\":{\"content\":\"par\"}}]}\n\n".to_owned())
@@ -1050,7 +1080,7 @@ async fn an_interrupt_stops_a_model_call_that_is_still_streaming() {
         }
     })
     .await;
-    let rig = rig(&fake);
+    let rig = rig_with(api, fake.url(), key, None);
     let mut session = rig.open().await;
     ensure(
         &session,
@@ -1718,11 +1748,20 @@ async fn a_resumed_id_that_is_a_path_is_a_broken_thread_and_reads_nothing() {
 
 #[tokio::test]
 async fn a_stream_cut_before_its_end_fails_the_turn_and_runs_no_half_call() {
+    check_cut_stream(Api::Mistral, Some("sk-test-key")).await;
+}
+
+#[tokio::test]
+async fn keyless_openai_never_runs_a_truncated_tool_call() {
+    check_cut_stream(Api::Openai, None).await;
+}
+
+async fn check_cut_stream(api: Api, key: Option<&str>) {
     let cut = Reply::Sse(
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call00001\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"touch ran\\\"}\"}}]}}]}\n\n".to_owned(),
     );
     let fake = Fake::start(scripted(vec![cut])).await;
-    let rig = rig(&fake);
+    let rig = rig_with(api, fake.url(), key, None);
     let mut session = rig.open().await;
     let mode = PermissionMode::FullAccess;
     ensure(&session, THREAD, mode, Tools::all(), None).await;
