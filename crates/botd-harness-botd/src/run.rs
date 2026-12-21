@@ -154,6 +154,82 @@ mod tests {
         }
     }
 
+    fn helper_running(pid: i32) -> bool {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("ps reads the helper's process state");
+        if !output.status.success() {
+            assert!(
+                output.status.code() == Some(1)
+                    && output.stdout.is_empty()
+                    && output.stderr.is_empty(),
+                "ps failed: {output:?}"
+            );
+            return false;
+        }
+        let state = std::str::from_utf8(&output.stdout).unwrap().trim();
+        assert!(!state.is_empty(), "ps returned no process state");
+        !state.starts_with('Z')
+    }
+
+    /// Interrupt a staged write only after both the file and a streamed
+    /// readiness line exist. The helper belongs to this command's group.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn interrupt_during_streamed_write_stops_the_helper_and_keeps_prior_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = runner(dir.path());
+        let cancel = CancellationToken::new();
+        let command = r#"
+            printf 'first' > staged.txt
+            sleep 30 &
+            helper=$!
+            printf '%s\n' "$helper"
+            wait "$helper"
+            printf 'second' >> staged.txt
+        "#;
+        let mut streamed = String::new();
+        let mut observe = |delta: String| {
+            streamed.push_str(&delta);
+            if streamed.ends_with('\n') {
+                let pid = streamed.trim().parse::<i32>().unwrap();
+                assert!(helper_running(pid));
+                cancel.cancel();
+            }
+            Box::pin(async {}) as BoxFuture<'static, ()>
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            run.shell(command, None, &cancel, &mut observe),
+        )
+        .await
+        .expect("interrupt after first output")
+        .unwrap();
+        assert!(result.interrupted);
+        assert_eq!(result.timed_out, None);
+        assert_eq!(result.output, streamed);
+        let helper = streamed.trim().parse::<i32>().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while helper_running(helper) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the interrupted helper stopped");
+        assert_eq!(run.ledger.entries().unwrap(), vec![]);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("staged.txt")).unwrap(),
+            "first"
+        );
+        let mut ignore = |_: String| Box::pin(async {}) as BoxFuture<'static, ()>;
+        let next = run
+            .shell("printf ready", None, &CancellationToken::new(), &mut ignore)
+            .await
+            .unwrap();
+        assert_eq!(next.exit_code, Some(0));
+        assert_eq!(next.output, "ready");
+    }
+
     /// A command that closes its output and keeps running, as a daemon does.
     const SILENT_SLEEP: &str = "exec >/dev/null 2>&1; sleep 30";
 
