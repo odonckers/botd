@@ -278,4 +278,93 @@ mod tests {
         }
         assert!(bot_name(&who, &Name::new("chief").unwrap()).is_ok());
     }
+
+    #[test]
+    fn editor_model_cases_match_bot_loading_and_declaration() {
+        use botd_domain::{ModelId, ModelSelection, ProfileId};
+        use botd_protocol::{ProfileInfo, ServerInfo, ThreadDefaults};
+        use serde_json::{Value, json};
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/editor-model-validation.json"
+        ))
+        .unwrap();
+        let defaults = &fixture["defaults"];
+        let info = ServerInfo {
+            name: "home".into(),
+            profiles: fixture["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|name| ProfileInfo {
+                    profile: ProfileId(name.as_str().unwrap().into()),
+                    capabilities: botd_engine::fake::FakeDriver::capabilities(),
+                    sessions: None,
+                })
+                .collect(),
+            defaults: ThreadDefaults {
+                profile: Some(ProfileId(defaults["profile"].as_str().unwrap().into())),
+                model: ModelSelection {
+                    model: ModelId(defaults["model"].as_str().unwrap().into()),
+                    options: serde_json::from_value(defaults["options"].clone()).unwrap(),
+                },
+                permission_mode: PermissionMode::ApprovalRequired,
+            },
+            asks: String::new(),
+            default_bot: None,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let paths = XdgPaths::resolve(root.path(), |_| None).unwrap();
+        let dir = paths.path(Location::Bots);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("helper.toml");
+        for case in fixture["cases"].as_array().unwrap() {
+            let label = &case["case"];
+            let text = format!(
+                "instructions='fixture'\n{}\n",
+                case["toml"].as_str().unwrap()
+            );
+            std::fs::write(&file, &text).unwrap();
+            let loaded = bots::load(&paths).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+            if case["error"] == "invalid_file" {
+                assert!(
+                    !loaded.problems.is_empty() && loaded.bots.is_empty(),
+                    "{label}"
+                );
+                continue;
+            }
+            assert!(loaded.problems.is_empty(), "{label}");
+            if let Some(types) = case.get("types") {
+                use botd_config::{BotDocument, value::OptionValue};
+                let doc = BotDocument::parse(&file, &text).unwrap();
+                let options = &doc.file.model_options.as_ref().unwrap().0;
+                assert_eq!(options.len(), types.as_object().unwrap().len());
+                for (key, value) in options {
+                    let kind = match value {
+                        OptionValue::Str(_) => "string",
+                        OptionValue::Bool(_) => "bool",
+                        OptionValue::Int(_) => "integer",
+                        OptionValue::Float(_) => "float",
+                    };
+                    assert_eq!(types[key], kind, "{key}");
+                }
+                assert_eq!(BotDocument::parse(&file, &doc.to_toml("")).unwrap(), doc);
+            }
+            let declaration = declare(&paths, &identity(), &info, &loaded.bots[0]);
+            if case["error"] == "unregistered_profile" {
+                assert!(
+                    declaration.is_err_and(|reason| reason.contains("not configured")),
+                    "{label}"
+                );
+                continue;
+            }
+            let bot = declaration.unwrap();
+            assert_eq!(bot.permission_mode, PermissionMode::ApprovalRequired);
+            assert_eq!(
+                json!({"profile":bot.profile.0,"model":bot.model.model.0,"options":bot.model.options,"follows_defaults":bot.follows_defaults}),
+                case["resolved"],
+                "{label}"
+            );
+        }
+    }
 }

@@ -73,6 +73,10 @@ impl Running {
         let server = Server::start(&paths, config, |ledger| match profile {
             Harness::None => Vec::new(),
             Harness::Idle => vec![fake_driver(ledger, None)],
+            Harness::Pair => vec![
+                fake_driver(ledger, None),
+                named_driver(ledger, None, "other"),
+            ],
             Harness::Held => vec![fake_driver(ledger, Some(log))],
         })
         .await
@@ -166,6 +170,8 @@ pub enum Harness {
     None,
     /// A fake whose process exits at once, so no turn runs on it.
     Idle,
+    /// Two idle profiles for testing profile changes without a provider.
+    Pair,
     /// A fake whose turns start and never end, so a session stays open and
     /// holds its token, and which logs the endpoint it was given.
     Held,
@@ -183,6 +189,14 @@ pub fn fake_harness() {
 pub fn fake_driver(
     ledger: &std::sync::Arc<botd_engine::ProcessLedger>,
     log: Option<std::path::PathBuf>,
+) -> std::sync::Arc<dyn botd_engine::HarnessDriver> {
+    named_driver(ledger, log, "fake")
+}
+
+fn named_driver(
+    ledger: &std::sync::Arc<botd_engine::ProcessLedger>,
+    log: Option<std::path::PathBuf>,
+    name: &str,
 ) -> std::sync::Arc<dyn botd_engine::HarnessDriver> {
     let (program, script) = match log {
         Some(_) => (
@@ -203,7 +217,7 @@ pub fn fake_driver(
         ),
     };
     std::sync::Arc::new(botd_engine::fake::FakeDriver::new(
-        botd_domain::ProfileId("fake".to_owned()),
+        botd_domain::ProfileId(name.to_owned()),
         program,
         script,
         log,

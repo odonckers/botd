@@ -1370,3 +1370,257 @@ async fn a_subtask_holds_its_parent_open_and_failing_the_parent_ends_both() {
     assert!(refused, "{said}");
     running.stop().await;
 }
+
+/// A running selection is not part of the conditional owner form. A mixed
+/// batch containing an unsupported model operation must leave both fields alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_model_values_survive_presentation_saves_without_becoming_controls() {
+    use botd_protocol::BotSettingEdit;
+    use serde_json::json;
+    let running = Running::start_with_profile().await;
+    let first = shell_where(&running, |s| {
+        s.bots
+            .iter()
+            .any(|b| b.name == "chief" && b.standing_thread.is_some())
+    })
+    .await;
+    let chief = first.bots.iter().find(|b| b.name == "chief").unwrap();
+    let thread = chief.standing_thread.unwrap();
+    let bot = chief.id;
+    let path = running.paths.path(Location::Bots).join("chief.toml");
+    let text = "instructions='fixture'\nmodel='fake/alternate'\nmodel_options={effort='low',count=2,fast=true,future='true',ratio=2.0} # retain types\n";
+    let input = format!("id='{bot}'\n{text}");
+    std::fs::write(&path, &input).unwrap();
+    let current = shell_where(&running, |s| {
+        s.thread(thread)
+            .is_some_and(|t| t.model.model.0 == "alternate")
+    })
+    .await;
+    let selection = &current.thread(thread).unwrap().model;
+    assert_eq!(selection.options["fast"], "true");
+    assert_eq!(selection.options["count"], "2");
+    let mut owner = running.connect().await;
+    let settings = read_presentation(&mut owner, 1, bot).await;
+    for (id, op) in [(2, "set_model"), (3, "set_model_options")] {
+        let frame = json!({"type":"request","id":id,"body":{
+            "method":"save_bot_settings","bot":bot,"expected_revision":settings.revision,
+            "edits":[{"op":"set_description","value":"rejected"},{"op":op,"value":"fake/other"}]
+        }});
+        codec::write(&mut owner, &frame).await.unwrap();
+        let ServerFrame::Error(error) = recv(&mut owner).await else {
+            panic!("expected refusal")
+        };
+        assert_eq!(error.id, Some(CallId(id)));
+        assert_eq!(error.code, ErrorCode::Malformed);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), input);
+    }
+    // Read a fresh revision before a supported edit.
+    let settings = read_presentation(&mut owner, 4, bot).await;
+    send(
+        &mut owner,
+        &request(
+            5,
+            RequestBody::SaveBotSettings {
+                bot,
+                expected_revision: settings.revision,
+                edits: vec![
+                    BotSettingEdit::SetDescription {
+                        value: "saved".into(),
+                    },
+                    BotSettingEdit::SetAvatar {
+                        value: "blink".into(),
+                    },
+                ],
+            },
+        ),
+    )
+    .await;
+    let ServerFrame::Response(response) = recv(&mut owner).await else {
+        panic!("expected save")
+    };
+    assert_eq!(response.body, ResponseBody::BotSettingsSaved);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains(text));
+    let after = shell_where(&running, |s| {
+        s.bots
+            .iter()
+            .any(|b| b.id == bot && b.description == "saved")
+    })
+    .await;
+    assert_eq!(&after.thread(thread).unwrap().model, selection);
+    running.stop().await;
+}
+
+async fn read_presentation(
+    owner: &mut UnixStream,
+    id: u64,
+    bot: botd_domain::BotId,
+) -> botd_protocol::BotSettings {
+    send(owner, &request(id, RequestBody::ReadBotSettings { bot })).await;
+    let ServerFrame::Response(response) = recv(owner).await else {
+        panic!("expected owner form")
+    };
+    let projected = serde_json::to_value(&response.body).unwrap();
+    for key in [
+        "model",
+        "model_options",
+        "instructions",
+        "avatar_still",
+        "access",
+        "permission_mode",
+    ] {
+        assert!(projected["settings"].get(key).is_none(), "{key}");
+    }
+    let ResponseBody::BotSettings { settings } = response.body else {
+        panic!("expected settings")
+    };
+    settings
+}
+
+/// The persisted form, active model and configured default can legitimately
+/// differ. A new default must not revive a stale form or an invalid profile.
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_model_reload_distinguishes_saved_active_and_inherited_values() {
+    use botd_protocol::BotSettingEdit;
+    let running = Running::start_with_profile().await;
+    let shell = shell_where(&running, |s| {
+        s.bots.first().is_some_and(|b| b.standing_thread.is_some())
+    })
+    .await;
+    let chief = &shell.bots[0];
+    let bot = chief.id;
+    let thread = chief.standing_thread.unwrap();
+    let mut owner = running.connect().await;
+    let old = read_presentation(&mut owner, 1, bot).await;
+    let path = running.paths.path(Location::Bots).join("chief.toml");
+    let (_dir, _, defaults) = setup(
+        running.database(),
+        &[
+            "threads.default_model=fake/inherited".into(),
+            "threads.default_model_options={effort='high'}".into(),
+        ],
+    );
+    let write = |model: &str, options: &str| {
+        let text = format!("id='{bot}'\ninstructions='fixture'\nmodel='{model}'\n{options}\n");
+        std::fs::write(&path, &text).unwrap();
+        text
+    };
+    write("fake/explicit", "model_options={}");
+    running.live.apply(&defaults).await;
+    let active = shell_where(&running, |s| {
+        s.thread(thread)
+            .is_some_and(|t| t.model.model.0 == "explicit")
+    })
+    .await;
+    let selected = &active.thread(thread).unwrap().model;
+    assert!(selected.options.is_empty());
+    let inherited = describe(&running).await.defaults.model;
+    assert_eq!(inherited.model.0, "inherited");
+    assert_eq!(inherited.options["effort"], "high");
+
+    let invalid = write("absent/other", "");
+    running.live.apply(&defaults).await;
+    let retained = shell_snapshot(&mut running.connect().await, 1).await;
+    assert_eq!(&retained.thread(thread).unwrap().model, selected);
+    assert_eq!(retained.bots[0].standing_thread, Some(thread));
+    send(
+        &mut owner,
+        &request(
+            2,
+            RequestBody::SaveBotSettings {
+                bot,
+                expected_revision: old.revision,
+                edits: vec![
+                    BotSettingEdit::ClearDescription,
+                    BotSettingEdit::ClearAvatar,
+                ],
+            },
+        ),
+    )
+    .await;
+    assert_eq!(
+        error_code(&recv(&mut owner).await),
+        ErrorCode::ConfigConflict
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+
+    write("", "");
+    running.live.apply(&defaults).await;
+    let restored = shell_where(&running, |s| {
+        s.thread(thread).is_some_and(|t| t.model == inherited)
+    })
+    .await;
+    assert_eq!(restored.bots[0].standing_thread, Some(thread));
+    assert_eq!(
+        restored.thread(thread).unwrap().permission_mode,
+        active.thread(thread).unwrap().permission_mode
+    );
+    running.stop().await;
+}
+
+/// A contact survives a profile change but its cached standing thread does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_model_profile_change_replaces_the_standing_thread() {
+    let db = TestDatabase::new();
+    let (dir, paths, config) = setup(Some(&db), &["threads.default_model=fake/first".into()]);
+    let running = Running::boot(dir, Some(db), paths, &config, Harness::Pair).await;
+    let before = shell_where(&running, |s| {
+        s.bots
+            .first()
+            .and_then(|b| b.standing_thread)
+            .and_then(|id| s.thread(id))
+            .is_some_and(|t| t.profile.0 == "fake")
+    })
+    .await;
+    let bot = before.bots[0].id;
+    let old = before.bots[0].standing_thread.unwrap();
+    let path = running.paths.path(Location::Bots).join("chief.toml");
+    std::fs::write(
+        path,
+        format!("id='{bot}'\ninstructions='fixture'\nmodel='other/second'\n"),
+    )
+    .unwrap();
+    running.live.apply(&config).await;
+    let after = shell_where(&running, |s| {
+        s.bots
+            .iter()
+            .find(|b| b.id == bot)
+            .and_then(|b| b.standing_thread)
+            .and_then(|id| s.thread(id))
+            .is_some_and(|t| t.profile.0 == "other")
+            && s.thread(old).is_none_or(|t| t.archived)
+    })
+    .await;
+    let new = after
+        .bots
+        .iter()
+        .find(|b| b.id == bot)
+        .unwrap()
+        .standing_thread
+        .unwrap();
+    assert_ne!(old, new);
+    let thread = after.thread(new).unwrap();
+    assert_eq!(thread.bot, Some(bot));
+    assert_eq!(thread.model.model.0, "second");
+    assert!(!thread.archived);
+    assert!(after.thread(old).is_none_or(|t| t.archived));
+
+    // Reloading the same file or changing options alone must not rotate again.
+    running.live.apply(&config).await;
+    let unchanged = shell_snapshot(&mut running.connect().await, 1).await;
+    assert_eq!(unchanged.bots[0].id, bot);
+    assert_eq!(unchanged.bots[0].standing_thread, Some(new));
+    let path = running.paths.path(Location::Bots).join("chief.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{text}model_options={{future=2}}\n")).unwrap();
+    running.live.apply(&config).await;
+    let updated = shell_where(&running, |s| {
+        s.thread(new)
+            .is_some_and(|t| t.model.options.get("future").is_some_and(|v| v == "2"))
+    })
+    .await;
+    assert_eq!(updated.bots[0].id, bot);
+    assert_eq!(updated.bots[0].standing_thread, Some(new));
+    assert_eq!(updated.thread(new).unwrap().turns, 0);
+    running.stop().await;
+}

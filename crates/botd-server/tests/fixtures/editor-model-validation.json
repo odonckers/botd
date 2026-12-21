@@ -1,0 +1,24 @@
+{
+  "editable": false,
+  "provider_verified": false,
+  "profiles": ["primary", "secondary"],
+  "defaults": {"profile":"primary", "model":"base", "options":{"effort":"low"}},
+  "cases": [
+    {"case":"omitted", "toml":"", "resolved":{"profile":"primary","model":"base","options":{"effort":"low"},"follows_defaults":true}},
+    {"case":"empty model", "toml":"model=''", "resolved":{"profile":"primary","model":"base","options":{"effort":"low"},"follows_defaults":true}},
+    {"case":"explicit empty options", "toml":"model_options={}", "resolved":{"profile":"primary","model":"base","options":{},"follows_defaults":false}},
+    {"case":"same profile", "toml":"model='primary/alternate'", "resolved":{"profile":"primary","model":"alternate","options":{"effort":"low"},"follows_defaults":false}},
+    {"case":"different profile and nested name", "toml":"model='secondary/vendor/alternate'", "resolved":{"profile":"secondary","model":"vendor/alternate","options":{"effort":"low"},"follows_defaults":false}},
+    {"case":"typed replacement", "toml":"model_options={fast=true, count=2, scale=0.5, style='short'}", "resolved":{"profile":"primary","model":"base","options":{"fast":"true","count":"2","scale":"0.5","style":"short"},"follows_defaults":false}},
+    {"case":"explicit options table", "toml":"model='secondary/alternate'\n[model_options]\neffort='high'", "resolved":{"profile":"secondary","model":"alternate","options":{"effort":"high"},"follows_defaults":false}},
+    {"case":"typed collisions", "toml":"model_options={flag=true, text='true', count=2, ratio=2.0, name='2', future=9007199254740993}", "types":{"flag":"bool","text":"string","count":"integer","ratio":"float","name":"string","future":"integer"}, "resolved":{"profile":"primary","model":"base","options":{"flag":"true","text":"true","count":"2","ratio":"2","name":"2","future":"9007199254740993"},"follows_defaults":false}},
+    {"case":"explicit equals defaults", "toml":"model='primary/base'\nmodel_options={effort='low'}", "resolved":{"profile":"primary","model":"base","options":{"effort":"low"},"follows_defaults":false}},
+    {"case":"invalid nested table", "toml":"model_options={future={key='nested'}}", "error":"invalid_file"},
+    {"case":"unregistered profile", "toml":"model='missing/example'", "error":"unregistered_profile"},
+    {"case":"missing model", "toml":"model='primary/'", "error":"invalid_file"},
+    {"case":"missing profile", "toml":"model='/example'", "error":"invalid_file"},
+    {"case":"bare model", "toml":"model='example'", "error":"invalid_file"},
+    {"case":"invalid option", "toml":"model_options={items=[1,2]}", "error":"invalid_file"},
+    {"case":"unknown setting", "toml":"future_model_key='example'", "error":"invalid_file"}
+  ]
+}
