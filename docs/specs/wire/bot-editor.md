@@ -1,6 +1,6 @@
 ---
 title: Editing a bot
-description: What an operator can change today and how a client handles updates safely.
+description: Review the bot configuration fields, defaults and permissions, apply a single operator edit and handle reloads and conflicting updates safely.
 ---
 
 ## First conversation
