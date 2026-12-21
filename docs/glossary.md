@@ -35,6 +35,7 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | address | The name of a person or a bot, as `name@daemon`, such as `chief@home-mac`. Every message, event and step names its author by one. See [Who wrote a step](./commands.md#who-wrote-a-step). |
 | agent | A model at work inside a harness: what reads a message, calls tools and answers. A thread's agent runs in the thread's harness. |
 | agent tool endpoint | How an agent in a bot's thread calls back into botd. See [Agent tool endpoint](./specs/agent-tools.md). |
+| bitloop | The standalone [agent loop library](./architecture.md#bitloop). The daemon uses it inside the botd harness. |
 | bot | A named agent with a soul and a memory, declared in a bot file. |
 | bot file | `$XDG_CONFIG_HOME/botd/bots/<name>.toml`, the file that declares a bot. See [Configuration](./configuration.md#bot-files). |
 | botd harness | The harness botd ships: botd's own agent loop, also a library other programs can link. botd itself holds the conversation, runs the tools and asks you before it acts, and sends the model calls to a provider. Its profiles set `harness = "botd"`. See [The botd harness](./harnesses.md#the-botd-harness). |
@@ -72,6 +73,6 @@ botd used these words before it had the ones above. Read them as shown when you 
 | `[providers.<instance>]` | `[profiles.<profile>]` |
 | `driver` | `harness` |
 | API driver | botd harness |
-| Bitloop | botd harness, or botd-loop for the library |
+| `harness = "bitloop"` | `harness = "botd"` |
 | botmemd | botd-mem |
 | profile file | preset file |

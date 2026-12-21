@@ -3,6 +3,8 @@ title: Upgrade to 0.3.0
 description: What changes when you move from botd 0.2 to 0.3, where the TUI, the memory server and the agent loop went, and the steps that keep your setup working.
 ---
 
+> **Migration preview.** The published daemon release is [v0.2.0](https://github.com/odonckers/botd/releases/tag/v0.2.0). The changes below describe current source and the planned split release. Check [installation options](./install.md) before changing an existing setup.
+
 botd 0.3.0 splits botd into four repositories. The daemon and its command line stay in botd, now as one command, `botd`. The TUI moved to [botd-tui](https://github.com/odonckers/botd-tui) as `botui`, the memory server to [botd-mem](https://github.com/odonckers/botd-mem) as `botd-mem`, and botd's own agent loop to [botd-loop](https://github.com/odonckers/botd-loop).
 
 ## What changed
@@ -13,7 +15,7 @@ botd 0.3.0 splits botd into four repositories. The daemon and its command line s
 | `botd` with no arguments runs the daemon | `botd serve` runs the daemon, and a bare `botd` prints help |
 | `botmemd`, the memory server | `botd-mem serve` |
 | `harness = "bitloop"` | `harness = "botd"` |
-| `bot ask -i`, or `[ask] mode = "tui"` | `botd ask`, then `botui --session <id>` to open it in the TUI |
+| `bot ask -i`, or `[ask] mode = "tui"` | `botd ask`, then `botui attach --session <id>` to open it in the TUI |
 | `[tui]`, `[tools]` and `[notifications]` in botd's config | the same tables in `~/.config/botui/config.toml` |
 | `[botmemd]` in botd's config | `[priming]` in `~/.config/botd-mem/config.toml` |
 

@@ -109,3 +109,23 @@ fn a_retired_word_is_found_where_a_page_uses_it() {
     assert!(!holds("the API drivers", "API driver"));
     assert!(holds("The API driver runs", "api driver"));
 }
+
+/// Both entry points publish the agreed repository split. Compare the
+/// Markdown itself so a link or a reordered row cannot drift unnoticed.
+#[test]
+fn component_map_matches_the_readme() {
+    fn component_map(page: &str) -> &str {
+        let header = "| Layer | Component | Repository | Responsibility | Builds on | Status |";
+        let start = page.find(header).expect("missing repository table");
+        let section = &page[start..];
+        let table = section
+            .split_once("\n\n")
+            .map_or(section, |(table, _)| table);
+        assert!(table.lines().count() > 2, "empty repository table");
+        table
+    }
+
+    let readme = std::fs::read_to_string(repo().join("README.md")).unwrap();
+    let page = std::fs::read_to_string(repo().join("docs/architecture.md")).unwrap();
+    assert_eq!(component_map(&readme), component_map(&page));
+}

@@ -7,6 +7,58 @@ botd is one daemon in the middle of a few open protocols. Front ends attach to i
 
 [Follow a turn](./turn-lifecycle.md) from the terminal to the model and back, then check what finished while you were away.
 
+## Repositories
+
+Choose the repository that owns the change. For a new wire operation, start with the protocol in botd. For a missing language binding, start with botlib. For how a client presents a result, use its front end. Product names can differ from repository and command names.
+
+| Layer | Component | Repository | Responsibility | Builds on | Status |
+| --- | --- | --- | --- | --- | --- |
+| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Runs bots, enforces permissions and records events. Owns the protocols, harness adapters and Rust client and memory server packages. | bitloop and the memory protocol | v0.2.0 bundled, split on main |
+| Agent loop | bitloop | [botd-loop](https://github.com/odonckers/botd-loop) | Runs model conversations and tool calls in Rust and Swift. | Independent of botd | v0.3.0 |
+| Memory server | memd | [botd-mem](https://github.com/odonckers/botd-mem) | Serves Markdown memories as the default server, `botd-mem`. | `botd-memory-server` | Source |
+| Front end | botui | [botd-tui](https://github.com/odonckers/botd-tui) | Opens chats, follows tasks and handles decisions in a terminal. | `botd-client` | Standalone source |
+| Front end | raybot | [botd-raycast](https://github.com/odonckers/botd-raycast) | Lists sessions, sends messages and handles decisions in Raycast. | Wire protocol over a local socket | Source |
+| Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client planned | Preview, no app release |
+| Client libraries | botlib | [botd-sdk](https://github.com/odonckers/botd-sdk) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
+| Documentation | botbook | [botd-docs](https://github.com/odonckers/botd-docs) | Reserves a home for shared tooling. The manual builds in botd. | Blume in botd | Starter |
+| Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Provides Homebrew formulas. | Published releases | Available |
+
+### botd
+
+[Install the release](./install.md) or [build from source](./install.md#build-from-source). The daemon owns turns, approvals and recovery. [Follow a turn](./turn-lifecycle.md) to see why closing a client leaves the work running.
+
+### bitloop
+
+The [v0.3.0 library release](https://github.com/odonckers/botd-loop/releases/tag/v0.3.0) has its own version. The Rust crates are `botd-loop`, `botd-loop-tools` and `botd-loop-ffi`. A host supplies the model and handles tool calls. The [Swift bindings](https://github.com/odonckers/botd-loop/tree/main/crates/botd-loop-ffi) expose the loop through `BotdLoop`. Its [conversation files](https://github.com/odonckers/botd-loop/blob/main/docs/conversation.md) are distinct from the daemon's event store.
+
+### memd
+
+Current source uses the standalone `botd-mem` server. [Install it from source](./install.md#install-the-memory-server), [locate its files](./server.md#memory) or [implement the protocol](./protocols/memory-server.md). The v0.2.0 daemon release bundles its own memory server.
+
+### botlib
+
+[Choose a client library](./libraries.md) for the wire protocol. The non-Rust clients are available from source. Check the pinned schema and server support before using newer operations.
+
+### botui
+
+[Open a conversation in the terminal](./clients.md#botui). Build from source for the standalone client described here. The older [`botd-tui` crate](https://crates.io/crates/botd-tui/0.2.0) belongs to the v0.2.0 release, which includes the UI in `bot`.
+
+### raybot
+
+The [Raycast extension](./clients.md#raybot) connects to a local daemon. The repository contains the extension source and its command definitions.
+
+### Botline
+
+The [Apple client repository](https://github.com/odonckers/botline) is the home for macOS and iOS work. No app release is available yet. For the connection model see [pairing](./specs/wire/tcp.md#pairing).
+
+### botbook
+
+The [botbook repository](https://github.com/odonckers/botd-docs) is a placeholder. To fix a page, edit [botd/docs](https://github.com/odonckers/botd/tree/main/docs). The [Blume site](https://github.com/odonckers/botd/tree/main/site) builds those files for botd.sh. See [how to contribute](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md).
+
+### Distribution
+
+Check the [Homebrew formula](https://github.com/odonckers/homebrew-tap/blob/main/Formula/botd.rb) for the exact programs and PostgreSQL dependency in the tap.
+
 ## The layers
 
 ```mermaid
