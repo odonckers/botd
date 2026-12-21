@@ -162,12 +162,21 @@ pub struct RequestFrame {
     pub body: RequestBody,
 }
 
-/// The only fields a conditional description form may submit.
+/// The only fields a conditional bot form may submit.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum BotSettingEdit {
     SetDescription { value: String },
     ClearDescription,
+    SetAvatar { value: String },
+    ClearAvatar,
+}
+
+/// Supported built-in animations for this server. Never includes the poster.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct AvatarSetting {
+    pub value: Option<String>,
+    pub choices: Vec<String>,
 }
 
 /// A projection of the saved file, separate from the running bot.
@@ -176,6 +185,8 @@ pub struct BotSettings {
     pub bot: BotId,
     pub revision: String,
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<AvatarSetting>,
 }
 
 /// What a request asks for. Its `method` names it.

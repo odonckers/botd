@@ -449,6 +449,12 @@ impl Engine {
     }
 }
 
+/// Only approved fields can become file changes. The caller cannot supply a key.
+pub enum FormEdit {
+    Description(Option<String>),
+    Avatar(Option<botd_config::value::Avatar>),
+}
+
 /// One outstanding form per authenticated connection. Never serialize or
 /// log this value. The server retains only one bounded file until disconnect,
 /// replacement or submission.
@@ -459,6 +465,7 @@ pub struct BotForm {
     before: String,
     pub revision: String,
     pub description: Option<String>,
+    pub avatar: Option<botd_config::value::Avatar>,
 }
 
 fn conflict() -> ConfigError {
@@ -505,6 +512,7 @@ impl Engine {
                 path,
                 before,
                 description,
+                avatar: doc.file.avatar,
                 revision: uuid::Uuid::new_v4().to_string(),
             })
         })
@@ -519,7 +527,7 @@ impl Engine {
         form: BotForm,
         bot: botd_domain::BotId,
         revision: &str,
-        description: Option<String>,
+        edit: FormEdit,
     ) -> Result<(), ConfigError> {
         if form.bot != bot || revision != form.revision {
             return Err(conflict());
@@ -536,8 +544,12 @@ impl Engine {
             {
                 return Err(conflict());
             }
-            let key = "description".to_owned();
-            let change = match description {
+            let (field, value) = match edit {
+                FormEdit::Description(text) => ("description", text),
+                FormEdit::Avatar(icon) => ("avatar", icon.map(|v| v.as_str().to_owned())),
+            };
+            let key = field.to_owned();
+            let change = match value {
                 Some(value) => ConfigChange::Set {
                     file,
                     key,

@@ -101,3 +101,30 @@ fn conditional_form_fixture_uses_only_projected_settings() {
         .push(serde_json::json!({"op":"set_access"}));
     assert!(serde_json::from_value::<RequestBody>(mixed).is_err());
 }
+
+#[test]
+fn animation_control_distinguishes_unsupported_from_unset() {
+    use botd_protocol::BotSettingEdit;
+    let legacy: Value =
+        serde_json::from_str(include_str!("fixtures/conditional-form-v1.json")).unwrap();
+    let current: Value =
+        serde_json::from_str(include_str!("fixtures/avatar-form-v1.json")).unwrap();
+    for (fixture, supported) in [(&legacy, false), (&current, true)] {
+        let snapshot: ResponseBody = serde_json::from_value(fixture["snapshot"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap(),
+            fixture["snapshot"]
+        );
+        let ResponseBody::BotSettings { settings } = snapshot else {
+            panic!("expected settings")
+        };
+        assert_eq!(settings.avatar.is_some(), supported);
+        assert_eq!(settings.avatar.and_then(|v| v.value), None);
+    }
+    let save: RequestBody = serde_json::from_value(current["save"].clone()).unwrap();
+    assert_eq!(serde_json::to_value(save).unwrap(), current["save"]);
+    assert_eq!(
+        serde_json::to_value(BotSettingEdit::ClearAvatar).unwrap(),
+        current["clear"]
+    );
+}

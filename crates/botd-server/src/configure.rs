@@ -4,8 +4,9 @@
 //! the `configure` command of `botd`, which is answered as the bot's tool and
 //! checked against its access (see [`crate::agent_command`]).
 
+use botd_config::value::{Avatar, Scalar};
 use botd_domain::{ConfigChange, Origin};
-use botd_engine::{Engine, ToolError};
+use botd_engine::{Engine, FormEdit, ToolError};
 use botd_protocol::{ErrorCode, ResponseBody};
 
 use crate::Caller;
@@ -62,6 +63,10 @@ pub(crate) async fn dispatch(
                 bot,
                 revision: form.revision.clone(),
                 description: form.description.clone(),
+                avatar: Some(botd_protocol::AvatarSetting {
+                    value: form.avatar.map(|v| v.as_str().to_owned()),
+                    choices: Avatar::ALL.iter().map(|v| (*v).to_owned()).collect(),
+                }),
             };
             *slot = Some(form);
             Ok(ResponseBody::BotSettings { settings })
@@ -77,18 +82,29 @@ pub(crate) async fn dispatch(
                     "Read the bot settings again.".to_owned(),
                 )
             })?;
-            let description = match edits.as_slice() {
-                [BotSettingEdit::SetDescription { value }] => Some(value.clone()),
-                [BotSettingEdit::ClearDescription] => None,
+            let edit = match edits.as_slice() {
+                [BotSettingEdit::SetDescription { value }] => {
+                    FormEdit::Description(Some(value.clone()))
+                }
+                [BotSettingEdit::ClearDescription] => FormEdit::Description(None),
+                [BotSettingEdit::SetAvatar { value }] => {
+                    FormEdit::Avatar(Some(Avatar::parse_str(value).map_err(|_| {
+                        (
+                            ErrorCode::InvalidConfig,
+                            "Choose a supported animation.".to_owned(),
+                        )
+                    })?))
+                }
+                [BotSettingEdit::ClearAvatar] => FormEdit::Avatar(None),
                 _ => {
                     return Err((
                         ErrorCode::InvalidConfig,
-                        "Submit one description edit.".into(),
+                        "Submit one supported edit.".into(),
                     ));
                 }
             };
             engine
-                .save_bot_settings(origin, form, bot, &expected_revision, description)
+                .save_bot_settings(origin, form, bot, &expected_revision, edit)
                 .await
                 .map_err(|e| form_error(&e))?;
             Ok(ResponseBody::BotSettingsSaved)

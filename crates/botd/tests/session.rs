@@ -1611,3 +1611,122 @@ async fn verify_form_rejections(
     assert!(remote.read_bot_settings(bot).await.is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), unknown);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn conditional_avatar_preserves_the_poster_and_private_visibility() {
+    use botd_client::{
+        CommandError,
+        protocol::{BotSettingEdit::*, ContactAvatar, ErrorCode},
+    };
+    let server = Home::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    server.write_config(&format!(
+        "[server]\nname='home'\nlisten=['127.0.0.1:{port}']\n"
+    ));
+    write_contact_bots(&server);
+    let path = server.paths().path(Location::Bots).join("hidden.toml");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let (stop, runner) = serve(&server).await;
+    let operator = paired_client(&server, "operator", false).await;
+    let observer = paired_client(&server, "observer", false).await;
+    let address: botd_client::domain::Address = "hidden@home".parse().unwrap();
+    let bot = operator.add_contact(address.clone()).await.unwrap().key.bot;
+    let form = operator.read_bot_settings(bot).await.unwrap();
+    let control = form.avatar.as_ref().unwrap();
+    assert_eq!(control.value.as_deref(), Some("blink"));
+    assert_eq!(control.choices, botd_config::value::Avatar::ALL);
+    assert!(!format!("{form:?}").contains("confidential"));
+    assert!(matches!(
+        observer.save_bot_settings(&form, vec![ClearAvatar]).await,
+        Err(CommandError::Server {
+            code: ErrorCode::Forbidden,
+            ..
+        })
+    ));
+    reject_invalid_avatars(&operator, bot).await;
+    let current = operator.read_bot_settings(bot).await.unwrap();
+    assert!(
+        operator
+            .save_bot_settings(&current, vec![ClearAvatar, ClearDescription])
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    let current = operator.read_bot_settings(bot).await.unwrap();
+    operator
+        .save_bot_settings(
+            &current,
+            vec![SetAvatar {
+                value: "bounce".into(),
+            }],
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(PATIENCE, async {
+        while observer.add_contact(address.clone()).await.unwrap().avatar
+            != Some(ContactAvatar::Bounce)
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        observer
+            .contacts()
+            .await
+            .unwrap()
+            .iter()
+            .all(|c| c.key.bot != bot)
+    );
+    let current = operator.read_bot_settings(bot).await.unwrap();
+    assert_eq!(
+        current.avatar.as_ref().unwrap().value.as_deref(),
+        Some("bounce")
+    );
+    operator
+        .save_bot_settings(&current, vec![ClearAvatar])
+        .await
+        .unwrap();
+    let cleared = operator.read_bot_settings(bot).await.unwrap();
+    assert_eq!(cleared.avatar.unwrap().value, None);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("avatar_still='avatars/confidential.png'"));
+    assert!(saved.contains("instructions='private'"));
+    stop.send(()).unwrap();
+    runner.await.unwrap();
+}
+
+async fn reject_invalid_avatars(operator: &Client, bot: botd_client::domain::BotId) {
+    use botd_client::{
+        CommandError,
+        protocol::{BotSettingEdit::SetAvatar, ErrorCode},
+    };
+    for value in [
+        "",
+        "avatars/test.png",
+        "https://example.invalid/a",
+        "future",
+    ] {
+        let current = operator.read_bot_settings(bot).await.unwrap();
+        let result = operator
+            .save_bot_settings(
+                &current,
+                vec![SetAvatar {
+                    value: value.into(),
+                }],
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(CommandError::Server {
+                code: ErrorCode::InvalidConfig,
+                ..
+            })
+        ));
+    }
+}

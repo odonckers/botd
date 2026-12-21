@@ -1,0 +1,46 @@
+{
+  "read": {
+    "method": "read_bot_settings",
+    "bot": "00000000-0000-4000-8000-000000000007"
+  },
+  "snapshot": {
+    "kind": "bot_settings",
+    "settings": {
+      "bot": "00000000-0000-4000-8000-000000000007",
+      "revision": "fixture-only",
+      "description": null,
+      "avatar": {
+        "value": null,
+        "choices": [
+          "orbit",
+          "blink",
+          "bounce"
+        ]
+      }
+    }
+  },
+  "save": {
+    "method": "save_bot_settings",
+    "bot": "00000000-0000-4000-8000-000000000007",
+    "expected_revision": "fixture-only",
+    "edits": [
+      {
+        "op": "set_avatar",
+        "value": "orbit"
+      }
+    ]
+  },
+  "saved": {
+    "kind": "bot_settings_saved"
+  },
+  "clear": {
+    "op": "clear_avatar"
+  },
+  "errors": [
+    "config_conflict",
+    "unknown_method",
+    "forbidden",
+    "invalid_config",
+    "unavailable"
+  ]
+}

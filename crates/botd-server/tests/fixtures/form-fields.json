@@ -1,0 +1,157 @@
+{
+  "access.ask_before": {
+    "control": "unsupported",
+    "type": "array",
+    "default": [],
+    "x-botd-applies": "live"
+  },
+  "access.configure": {
+    "control": "unsupported",
+    "type": "array",
+    "default": [],
+    "x-botd-applies": "live"
+  },
+  "access.create_bots": {
+    "control": "unsupported",
+    "type": "string",
+    "default": "no",
+    "enum": [
+      "no",
+      "ask",
+      "yes"
+    ],
+    "x-botd-applies": "live"
+  },
+  "access.delegate_to": {
+    "control": "unsupported",
+    "type": "array",
+    "default": [],
+    "x-botd-applies": "live"
+  },
+  "access.escalate": {
+    "control": "unsupported",
+    "type": "boolean",
+    "default": true,
+    "x-botd-applies": "live"
+  },
+  "access.oversee": {
+    "control": "unsupported",
+    "type": "string",
+    "default": "none",
+    "enum": [
+      "none",
+      "reports",
+      "team"
+    ],
+    "x-botd-applies": "live"
+  },
+  "access.reports_to": {
+    "control": "unsupported",
+    "type": "string",
+    "default": "",
+    "x-botd-applies": "live"
+  },
+  "access.sessions": {
+    "control": "unsupported",
+    "type": "string",
+    "default": "none",
+    "enum": [
+      "none",
+      "start",
+      "manage"
+    ],
+    "x-botd-applies": "live"
+  },
+  "access.soul": {
+    "control": "unsupported",
+    "type": "string",
+    "default": "ask",
+    "enum": [
+      "locked",
+      "ask",
+      "tell"
+    ],
+    "x-botd-applies": "live"
+  },
+  "access.talk_to": {
+    "control": "unsupported",
+    "type": "array",
+    "default": [],
+    "x-botd-applies": "live"
+  },
+  "avatar": {
+    "control": "conditional_if_offered",
+    "type": "string",
+    "enum": [
+      "orbit",
+      "blink",
+      "bounce"
+    ],
+    "x-botd-applies": "live"
+  },
+  "avatar_still": {
+    "control": "hidden",
+    "type": "string",
+    "writeOnly": true,
+    "x-botd-applies": "live"
+  },
+  "contact": {
+    "control": "unsupported",
+    "type": "string",
+    "default": "private",
+    "enum": [
+      "private",
+      "public",
+      "internal"
+    ],
+    "x-botd-applies": "live"
+  },
+  "description": {
+    "control": "conditional",
+    "type": "string",
+    "default": "",
+    "x-botd-applies": "live"
+  },
+  "id": {
+    "control": "identity",
+    "type": "string",
+    "x-botd-applies": "live"
+  },
+  "instructions": {
+    "control": "unsupported",
+    "type": "string",
+    "x-botd-applies": "live"
+  },
+  "internal_senders": {
+    "control": "unsupported",
+    "type": "array",
+    "default": [],
+    "x-botd-applies": "live"
+  },
+  "model": {
+    "control": "unsupported",
+    "type": "string",
+    "x-botd-applies": "live"
+  },
+  "model_options": {
+    "control": "unsupported",
+    "type": "object",
+    "x-botd-applies": "live"
+  },
+  "permission_mode": {
+    "control": "unsupported",
+    "type": "string",
+    "enum": [
+      "approval_required",
+      "auto_accept_edits",
+      "auto",
+      "full_access"
+    ],
+    "x-botd-applies": "live"
+  },
+  "soul": {
+    "control": "unsupported",
+    "type": "string",
+    "x-botd-applies": "live"
+  }
+}
