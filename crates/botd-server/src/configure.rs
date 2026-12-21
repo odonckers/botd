@@ -39,6 +39,75 @@ pub(crate) async fn answer(
         .map_err(|error| code(&ToolError::from(error)))
 }
 
+pub(crate) async fn dispatch(
+    engine: &Engine,
+    caller: Caller,
+    by: Option<Origin>,
+    slot: &tokio::sync::Mutex<Option<botd_engine::BotForm>>,
+    request: botd_protocol::RequestBody,
+) -> Result<ResponseBody, (ErrorCode, String)> {
+    use botd_protocol::{BotSettingEdit, BotSettings, RequestBody};
+    if let RequestBody::Configure { change } = request {
+        return answer(engine, caller, by, change).await;
+    }
+    let origin = person(caller, by)?;
+    let mut slot = slot.lock().await;
+    match request {
+        RequestBody::ReadBotSettings { bot } => {
+            let form = engine
+                .read_bot_settings(bot)
+                .await
+                .map_err(|e| form_error(&e))?;
+            let settings = BotSettings {
+                bot,
+                revision: form.revision.clone(),
+                description: form.description.clone(),
+            };
+            *slot = Some(form);
+            Ok(ResponseBody::BotSettings { settings })
+        }
+        RequestBody::SaveBotSettings {
+            bot,
+            expected_revision,
+            edits,
+        } => {
+            let form = slot.take().ok_or_else(|| {
+                (
+                    ErrorCode::ConfigConflict,
+                    "Read the bot settings again.".to_owned(),
+                )
+            })?;
+            let description = match edits.as_slice() {
+                [BotSettingEdit::SetDescription { value }] => Some(value.clone()),
+                [BotSettingEdit::ClearDescription] => None,
+                _ => {
+                    return Err((
+                        ErrorCode::InvalidConfig,
+                        "Submit one description edit.".into(),
+                    ));
+                }
+            };
+            engine
+                .save_bot_settings(origin, form, bot, &expected_revision, description)
+                .await
+                .map_err(|e| form_error(&e))?;
+            Ok(ResponseBody::BotSettingsSaved)
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn form_error(error: &botd_engine::ConfigError) -> (ErrorCode, String) {
+    use botd_engine::ConfigError;
+    let code = match error {
+        ConfigError::Stale(_) => ErrorCode::ConfigConflict,
+        ConfigError::Invalid(_) | ConfigError::Usage(_) => ErrorCode::InvalidConfig,
+        ConfigError::Unavailable => ErrorCode::Unavailable,
+        ConfigError::Forbidden(_) => ErrorCode::Forbidden,
+    };
+    (code, "Refresh the bot settings before editing.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

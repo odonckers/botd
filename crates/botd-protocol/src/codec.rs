@@ -41,6 +41,8 @@ pub const METHODS: &[&str] = &[
     "subscribe",
     "subscribe_management",
     "unsubscribe",
+    "read_bot_settings",
+    "save_bot_settings",
     "list_contacts",
     "resolve_contact",
     "describe_server",

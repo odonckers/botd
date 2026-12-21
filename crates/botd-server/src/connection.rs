@@ -164,6 +164,8 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::SubmitTask { .. }
         | RequestBody::Capture { .. }
         | RequestBody::CurateMemory { .. }
+        | RequestBody::ReadBotSettings { .. }
+        | RequestBody::SaveBotSettings { .. }
         | RequestBody::Configure { .. }
         | RequestBody::ReportPresence { .. }
         | RequestBody::RegisterNotifier { .. }
@@ -368,6 +370,12 @@ async fn refused(refusal: devices::Refusal) -> devices::Refusal {
     refusal
 }
 
+#[derive(Default)]
+struct ConnectionState {
+    log_turn: tokio::sync::Mutex<()>,
+    form: tokio::sync::Mutex<Option<botd_engine::BotForm>>,
+}
+
 async fn read(
     context: &Arc<Context>,
     conn: ConnId,
@@ -382,7 +390,7 @@ async fn read(
         return;
     };
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
-    let log_turn = Arc::new(tokio::sync::Mutex::new(()));
+    let state = Arc::new(ConnectionState::default());
     loop {
         while requests.try_join_next().is_some() {}
         let frame = match timeout(silence, codec::read::<ClientFrame>(&mut reader)).await {
@@ -434,11 +442,11 @@ async fn read(
                     return;
                 };
                 let (context, outbox) = (Arc::clone(context), outbox.clone());
-                let log_turn = Arc::clone(&log_turn);
+                let state = Arc::clone(&state);
                 let by = by.clone();
                 requests.spawn(async move {
                     let frame =
-                        request(&context, conn, &outbox, (caller, by), &log_turn, id, body).await;
+                        request(&context, conn, &outbox, (caller, by), &state, id, body).await;
                     outbox.send(frame).await;
                     drop(permit);
                 });
@@ -542,7 +550,7 @@ async fn request(
     conn: ConnId,
     outbox: &Outbox,
     (caller, by): (Caller, Option<Origin>),
-    log_turn: &tokio::sync::Mutex<()>,
+    state: &ConnectionState,
     id: CallId,
     body: RequestBody,
 ) -> ServerFrame {
@@ -602,9 +610,11 @@ async fn request(
         RequestBody::CurateMemory { bot, mind, call } => {
             curate(context, id, by, bot, mind, call).await
         }
-        RequestBody::Configure { change } => reply(
+        RequestBody::Configure { .. }
+        | RequestBody::ReadBotSettings { .. }
+        | RequestBody::SaveBotSettings { .. } => reply(
             id,
-            configure::answer(&context.engine, caller, by, change).await,
+            configure::dispatch(&context.engine, caller, by, &state.form, body).await,
         ),
         RequestBody::AgentCommand { tool, arguments } => reply(
             id,
@@ -612,7 +622,7 @@ async fn request(
         ),
         RequestBody::QueryActivity { query } => reply(
             id,
-            activity::query(&context.engine, caller, log_turn, query).await,
+            activity::query(&context.engine, caller, &state.log_turn, query).await,
         ),
         body @ (RequestBody::PruneActivity { .. }
         | RequestBody::ThreadCommand { .. }
@@ -1125,6 +1135,28 @@ mod tests {
             assert!(!allowed(Role::Observer, &change), "{change:?}");
             assert!(!allowed(Role::Agent, &change), "{change:?}");
             assert!(!allowed(Role::Unknown, &change), "{change:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod form_roles {
+    use super::*;
+    #[test]
+    fn only_operators_may_read_or_save_forms() {
+        let bot = botd_domain::BotId::from_u128(7);
+        for request in [
+            RequestBody::ReadBotSettings { bot },
+            RequestBody::SaveBotSettings {
+                bot,
+                expected_revision: "example".into(),
+                edits: vec![],
+            },
+        ] {
+            assert!(allowed(Role::Operator, &request));
+            for role in [Role::Agent, Role::Observer, Role::Unknown] {
+                assert!(!allowed(role, &request));
+            }
         }
     }
 }

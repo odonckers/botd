@@ -162,6 +162,22 @@ pub struct RequestFrame {
     pub body: RequestBody,
 }
 
+/// The only fields a conditional description form may submit.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum BotSettingEdit {
+    SetDescription { value: String },
+    ClearDescription,
+}
+
+/// A projection of the saved file, separate from the running bot.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct BotSettings {
+    pub bot: BotId,
+    pub revision: String,
+    pub description: Option<String>,
+}
+
 /// What a request asks for. Its `method` names it.
 ///
 /// A server answers a request whose method it does not know with an
@@ -170,12 +186,24 @@ pub struct RequestFrame {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum RequestBody {
+    ReadBotSettings {
+        bot: BotId,
+    },
+    SaveBotSettings {
+        bot: BotId,
+        expected_revision: String,
+        edits: Vec<BotSettingEdit>,
+    },
     /// Only bots explicitly offered in the authenticated directory.
     ListContacts,
     /// One exact human address on this daemon. Never prefix search.
-    ResolveContact { address: Address },
+    ResolveContact {
+        address: Address,
+    },
     /// Full administrative shell for operators only.
-    SubscribeManagement { subscription: SubscriptionId },
+    SubscribeManagement {
+        subscription: SubscriptionId,
+    },
     /// Starts a subscription. Without `after`, or when the server cannot
     /// resume from it, a snapshot follows; otherwise only the events after
     /// `after` follow. The response says which.
@@ -188,7 +216,9 @@ pub enum RequestBody {
         after: Option<Sequence>,
     },
     /// Ends a subscription. No frame for it follows the response.
-    Unsubscribe { subscription: SubscriptionId },
+    Unsubscribe {
+        subscription: SubscriptionId,
+    },
     /// Asks what the server is and what it offers. With `project`, the
     /// defaults are the ones a new thread in that project takes.
     DescribeServer {
@@ -235,7 +265,9 @@ pub enum RequestBody {
         after: Vec<TaskLink>,
     },
     /// Reads one task in full.
-    ReadTask { task: TaskId },
+    ReadTask {
+        task: TaskId,
+    },
     /// Hands a bot a loose thought, which the bot files as a note, a subtask
     /// or a task. The capture's id comes from `command_id`, so a retry under
     /// the same id stores no second thought.
@@ -253,7 +285,10 @@ pub enum RequestBody {
     },
     /// Fetches the output body of a command or tool item, which a thread
     /// snapshot leaves out.
-    ItemOutput { thread: ThreadId, item: ItemId },
+    ItemOutput {
+        thread: ThreadId,
+        item: ItemId,
+    },
     /// Passes a curation call to the memory server as the bot's agent. An
     /// observer may send only the calls that read; an agent none.
     CurateMemory {
@@ -264,17 +299,23 @@ pub enum RequestBody {
     },
     /// Reads the activity log as the connection's role: an operator reads
     /// everything, an agent the rows of its own session or bot.
-    QueryActivity { query: ActivityQuery },
+    QueryActivity {
+        query: ActivityQuery,
+    },
     /// Deletes the steps recorded before an instant, which is a duration
     /// ago, a date or an RFC 3339 instant. Never deletes an event. An
     /// operator only.
-    PruneActivity { before: ActivityBound },
+    PruneActivity {
+        before: ActivityBound,
+    },
     /// Changes a setting, a key of a bot's or preset's file, or a bot's
     /// soul, and answers what changed. An operator's change is made as it
     /// asks. An agent's is checked against its bot's `configure`, and one
     /// that touches access waits in the decision queue for the person.
     /// Setting the same value again changes nothing.
-    Configure { change: ConfigChange },
+    Configure {
+        change: ConfigChange,
+    },
     /// Runs one command of `botd` as the bot an agent runs for: `configure`,
     /// `start_session`, `list_sessions`, `read_session`, `message_session` or
     /// `stop_session`, with the arguments the tool takes.
@@ -315,7 +356,9 @@ pub enum RequestBody {
     /// Lists the paired devices.
     ListDevices,
     /// Forgets a device and closes its open connections. An operator only.
-    RevokeDevice { device: DeviceName },
+    RevokeDevice {
+        device: DeviceName,
+    },
 }
 
 /// What a subscription follows.
@@ -438,6 +481,10 @@ pub struct ContactEntry {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResponseBody {
+    BotSettings {
+        settings: BotSettings,
+    },
+    BotSettingsSaved,
     Contacts {
         entries: Vec<ContactEntry>,
     },
@@ -652,6 +699,8 @@ pub enum ErrorCode {
     /// is not there, or would break a rule of the bot files. Nothing was
     /// written. The message says which key and why.
     InvalidConfig,
+    /// The form is no longer current. Read again before saving.
+    ConfigConflict,
     /// On TCP, the hello carried no token, or one that is unknown or
     /// revoked. Sent after a fixed delay, and the connection closes.
     Unauthenticated,

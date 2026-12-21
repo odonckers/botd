@@ -5,7 +5,21 @@ use toml_edit::{Array, DocumentMut, InlineTable, Table, value};
 use crate::build::BotDocument;
 use crate::value::{ConfigureTarget, ModelOptions, OptionValue, Target};
 
+/// Quote literal form input before passing it through the configuration editor.
+pub fn quote_string(text: &str) -> String {
+    toml_edit::Value::from(text).to_string()
+}
+
 impl BotDocument {
+    /// Read only the explicit value, preserving omission versus an empty string.
+    pub fn explicit_description(text: &str) -> Result<Option<String>, toml_edit::TomlError> {
+        let doc = text.parse::<DocumentMut>()?;
+        Ok(doc
+            .get("description")
+            .and_then(|item| item.as_str())
+            .map(str::to_owned))
+    }
+
     /// The file as text, which [`BotDocument::parse`] reads back as this
     /// document. `note` goes at the top as comments, one for each of its
     /// lines. Every key of `[access]` is written, so none takes a default
