@@ -1,9 +1,15 @@
 ---
 title: Install botd
-description: Install botd with one command, Homebrew or Cargo, or build it from source, start the daemon, and open your first session from botui or the command line.
+description: Choose a published botd release or a source build, check your CLI version, start the daemon and open a conversation from a terminal.
 ---
 
-Install botd with one command, Homebrew or Cargo, or build it from source. Coming from botd 0.2? Follow [Upgrade to 0.3.0](./upgrading.md) after you install.
+**Check which CLI you have.** The [v0.2.0 release](https://github.com/odonckers/botd/releases/tag/v0.2.0) includes the separate `bot` command. Current source uses `botd` for commands and `botui` for the terminal. Both builds can report 0.2.0. Run `botd --help` and look for the `serve` subcommand to identify the newer CLI.
+
+| Goal | Start here |
+| --- | --- |
+| Use the published release | [Homebrew](#install-with-homebrew), [Cargo](#install-with-cargo) or [Docker](./docker.md), then the [v0.2.0 guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start) |
+| Follow the current source examples | [Build from source](#build-from-source), then [install the memory server](#install-the-memory-server) and [choose a client](./clients.md) |
+| Move an existing setup | [Review the changes](./upgrading.md) and [back up](./backup.md) first |
 
 ## What you need
 
@@ -13,27 +19,9 @@ Install botd with one command, Homebrew or Cargo, or build it from source. Comin
 
 ## Install with the script
 
-```sh
-curl -fsSL https://botd.sh/install.sh | sh
-```
+**For v0.2.0, use a complete release archive or [Homebrew](#install-with-homebrew) instead.** The current [install script](https://github.com/odonckers/botd/blob/main/site/public/install.sh) copies only `botd` and removes an existing `bot` in its destination. That leaves the v0.2.0 client out. Pinning the version changes the download, not which commands the script keeps.
 
-The script downloads the latest release for your machine, checks it against the release's SHA-256, and copies `botd` into `$XDG_BIN_HOME`, or `~/.local/bin` when that is unset. It never uses `sudo`. When that folder is not on your `PATH`, it prints the line to add.
-
-Three environment variables change what it does. Pass them to `sh`, not `curl`:
-
-| Variable | Effect |
-| --- | --- |
-| `BOTD_VERSION` | Installs that release, such as `0.1.0`, instead of the latest. |
-| `BOTD_INSTALL_DIR` | Installs into that folder. Wins over `XDG_BIN_HOME`. |
-| `BOTD_MAN_DIR` | Puts the manual pages in that folder's `man1`, instead of the `share/man` folder beside the command. |
-
-```sh
-curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
-```
-
-It installs the [manual pages](./commands.md#manual-pages) too, in the `share/man` folder beside the command, where `man` finds them. It removes the `bot` command and the `bot.1` and `bot-*.1` pages an earlier release installed, since `bot` is now `botd`.
-
-Run it again to upgrade. To uninstall, delete `botd` and its pages, `botd*.1` in `share/man/man1`. Read the script before you run it: it is [`site/public/install.sh`](https://github.com/odonckers/botd/blob/main/site/public/install.sh). The Linux builds need glibc; on Alpine and other musl systems, build from source.
+The script targets releases that combine the CLI and daemon. It checks the archive checksum, installs in `$XDG_BIN_HOME` or `~/.local/bin` and requires glibc on Linux. `BOTD_VERSION` selects a release, `BOTD_INSTALL_DIR` overrides the destination and `BOTD_MAN_DIR` selects the parent of `man1` for any manual pages. Read the script before running it.
 
 ## Run it in Docker
 
@@ -47,27 +35,29 @@ botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Ar
 brew install odonckers/tap/botd
 ```
 
-The formula installs `botd` with its [manual pages](./commands.md#manual-pages), [botd-mem](https://github.com/odonckers/botd-mem) as a dependency, and PostgreSQL 17 for botd's database. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service restart` after an upgrade, so the services start the new version.
+The [v0.2.0 formula](https://github.com/odonckers/homebrew-tap/blob/b8a968bd74fb5c40266a2646706463e50a317085/Formula/botd.rb) installs the daemon, the `bot` CLI and terminal UI, the bundled memory server and PostgreSQL 17. Check the installed commands without sending a prompt.
+
+```sh
+botd --version
+botd status
+bot --help
+```
+
+The service can be stopped on first install. Use [the release guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start) to set up the bundled programs.
 
 ## Install with Cargo
 
-botd is on [crates.io](https://crates.io/crates/botd). With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), Cargo downloads the release's binaries:
+To build the published [v0.2.0 crate](https://crates.io/crates/botd/0.2.0) with its bundled client and memory server, run the following with a compatible Rust toolchain.
 
 ```sh
-cargo binstall botd
+cargo install --locked --version 0.2.0 botd
 ```
 
-Or build it with Rust 1.99 or later:
-
-```sh
-cargo install --locked botd
-```
-
-Both install `botd` into `~/.cargo/bin`. Cargo installs no manual pages; the other ways do, and `botd <command> --help` prints the same text.
+Cargo installs executables into `~/.cargo/bin` by default. [cargo-binstall](https://github.com/cargo-bins/cargo-binstall) can instead download the release binaries. For the separate clients and the commands below, build current source.
 
 ## Install the memory server
 
-Bots remember through a memory server. The default is [botd-mem](https://github.com/odonckers/botd-mem), which has its own repository and installs apart from botd. Homebrew installs it with botd. With the install script or Cargo, install it yourself until it has releases:
+Bots remember through a memory server. The default is [botd-mem](https://github.com/odonckers/botd-mem), which has its own repository and installs apart from botd. For current source, install it separately. Skip this step on the bundled v0.2.0 release.
 
 ```sh
 cargo install --locked --git https://github.com/odonckers/botd-mem botd-mem
@@ -104,11 +94,13 @@ cargo install --locked --path crates/botd
 
 ## Start
 
+For current source, [install botui](./clients.md#botui) and [connect a model](./setup.md#connect-a-model), then run the terminal client.
+
 ```sh
 botui
 ```
 
-`botui` opens the TUI on chief, the bot botd writes the first time it starts. It is a program of its own: [install botui](https://github.com/odonckers/botd-tui) beside botd. [Hand a bot its first task](./first-task.md) walks you through a first run. To start a plain session from a script instead:
+`botui` opens the TUI on chief, the bot botd writes the first time it starts. [Hand a bot its first task](./first-task.md) walks you through a first run. To start a plain session from a script instead:
 
 ```sh
 botd new "explain this repository"

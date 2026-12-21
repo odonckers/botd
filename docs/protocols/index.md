@@ -7,6 +7,8 @@ botd is defined by open protocols, so you can build your own part of it: a front
 
 You need two things from the rest of the docs. [Architecture](../concepts.md) defines bots, tasks, threads and sessions, which every protocol carries. [Layers and protocols](../architecture.md) shows where each protocol sits.
 
+Start with [client libraries](../libraries.md) for a working example or the [component map](../architecture.md#repositories) to find the implementation.
+
 ## What you can build
 
 | You are building | It speaks | Start with |

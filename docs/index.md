@@ -8,29 +8,25 @@ mode: custom
 <svg class="botd-face" viewBox="0 0 32 32" role="img" aria-label="The botd mark, a screen whose eyes are a block cursor and an underline cursor"><path class="tile" d="M8 4h16a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V10a6 6 0 0 1 6-6z"/><rect class="eye block" x="8" y="9" width="6" height="9"/><rect class="eye under" x="18" y="14" width="6" height="4"/></svg>
 <h1>botd</h1>
 
-Your own bots, on your own inference, on machines you control. botd runs your agents as a service of your system that any front end, program or other agent can reach through open protocols, with memory that belongs to you.
+Run bots on a machine you control. Choose the model, decide what tools may do and keep the memory files.
 
-[Install botd](./install.md) [Why a daemon](./why.md)
+[Get started](./basics.md) [Explore the components](./architecture.md#repositories)
 
 </div>
 
-botd runs in the background on your laptop, a home server or a NAS. It runs the agent loop itself and calls the inference provider you choose with your own key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. [botui](https://github.com/odonckers/botd-tui) attaches from any terminal, and anything else can attach through the published protocols.
-
-The goal is a system you can trust with real parts of your life. Picture a family's bots on the home NAS: one keeps the budget, and the kids can ask it how much is left for the month, because you set what each person may ask, and you can read everything each bot did. [Bots for a household](./household.md) shows that setup.
-
-botd can also drive any agent that speaks the open Agent Client Protocol, such as Mistral Vibe or Goose. When neither path fits, it falls back to Claude Code or Codex on their own sign-in, which suits one person on their own machine. See [Harnesses](./harnesses.md).
+Start a task on your laptop and follow it from another client. The daemon owns the work, so closing a terminal leaves the task running on the server. If a tool needs your approval, you can return to the decision later. [Follow a turn](./turn-lifecycle.md) from your message to the recorded result.
 
 ## Where to start
 
-The docs have four sections, in the order most readers need them:
+- **[Get started](./basics.md)** with the [published release or a source build](./install.md). The command names differ.
+- **[Use clients](./clients.md)** to open a conversation, check a tool result or answer a decision.
+- **[Run a server](./server.md)** on your computer or a NAS, connect a model, pair a device and back up the history.
+- **[Understand the architecture](./concepts.md)**, from [why a daemon](./why.md) to [how the layers fit](./architecture.md).
+- **[Build integrations](./protocols/index.md)** with a [client library](./libraries.md) or the published protocols.
+- **[Look up a reference](./reference.md)** for commands, settings, harnesses and wire formats.
 
-- **[Basics](./basics.md)**: install botd, hand a bot its first task, set up your bots, and work with them day to day.
-- **[Architecture](./concepts.md)**: the parts botd is made of, [why it is a daemon](./why.md), [bots for a household](./household.md), and its layers and protocols.
-- **[Reference](./reference.md)**: every command, setting, harness and file, and the glossary, for looking something up.
-- **[Protocols](./protocols/index.md)**: build your own front end, daemon or memory server, and the specifications each one follows.
+## Contribute
 
-Contributing? [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
-
-> **Status: early.** Sessions, bots, tasks and memory work today. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works and what comes next.
+Find the [repository for your change](./architecture.md#repositories), check [what works today](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) and read [how to contribute](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md). For the longer-term goal, see [Bots for a household](./household.md).
 
 botd is under the MIT license. See [LICENSE](https://github.com/odonckers/botd/blob/main/LICENSE). The [brand page](https://github.com/odonckers/botd/blob/main/BRAND.md) has the botd mark and how to use it.

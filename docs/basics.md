@@ -1,13 +1,19 @@
 ---
 title: Basics
-description: "Everything you need to start with botd, in order: install it, hand a bot its first task, set up your own bots, and work with them day to day."
+description: "Choose between the bundled botd release and current source, connect a model, and give chief a first task on your own machine."
 ---
 
-Start here. These pages take you from nothing to a working setup, one step at a time. Each one ends where the next begins.
+Already have a daemon? [Choose a client](./clients.md) and connect to it. You only need to install a server on the machine that will run your tasks.
 
-1. [Install botd](./install.md): get `botd`, [botui](https://github.com/odonckers/botd-tui) and [botd-mem](https://github.com/odonckers/botd-mem) on your machine and give it an inference provider, or sign in to a harness such as Claude Code. On a NAS or another machine that runs Docker, [run botd in Docker](./docker.md) instead.
-2. [Hand a bot its first task](./first-task.md): say hello to chief, give it work, and read what it did.
-3. [Set up your bots](./setup.md): make more bots and change what each one does, by talking to chief or editing files.
-4. [Work with bots](./working-with-bots.md): how a day goes, a terminal tab per bot, and the tools that sit beside it.
+## Choose a version
 
-When a word is new, [Architecture](./concepts.md) defines it.
+- **Published v0.2.0** includes the `bot` client. [Install with Homebrew](./install.md#install-with-homebrew) or [use Docker](./docker.md). Then [start the bundled client](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start).
+- **Current source** uses `botd` for the CLI and `botui` for the terminal. The examples on this site follow source unless they name a release. [Compare the commands](./upgrading.md#what-changed).
+
+## Try the source version
+
+1. [Build botd](./install.md#build-from-source) on macOS or Linux with PostgreSQL 16 or newer.
+2. [Connect a model](./setup.md#connect-a-model) or [choose an ACP agent](./harnesses.md#acp-agents). Use a folder you trust.
+3. [Install botui](./clients.md#botui) and [hand chief a first task](./first-task.md). Then [follow the work](./working-with-bots.md).
+
+To see where each piece runs, start with [Architecture](./concepts.md) and the [component map](./architecture.md#repositories).

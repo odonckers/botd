@@ -39,13 +39,14 @@ export default defineConfig({
   // Status, plans and the brand live in the repository.
   navigation: {
     sidebar: [
-      { label: "Basics", root: "/basics", items: ["/install", "/upgrading", "/docker", "/first-task", "/setup", "/working-with-bots", "/backup"] },
-      { label: "Architecture", root: "/concepts", items: ["/why", "/household", "/architecture"] },
+      { label: "Basics", root: "/basics", items: ["/install", "/first-task", "/clients", "/working-with-bots", "/server", "/docker", "/setup", "/backup", "/upgrading"] },
+      { label: "Architecture", root: "/concepts", items: ["/why", "/household", "/architecture", "/turn-lifecycle"] },
       { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses"] },
       {
         label: "Protocols",
         root: "/protocols",
         items: [
+          "/libraries",
           "/protocols/front-end",
           "/protocols/memory-server",
           "/specs/wire",
@@ -53,6 +54,8 @@ export default defineConfig({
           "/specs/wire/frames",
           "/specs/wire/tcp",
           "/specs/wire/notifications",
+          "/specs/wire/contacts",
+          "/specs/wire/bot-editor",
           "/specs/agent-tools",
           "/specs/priming",
           "/specs/memory",

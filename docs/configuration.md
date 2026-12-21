@@ -7,6 +7,10 @@ description: Where botd keeps its files, how its settings are layered and reload
 
 All settings live in TOML files under the XDG config directory. No setting is stored in the database. The settings screen and `botd config set` edit the same files and keep your comments.
 
+## Default keys
+
+For the terminal shortcuts, press **?** in botui or see [how to open a conversation](./clients.md#open-a-conversation) and [inspect tool output](./clients.md#read-tool-output). Current source no longer accepts `[keys]` in the daemon config. See [what changed](./upgrading.md#what-changed).
+
 ## Directory layout
 
 botd uses the XDG base directories on Linux and macOS alike. When a variable is unset, the default in brackets applies.
