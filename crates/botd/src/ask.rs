@@ -25,7 +25,7 @@ use crate::decisions::{answer, approval_label};
 use crate::log::plain;
 use crate::session::{
     Failed, Scope, accepted, ensure_project, fail, find, new_id, project_folder, prompt,
-    run_configured, shell,
+    run_configured, session_started, shell,
 };
 
 #[derive(Args)]
@@ -171,8 +171,9 @@ async fn start(
             opened_by: None,
         },
     };
-    accepted(
-        "starting the session",
+    session_started(
+        paths,
+        config,
         client.thread_command(thread, command_id(), create).await,
     )?;
     let first = presets::with_instructions(&settings.instructions, question);

@@ -237,6 +237,36 @@ async fn shell_view(
     }
 }
 
+/// The daemon checks its registered drivers. A local profile can exist
+/// even when registration failed or the daemon loaded different settings.
+pub(crate) fn session_started(
+    paths: &XdgPaths,
+    config: &Config,
+    outcome: Result<CommandOutcome, CommandError>,
+) -> Result<(), Failed> {
+    if let Ok(CommandOutcome::Rejected {
+        rejection: botd_client::domain::Rejection::ProfileNotConfigured { profile },
+    }) = &outcome
+    {
+        if let Ok(host) = Host::pick(config, paths, HOST.get().map(String::as_str))
+            && host.name == LOCAL
+            && host
+                .routes
+                .iter()
+                .all(|route| matches!(route, Route::Socket(_)))
+            && let Some((name, _)) = config.profiles.get_key_value(&profile.0)
+        {
+            return Err(fail(format!(
+                "profile `{name}` is configured locally but unavailable on the running server. Run `botd status` to see registered profiles and check the daemon log."
+            )));
+        }
+        return Err(fail(
+            "the selected profile is unavailable on the server. Check the profile name and run `botd status` on the server.",
+        ));
+    }
+    accepted("starting the session", outcome)
+}
+
 pub(crate) fn accepted(
     what: &str,
     outcome: Result<CommandOutcome, botd_client::CommandError>,
@@ -296,7 +326,7 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
         Ok(root) => root,
         Err(e) => return fail(e).0,
     };
-    run(flags, async move |client| {
+    run_configured(flags, async move |client, paths, config| {
         if client.role() == Role::Agent {
             return crate::agent_session::new(&client, &root, args.title, prompt).await;
         }
@@ -333,8 +363,9 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
                 opened_by: None,
             },
         };
-        accepted(
-            "starting the session",
+        session_started(
+            &paths,
+            &config,
             client.thread_command(thread, command_id(), create).await,
         )?;
         if let Some(text) = prompt {
