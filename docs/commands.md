@@ -85,6 +85,7 @@ Starts a plain [session](./concepts.md#sessions) on a project and prints its id.
 
 ```sh
 botd sessions                 # newest first, asks included
+botd sessions --inspect <id>  # recorded settings and adapter declarations as JSON
 botd sessions --asks          # only asks
 botd sessions --grep rebase   # only sessions where it was said
 ```
@@ -98,6 +99,15 @@ Lists sessions, newest first. A bot's standing thread is not a session; `botd bo
 | `--grep <text>` | Only sessions where this text was said, in a prompt or a reply, ignoring case. Searches the activity log. |
 | `--archived` | Include archived sessions. |
 | `--json` | Print JSON. |
+
+Use `--inspect` with a session id or unique prefix, including an archived session. Leave off the list filters. The JSON has four parts.
+
+- `recorded` shows the session's profile, selected model, permission mode and tool categories from the shell snapshot. A preset can request tools the harness does not enforce.
+- `adapter.advertised` comes from the current profile in `describe_server`. For example, `compact` describes an adapter method. There is no `botd compact` command. If the profile disappeared or the request failed, read `adapter.unavailable`.
+- `client.answer_approval` lists pending harness approval ids for this session and the operator command to answer them. Run `botd decide` to see the choices before answering. A read-only role or an empty queue gives an explanation instead. Questions with multiple answers and decisions raised by agents have their own formats in [the decision queue](#botd-decide).
+- `effective.unavailable` explains why the client cannot confirm live provider features, tools or policy. Inspection does not start a turn or probe the provider.
+
+The native botd harness uses your provider. ACP profiles can derive declarations from an agent probe. Neither route guarantees the selected model will accept a particular tool. The pi and Claude Code fallbacks depend on their own executables and sign-in. This build skips configured Codex profiles and gives the reason when the daemon starts. Use `botd status` to check registered local profiles and session counts.
 
 **From a bot's agent.** Only a bot whose `sessions` is `manage` may run it, and it lists the newest 100 plain sessions that are not archived, with `--json` only. The options above that filter are for you. It prints each session's id whole, which `botd session` takes.
 

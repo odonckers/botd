@@ -2191,3 +2191,107 @@ async fn model_preview_requires_a_current_identified_operator_and_file() {
     stop.send(()).unwrap();
     runner.await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inspect_session_separates_settings_from_adapter_claims() {
+    let home = Home::new();
+    let (stop, served) = serve(&home).await;
+    let new = home.botd(&["new", "--project", home.path().to_str().unwrap(), "hello"]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    let id = text(&new).0.trim().to_owned();
+    let report = home.botd(&["sessions", "--inspect", &id]);
+    assert!(report.status.success(), "{}", text(&report).1);
+    let data: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    let listed = home.botd(&["sessions", "--json"]);
+    let rows: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    for field in ["id", "profile", "model", "permission_mode", "tools"] {
+        assert_eq!(data["recorded"][field], rows[0][field], "{field}");
+    }
+    assert_eq!(
+        data["adapter"]["advertised"],
+        serde_json::json!(FakeDriver::capabilities())
+    );
+    assert!(
+        data["effective"]["unavailable"]
+            .as_str()
+            .unwrap()
+            .contains("negotiation")
+    );
+    let prefix = home.botd(&["sessions", "--inspect", &id[..8]]);
+    assert!(prefix.status.success(), "{}", text(&prefix).1);
+    let short: serde_json::Value = serde_json::from_slice(&prefix.stdout).unwrap();
+    assert_eq!(short["recorded"]["id"], id);
+    let empty = home.botd(&["sessions", "--inspect", ""]);
+    assert!(
+        !empty.status.success(),
+        "an empty selector must not choose a session"
+    );
+    let missing = home.botd(&["sessions", "--inspect", "missing"]);
+    assert!(!missing.status.success());
+    assert!(text(&missing).1.contains("no session"));
+    assert!(
+        !home
+            .botd(&["sessions", "--inspect", &id, "--asks"])
+            .status
+            .success()
+    );
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inspect_tracks_pending_harness_answers_for_one_session() {
+    let home = Home::new();
+    let (stop, served) = serve(&home).await;
+    let start = |message: &str| {
+        let new = home.botd(&["new", "--project", home.path().to_str().unwrap(), message]);
+        assert!(new.status.success(), "{}", text(&new).1);
+        text(&new).0.trim().to_owned()
+    };
+    let first = start("one");
+    let other = start("two");
+    let client = client(&home).await;
+    let mut shell = client.subscribe_shell();
+    let view = tokio::time::timeout(
+        PATIENCE,
+        shell.wait_for(|v| {
+            v.mirror
+                .as_ref()
+                .is_some_and(|m| m.shell.decisions.len() == 2)
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let request = view
+        .mirror
+        .as_ref()
+        .unwrap()
+        .shell
+        .decisions
+        .iter()
+        .find(|d| d.thread.to_string() == first)
+        .unwrap()
+        .request
+        .to_string();
+    drop(view);
+    let inspect = |id: &str| {
+        let out = home.botd(&["sessions", "--inspect", id]);
+        assert!(out.status.success(), "{}", text(&out).1);
+        let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        data["client"]["answer_approval"].clone()
+    };
+    let offered = inspect(&first);
+    assert_eq!(offered["requests"], serde_json::json!([request]));
+    assert_eq!(offered["command"], "botd decide <request> <answer>");
+    assert_ne!(inspect(&other)["requests"], offered["requests"]);
+    let denied = home.botd(&["decide", &request, "deny"]);
+    assert!(denied.status.success(), "{}", text(&denied).1);
+    assert_eq!(
+        inspect(&first)["unavailable"],
+        "no pending harness approval"
+    );
+    assert_eq!(inspect(&other)["requests"].as_array().unwrap().len(), 1);
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}

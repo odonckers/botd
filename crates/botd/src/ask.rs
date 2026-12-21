@@ -467,6 +467,9 @@ impl Printer {
 
 #[derive(Args)]
 pub struct Sessions {
+    /// Print session settings and advertised adapter capabilities as JSON.
+    #[arg(long, value_name = "ID", value_parser = clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all = ["asks", "project", "grep", "archived"])]
+    inspect: Option<String>,
     /// Only sessions `botd ask` started.
     #[arg(long)]
     asks: bool,
@@ -496,6 +499,9 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
             .map(|p| project_folder(Some(p)))
             .transpose()
             .map_err(fail)?;
+        if let Some(wanted) = &args.inspect {
+            return inspect(&client, wanted).await;
+        }
         let shell = shell(&client).await?;
         let project = match &project {
             None => None,
@@ -551,10 +557,71 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
     })
 }
 
+/// The shell records thread settings. `DescribeServer` advertises what the
+/// current adapter implements, even when no harness process is running.
+async fn inspect(client: &Client, wanted: &str) -> Result<(), Failed> {
+    use serde_json::json;
+
+    // Both reads use the same connection and neither depends on the other.
+    let (snapshot, info) = tokio::join!(shell(client), client.describe_server());
+    let shell = snapshot?;
+    let id = find(&shell, wanted, Scope::Sessions)?;
+    let thread = shell
+        .thread(id)
+        .filter(|t| t.bot.is_none())
+        .ok_or_else(|| fail(format!("no session has the id {wanted}")))?;
+    let adapter = match info {
+        Ok(info) => match info.profiles.iter().find(|p| p.profile == thread.profile) {
+            Some(p) => json!({"advertised": p.capabilities}),
+            None => json!({"unavailable": "the session profile is no longer registered"}),
+        },
+        Err(e) => json!({"unavailable": format!("describe_server failed: {e}")}),
+    };
+    let requests = shell
+        .decisions
+        .iter()
+        .filter(|d| d.thread == id && matches!(d.details, RequestDetails::Approval { .. }))
+        .map(|d| d.request)
+        .collect::<Vec<_>>();
+    let report = json!({
+        "client": {"answer_approval": approval_command(client.role(), &requests)},
+        "recorded": {
+            "id": id,
+            "profile": thread.profile,
+            "model": thread.model,
+            "permission_mode": thread.permission_mode,
+            "tools": thread.tools,
+        },
+        "adapter": adapter,
+        "effective": {
+            "unavailable": "the server does not report session negotiation for tools, policy or provider features"
+        }
+    });
+    println!("{report:#}");
+    Ok(())
+}
+
+fn approval_command(role: Role, requests: &[RequestId]) -> serde_json::Value {
+    use serde_json::json;
+
+    if role != Role::Operator {
+        json!({"unavailable": "only an operator can answer approvals"})
+    } else if requests.is_empty() {
+        json!({"unavailable": "no pending harness approval"})
+    } else {
+        json!({"command": "botd decide <request> <answer>", "requests": requests})
+    }
+}
+
 /// `botd sessions` from a bot's agent, which lists every session it may see:
 /// a filter is the person's, and the server filters nothing.
 async fn agent_sessions(client: &Client, args: &Sessions) -> Result<(), Failed> {
-    if args.asks || args.project.is_some() || args.grep.is_some() || args.archived {
+    if args.inspect.is_some()
+        || args.asks
+        || args.project.is_some()
+        || args.grep.is_some()
+        || args.archived
+    {
         return Err(fail(
             "an agent lists every session it may see, and takes only `--json` of the options",
         ));
@@ -584,6 +651,22 @@ async fn sessions_saying(client: &Client, text: &str) -> Result<BTreeSet<String>
                 }
             }
             other => return Err(fail(format!("the server answered with {other:?}"))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_operators_get_approval_commands() {
+        let requests = [RequestId::from_u128(1)];
+        for role in [Role::Observer, Role::Agent, Role::Unknown] {
+            let answer = approval_command(role, &requests);
+            assert!(answer.get("command").is_none());
+            assert!(answer.get("requests").is_none());
+            assert!(answer["unavailable"].as_str().unwrap().contains("operator"));
         }
     }
 }
