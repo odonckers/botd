@@ -1,0 +1,66 @@
+---
+title: Editing a bot
+description: What an operator can change today and how a client handles updates safely.
+---
+
+## First conversation
+
+Offer “Connect to your server” with an invitation or a saved host. Verify the server and pair with consent. When [the authenticated directory](./contacts.md) lists chief, offer “Open Chief” on that server. Otherwise show listed bots and “Add by address”. A private Chief needs an address the person supplies. Never guess it, publish it on setup, or use management inventory to fill the picker. Show the server when names repeat. Open the verified standing thread and wait for it to connect. Never send automatically. Show observers a read-only conversation.
+
+## Coverage
+
+Generate the matching build's [configuration](../../configuration.md) schema with `botd config schema --file bot --format json`. The CLI reads its own build's schema. A remote server may differ. Disable unfamiliar edits until support is known. These 20 keys are machine scoped and marked live. The file name supplies the bot name. Omission restores the default or inheritance. Only instructions is required.
+
+| Key | Type and constraints | When omitted |
+| --- | --- | --- |
+| `id` | Unique UUID string. Treat as identity and keep read-only in a normal editor | Derived from name |
+| `contact` | String, private or public | private |
+| `avatar` | String, orbit, blink or bounce | No animation |
+| `avatar_still` | Write-only local [PNG path](./contacts.md#contact-icons), avatars/ plus 1–64 lowercase ASCII letters, digits or hyphens and .png | No still |
+| `description` | String | Empty |
+| `instructions` | String | Required |
+| `model` | String, profile/model or empty | threads.default_model |
+| `model_options` | Map of option IDs to strings, numbers or booleans | threads.default_model_options |
+| `permission_mode` | String, approval_required, auto_accept_edits, auto or full_access | threads.permission_mode |
+| `soul` | Relative file under the config directory, no parent traversal. A named file must exist. Empty disables | bots/&lt;name&gt;.soul.md if present |
+| `access.reports_to` | Existing bot name, no cycles. Empty means owner | Empty |
+| `access.talk_to` | List of bot names or manager, reports, team, peers, all | Empty list |
+| `access.delegate_to` | Same list syntax as talk_to | Empty list |
+| `access.escalate` | Boolean | true |
+| `access.oversee` | String, none, reports or team | none |
+| `access.sessions` | String, none, start or manage | none |
+| `access.create_bots` | String, no, ask or yes | no |
+| `access.configure` | Same list syntax as talk_to plus self and settings | Empty list |
+| `access.soul` | String, locked, ask or tell | ask |
+| `access.ask_before` | List of message_bot, hand_off_task, start_worker, start_session, read_session, message_session, stop_session, create_bot or configure | Empty list |
+
+Names in access lists use lowercase ASCII letters, digits and hyphens. The server resolves references and checks the graph at load. Treat instructions, soul text, access lists and change diffs as private. Never prefill a redaction, echo it on save, or retain secret values in previews or analytics. No provider credential belongs in a bot file. For other file kinds respect `writeOnly`, `x-botd-secret-values` and `x-botd-names-credential`. A credential reference takes only its designated name or path.
+
+## Available operations
+
+| Operation | Current capability |
+| --- | --- |
+| Read | Operator management subscription gives summaries. A contact can include an animation ID. Neither returns a complete editable file or a revision. No remote full-form reads |
+| Create, rename or delete | No direct client request. Provision files on the owner machine. An agent's gated create_bot tool is separate |
+| Edit an existing bot | Authenticated operator, one set or unset per configure request. Observers receive forbidden. No multi-key transaction |
+| Preview | Local botd_config preview only. The wire returns a diff after a change |
+| Restore defaults | Unset an optional key. Removing instructions fails validation |
+| Soul content | Separate whole-text replacement on a bot with a soul path. Distinct from changing the path or its access policy |
+
+The daemon identifies the caller. Agent configuration follows separate grants and approvals. Agents cannot change identity, contact visibility or icons. Permission and access edits by agents require approval. Keep management controls separate from contact search.
+
+Example request body for a known supporting server and an existing bot:
+
+```json
+{"method":"configure","change":{"change":"set","file":"bot","name":"chief","key":"avatar","value":"orbit"}}
+```
+
+Use `unset` without value to remove the animation. Keys use TOML dotted syntax, up to 200 characters. The value is a string up to 8,000 characters. Use literal text or a quoted TOML string for strings, TOML arrays or comma-separated items for lists and TOML for other types. A soul replacement uses `{"change":"soul","bot":"chief","text":"..."}` in place of the inner change object, up to 16,000 characters.
+
+A configured response carries an outcome with result changed and diff, or unchanged. A waiting decision for an agent is still pending. A successful write does not prove the bot reloaded. The daemon checks bot files periodically (about two seconds). Refresh the authorized view. A profile change can replace the standing thread. Recheck identity and thread before sending. Invalid edits can leave an older persona running.
+
+## Conflicts and missing capabilities
+
+Send only the explicit change. The editor preserves unrelated text and validates the result. Unsupported keys can prevent a write. Leave the original intact and surface the error. The daemon compares file contents under lock against its own plan. This catches changes during the request. It cannot catch another save between opening the form and submitting it. Never silently retry or reconstruct an entire file from a partial view.
+
+A safe next step for review is an operator-only, redacted snapshot of explicitly set fields with a server-issued revision tied to daemon, bot and file. Pair it with a conditional single-key update that checks the same revision under lock, refuses a changed identity and returns a conflict that requires reloading. Keep unknown fields on the server. This is a proposal. No such request exists in this version.

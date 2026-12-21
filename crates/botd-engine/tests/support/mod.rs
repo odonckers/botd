@@ -51,6 +51,7 @@ pub fn bot(root: &Path, name: &str, id: BotId, soul: Option<&str>) -> BotDecl {
     BotDecl {
         id,
         name: BotName::new(name).unwrap(),
+        avatar: declaration.file.avatar,
         contact: declaration.file.contact,
         description: format!("The bot {name}."),
         instructions: format!("You are {name}."),

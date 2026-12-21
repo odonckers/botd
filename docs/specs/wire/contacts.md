@@ -39,3 +39,19 @@ In Rust call `Client::contacts()` or `client.add_contact(address)`. The latter r
 Use the selected client's `subscribe_contact(&contact)` to resolve the current standing thread and subscribe on that same connection as an operator or observer. Never open a child thread. Wait for a live subscription before displaying it as connected. A disconnected client, stale view, missing thread, changed target since selection or refused subscription cannot authorize an action. Discard the selection and refresh in those cases. Retain the displayed thread ID for comparison before sending. A subscription grants no write access. Resolve `contact_thread(&contact)` again for a send and check that it still describes the open conversation.
 
 Each client can represent a configured but disconnected host, an untrusted hint, and a live paired host separately. Use `Client::status()` for connection state and role. Do not promote a socket or bridge address into a durable TLS identity. A picker must keep inactive aliases disconnected and use the explicit directory even when viewing a local socket.
+
+## Contact icons
+
+Both fields below are optional owner settings at the top of a bot file. Removing both restores the client's initials or generic icon. Older daemons may reject new config keys. Check the server build's bot schema before writing them.
+
+```toml
+avatar = "orbit"
+avatar_still = "avatars/chief.png"
+```
+
+- `avatar` selects an animation bundled with the app. Stable identifiers are `orbit` (an orbiting dot), `blink` (blinking eyes) and `bounce` (a bouncing shape). Render locally. An unknown or absent identifier uses a still or the generic icon. Respect reduced motion.
+- `avatar_still` alone names a still. With an animation it names the optional poster. The only accepted form is `avatars/<slug>.png` under the botd config directory. A slug has 1 to 64 lowercase ASCII letters, digits or hyphens. Only the path syntax is validated. The daemon never opens, decodes, serves or fetches the file. No remote image upload or download is available.
+- A local renderer must confine reads to that directory without following symlinks. Require a regular static PNG up to 256 KiB and 512 by 512 pixels. Reject animation, unknown formats and oversized content before rendering. Strip metadata from previews and use the generic icon on any failure. Never interpret a path as a URL, executable or external resource.
+- Only an authorized `contacts` entry may include the optional `avatar` identifier. A private bot's identifier appears only in its exact result. Paths, file names, still bytes and metadata never appear in the directory or discovery. A UI change never changes the contact key. Refetch the directory or exact entry after editing.
+
+See [Editing a bot](./bot-editor.md) for operator controls and update limitations.

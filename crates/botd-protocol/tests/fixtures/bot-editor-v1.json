@@ -1,0 +1,64 @@
+{
+  "visible": {
+    "request": {
+      "method": "list_contacts"
+    },
+    "response": {
+      "kind": "contacts",
+      "entries": [
+        {
+          "id": "00000000-0000-4000-8000-000000000007",
+          "name": "chief",
+          "standing_thread": "00000000-0000-4000-8000-000000000017",
+          "avatar": "orbit"
+        }
+      ]
+    }
+  },
+  "write": {
+    "request": {
+      "method": "configure",
+      "change": {
+        "change": "set",
+        "file": "bot",
+        "name": "chief",
+        "key": "avatar",
+        "value": "orbit"
+      }
+    },
+    "repeat": {
+      "kind": "configured",
+      "outcome": {
+        "result": "unchanged"
+      }
+    },
+    "observer": "forbidden"
+  },
+  "fallback": [
+    "absent",
+    "unknown",
+    "reduced_motion"
+  ],
+  "fields": [
+    "id",
+    "contact",
+    "avatar",
+    "avatar_still",
+    "description",
+    "instructions",
+    "model",
+    "model_options",
+    "permission_mode",
+    "soul",
+    "access.reports_to",
+    "access.talk_to",
+    "access.delegate_to",
+    "access.escalate",
+    "access.oversee",
+    "access.sessions",
+    "access.create_bots",
+    "access.configure",
+    "access.soul",
+    "access.ask_before"
+  ]
+}

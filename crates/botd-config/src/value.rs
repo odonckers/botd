@@ -49,6 +49,8 @@ pub enum StrRule {
         min: u64,
         max: u64,
     },
+    /// One local PNG under the config directory.
+    AvatarStill,
     /// `host:port`.
     HostPort,
     /// `profile/model`, or `""` for none.
@@ -97,7 +99,7 @@ impl Kind {
     /// Whether a value of this kind is a secret, shown only as [`REDACTED`].
     pub fn holds_secrets(self) -> bool {
         match self {
-            Self::Str(StrRule::Secret)
+            Self::Str(StrRule::Secret | StrRule::AvatarStill)
             | Self::List(StrRule::Secret)
             | Self::Map(StrRule::Secret) => true,
             Self::Table(table) => table.secret,
@@ -198,7 +200,11 @@ impl StrRule {
     fn hides_rejected_values(self) -> bool {
         matches!(
             self,
-            Self::Secret | Self::CredentialPath | Self::EnvName | Self::DatabaseUrl
+            Self::Secret
+                | Self::CredentialPath
+                | Self::EnvName
+                | Self::DatabaseUrl
+                | Self::AvatarStill
         )
     }
 
@@ -221,6 +227,15 @@ impl StrRule {
                 };
             }
             Self::Size { min, max } => return parse_size(s, min, max).map(drop),
+            Self::AvatarStill => s
+                .strip_prefix("avatars/")
+                .and_then(|s| s.strip_suffix(".png"))
+                .is_some_and(|slug| {
+                    (1..=64).contains(&slug.len())
+                        && slug
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                }),
             Self::HostPort => s
                 .rsplit_once(':')
                 .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok()),
@@ -275,6 +290,7 @@ impl StrRule {
             Self::Duration { .. } => "a duration such as `30s`, `5m`, `2h` or `14d`",
             Self::DurationOrEmpty { .. } => "a duration such as `5m`, or empty",
             Self::Size { .. } => "a size such as `512B`, `64KiB`, `8MiB` or `1GiB`",
+            Self::AvatarStill => "a local `avatars/<slug>.png` path",
             Self::HostPort => "`host:port`",
             Self::ModelRef => "`profile/model` or empty",
             Self::EnvName => "an environment variable name",
@@ -667,6 +683,8 @@ impl Scalar for MaybePath {
 }
 
 string_newtype! {
+    /// An optional local poster. It never leaves the configuration.
+    AvatarStill => StrRule::AvatarStill;
     /// `host:port`.
     HostPort => StrRule::HostPort;
     /// An environment variable name.
@@ -807,6 +825,7 @@ impl Scalar for botd_domain::NotifiedEvent {
 }
 
 choice! {
+    Avatar { Orbit = "orbit", Blink = "blink", Bounce = "bounce" }
     ContactMode { Private = "private", Public = "public" }
     DeviceRole { Operator = "operator", Observer = "observer" }
     LogLevel { Error = "error", Warn = "warn", Info = "info", Debug = "debug", Trace = "trace" }

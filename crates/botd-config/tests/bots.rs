@@ -605,3 +605,41 @@ fn contacts_are_private_unless_the_owner_opts_in() {
         assert_eq!(again.file.contact, expected);
     }
 }
+
+#[test]
+fn avatar_settings_are_optional_and_confined() {
+    let path = std::path::Path::new("chief.toml");
+    let parse =
+        |extra: &str| botd_config::BotDocument::parse(path, &format!("instructions='ok'\n{extra}"));
+    let old = parse("").unwrap();
+    assert!(old.file.avatar.is_none() && old.file.avatar_still.is_none());
+    assert!(!old.to_toml("").contains("avatar"));
+    for extra in [
+        "avatar='blink'",
+        "avatar='bounce'",
+        "avatar_still='avatars/chef-1.png'",
+        "avatar='orbit'\navatar_still='avatars/poster.png'",
+    ] {
+        let doc = parse(extra).unwrap();
+        assert_eq!(
+            botd_config::BotDocument::parse(path, &doc.to_toml("")).unwrap(),
+            doc
+        );
+    }
+    assert!(parse("avatar='script'").is_err());
+    for name in [
+        "https://example.invalid/a.png",
+        "avatars/../x.png",
+        "avatars/.png",
+        "avatars/a.svg",
+        "/avatars/a.png",
+        "avatars/x.png?secret",
+        "avatars/a/b.png",
+        "avatars/anim.gif",
+        "avatars/a.PNG",
+        "avatars/x.png.exe",
+        &format!("avatars/{}.png", "x".repeat(65)),
+    ] {
+        assert!(parse(&format!("avatar_still='{name}'")).is_err());
+    }
+}

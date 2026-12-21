@@ -951,6 +951,14 @@ async fn paired_client(server: &Home, role: &str, check_cli: bool) -> Client {
             serde_json::from_slice(&listed.stdout).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name.as_str(), "chief");
+        assert_eq!(
+            rows[0].avatar,
+            Some(botd_client::protocol::ContactAvatar::Orbit)
+        );
+        let output = String::from_utf8(listed.stdout).unwrap();
+        for secret in ["blink", "hidden", "avatars/", ".png", "avatar_still"] {
+            assert!(!output.contains(secret));
+        }
     }
     let paths = device.paths();
     let config = botd_config::load(&Sources {
@@ -986,14 +994,7 @@ async fn paired_contacts_do_not_follow_a_name_to_another_daemon() {
         home.write_config(&format!(
             "[server]\nname = \"{name}\"\nlisten = [\"127.0.0.1:{port}\"]\n"
         ));
-        let bots = home.paths().path(Location::Bots);
-        std::fs::create_dir_all(&bots).unwrap();
-        std::fs::write(
-            bots.join("chief.toml"),
-            "instructions='hi'\ncontact='public'",
-        )
-        .unwrap();
-        std::fs::write(bots.join("hidden.toml"), "instructions='private'").unwrap();
+        write_contact_bots(&home);
         let served = serve(&home).await;
         servers.push((home, served));
     }
@@ -1014,6 +1015,10 @@ async fn paired_contacts_do_not_follow_a_name_to_another_daemon() {
         .add_contact("hidden@home".parse().unwrap())
         .await
         .unwrap();
+    assert_eq!(
+        private.avatar,
+        Some(botd_client::protocol::ContactAvatar::Blink)
+    );
     assert_eq!(
         observer.add_contact(private.address.clone()).await.unwrap(),
         private
@@ -1063,6 +1068,7 @@ async fn paired_contacts_do_not_follow_a_name_to_another_daemon() {
         &private,
     )
     .await;
+    check_icon_write(&home, &observer).await;
     check_directory_reload(&servers[0].0, &home, contact).await;
     verify_revoked(&servers[0].0, &home, &private).await;
     for (_, (stop, served)) in servers {
@@ -1142,7 +1148,11 @@ async fn check_directory_reload(server: &Home, client: &Client, old: &botd_clien
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].name.as_str(), "chief");
     let path = server.paths().path(Location::Bots).join("chief.toml");
-    std::fs::write(&path, "instructions='same'\ncontact='private'").unwrap();
+    std::fs::write(
+        &path,
+        "instructions='same'\ncontact='private'\navatar='bounce'",
+    )
+    .unwrap();
     tokio::time::timeout(PATIENCE, async {
         while !client.contacts().await.unwrap().is_empty() {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1150,7 +1160,14 @@ async fn check_directory_reload(server: &Home, client: &Client, old: &botd_clien
     })
     .await
     .unwrap();
-    assert_eq!(client.add_contact(old.address.clone()).await.unwrap(), *old);
+    let refreshed = client.add_contact(old.address.clone()).await.unwrap();
+    assert_eq!(refreshed.key, old.key);
+    assert_eq!(refreshed.address, old.address);
+    assert_eq!(
+        refreshed.avatar,
+        Some(botd_client::protocol::ContactAvatar::Bounce)
+    );
+    client.contact_thread(old).await.unwrap();
     assert!(
         client
             .describe_server()
@@ -1260,4 +1277,56 @@ async fn observer_cannot_administer(observer: &Client) {
     .unwrap();
     assert!(failure.mirror.is_none());
     drop(failure);
+}
+
+async fn check_icon_write(operator: &Client, observer: &Client) {
+    use botd_client::{
+        CommandError,
+        domain::{ConfigChange, ConfigFile, ConfigOutcome},
+        protocol::{ContactAvatar, ErrorCode},
+    };
+    let edit = ConfigChange::Set {
+        file: ConfigFile::Bot {
+            name: "chief".parse().unwrap(),
+        },
+        key: "avatar".into(),
+        value: "blink".into(),
+    };
+    assert!(matches!(
+        observer.configure(edit.clone()).await,
+        Err(CommandError::Server {
+            code: ErrorCode::Forbidden,
+            ..
+        })
+    ));
+    assert!(matches!(
+        operator.configure(edit.clone()).await.unwrap(),
+        ConfigOutcome::Changed { .. }
+    ));
+    assert_eq!(
+        operator.configure(edit).await.unwrap(),
+        ConfigOutcome::Unchanged
+    );
+    tokio::time::timeout(PATIENCE, async {
+        while operator.contacts().await.unwrap()[0].avatar != Some(ContactAvatar::Blink) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+fn write_contact_bots(home: &Home) {
+    let bots = home.paths().path(Location::Bots);
+    std::fs::create_dir_all(&bots).unwrap();
+    std::fs::write(
+        bots.join("chief.toml"),
+        "instructions='hi'\ncontact='public'\navatar='orbit'\navatar_still='avatars/poster.png'",
+    )
+    .unwrap();
+    std::fs::write(
+        bots.join("hidden.toml"),
+        "instructions='private'\navatar='blink'\navatar_still='avatars/confidential.png'",
+    )
+    .unwrap();
 }
