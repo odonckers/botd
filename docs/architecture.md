@@ -20,7 +20,7 @@ Each layer builds only on published packages and open protocols of the layers be
 | Front end | raybot | [botd-raycast](https://github.com/odonckers/botd-raycast) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
 | Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client in draft | Draft only, no release |
 | Client libraries | botlib | [botd-sdk](https://github.com/odonckers/botd-sdk) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
-| Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | The shared manual for all components lives at [botd.sh](https://botd.sh/). | Blume in botd/site | Live |
+| Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the shared manual for all components at botd.sh. | Blume in botd/site | Live |
 | Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the bundled daemon and clients. | Published releases | `botd` formula for v0.2.0 |
 
 ### botd
