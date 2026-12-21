@@ -128,3 +128,33 @@ fn animation_control_distinguishes_unsupported_from_unset() {
         current["clear"]
     );
 }
+
+#[test]
+fn atomic_pair_requires_an_explicit_capability() {
+    let atomic: Value = serde_json::from_str(include_str!("fixtures/atomic-form-v1.json")).unwrap();
+    for (json, supported) in [
+        (include_str!("fixtures/conditional-form-v1.json"), false),
+        (include_str!("fixtures/avatar-form-v1.json"), false),
+        (include_str!("fixtures/atomic-form-v1.json"), true),
+    ] {
+        let fixture: Value = serde_json::from_str(json).unwrap();
+        let snapshot: ResponseBody = serde_json::from_value(fixture["snapshot"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap(),
+            fixture["snapshot"]
+        );
+        let ResponseBody::BotSettings { settings } = snapshot else {
+            panic!("expected bot settings")
+        };
+        assert_eq!(settings.atomic_description_avatar, supported);
+    }
+    for edits in [&atomic["save"]["edits"], &atomic["clear"]] {
+        let mut body = atomic["save"].clone();
+        body["edits"] = edits.clone();
+        let request: RequestBody = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(serde_json::to_value(request).unwrap(), body);
+    }
+    let mut future = atomic["save"].clone();
+    future["edits"][1]["op"] = "set_contact".into();
+    assert!(serde_json::from_value::<RequestBody>(future).is_err());
+}
