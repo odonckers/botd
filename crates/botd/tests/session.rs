@@ -1961,3 +1961,78 @@ async fn single_field_server_never_receives_a_split_save() {
         .unwrap();
     daemon.kill().await.unwrap();
 }
+
+/// Only registered profiles are candidates. Registration and reading a form
+/// must never turn into a request to the configured provider.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(unix)]
+async fn editor_model_registration_is_offline_and_excludes_unavailable_profiles() {
+    let home = Home::new();
+    let sentinel = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    sentinel.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1", sentinel.local_addr().unwrap());
+    home.write_config(&format!(
+        "[memory]\nserver='off'\n[profiles.claude]\nenabled=false\n\
+         [providers.local]\napi='openai'\nbase_url='{url}'\n\
+         [providers.unavailable]\napi='openai'\nbase_url='{url}'\nkey_file='~/absent'\n\
+         [profiles.primary]\nharness='botd'\nprovider='local'\n\
+         [profiles.disabled]\nharness='botd'\nprovider='local'\nenabled=false\n\
+         [profiles.missing]\nharness='botd'\nprovider='unavailable'\n"
+    ));
+    let bots = home.paths().path(Location::Bots);
+    std::fs::create_dir_all(&bots).unwrap();
+    let path = bots.join("chief.toml");
+    let original =
+        "instructions='fixture'\nmodel='primary/uncatalogued'\nmodel_options={future=true}\n";
+    std::fs::write(&path, original).unwrap();
+    let mut daemon = tokio::process::Command::new(env!("CARGO_BIN_EXE_botd"))
+        .arg("serve")
+        .env_clear()
+        .envs(home.vars())
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .current_dir(home.path())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(PATIENCE, async {
+        while !home.paths().path(Location::Socket).exists() {
+            assert!(daemon.try_wait().unwrap().is_none());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let owner = client(&home).await;
+    let info = owner.describe_server().await.unwrap();
+    assert_eq!(info.profiles.len(), 1);
+    assert_eq!(info.profiles[0].profile.0, "primary");
+    let mut shell = owner.subscribe_shell();
+    let view = tokio::time::timeout(
+        PATIENCE,
+        shell.wait_for(|v| {
+            v.mirror
+                .as_ref()
+                .is_some_and(|m| m.shell.bots.iter().any(|b| b.standing_thread.is_some()))
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let snapshot = &view.mirror.as_ref().unwrap().shell;
+    let chief = snapshot.bots.iter().find(|b| b.name == "chief").unwrap();
+    let active = snapshot.thread(chief.standing_thread.unwrap()).unwrap();
+    assert_eq!(active.model.model.0, "uncatalogued");
+    assert_eq!(active.model.options["future"], "true");
+    let bot = chief.id;
+    drop(view);
+    owner.read_bot_settings(bot).await.unwrap();
+    let status = home.botd(&["status"]);
+    assert!(status.status.success(), "{}", text(&status).1);
+    assert!(text(&status).0.contains("primary"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+    daemon.kill().await.unwrap();
+    assert_eq!(
+        sentinel.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
