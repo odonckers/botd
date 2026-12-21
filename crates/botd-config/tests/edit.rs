@@ -546,7 +546,7 @@ fn bot_editor_checks_every_schema_key_locally() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("helper.toml");
     let keys = FileKind::Bot.schema().keys();
-    assert_eq!(keys.len(), 20, "update the editor matrix and fixture");
+    assert_eq!(keys.len(), 21, "update the editor matrix and fixture");
     for (key, def) in keys {
         fs::write(&file, "instructions='hi'\n").unwrap();
         let value = sample(def);

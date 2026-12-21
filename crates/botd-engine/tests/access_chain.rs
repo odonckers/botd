@@ -267,3 +267,31 @@ async fn a_chain_that_goes_through_a_worker_still_ends_at_max_hops() {
     assert_eq!(hops, [Hops::new(1); 4]);
     assert!(allowed.is_ok(), "{allowed:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn internal_hand_off_requires_both_messaging_grants_and_delegation() {
+    use botd_config::value::ContactMode;
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let sender = "[access]\ntalk_to=['bob']\ndelegate_to=['bob']";
+    let grouped = "[access]\ntalk_to=['all']\ndelegate_to=['bob']";
+    let (engine, [alice, _, carol]) =
+        team_with(&env, dir.path(), [sender, "", grouped], |config| {
+            let target = &mut config.declared[1];
+            target.contact = ContactMode::Internal;
+            target.internal_senders = vec![ALICE, CAROL];
+        })
+        .await;
+    let request = json!({"bot":"bob","brief":"handoff"});
+    assert!(
+        tool(&engine, carol, AgentTool::HandOffTask, request.clone())
+            .await
+            .is_err()
+    );
+    let ack = tool(&engine, alice, AgentTool::HandOffTask, request)
+        .await
+        .unwrap();
+    let task: TaskId = id_in(&ack, "task");
+    wait_task(&engine, BOB, task, |phase| phase == TaskPhase::Working).await;
+    engine.shutdown().await;
+}

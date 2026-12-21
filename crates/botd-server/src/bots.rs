@@ -107,6 +107,12 @@ pub(crate) fn read(
             }
         }
     }
+    // A derived ID follows a file name. A replacement created under that
+    // name must never inherit a retired sender's approval.
+    let explicit = explicit_ids(&loaded.bots);
+    for bot in &mut declared {
+        bot.internal_senders.retain(|id| explicit.contains(id));
+    }
     Some(BotsConfig {
         declared,
         broken,
@@ -120,6 +126,14 @@ pub(crate) fn read(
             .map(|profile| (profile, info.defaults.model.clone())),
         config_dir: Some(paths.dir(botd_config::Dir::Config).to_owned()),
     })
+}
+
+fn explicit_ids(files: &[BotDeclaration]) -> std::collections::BTreeSet<BotId> {
+    files
+        .iter()
+        .filter(|b| b.file.id.is_some())
+        .map(|b| BotId::from_uuid(b.id))
+        .collect()
 }
 
 /// A bot with every default filled in, or why it cannot run.
@@ -148,6 +162,15 @@ fn declare(
         name,
         avatar: file.avatar,
         contact: file.contact,
+        internal_senders: file
+            .internal_senders
+            .iter()
+            .map(|id| {
+                id.as_str()
+                    .parse::<BotId>()
+                    .map_err(|_| "invalid internal sender UUID".to_owned())
+            })
+            .collect::<Result<_, _>>()?,
         description: file.description.clone(),
         instructions: file.instructions.clone(),
         profile,
@@ -225,6 +248,22 @@ impl BotFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_alone_cannot_inherit_an_internal_grant() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = XdgPaths::resolve(root.path(), |_| None).unwrap();
+        let dir = paths.path(Location::Bots);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sender.toml");
+        std::fs::write(&file, "instructions='first'").unwrap();
+        let derived = bots::load(&paths).unwrap();
+        let id = derived.bots[0].id;
+        assert!(!explicit_ids(&derived.bots).contains(&BotId::from_uuid(id)));
+        std::fs::write(&file, format!("instructions='named'\nid='{id}'")).unwrap();
+        let explicit = bots::load(&paths).unwrap();
+        assert!(explicit_ids(&explicit.bots).contains(&BotId::from_uuid(id)));
+    }
 
     fn identity() -> Identity {
         Identity::new(botd_domain::DaemonName::new("home").unwrap(), "owen")

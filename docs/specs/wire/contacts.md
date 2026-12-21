@@ -13,7 +13,32 @@ Use [pairing](./tcp.md#pairing) and the existing TLS certificate check. A host a
 
 ## Directory policy
 
-In a bot file the owner may set top-level `contact = "public"` to offer the bot to authenticated readers. Omitting it or setting `"private"` excludes the bot from the directory and its search results. Existing files, generated chief and agent-created bots default to private. Agents cannot edit this key. Both values permit exact address lookup and preserve existing message permissions. Public does not enable daemon discovery. Private controls listing only. It cannot conceal an address someone has already seen or prevent guessing an exact name. The proposed `internal` value is unsupported pending the access rule change. Never rely on an invalid setting to disable a bot.
+In a bot file the owner may set top-level `contact = "public"` to offer the bot to authenticated readers. Omitting it or setting `"private"` excludes the bot from the directory and its search results. Existing files, generated chief and agent-created bots default to private. Agents cannot edit this key. Both values permit exact address lookup and preserve existing message permissions. Public does not enable daemon discovery. Private controls listing only. It cannot conceal an address someone has already seen or prevent guessing an exact name.
+
+### Internal recipients
+
+With `contact = "internal"` both directory and exact lookup omit the bot, even for an operator. Only the operator management inventory shows all three classes together. A human cannot send to an internal bot by name, saved thread ID, worker ID, task or capture. A stored selection must be resolved again. An unavailable result clears it. Explicitly choosing an internal bot for a task or capture fails as for a missing bot. Do not use an internal bot as the human default.
+
+For an internal recipient set the top-level `internal_senders` array to the UUIDs of individually approved local bots. It defaults to empty. The sender also needs the literal recipient name in `access.talk_to`. A group, previous conversation, shared task or owner approval of a queued action cannot substitute. Existing approval and operation-specific checks still apply. Revoke either grant to stop subsequent sends. No ID in a client request authenticates a bot. These settings do not enable federation. A file whose previous valid policy was internal stays closed on a failed reload. Verify the new policy loaded before relying on it. This restriction applies to new messages and free-text answers. Fixed approval choices and operator administration remain available. Changing this setting cannot recall work accepted before the reload or erase existing transcripts.
+
+Example recipient settings in `bots/worker.toml`:
+
+```toml
+instructions = "Review the assigned task."
+contact = "internal"
+internal_senders = ["00000000-0000-4000-8000-000000000007"]
+```
+
+The approved sender has its own file:
+
+```toml
+id = "00000000-0000-4000-8000-000000000007"
+instructions = "Ask worker to review the task."
+[access]
+talk_to = ["worker"]
+```
+
+A sender must declare its own stable `id`. An ID derived solely from the file name cannot activate a grant. For an existing sender, explicitly declare its current UUID to preserve history. Remove the grant before retiring the identity.
 
 ### Administrative inventory
 

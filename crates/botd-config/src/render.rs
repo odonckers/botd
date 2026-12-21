@@ -24,6 +24,14 @@ impl BotDocument {
         if let Some(path) = &file.avatar_still {
             root.insert("avatar_still", value(path.as_str()));
         }
+        if !file.internal_senders.is_empty() {
+            let ids: Array = file
+                .internal_senders
+                .iter()
+                .map(crate::value::Uuid::as_str)
+                .collect();
+            root.insert("internal_senders", value(ids));
+        }
         root.insert("description", value(file.description.as_str()));
         root.insert("instructions", value(file.instructions.as_str()));
         if let Some(model) = &file.model {

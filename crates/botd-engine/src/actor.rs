@@ -471,6 +471,7 @@ impl Actor {
                 let shared = Arc::clone(&self.shared);
                 let result = self
                     .commit(Id::Client(id, &command), Who::Given(&origin), |s| {
+                        check_client_delivery(s, &command, &shared)?;
                         let events = s.decide(&command)?;
                         allowed(s, &command, &shared)?;
                         Ok(events)
@@ -484,10 +485,12 @@ impl Actor {
                 origin,
                 reply,
             } => {
+                let shared = Arc::clone(&self.shared);
                 let result = match self.refused_beforehand(&command).await? {
                     Some(rejection) => Ok(Outcome::Rejected(rejection)),
                     None => {
                         self.commit(Id::Derived(id), Who::Given(&origin), |s| {
+                            check_bot_delivery(s, &command, &origin, &shared)?;
                             s.decide_engine(&command)
                         })
                         .await
@@ -895,6 +898,75 @@ impl Actor {
         }
         Ok(())
     }
+}
+
+/// A client command can never speak as a bot, even on a local socket.
+/// Fixed approval choices remain administration. Free text is a message.
+fn check_client_delivery(
+    state: &ThreadStream,
+    command: &ThreadCommand,
+    shared: &Shared,
+) -> Result<(), Rejection> {
+    use botd_domain::{DecisionAnswer, RequestAnswer};
+    if matches!(
+        command,
+        ThreadCommand::SendMessage { .. }
+            | ThreadCommand::AnswerDecision {
+                answer: DecisionAnswer::Text { .. },
+                ..
+            }
+            | ThreadCommand::AnswerRequest {
+                answer: RequestAnswer::Answers { .. },
+                ..
+            }
+    ) && let Some(bot) = state.thread().and_then(|t| t.role().bot())
+        && !shared.bots.directory().human_target(bot)
+    {
+        return Err(Rejection::NotCreated);
+    }
+    Ok(())
+}
+
+/// Recheck after the tool's asynchronous work, at the receiving actor.
+/// The source is minted by the tool endpoint from the authenticated seat.
+fn check_bot_delivery(
+    state: &ThreadStream,
+    command: &EngineCommand,
+    origin: &Origin,
+    shared: &Shared,
+) -> Result<(), Rejection> {
+    use botd_domain::InboxSource;
+    let EngineCommand::QueueInbox {
+        source: InboxSource::BotMessage { from } | InboxSource::Escalation { from },
+        ..
+    } = command
+    else {
+        return Ok(());
+    };
+    // message_session uses the same inbox source for a plain session.
+    let to = match state.thread().map(botd_domain::Thread::role) {
+        Some(ThreadRole::Session) => return Ok(()),
+        Some(ThreadRole::Standing { bot }) => bot,
+        _ => return Err(Rejection::NotCreated),
+    };
+    let directory = shared.bots.directory();
+    let recipient = directory.unique(to).ok_or(Rejection::NotCreated)?;
+    if recipient.internal() {
+        let sender = directory.unique(*from).ok_or(Rejection::NotCreated)?;
+        if !directory.authenticated_sender(*from, &shared.identity, origin)
+            || !directory.admits(*from, to)
+            || (matches!(
+                command,
+                EngineCommand::QueueInbox {
+                    source: InboxSource::Escalation { .. },
+                    ..
+                }
+            ) && !directory.reach(sender, recipient).escalate)
+        {
+            return Err(Rejection::NotCreated);
+        }
+    }
+    Ok(())
 }
 
 /// Refuses a client command that the profile it needs does not

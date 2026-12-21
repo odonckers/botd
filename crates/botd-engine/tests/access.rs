@@ -569,3 +569,123 @@ async fn a_reporting_loop_through_a_file_that_cannot_be_read_is_cut_at_that_file
     .await;
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn internal_needs_an_individual_grant_on_both_sides_even_for_a_reply() {
+    use botd_config::value::ContactMode;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let env = Env::new(root);
+    let group = "[access]\ntalk_to=['all']\ndelegate_to=['all']\nreports_to='bob'";
+    let (engine, [alice, bob, carol]) = team(
+        &env,
+        root,
+        [group, "[access]\ntalk_to=['alice']", ALICE_TALKS_TO_BOB],
+    )
+    .await;
+    message_bot(&engine, bob, "alice", "question")
+        .await
+        .unwrap();
+    let question = wait_entry(&engine, alice, "question", |e| message_from(e, BOB)).await;
+    let grouped = member(root, "alice", ALICE, group);
+    let other = member(root, "carol", CAROL, ALICE_TALKS_TO_BOB);
+    let mut target = member(root, "bob", BOB, "");
+    target.contact = ContactMode::Internal;
+    target.internal_senders = vec![ALICE];
+    engine
+        .set_bots(declared(&[&grouped, &other, &target]))
+        .await;
+    assert_eq!(engine.contact_bots(Some("bob")).len(), 0);
+    assert!(
+        message_bot(&engine, alice, "bob", "group only")
+            .await
+            .is_err()
+    );
+    assert!(
+        message_bot(&engine, carol, "bob", "not individually approved")
+            .await
+            .is_err()
+    );
+    assert!(
+        tool(
+            &engine,
+            alice,
+            AgentTool::Escalate,
+            json!({"text":"via manager"})
+        )
+        .await
+        .is_err()
+    );
+    let reply = tool(
+        &engine,
+        alice,
+        AgentTool::MessageBot,
+        json!({"bot":"bob","text":"answer","reply_to":question.id()}),
+    )
+    .await;
+    assert!(reply.is_err(), "{reply:?}");
+    let sender = member(root, "alice", ALICE, ALICE_TALKS_TO_BOB);
+    engine.set_bots(declared(&[&sender, &target])).await;
+    message_bot(&engine, alice, "bob", "approved")
+        .await
+        .unwrap();
+    wait_entry(&engine, bob, "approved", |e| message_from(e, ALICE)).await;
+    target.internal_senders.clear();
+    engine.set_bots(declared(&[&sender, &target])).await;
+    assert!(message_bot(&engine, alice, "bob", "revoked").await.is_err());
+    let mut broken = declared(&[&sender]);
+    broken.broken.push(target.name);
+    engine.set_bots(broken).await;
+    assert_eq!(engine.contact_bots(Some("bob")).len(), 0);
+    assert!(message_bot(&engine, alice, "bob", "broken").await.is_err());
+    assert_eq!(
+        inbox(&state_of(&engine, bob).await)
+            .iter()
+            .filter(|e| message_from(e, ALICE))
+            .count(),
+        1
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn internal_revocation_survives_a_queued_approval_and_worker_ids() {
+    use botd_config::value::ContactMode;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let env = Env::new(root);
+    let table = "[access]\ntalk_to=['bob']\nask_before=['message_bot']";
+    let (engine, [alice, bob, _]) = team(&env, root, [table, "", ""]).await;
+    let task = working_task(&engine, BOB, "bob", 40).await;
+    let worker = running_worker(&engine, bob, task).await;
+    let sender = member(root, "alice", ALICE, table);
+    let mut target = member(root, "bob", BOB, "");
+    target.contact = ContactMode::Internal;
+    target.internal_senders = vec![ALICE];
+    engine.set_bots(declared(&[&sender, &target])).await;
+    let sent = support::send_on(&engine, worker, support::command(42), 42, "direct").await;
+    assert!(matches!(
+        sent,
+        botd_store::Outcome::Rejected(botd_domain::Rejection::NotCreated)
+    ));
+    let held = message_bot(&engine, alice, "bob", "hold me").await.unwrap();
+    let decision: DecisionId = id_in(&held, "decision");
+    target.internal_senders.clear();
+    engine.set_bots(declared(&[&sender, &target])).await;
+    answer(&engine, alice, 52, decision, "approve").await;
+    let told = wait_entry(
+        &engine,
+        alice,
+        "approval result",
+        move |e| matches!(e.source(),InboxSource::Answer{decision:d} if d==decision),
+    )
+    .await;
+    assert!(told.text().contains("could not be done"));
+    support::wait_no_pending_effects(&engine).await;
+    assert!(
+        !inbox(&state_of(&engine, bob).await)
+            .iter()
+            .any(|e| message_from(e, ALICE))
+    );
+    engine.shutdown().await;
+}

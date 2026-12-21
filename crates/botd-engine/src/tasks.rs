@@ -141,7 +141,14 @@ impl Engine {
             brief: request.prompt,
             project,
         };
-        match stream::bot_fact(&self.shared, bot, command, origin, move |s| s.decide(&fact)).await?
+        let shared = std::sync::Arc::clone(&self.shared);
+        match stream::bot_fact(&self.shared, bot, command, origin, move |s| {
+            if !shared.bots.directory().human_target(bot) {
+                return Err(botd_domain::Rejection::NotCreated);
+            }
+            s.decide(&fact)
+        })
+        .await?
         {
             Outcome::Accepted { .. } => Ok(Submitted { task, bot }),
             Outcome::Rejected(rejection) => Err(SubmitError::Rejected {
@@ -179,11 +186,16 @@ impl Engine {
         reason = "the method path is not general over the reader's lifetime"
     )]
     pub(crate) async fn bot_named(&self, name: &BotName) -> Result<BotId, SubmitError> {
-        let bots = self
-            .read(|r| r.bots())
-            .await?
+        let rows = self.read(|r| r.bots()).await?;
+        let directory = self.directory();
+        let bots = rows
             .into_iter()
-            .filter(|b| !b.removed)
+            .filter(|b| {
+                !b.removed
+                    && directory
+                        .unique(b.id)
+                        .is_some_and(|d| !d.internal() && d.name.as_str() == b.name)
+            })
             .collect::<Vec<_>>();
         bots.iter()
             .find(|b| b.name == name.as_str())
