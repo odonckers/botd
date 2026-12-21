@@ -57,6 +57,8 @@ By default an ask runs in a scratch folder under `$XDG_DATA_HOME/botd/asks/` and
 | `--mode continue` | Wait in the terminal for the next question. An empty line ends it. |
 | `--here` | Ask in the project around the current directory, and let the agent read files there. |
 
+In `--mode continue`, an approval shows the harness summary above the choices. For a native edit this can include the target path and lines to remove and add. The preview can be cut short. A file change line identifies the operation before its outcome is known. In `--mode once`, the CLI declines requests instead of waiting for input.
+
 With no `--mode`, `[ask] mode` decides. Any launcher that can run a command and show its output can ask. With [fuzzel](https://codeberg.org/dnkl/fuzzel):
 
 ```sh
@@ -200,7 +202,7 @@ botd decide 0193b0a2 "ship it"    # answer one, with an option or your own words
 botd decide 0193b0a2 -a scope=small -a deadline=friday
 ```
 
-Lists the decisions waiting on you, oldest first, or answers one. The queue holds a bot's or worker's questions (`raise_decision`), a harness's approvals and questions in any thread, the approvals of steps a bot's `ask_before` list holds, and items that need an action rather than an answer: a memory server that cannot be reached or refuses a bot's credentials, or a capture read and not filed. Those leave by themselves when the cause is gone. One stays until you dismiss it, because its cause is over by itself: it says a chain of bots passed `max_hops`, and `botd decide <id> ok` clears it.
+Lists the decisions waiting on you, oldest first, or answers one. Each harness approval occupies one line. Paths, proposed text and option ids keep their case. Use the request id at the start of that line to answer. The queue holds a bot's or worker's questions (`raise_decision`), a harness's approvals and questions in any thread, the approvals of steps a bot's `ask_before` list holds, and items that need an action rather than an answer: a memory server that cannot be reached or refuses a bot's credentials, or a capture read and not filed. Those leave by themselves when the cause is gone. One stays until you dismiss it, because its cause is over by itself: it says a chain of bots passed `max_hops`, and `botd decide <id> ok` clears it.
 
 A bot's `ask_before` list can hold a step, such as messaging a bot, handing off a task or writing a new bot, until you say yes. The queue shows it as an approval of that step: what the step would do, whole, and the options `approve` and `deny`. A question an agent raised itself, even with those two options, shows as a question from the bot, since answering it does nothing but tell the agent. `botd decide <id> approve` lets it happen, with access checked again, and `deny` or any words of yours refuse it. The bot is told what came of it either way. Nothing happens before you answer, and an approval for a task that ends is withdrawn. See [Bots working together](./concepts.md#bots-working-together).
 
