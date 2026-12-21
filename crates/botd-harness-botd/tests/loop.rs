@@ -649,6 +649,64 @@ async fn check_read_tool(api: Api, key: Option<&str>) {
 }
 
 #[tokio::test]
+async fn read_pages_join_at_the_line_cap_and_search_skips_ignored_files() {
+    let fake = Fake::start(scripted(vec![
+        call("call00001", "read", &json!({"path":"notes.txt"})),
+        call(
+            "call00002",
+            "read",
+            &json!({"path":"notes.txt","offset":2001}),
+        ),
+        call("call00003", "grep", &json!({"pattern":"boundary"})),
+        call("call00004", "find", &json!({"pattern":"*.txt"})),
+        say("done"),
+    ]))
+    .await;
+    let rig = rig(&fake);
+    std::fs::create_dir(rig.cwd.join(".git")).unwrap();
+    std::fs::write(rig.cwd.join(".gitignore"), "ignored/\n").unwrap();
+    std::fs::create_dir(rig.cwd.join("ignored")).unwrap();
+    std::fs::write(rig.cwd.join("ignored/other.txt"), "boundary\n").unwrap();
+    let mut lines: Vec<_> = (1..=2002).map(|n| format!("row {n}")).collect();
+    lines[1999].push_str(" boundary");
+    lines[2000].push_str(" boundary");
+    std::fs::write(rig.cwd.join("notes.txt"), lines.join("\n")).unwrap();
+
+    let mut session = rig.open().await;
+    let mode = PermissionMode::ApprovalRequired;
+    ensure(&session, THREAD, mode, Tools::all(), None).await;
+    turn(&session, THREAD, 1, mode, "read and search").await;
+    assert_eq!(
+        outcome(&until_end(&mut session.events).await),
+        TurnOutcome::Completed
+    );
+
+    let chats = fake.chats();
+    let messages = chats.last().unwrap().body["messages"].as_array().unwrap();
+    let results: Vec<_> = messages
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(results.len(), 4);
+    assert!(results[0].contains("offset=2001"));
+    let rows: Vec<_> = results[..2]
+        .iter()
+        .flat_map(|page| page.lines())
+        .filter(|line| line.starts_with("row "))
+        .collect();
+    assert_eq!(rows, lines);
+    assert_eq!(
+        results[2].lines().collect::<Vec<_>>(),
+        [
+            "notes.txt:2000: row 2000 boundary",
+            "notes.txt:2001: row 2001 boundary",
+        ]
+    );
+    assert_eq!(results[3].trim(), "notes.txt");
+}
+
+#[tokio::test]
 async fn the_thread_s_tool_kinds_decide_which_tools_the_model_is_offered() {
     let script = || scripted(vec![say("a"), say("b"), say("c"), say("d")]);
     let fake = Fake::start(script()).await;
