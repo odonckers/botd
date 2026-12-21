@@ -4,16 +4,19 @@
 .SH NAME
 botd\-sessions \- List sessions, newest first
 .SH SYNOPSIS
-\fBbotd sessions\fR [\fB\-\-asks\fR] [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-\-project\fR] [\fB\-\-grep\fR] [\fB\-\-archived\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBbotd sessions\fR [\fB\-c \fR] [\fB\-\-inspect\fR] [\fB\-\-asks\fR] [\fB\-\-host\fR] [\fB\-\-project\fR] [\fB\-\-grep\fR] [\fB\-\-archived\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
 List sessions, newest first
 .SH OPTIONS
 .TP
-\fB\-\-asks\fR
-Only sessions `botd ask` started
-.TP
 \fB\-c\fR \fI<KEY=VALUE>\fR
 Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-inspect\fR \fI<ID>\fR
+Print session settings and advertised adapter capabilities as JSON
+.TP
+\fB\-\-asks\fR
+Only sessions `botd ask` started
 .TP
 \fB\-\-host\fR \fI<NAME>\fR
 Connect to this host from `[hosts]` in config.toml instead of the default one
