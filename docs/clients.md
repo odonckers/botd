@@ -38,7 +38,55 @@ The [Raycast extension source](https://github.com/odonckers/botd-raycast) offers
 
 ## Botline
 
-See [Botline availability](./architecture.md#botline) for the macOS and iOS project. For a device connecting to a server, read [how pairing works](./specs/wire/tcp.md#pairing).
+[Botline](https://github.com/odonckers/botline) is available as source for macOS 14 and iOS 17 or later. Both apps share the `BotlineUI` Swift package and use `BotdClient` from [botlib](./libraries.md#swift-and-pairing). There is no app release. Use an Apple silicon Mac with Xcode, XcodeGen, Git and SwiftPM. Run each block from the root of a clean Botline checkout unless indicated otherwise.
+
+### macOS and shared UI
+
+```sh
+swift test --package-path apps/shared/BotlineUI
+swift test --package-path apps/macos --skip testLifecycle
+swift build --package-path apps/macos -c release
+```
+
+The standalone tests skip `testLifecycle` because it needs a separate runtime prototype with PostgreSQL and botd. The checkout includes preview and debug code. It does not package the runtime, install a service or include the embedded route probe adapter.
+
+### Local socket trust
+
+Connect only to a trusted local server. The Mac app looks for `$XDG_RUNTIME_DIR/botd/server.sock` when the runtime directory is absolute. Otherwise it uses `$XDG_STATE_HOME/botd/run/server.sock`, defaulting to `~/.local/state/botd/run/server.sock` if the state directory is unset or relative.
+
+Use a direct path without symlinks except the standard macOS `/tmp` and `/var` aliases. Before an explicit connection the app checks that you own the socket (0600) and its directory (0700) and checks ancestor ownership and permissions. These checks do not authenticate the peer. Automatic SDK reconnects do not repeat them. Keep the path trusted throughout the session.
+
+### iOS Simulator
+
+Boot a disposable arm64 iPhone simulator. If more than one is running, replace `booted` in the last command with the simulator’s UDID. The first loop builds both configurations without signing. The final script checks contacts, fields and icons.
+
+```sh
+(
+  set -e
+  cd apps/ios
+  xcodegen generate
+  mkdir -p .build
+  export TMPDIR="$(mktemp -d)"
+  for config in Release Debug; do
+    xcodebuild -project Botd.xcodeproj -scheme Botd -configuration "$config" \
+      -destination 'generic/platform=iOS Simulator' -derivedDataPath "$TMPDIR/botd-ios-derived" \
+      ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+  done
+  bash Fixture/simulator-checks.sh booted
+)
+```
+
+### Optional XCUITest replay
+
+Use a fresh simulator and a disposable checkout with Python 3 and OpenSSL. From `apps/ios`, run the following with a matching simulator installed.
+
+```sh
+bash Fixture/test.sh 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.1'
+```
+
+The runner uses a synthetic loopback server, writes a temporary test pin and clears it on exit. Keep generated projects, test data and build products out of review.
+
+Leave the optional route probe disabled. Its adapter and the real-daemon test harness are outside the repository. These checks do not validate physical devices, signing, distribution, [live pairing](./specs/wire/tcp.md#pairing) or model provider readiness.
 
 ## Command line
 

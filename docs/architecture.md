@@ -18,7 +18,7 @@ Each layer builds only on published packages and open protocols of the layers be
 | Memory server | memd | [botd-mem](https://github.com/odonckers/botd-mem) | Serves Markdown memories as the default server, `botd-mem`. | `botd-memory-server` | Source |
 | Front end | botui | [botd-tui](https://github.com/odonckers/botd-tui) | Opens chats, follows tasks and handles decisions in a terminal. | Pinned `botd-client` and `botd-config` for hosts | Standalone source |
 | Front end | raybot | [botd-raycast](https://github.com/odonckers/botd-raycast) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
-| Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client in draft | Draft only, no release |
+| Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client | Source, no app release |
 | Client libraries | botlib | [botd-sdk](https://github.com/odonckers/botd-sdk) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
 | Documentation | botbook | [botd-docs](https://github.com/odonckers/botd-docs) | Reserves a home for shared tooling. The manual builds in botd. | Blume in botd | Starter |
 | Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the bundled daemon and clients. | Published releases | `botd` formula for v0.2.0 |
@@ -49,7 +49,7 @@ The [Raycast extension](./clients.md#raybot) connects to a local daemon. The rep
 
 ### Botline
 
-The macOS and iOS apps and shared SwiftUI code are in a [draft source import](https://github.com/odonckers/botline/pull/1). No app release is available yet. For the connection model see [pairing](./specs/wire/tcp.md#pairing).
+The [Botline repository](https://github.com/odonckers/botline) contains both apps and their shared SwiftUI package. [Build and test from source](./clients.md#botline). No app release is available yet. For the connection model see [pairing](./specs/wire/tcp.md#pairing).
 
 ### botbook
 
