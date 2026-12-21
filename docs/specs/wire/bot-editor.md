@@ -127,3 +127,31 @@ Determine the effective destination after inheritance, including when clearing a
 - When resetting options, distinguish **Use server defaults** from **Clear all options**. The latter overrides defaults with an empty map.
 
 These are requirements for a future control. The current form supplies no model edits or provider verification.
+
+## Previewing a model change
+
+Only an identified configure operator with a fresh owner form may send
+`preview_bot_model`. Send the bot UUID, the form's `expected_revision` and
+one `choice`. Use `{"action":"select","model":"profile/model"}` for a proposed
+model, `{"action":"inherit"}` to follow the daemon default or
+`{"action":"options_only"}` to check the effect of changing options alone.
+Never send option values, prompts, keys or a replacement file. A selection
+must have a registered profile and a nonempty model name, at most 8,000
+characters together with no control characters.
+
+A successful response contains only `kind: bot_model_impact`, the same `bot`
+and `replace_thread`. Match the request ID and bot. Discard replies for a
+previous draft, revision or connection. If true, show **Changing profiles
+archives this conversation and starts a new one. Its messages won’t move.**
+Otherwise show **This choice keeps the current conversation. Future turns
+may behave differently.** Always label the model and options unverified.
+This predicts thread impact at read time only. It grants no save capability,
+calls no provider, and does not consume the revision. Keep model editing
+disabled even after a successful preview.
+
+An observer, agent or unidentified caller cannot preview. A mismatched or
+outdated form, changed file or defaults, or an active model inconsistent with
+the saved selection requires a refresh. A missing standing thread or profile
+makes preview unavailable. An invalid choice is refused. On any error discard
+the prediction. On disconnect or `unknown_method`, keep this feature disabled.
+Never fall back to a write, a provider probe or an inferred prediction.
