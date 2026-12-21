@@ -24,6 +24,21 @@ fn resume_thread() -> Connection {
 }
 
 #[test]
+fn resume_requires_explicitly_empty_environments() {
+    for fields in [
+        r#""environments":[{"environmentId":"local","cwd":"/fixture","runtimeWorkspaceRoots":["/fixture"]}],"#,
+        "",
+        r#""environments":null,"#,
+        r#""environments":{},"#,
+        r#""environments":[],"environments":[],"#,
+    ] {
+        let reply = frame(1).replace(r#""environments":[],"#, fields);
+        let (resume, _) = Resume::request(1, "thread-a").unwrap();
+        assert!(resume.finish(&reply).is_none(), "accepted {fields:?}");
+    }
+}
+
+#[test]
 fn resume_requires_exact_response_and_manual_review() {
     assert!(Resume::request(1, " ").is_none());
     for (path, drift) in [

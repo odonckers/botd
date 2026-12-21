@@ -1,4 +1,6 @@
-//! Stable App Server 0.179.0 subset.
+//! App Server 0.179.0 subset. Resume requires experimental `thread.environments`
+//! because a restart can restore local access. An empty list describes only the
+//! resumed thread. It cannot guarantee approval before every command.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::Arc};
@@ -31,6 +33,7 @@ struct Resumed {
 #[derive(Deserialize)]
 struct Thread {
     id: String,
+    environments: Vec<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +73,7 @@ impl Resume {
         let result = reply.result;
         if reply.id != self.id
             || result.thread.id != self.thread
+            || !result.thread.environments.is_empty()
             || result.approval_policy != "untrusted"
             || result.approvals_reviewer != "user"
             || result.sandbox.r#type != "readOnly"
