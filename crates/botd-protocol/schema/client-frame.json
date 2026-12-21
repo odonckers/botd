@@ -375,6 +375,39 @@
       },
       "pattern": "^[a-z0-9-]{1,64}$"
     },
+    "BotSettingEdit": {
+      "description": "The only fields a conditional description form may submit.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "set_description"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "clear_description"
+            }
+          },
+          "required": [
+            "op"
+          ]
+        }
+      ]
+    },
     "CallId": {
       "description": "The id a request and its response or error share. The client picks it\nand must not reuse one on a connection while its request is open.",
       "type": "integer",
@@ -1288,6 +1321,49 @@
     "RequestBody": {
       "description": "What a request asks for. Its `method` names it.\n\nA server answers a request whose method it does not know with an\n`unknown_method` error under the request's id, and one whose fields do\nnot fit its method with `malformed`, and keeps the connection open.",
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "method": {
+              "type": "string",
+              "const": "read_bot_settings"
+            }
+          },
+          "required": [
+            "method",
+            "bot"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "edits": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BotSettingEdit"
+              }
+            },
+            "expected_revision": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string",
+              "const": "save_bot_settings"
+            }
+          },
+          "required": [
+            "method",
+            "bot",
+            "expected_revision",
+            "edits"
+          ]
+        },
         {
           "description": "Only bots explicitly offered in the authenticated directory.",
           "type": "object",

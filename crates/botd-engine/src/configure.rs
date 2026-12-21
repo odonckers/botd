@@ -449,6 +449,114 @@ impl Engine {
     }
 }
 
+/// One outstanding form per authenticated connection. Never serialize or
+/// log this value. The server retains only one bounded file until disconnect,
+/// replacement or submission.
+pub struct BotForm {
+    bot: botd_domain::BotId,
+    name: botd_domain::BotName,
+    path: PathBuf,
+    before: String,
+    pub revision: String,
+    pub description: Option<String>,
+}
+
+fn conflict() -> ConfigError {
+    ConfigError::Stale("Read the bot settings again.".into())
+}
+
+impl Engine {
+    fn form_target(
+        &self,
+        bot: botd_domain::BotId,
+    ) -> Result<(Folder, botd_domain::BotName), ConfigError> {
+        let directory = self.directory();
+        let name = directory.unique(bot).ok_or_else(conflict)?.name.clone();
+        Ok((directory.folder().ok_or(ConfigError::Unavailable)?, name))
+    }
+
+    pub async fn read_bot_settings(&self, bot: botd_domain::BotId) -> Result<BotForm, ConfigError> {
+        let (folder, name) = self.form_target(bot)?;
+        tokio::task::spawn_blocking(move || {
+            let path = folder.locate(&ConfigFile::Bot { name: name.clone() })?.path;
+            if path.is_symlink() {
+                return Err(ConfigError::Unavailable);
+            }
+            let before =
+                botd_config::read_file_text(&path).map_err(|_| ConfigError::Unavailable)?;
+            let invalid = || ConfigError::invalid("Cannot read this bot file.");
+            let doc = botd_config::BotDocument::parse(&path, &before).map_err(|_| invalid())?;
+            let declared = doc
+                .file
+                .id
+                .as_ref()
+                .map(|id| uuid::Uuid::parse_str(id.as_str()))
+                .transpose()
+                .map_err(|_| invalid())?;
+            let key = botd_config::value::Name::new(name.as_str()).map_err(|_| invalid())?;
+            if bots::bot_id(&key, declared) != bot.as_uuid() {
+                return Err(conflict());
+            }
+            let description =
+                botd_config::BotDocument::explicit_description(&before).map_err(|_| invalid())?;
+            Ok(BotForm {
+                bot,
+                name,
+                path,
+                before,
+                description,
+                revision: uuid::Uuid::new_v4().to_string(),
+            })
+        })
+        .await
+        .map_err(|_| ConfigError::Unavailable)?
+    }
+
+    /// Always use the locked path, even for a no-op.
+    pub async fn save_bot_settings(
+        &self,
+        by: Origin,
+        form: BotForm,
+        bot: botd_domain::BotId,
+        revision: &str,
+        description: Option<String>,
+    ) -> Result<(), ConfigError> {
+        if form.bot != bot || revision != form.revision {
+            return Err(conflict());
+        }
+        let (folder, name) = self.form_target(bot)?;
+        if name != form.name {
+            return Err(conflict());
+        }
+        let planned = tokio::task::spawn_blocking(move || {
+            let file = ConfigFile::Bot { name };
+            if form.path.is_symlink()
+                || folder.locate(&file)?.path != form.path
+                || botd_config::read_file_text(&form.path).map_err(|_| conflict())? != form.before
+            {
+                return Err(conflict());
+            }
+            let key = "description".to_owned();
+            let change = match description {
+                Some(value) => ConfigChange::Set {
+                    file,
+                    key,
+                    value: botd_config::quote_string(&value),
+                },
+                None => ConfigChange::Unset { file, key },
+            };
+            let plan = folder.plan(&change)?;
+            if plan.before() != form.before {
+                return Err(conflict());
+            }
+            Ok(plan)
+        })
+        .await
+        .map_err(|_| ConfigError::Unavailable)??;
+        self.apply_planned(None, &by, planned).await.map(drop)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

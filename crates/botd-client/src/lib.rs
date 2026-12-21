@@ -440,6 +440,40 @@ impl Client {
         }
     }
 
+    /// Probe the installed daemon. `UnknownMethod` leaves the form disabled.
+    pub async fn read_bot_settings(
+        &self,
+        bot: botd_domain::BotId,
+    ) -> Result<botd_protocol::BotSettings, CommandError> {
+        match self.request(RequestBody::ReadBotSettings { bot }).await? {
+            ResponseBody::BotSettings { settings }
+                if settings.bot == bot && !settings.revision.is_empty() =>
+            {
+                Ok(settings)
+            }
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Submit once. Refresh after a conflict, disconnect or successful save.
+    pub async fn save_bot_settings(
+        &self,
+        form: &botd_protocol::BotSettings,
+        edits: Vec<botd_protocol::BotSettingEdit>,
+    ) -> Result<(), CommandError> {
+        match self
+            .request(RequestBody::SaveBotSettings {
+                bot: form.bot,
+                expected_revision: form.revision.clone(),
+                edits,
+            })
+            .await?
+        {
+            ResponseBody::BotSettingsSaved => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Makes a one-time code a device pairs with over TCP. Only an operator
     /// may, on a server with a TCP listener.
     pub async fn create_pairing_code(

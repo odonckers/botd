@@ -32,3 +32,4 @@ pub use load::{FileKind, Sources, load, project_root};
 pub use paths::{Dir, Location, XdgPaths, preset_file_in};
 pub use policy::AgentPolicy;
 pub use read::MAX_FILE_BYTES;
+pub use render::quote_string;

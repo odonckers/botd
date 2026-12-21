@@ -536,6 +536,28 @@
       },
       "pattern": "^[a-z0-9-]{1,64}$"
     },
+    "BotSettings": {
+      "description": "A projection of the saved file, separate from the running bot.",
+      "type": "object",
+      "properties": {
+        "bot": {
+          "$ref": "#/$defs/BotId"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bot",
+        "revision"
+      ]
+    },
     "BotSummary": {
       "description": "A bot as the shell shows it.",
       "type": "object",
@@ -1335,6 +1357,11 @@
           "description": "A `configure` change that does not fit the schema, names a file that\nis not there, or would break a rule of the bot files. Nothing was\nwritten. The message says which key and why.",
           "type": "string",
           "const": "invalid_config"
+        },
+        {
+          "description": "The form is no longer current. Read again before saving.",
+          "type": "string",
+          "const": "config_conflict"
         },
         {
           "description": "On TCP, the hello carried no token, or one that is unknown or\nrevoked. Sent after a fixed delay, and the connection closes.",
@@ -3897,6 +3924,34 @@
     "ResponseBody": {
       "description": "What a request got. Its `kind` matches the request's method.",
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bot_settings"
+            },
+            "settings": {
+              "$ref": "#/$defs/BotSettings"
+            }
+          },
+          "required": [
+            "kind",
+            "settings"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bot_settings_saved"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
         {
           "type": "object",
           "properties": {

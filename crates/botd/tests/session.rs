@@ -1242,6 +1242,15 @@ async fn older_daemon_has_no_directory_fallback() {
         device.add_contact("chief@legacy".parse().unwrap()).await,
         Err(ContactError::Unsupported)
     );
+    assert!(matches!(
+        device
+            .read_bot_settings(botd_client::domain::BotId::from_u128(7))
+            .await,
+        Err(botd_client::CommandError::Server {
+            code: botd_client::protocol::ErrorCode::UnknownMethod,
+            ..
+        })
+    ));
     assert_eq!(device.describe_server().await.unwrap().name, "legacy");
     daemon.kill().await.unwrap();
 }
@@ -1451,4 +1460,154 @@ async fn internal_human_send_denied(operator: &Client, saved: ThreadId) {
             })
         ));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn conditional_bot_form_is_bound_to_the_connection_bot_and_whole_file() {
+    use botd_client::{
+        CommandError,
+        protocol::{BotSettingEdit::*, ErrorCode},
+    };
+    let server = Home::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    server.write_config(&format!(
+        "[server]\nname='home'\nlisten=['127.0.0.1:{port}']\n"
+    ));
+    write_contact_bots(&server);
+    let path = server.paths().path(Location::Bots).join("chief.toml");
+    let original = "# keep this\ninstructions='private text'\ncontact='public'\navatar_still='avatars/poster.png'\n[access]\nescalate=false # unchanged\n";
+    std::fs::write(&path, original).unwrap();
+    let (stop, runner) = serve(&server).await;
+    let local = client(&server).await;
+    let remote = paired_client(&server, "operator", false).await;
+    let observer = paired_client(&server, "observer", false).await;
+    let bot = remote.contacts().await.unwrap().pop().unwrap().key.bot;
+    let form = remote.read_bot_settings(bot).await.unwrap();
+    assert_eq!(form.description, None);
+    assert!(!format!("{form:?}").contains("poster"));
+    assert!(!format!("{form:?}").contains("private text"));
+    assert!(matches!(
+        observer.read_bot_settings(bot).await,
+        Err(CommandError::Server {
+            code: ErrorCode::Forbidden,
+            ..
+        })
+    ));
+    assert!(matches!(
+        observer
+            .save_bot_settings(&form, vec![ClearDescription])
+            .await,
+        Err(CommandError::Server {
+            code: ErrorCode::Forbidden,
+            ..
+        })
+    ));
+    assert!(matches!(
+        local.save_bot_settings(&form, vec![ClearDescription]).await,
+        Err(CommandError::Server {
+            code: ErrorCode::ConfigConflict,
+            ..
+        })
+    ));
+    let stale = local.read_bot_settings(bot).await.unwrap();
+    let value = "  \"quoted\"\ncontact='internal'  ".to_owned();
+    remote
+        .save_bot_settings(
+            &form,
+            vec![SetDescription {
+                value: value.clone(),
+            }],
+        )
+        .await
+        .unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    for line in original.lines() {
+        assert!(saved.lines().any(|l| l == line), "{line} missing");
+    }
+    assert!(matches!(
+        local
+            .save_bot_settings(&stale, vec![ClearDescription])
+            .await,
+        Err(CommandError::Server {
+            code: ErrorCode::ConfigConflict,
+            ..
+        })
+    ));
+    assert!(matches!(
+        remote
+            .save_bot_settings(&form, vec![ClearDescription])
+            .await,
+        Err(CommandError::Server {
+            code: ErrorCode::ConfigConflict,
+            ..
+        })
+    ));
+    let current = remote.read_bot_settings(bot).await.unwrap();
+    assert_eq!(current.description.as_ref(), Some(&value));
+    let concurrent = format!("# other writer\n{saved}");
+    std::fs::write(&path, &concurrent).unwrap();
+    assert!(matches!(
+        remote
+            .save_bot_settings(&current, vec![SetDescription { value }])
+            .await,
+        Err(CommandError::Server {
+            code: ErrorCode::ConfigConflict,
+            ..
+        })
+    ));
+    verify_form_rejections(&remote, bot, &path, &concurrent, original).await;
+    stop.send(()).unwrap();
+    runner.await.unwrap();
+}
+
+async fn verify_form_rejections(
+    remote: &Client,
+    bot: botd_client::domain::BotId,
+    path: &Path,
+    concurrent: &str,
+    original: &str,
+) {
+    use botd_client::{
+        CommandError,
+        protocol::{BotSettingEdit::*, ErrorCode},
+    };
+    let mut wrong = remote.read_bot_settings(bot).await.unwrap();
+    wrong.bot = botd_client::domain::BotId::from_u128(3);
+    assert!(matches!(
+        remote
+            .save_bot_settings(&wrong, vec![ClearDescription])
+            .await,
+        Err(CommandError::Server {
+            code: ErrorCode::ConfigConflict,
+            ..
+        })
+    ));
+    let batch = remote.read_bot_settings(bot).await.unwrap();
+    assert!(matches!(
+        remote
+            .save_bot_settings(&batch, vec![ClearDescription, ClearDescription])
+            .await,
+        Err(CommandError::Server {
+            code: ErrorCode::InvalidConfig,
+            ..
+        })
+    ));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), concurrent);
+    let last = remote.read_bot_settings(bot).await.unwrap();
+    remote
+        .save_bot_settings(&last, vec![ClearDescription])
+        .await
+        .unwrap();
+    assert_eq!(
+        remote.read_bot_settings(bot).await.unwrap().description,
+        None
+    );
+    let unknown = format!("future_key='untouched'\n{original}");
+    std::fs::write(path, &unknown).unwrap();
+    assert!(remote.read_bot_settings(bot).await.is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), unknown);
 }

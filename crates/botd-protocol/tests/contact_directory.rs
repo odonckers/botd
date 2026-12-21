@@ -71,3 +71,33 @@ fn editor_examples_round_trip_and_future_icons_fall_back() {
     entry["avatar"] = serde_json::json!({"url":"https://example.invalid"});
     assert!(serde_json::from_value::<ContactEntry>(entry).is_err());
 }
+
+#[test]
+fn conditional_form_fixture_uses_only_projected_settings() {
+    use botd_protocol::{BotSettingEdit, ErrorCode};
+    let f: Value = serde_json::from_str(include_str!("fixtures/conditional-form-v1.json")).unwrap();
+    for key in ["read", "save"] {
+        let request: RequestBody = serde_json::from_value(f[key].clone()).unwrap();
+        assert_eq!(serde_json::to_value(request).unwrap(), f[key]);
+    }
+    for key in ["snapshot", "saved"] {
+        let response: ResponseBody = serde_json::from_value(f[key].clone()).unwrap();
+        assert_eq!(serde_json::to_value(response).unwrap(), f[key]);
+    }
+    assert_eq!(
+        serde_json::to_value(BotSettingEdit::ClearDescription).unwrap(),
+        f["clear"]
+    );
+    for code in f["errors"].as_array().unwrap() {
+        assert_ne!(
+            serde_json::from_value::<ErrorCode>(code.clone()).unwrap(),
+            ErrorCode::Unknown
+        );
+    }
+    let mut mixed = f["save"].clone();
+    mixed["edits"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"op":"set_access"}));
+    assert!(serde_json::from_value::<RequestBody>(mixed).is_err());
+}
