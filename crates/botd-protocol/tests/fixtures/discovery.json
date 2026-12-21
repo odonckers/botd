@@ -1,0 +1,43 @@
+{
+  "now": 1800000000000,
+  "valid": [
+    "{\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a.b:1\",\"expires_at\":1800000000001}",
+    "{\"v\":1,\"endpoint\":\"a.b:65535\",\"expires_at\":1800000120000}",
+    "{\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000}                                                                                                                                                                                                                                                                                                                                                                                                                                                        "
+  ],
+  "invalid": [
+    "{\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000}                                                                                                                                                                                                                                                                                                                                                                                                                                                         ",
+    "{\"v\":true,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000}",
+    "{\"v\":2,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000}",
+    "{\"v\":1.0,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000000000}",
+    "{\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000120001}",
+    "{\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000000000.5}",
+    "{\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000,\"token\":\"extra\"}",
+    "{\"v\":1,\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000}{}",
+    "{\"v\":1,\"endpoint\":\"home.tailnet.ts.net:7443\",\"expires_at\":1800000060000,}",
+    "{}",
+    "[]",
+    "null",
+    "{\"v\":1,\"endpoint\":\"nas\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a.b:0\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a.b:65536\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a.b:012\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a.b:-2\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a.b.:1\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"127.0.0.1:123\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"nas.0a:1\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"NAS.local:1\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a..b:1\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"-a.b:1\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a-.b:1\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a_b.c:1\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a.b:1/\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"user@a.b:1\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"a.b:1\\n\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b:1\",\"expires_at\":1800000060000}",
+    "{\"v\":1,\"endpoint\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1\",\"expires_at\":1800000060000}"
+  ]
+}

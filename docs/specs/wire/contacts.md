@@ -80,3 +80,20 @@ avatar_still = "avatars/chief.png"
 - Only an authorized `contacts` entry may include the optional `avatar` identifier. A private bot's identifier appears only in its exact result. Paths, file names, still bytes and metadata never appear in the directory or discovery. A UI change never changes the contact key. Refetch the directory or exact entry after editing.
 
 See [Editing a bot](./bot-editor.md) for operator controls and update limitations.
+
+## Discovery candidate v1
+
+Discovery is off by default for publishers and receivers. This optional format is separate from the connected wire. The Rust codec processes bytes offline. No daemon currently publishes these records. A transport must limit delivery to the operator's explicitly selected private audience. If it cannot enforce that scope, disable publishing. The receiver chooses its own sources. Neither party may use a public directory.
+
+Keep the candidate source locally. A configured endpoint stays until removed. A user-selected invite lasts through one pairing attempt or dismissal and remains subject to server expiry. Keep the pairing code separate and private. Prefer these explicit routes. An announcement can only suggest a temporary endpoint. It cannot modify a saved route, prove identity, cause a connection, initiate pairing or authorize a message. On user selection follow normal TLS pairing or verify the existing pin before using credentials. Report mismatches and require a separate explicit decision to pair a new identity.
+
+Only the following object travels in an announcement.
+
+```json
+{"v":1,"endpoint":"nas.tailnet.ts.net:7443","expires_at":1800000060000}
+```
+
+- Accept one UTF-8 JSON object of at most 512 bytes with exactly these three fields once each. Require unsigned integer version 1 and integer Unix milliseconds with `now < expires_at <= now + 120000`. Ignore malformed or expired records. Recheck at selection and discard on expiry, opt-out or audience removal. Replaying a record never extends its expiry.
+- Use a lowercase ASCII DNS name of 2 or more labels, at most 253 characters total, without a trailing dot. Labels have 1–63 letters, digits or hyphens and start and end with a letter or digit. The last label starts with a letter. Append a colon and decimal port 1–65535 without leading zeros. This discovery subset leaves other endpoint forms available to explicit configuration.
+- Publish only an endpoint the operator agreed to reveal. Its DNS name can identify the machine. Exclude names of bots, roles, notes, threads, credentials, pairing codes and identity hints. The audience is enforced outside the payload. Deduplicate by audience and endpoint. Proposed transport limits are one offer per endpoint per minute and 64 pending endpoints per audience. Stop immediately on opt-out. No automatic LAN or cross-network broadcast.
+- In the shared contacts-v1.json test data only each non-null `announcement` value represents transmitted bytes. All other fields are private test inputs or expectations. The two authenticated chiefs deliberately share a UUID. A client must keep both keys distinct. The quiet host remains usable by explicit configuration.

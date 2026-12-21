@@ -32,6 +32,7 @@
 //! checked-in copy under `schema/` is the published one.
 
 pub mod codec;
+pub mod discovery;
 mod frames;
 mod notify;
 pub mod pairing;
