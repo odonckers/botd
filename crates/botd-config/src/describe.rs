@@ -109,6 +109,7 @@ fn string_schema(rule: StrRule) -> Json {
         StrRule::Duration { .. } => Some("^[0-9]+[smhd]$"),
         StrRule::DurationOrEmpty { .. } => Some("^([0-9]+[smhd])?$"),
         StrRule::Size { .. } => Some("^[0-9]+(B|KiB|MiB|GiB)$"),
+        StrRule::AvatarStill => Some(r"^avatars/[a-z0-9-]{1,64}\.png$"),
         StrRule::HostPort => Some("^.+:[0-9]+$"),
         StrRule::ModelRef => Some("^([^/]+/.+)?$"),
         StrRule::EnvName => Some("^[A-Za-z_][A-Za-z0-9_]*$"),
@@ -206,6 +207,9 @@ fn key_schema(def: &KeyDef) -> Json {
         "x-botd-project-scoped",
         Json::Bool(def.scope == Scope::Project),
     );
+    if matches!(def.kind, Kind::Str(StrRule::AvatarStill)) {
+        add("writeOnly", Json::Bool(true));
+    }
     if def.names_credential {
         add("x-botd-names-credential", Json::Bool(true));
     }

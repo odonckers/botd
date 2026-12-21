@@ -475,6 +475,10 @@ table! {
         /// Whether to list this bot in the authenticated contact directory. Public lists it.
         /// Private requires an exact address. Neither grants permission to send.
         contact: ContactMode = r#""private""#, Live, Machine, Never("only the owner may list a bot in the contact directory");
+        /// Optional built-in animation for this contact. Use orbit, blink or bounce.
+        avatar: Avatar = (? "no animation"), Live, Machine, Never("only the owner chooses a contact icon");
+        /// A local PNG path, `avatars/<slug>.png` under the config directory. A slug holds 1 to 64 lowercase ASCII letters, digits or hyphens. Used alone or as an animation poster. The daemon validates the path and never reads or sends the image.
+        avatar_still: AvatarStill = (? "no still"), Live, Machine, Never("only the owner chooses a contact icon");
         /// Shown beside the bot in front ends and in `botd run --help`.
         description: String = r#""""#, Live, Machine, Free;
         /// Standing instructions, given to the agent ahead of everything else in its thread.

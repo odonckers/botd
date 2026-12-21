@@ -24,6 +24,7 @@ pub struct ContactKey {
 pub struct Contact {
     pub key: ContactKey,
     pub address: Address,
+    pub avatar: Option<botd_protocol::ContactAvatar>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,7 +115,7 @@ impl Client {
         self.lookup(Some(&contact.address), sending)
             .await?
             .pop()
-            .filter(|(found, _)| found == contact)
+            .filter(|(found, _)| found.key == contact.key && found.address == contact.address)
             .and_then(|(_, thread)| thread)
             .ok_or(ContactError::Unavailable)
     }
@@ -208,6 +209,7 @@ fn inventory(
                         bot: b.id,
                     },
                     address,
+                    avatar: b.avatar,
                 },
                 b.standing_thread,
             )
@@ -265,6 +267,7 @@ mod tests {
     #[test]
     fn identical_addresses_and_bot_ids_on_different_daemons_are_distinct() {
         let chief = ContactEntry {
+            avatar: None,
             id: BotId::from_u128(7),
             name: botd_domain::BotName::new("chief").unwrap(),
             standing_thread: None,

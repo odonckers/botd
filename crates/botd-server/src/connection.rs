@@ -490,7 +490,7 @@ async fn describe(
             .engine
             .contact_bots(None)
             .iter()
-            .any(|(_, n)| Some(n.as_str()) == info.default_bot.as_deref())
+            .any(|(_, n, _)| Some(n.as_str()) == info.default_bot.as_deref())
     {
         info.default_bot = None;
     }

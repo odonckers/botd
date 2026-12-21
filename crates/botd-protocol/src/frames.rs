@@ -411,9 +411,23 @@ pub struct ResponseFrame {
     pub body: ResponseBody,
 }
 
+/// An app-bundled animation. Unknown identifiers always use local fallback.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactAvatar {
+    Orbit,
+    Blink,
+    Bounce,
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
 /// One authenticated lookup result. Separate from administrative bot summaries.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ContactEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<ContactAvatar>,
     pub id: BotId,
     pub name: BotName,
     #[serde(default)]

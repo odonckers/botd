@@ -487,3 +487,79 @@ mod modes {
         assert_eq!(mode(&file), 0o644);
     }
 }
+
+#[test]
+fn bot_editor_preserves_unrelated_text_and_refuses_stale_or_unknown_files() {
+    use botd_config::{Change, apply, preview};
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("chief.toml");
+    let old = "# keep\ninstructions = 'hi'\n[access]\nescalate = false # keep too\n";
+    fs::write(&file, old).unwrap();
+    let edit = Change::Set {
+        key: "avatar".into(),
+        value: "orbit".into(),
+    };
+    let plan = preview(FileKind::Bot, &file, &edit).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), old);
+    let concurrent = format!("# someone else\n{old}");
+    fs::write(&file, &concurrent).unwrap();
+    assert!(matches!(
+        apply(FileKind::Bot, &file, &edit, Some(&plan.before), || {}),
+        Err(Error::Changed(_))
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), concurrent);
+    let applied = apply(FileKind::Bot, &file, &edit, Some(&concurrent), || {}).unwrap();
+    assert!(applied.after.contains("escalate = false # keep too"));
+    assert!(
+        applied
+            .after
+            .contains("# someone else\n# keep\ninstructions = 'hi'")
+    );
+    let future = format!("future_key = 1\n{old}");
+    fs::write(&file, &future).unwrap();
+    assert!(apply(FileKind::Bot, &file, &edit, None, || {}).is_err());
+    assert_eq!(fs::read_to_string(file).unwrap(), future);
+}
+
+#[test]
+fn poster_paths_are_absent_from_change_and_context_diffs() {
+    use botd_config::{Change, apply};
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("chief.toml");
+    fs::write(&file, "instructions='hi'\n").unwrap();
+    for (key, value) in [
+        ("avatar_still", "avatars/confidential.png"),
+        ("avatar", "orbit"),
+    ] {
+        let edit = Change::Set {
+            key: key.into(),
+            value: value.into(),
+        };
+        let made = apply(FileKind::Bot, &file, &edit, None, || {}).unwrap();
+        assert!(!made.diff.contains("confidential"));
+    }
+}
+
+#[test]
+fn bot_editor_checks_every_schema_key_locally() {
+    use botd_config::{Change, apply, preview};
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("helper.toml");
+    let keys = FileKind::Bot.schema().keys();
+    assert_eq!(keys.len(), 20, "update the editor matrix and fixture");
+    for (key, def) in keys {
+        fs::write(&file, "instructions='hi'\n").unwrap();
+        let value = sample(def);
+        let edit = Change::Set {
+            key: key.clone(),
+            value,
+        };
+        let plan = preview(FileKind::Bot, &file, &edit).unwrap_or_else(|e| panic!("{key}: {e}"));
+        let made = apply(FileKind::Bot, &file, &edit, Some(&plan.before), || {}).unwrap();
+        assert_eq!(made.after, plan.after);
+        let required = key == "instructions";
+        let unset = Change::Unset { key };
+        let result = apply(FileKind::Bot, &file, &unset, Some(&made.after), || {});
+        assert_eq!(result.is_err(), required, "{unset:?}");
+    }
+}

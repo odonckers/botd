@@ -40,3 +40,27 @@ fn directory_examples_use_the_published_wire() {
         fixture["changes"][1]["then"]["response"]["entries"][0]["id"]
     );
 }
+
+#[test]
+fn editor_examples_round_trip_and_future_icons_fall_back() {
+    use botd_protocol::{ContactAvatar, ContactEntry};
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/bot-editor-v1.json")).unwrap();
+    for value in [&fixture["visible"]["request"], &fixture["write"]["request"]] {
+        let request: RequestBody = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(request).unwrap(), *value);
+    }
+    for value in [&fixture["visible"]["response"], &fixture["write"]["repeat"]] {
+        let response: ResponseBody = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(response).unwrap(), *value);
+    }
+    let mut entry = fixture["visible"]["response"]["entries"][0].clone();
+    entry["avatar"] = "future".into();
+    assert_eq!(
+        serde_json::from_value::<ContactEntry>(entry.clone())
+            .unwrap()
+            .avatar,
+        Some(ContactAvatar::Unknown)
+    );
+    entry["avatar"] = serde_json::json!({"url":"https://example.invalid"});
+    assert!(serde_json::from_value::<ContactEntry>(entry).is_err());
+}

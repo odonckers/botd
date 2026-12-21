@@ -738,10 +738,29 @@
         }
       ]
     },
+    "ContactAvatar": {
+      "description": "An app-bundled animation. Unknown identifiers always use local fallback.",
+      "type": "string",
+      "enum": [
+        "orbit",
+        "blink",
+        "bounce"
+      ]
+    },
     "ContactEntry": {
       "description": "One authenticated lookup result. Separate from administrative bot summaries.",
       "type": "object",
       "properties": {
+        "avatar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContactAvatar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "$ref": "#/$defs/BotId"
         },
