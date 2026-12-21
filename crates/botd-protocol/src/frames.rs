@@ -192,6 +192,15 @@ pub struct BotSettings {
     pub atomic_description_avatar: bool,
 }
 
+/// A proposed selection, never the bot's saved options.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ModelPreviewChoice {
+    Select { model: String },
+    Inherit,
+    OptionsOnly,
+}
+
 /// What a request asks for. Its `method` names it.
 ///
 /// A server answers a request whose method it does not know with an
@@ -202,6 +211,11 @@ pub struct BotSettings {
 pub enum RequestBody {
     ReadBotSettings {
         bot: BotId,
+    },
+    PreviewBotModel {
+        bot: BotId,
+        expected_revision: String,
+        choice: ModelPreviewChoice,
     },
     SaveBotSettings {
         bot: BotId,
@@ -499,6 +513,10 @@ pub enum ResponseBody {
         settings: BotSettings,
     },
     BotSettingsSaved,
+    BotModelImpact {
+        bot: BotId,
+        replace_thread: bool,
+    },
     Contacts {
         entries: Vec<ContactEntry>,
     },

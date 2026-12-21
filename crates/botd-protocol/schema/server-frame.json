@@ -3990,6 +3990,26 @@
         {
           "type": "object",
           "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bot_model_impact"
+            },
+            "replace_thread": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "bot",
+            "replace_thread"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "entries": {
               "type": "array",
               "items": {

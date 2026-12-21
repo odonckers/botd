@@ -502,6 +502,13 @@ impl Engine {
     }
 
     pub async fn read_bot_settings(&self, bot: botd_domain::BotId) -> Result<BotForm, ConfigError> {
+        self.read_bot_document(bot).await.map(|(form, _)| form)
+    }
+
+    async fn read_bot_document(
+        &self,
+        bot: botd_domain::BotId,
+    ) -> Result<(BotForm, botd_config::BotDocument), ConfigError> {
         let (folder, name) = self.form_target(bot)?;
         tokio::task::spawn_blocking(move || {
             let path = folder.locate(&ConfigFile::Bot { name: name.clone() })?.path;
@@ -525,7 +532,7 @@ impl Engine {
             }
             let description =
                 botd_config::BotDocument::explicit_description(&before).map_err(|_| invalid())?;
-            Ok(BotForm {
+            let form = BotForm {
                 bot,
                 name,
                 path,
@@ -533,10 +540,67 @@ impl Engine {
                 description,
                 avatar: doc.file.avatar,
                 revision: uuid::Uuid::new_v4().to_string(),
-            })
+            };
+            Ok((form, doc))
         })
         .await
         .map_err(|_| ConfigError::Unavailable)?
+    }
+
+    /// Match a saved revision against the current standing thread without
+    /// exposing the document or its options. This is advisory, never a write.
+    pub async fn checked_bot_profile(
+        &self,
+        form: &BotForm,
+        bot: botd_domain::BotId,
+        revision: &str,
+        default_profile: Option<&botd_domain::ProfileId>,
+        default_model: &botd_domain::ModelSelection,
+    ) -> Result<botd_domain::ProfileId, ConfigError> {
+        use botd_domain::{BotStream, ThreadRole, ThreadStream};
+        if form.bot != bot || form.revision != revision {
+            return Err(conflict());
+        }
+        let active = self
+            .read(move |r| {
+                let state: BotStream = r.load(bot)?;
+                let Some(standing) = state.bot().and_then(|b| b.standing()) else {
+                    return Ok(None);
+                };
+                let thread: ThreadStream = r.load(standing.thread)?;
+                Ok(thread
+                    .thread()
+                    .filter(|t| {
+                        !t.is_archived()
+                            && t.role() == (ThreadRole::Standing { bot })
+                            && t.profile() == standing.profile()
+                    })
+                    .map(|t| (t.profile().clone(), t.model().clone())))
+            })
+            .await
+            .map_err(|_| ConfigError::Unavailable)?;
+        let (profile, model) = active.ok_or(ConfigError::Unavailable)?;
+        let (current, doc) = self.read_bot_document(bot).await.map_err(|_| conflict())?;
+        if current.path != form.path || current.name != form.name || current.before != form.before {
+            return Err(conflict());
+        }
+        let file = doc.file;
+        let matches = match file
+            .model
+            .as_ref()
+            .and_then(botd_config::value::ModelRef::parts)
+        {
+            Some((p, m)) => p == profile.0 && m == model.model.0,
+            None => default_profile == Some(&profile) && default_model.model == model.model,
+        };
+        let options_match = file.model_options.as_ref().map_or_else(
+            || default_model.options == model.options,
+            |o| crate::presets::model_options(o) == model.options,
+        );
+        if !matches || !options_match {
+            return Err(conflict());
+        }
+        Ok(profile)
     }
 
     /// Always use the locked path, even for a no-op.

@@ -1,0 +1,23 @@
+{
+  "scenario": "Current profile primary, default profile secondary, both registered",
+  "editable": false,
+  "provider_verified": false,
+  "cases": [
+    {
+      "request": {"method":"preview_bot_model","bot":"00000000-0000-4000-8000-000000000007","expected_revision":"fixture-only","choice":{"action":"select","model":"primary/vendor/example"}},
+      "response": {"kind":"bot_model_impact","bot":"00000000-0000-4000-8000-000000000007","replace_thread":false}
+    },
+    {
+      "request": {"method":"preview_bot_model","bot":"00000000-0000-4000-8000-000000000007","expected_revision":"fixture-only","choice":{"action":"select","model":"secondary/example"}},
+      "response": {"kind":"bot_model_impact","bot":"00000000-0000-4000-8000-000000000007","replace_thread":true}
+    },
+    {
+      "request": {"method":"preview_bot_model","bot":"00000000-0000-4000-8000-000000000007","expected_revision":"fixture-only","choice":{"action":"inherit"}},
+      "response": {"kind":"bot_model_impact","bot":"00000000-0000-4000-8000-000000000007","replace_thread":true}
+    },
+    {
+      "request": {"method":"preview_bot_model","bot":"00000000-0000-4000-8000-000000000007","expected_revision":"fixture-only","choice":{"action":"options_only"}},
+      "response": {"kind":"bot_model_impact","bot":"00000000-0000-4000-8000-000000000007","replace_thread":false}
+    }
+  ]
+}

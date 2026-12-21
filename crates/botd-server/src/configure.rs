@@ -40,14 +40,18 @@ pub(crate) async fn answer(
         .map_err(|error| code(&ToolError::from(error)))
 }
 
+pub(crate) type FormSlot =
+    tokio::sync::Mutex<Option<(botd_engine::BotForm, botd_protocol::ThreadDefaults)>>;
+
 pub(crate) async fn dispatch(
-    engine: &Engine,
+    context: &crate::connection::Context,
     caller: Caller,
     by: Option<Origin>,
-    slot: &tokio::sync::Mutex<Option<botd_engine::BotForm>>,
+    slot: &FormSlot,
     request: botd_protocol::RequestBody,
 ) -> Result<ResponseBody, (ErrorCode, String)> {
     use botd_protocol::{BotSettings, RequestBody};
+    let engine = &context.engine;
     if let RequestBody::Configure { change } = request {
         return answer(engine, caller, by, change).await;
     }
@@ -69,15 +73,47 @@ pub(crate) async fn dispatch(
                     choices: Avatar::ALL.iter().map(|v| (*v).to_owned()).collect(),
                 }),
             };
-            *slot = Some(form);
+            *slot = Some((form, context.info.get().defaults));
             Ok(ResponseBody::BotSettings { settings })
+        }
+        RequestBody::PreviewBotModel {
+            bot,
+            expected_revision,
+            choice,
+        } => {
+            let conflict = || {
+                (
+                    ErrorCode::ConfigConflict,
+                    "Read the bot settings again.".to_owned(),
+                )
+            };
+            let (form, defaults) = slot.as_ref().ok_or_else(conflict)?;
+            let current = engine
+                .checked_bot_profile(
+                    form,
+                    bot,
+                    &expected_revision,
+                    defaults.profile.as_ref(),
+                    &defaults.model,
+                )
+                .await
+                .map_err(|e| form_error(&e))?;
+            let info = context.info.get();
+            if &info.defaults != defaults {
+                return Err(conflict());
+            }
+            let replace_thread = preview(&info, &current, choice)?;
+            Ok(ResponseBody::BotModelImpact {
+                bot,
+                replace_thread,
+            })
         }
         RequestBody::SaveBotSettings {
             bot,
             expected_revision,
             edits,
         } => {
-            let form = slot.take().ok_or_else(|| {
+            let (form, _) = slot.take().ok_or_else(|| {
                 (
                     ErrorCode::ConfigConflict,
                     "Read the bot settings again.".to_owned(),
@@ -92,6 +128,46 @@ pub(crate) async fn dispatch(
         }
         _ => unreachable!(),
     }
+}
+
+fn preview(
+    info: &botd_protocol::ServerInfo,
+    current: &botd_domain::ProfileId,
+    choice: botd_protocol::ModelPreviewChoice,
+) -> Result<bool, (ErrorCode, String)> {
+    use botd_config::value::ModelRef;
+    use botd_protocol::ModelPreviewChoice;
+    let unavailable = || {
+        (
+            ErrorCode::Unavailable,
+            "Profile unavailable on this server.".into(),
+        )
+    };
+    let invalid = || {
+        (
+            ErrorCode::InvalidConfig,
+            "Choose a profile and model.".into(),
+        )
+    };
+    let target = match choice {
+        ModelPreviewChoice::OptionsOnly => current.clone(),
+        ModelPreviewChoice::Inherit => info.defaults.profile.clone().ok_or_else(unavailable)?,
+        ModelPreviewChoice::Select { model } => {
+            if model.chars().count() > 8000 || model.chars().any(char::is_control) {
+                return Err(invalid());
+            }
+            let selection = ModelRef::parse_str(&model).map_err(|_| invalid())?;
+            let (profile, _) = selection.parts().ok_or_else(invalid)?;
+            botd_domain::ProfileId(profile.into())
+        }
+    };
+    if ![current, &target]
+        .iter()
+        .all(|id| info.profiles.iter().any(|p| &p.profile == *id))
+    {
+        return Err(unavailable());
+    }
+    Ok(&target != current)
 }
 
 fn parse_edits(edits: Vec<botd_protocol::BotSettingEdit>) -> Result<FormEdit, (ErrorCode, String)> {
@@ -145,6 +221,36 @@ fn form_error(error: &botd_engine::ConfigError) -> (ErrorCode, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_preview_cannot_assume_a_profile_when_none_is_registered() {
+        use botd_protocol::ModelPreviewChoice::{Inherit, OptionsOnly, Select};
+        let dir = tempfile::tempdir().unwrap();
+        let paths = botd_config::XdgPaths::resolve(dir.path(), |_| None).unwrap();
+        let config = botd_config::load(&botd_config::Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &[],
+        })
+        .unwrap()
+        .config;
+        let info =
+            crate::info::server_info(&config, &crate::info::identity(&config), &[], dir.path());
+        let old = botd_domain::ProfileId("old".into());
+        for choice in [
+            OptionsOnly,
+            Inherit,
+            Select {
+                model: "old/model".into(),
+            },
+        ] {
+            assert_eq!(
+                preview(&info, &old, choice).unwrap_err().0,
+                ErrorCode::Unavailable
+            );
+        }
+    }
 
     #[test]
     fn only_an_operator_with_an_origin_is_the_person() {

@@ -1947,6 +1947,15 @@ async fn single_field_server_never_receives_a_split_save() {
     drop(view);
     let form = owner.read_bot_settings(bot).await.unwrap();
     assert!(form.avatar.is_some() && !form.atomic_description_avatar);
+    assert!(matches!(
+        owner
+            .preview_bot_model(&form, botd_client::protocol::ModelPreviewChoice::Inherit)
+            .await,
+        Err(CommandError::Server {
+            code: botd_client::protocol::ErrorCode::UnknownMethod,
+            ..
+        })
+    ));
     assert_eq!(
         owner
             .save_bot_settings(&form, paired_changes("never", "bounce"))
@@ -2025,7 +2034,18 @@ async fn editor_model_registration_is_offline_and_excludes_unavailable_profiles(
     assert_eq!(active.model.options["future"], "true");
     let bot = chief.id;
     drop(view);
-    owner.read_bot_settings(bot).await.unwrap();
+    let form = owner.read_bot_settings(bot).await.unwrap();
+    assert!(
+        !owner
+            .preview_bot_model(
+                &form,
+                botd_client::protocol::ModelPreviewChoice::Select {
+                    model: "primary/another-uncatalogued".into(),
+                }
+            )
+            .await
+            .unwrap()
+    );
     let status = home.botd(&["status"]);
     assert!(status.status.success(), "{}", text(&status).1);
     assert!(text(&status).0.contains("primary"));
@@ -2035,4 +2055,75 @@ async fn editor_model_registration_is_offline_and_excludes_unavailable_profiles(
         sentinel.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn model_preview_requires_a_current_identified_operator_and_file() {
+    use botd_client::{
+        CommandError,
+        protocol::{ErrorCode, ModelPreviewChoice::OptionsOnly},
+    };
+    let server = Home::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    server.write_config(&format!(
+        "[server]\nname='home'\nlisten=['127.0.0.1:{port}']\n"
+    ));
+    write_contact_bots(&server);
+    let (stop, runner) = serve(&server).await;
+    let local = client(&server).await;
+    let remote = paired_client(&server, "operator", false).await;
+    let observer = paired_client(&server, "observer", false).await;
+    let bot = remote.contacts().await.unwrap().pop().unwrap().key.bot;
+    let form = remote.read_bot_settings(bot).await.unwrap();
+    let path = server.paths().path(Location::Bots).join("chief.toml");
+    let before = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        remote.preview_bot_model(&form, OptionsOnly).await,
+        Ok(false)
+    );
+    assert!(matches!(
+        observer.preview_bot_model(&form, OptionsOnly).await,
+        Err(CommandError::Server {
+            code: ErrorCode::Forbidden,
+            ..
+        })
+    ));
+    let conflict = |r| {
+        matches!(
+            r,
+            Err(CommandError::Server {
+                code: ErrorCode::ConfigConflict,
+                ..
+            })
+        )
+    };
+    assert!(conflict(local.preview_bot_model(&form, OptionsOnly).await));
+    let mut wrong = form.clone();
+    wrong.bot = botd_client::domain::BotId::from_u128(42);
+    assert!(conflict(
+        remote.preview_bot_model(&wrong, OptionsOnly).await
+    ));
+    let fresh = remote.read_bot_settings(bot).await.unwrap();
+    assert!(conflict(remote.preview_bot_model(&form, OptionsOnly).await));
+    let changed = format!("# hidden change\n{before}");
+    std::fs::write(&path, &changed).unwrap();
+    assert!(conflict(
+        remote.preview_bot_model(&fresh, OptionsOnly).await
+    ));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+    let current = remote.read_bot_settings(bot).await.unwrap();
+    let contact = remote.contacts().await.unwrap().pop().unwrap();
+    verify_revoked(&server, &remote, &contact).await;
+    assert!(
+        remote
+            .preview_bot_model(&current, OptionsOnly)
+            .await
+            .is_err()
+    );
+    stop.send(()).unwrap();
+    runner.await.unwrap();
 }
