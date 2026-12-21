@@ -35,28 +35,20 @@ async fn open_chief(name: &str, address: String, code: PairingCode) -> (TcpRoute
         .unwrap_or_else(|_| panic!("pinned reconnect failed for {name}"));
     assert_eq!(client.role(), Role::Observer);
     assert_eq!(client.describe_server().await.unwrap().name, name);
-    let mut shell = client.subscribe_shell();
-    shell.reached(None).await.unwrap();
-
-    let (id, thread) = {
-        let view = shell.view();
-        let bots = &view.mirror.as_ref().unwrap().shell.bots;
-        let bot = bots
-            .iter()
-            .find(|bot| bot.name == "chief")
-            .expect("missing chief");
-        (
-            bot.id,
-            bot.standing_thread.expect("missing standing thread"),
-        )
-    };
-    let mut opened = client.subscribe_thread(thread);
+    let address = format!("chief@{name}");
+    let contact = client
+        .add_contact(address.parse().unwrap())
+        .await
+        .expect("resolve exact chief address");
+    assert_eq!(contact.address.to_string(), address);
+    assert!(contact.key.fingerprint == pin, "unexpected contact pin");
+    let mut opened = client.subscribe_contact(&contact).await.unwrap();
     opened.reached(None).await.unwrap();
     let snapshot = opened.view();
     let stream = &snapshot.mirror.as_ref().unwrap().stream;
-    assert_eq!(stream.thread().expect("empty thread").id(), thread);
-    println!("Opened chief@{name} on {}", route.address);
-    (route, id, thread)
+    let thread = stream.thread().expect("empty thread").id();
+    println!("Opened {address} on {}", route.address);
+    (route, contact.key.bot, thread)
 }
 
 #[tokio::main(flavor = "current_thread")]
