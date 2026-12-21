@@ -558,6 +558,82 @@ async fn a_person_who_runs_botd_session_with_a_server_up_is_pointed_to_botui_and
     task.await.unwrap();
 }
 
+/// Pipe all three streams so neither the question nor a decision can use a terminal.
+async fn piped_ask(home: &Home, mode: &str, input: &str) -> Output {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt as _;
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_botd"))
+        .args(["ask", "--mode", mode])
+        .env_clear()
+        .envs(home.vars())
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .current_dir(home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(PATIENCE, child.wait_with_output())
+        .await
+        .expect("ask must not wait for terminal input")
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn piped_ask_separates_replies_refusals_and_turn_failures() {
+    let home = Home::new();
+    home.write_config("[memory]\nserver = \"off\"\n");
+    let script = "started\nask synthetic approval\nstream safe reply\ncomplete";
+    let (stop, served) = serve_with(&home, script, botd_server::HEARTBEAT).await;
+
+    let refused = piped_ask(&home, "continue", "must not run\n").await;
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(refused.stdout, b"");
+    assert!(text(&refused).1.contains("needs a terminal"));
+
+    let reply = piped_ask(&home, "once", "piped question\n").await;
+    let (out, err) = text(&reply);
+    assert_eq!(reply.status.code(), Some(0), "{err}");
+    assert_eq!(out.trim(), "safe reply");
+    assert!(
+        err.contains("declined") && err.contains("synthetic approval"),
+        "{err}"
+    );
+    assert!(err.contains("botd ask -r"));
+    stop.send(()).unwrap();
+    served.await.unwrap();
+    let log = std::fs::read_to_string(home.path().join("fake.log")).unwrap();
+    assert!(!log.contains("must not run"));
+    assert_eq!(log.matches("piped question").count(), 1);
+    let answers = log
+        .lines()
+        .filter(|line| line.starts_with("answer "))
+        .collect::<Vec<_>>();
+    assert_eq!(answers, ["answer r1 deny"]);
+
+    let (stop, served) = serve_with(
+        &home,
+        "started\nfail synthetic failure",
+        botd_server::HEARTBEAT,
+    )
+    .await;
+    let failed = piped_ask(&home, "once", "second question\n").await;
+    let (_, err) = text(&failed);
+    assert_eq!(failed.status.code(), Some(1), "{err}");
+    assert_eq!(failed.stdout, b"");
+    assert!(err.contains("the turn failed: synthetic failure"), "{err}");
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_idle_client_stays_connected() {
     let home = Home::new();
