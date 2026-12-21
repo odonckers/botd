@@ -77,6 +77,10 @@ impl Running {
                 fake_driver(ledger, None),
                 named_driver(ledger, None, "other"),
             ],
+            Harness::HeldPair => vec![
+                fake_driver(ledger, Some(log.clone())),
+                named_driver(ledger, Some(log.with_file_name("other.log")), "other"),
+            ],
             Harness::Held => vec![fake_driver(ledger, Some(log))],
         })
         .await
@@ -175,6 +179,8 @@ pub enum Harness {
     /// A fake whose turns start and never end, so a session stays open and
     /// holds its token, and which logs the endpoint it was given.
     Held,
+    /// Two held fake profiles with independent session logs.
+    HeldPair,
 }
 
 /// Runs this test binary as the fake harness when it was started as one.
