@@ -1,45 +1,13 @@
 use super::*;
-use crate::isolation::Isolation;
+use crate::isolation::{
+    Isolation,
+    provider::{self as read, request_with_body},
+};
 use botd_harness::{ProcessLedger, ServerInstanceId};
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{Read, Write},
     net::{TcpListener, TcpStream},
-    time::Instant,
 };
-
-fn request_with_body(listener: &TcpListener) -> (TcpStream, Value) {
-    let start = Instant::now();
-    let mut stream = loop {
-        if let Ok((stream, _)) = listener.accept() {
-            break stream;
-        }
-        assert!(start.elapsed() < Duration::from_secs(12));
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    stream.set_nonblocking(false).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
-    let mut reader = BufReader::new(&mut stream);
-    let mut line = String::new();
-    reader.read_line(&mut line).unwrap();
-    assert!(line.starts_with("POST /v1/responses "));
-    let mut length = None;
-    loop {
-        line.clear();
-        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
-        if line == "\r\n" {
-            break;
-        }
-        if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-            length = Some(n.trim().parse::<usize>().unwrap());
-        }
-    }
-    let mut body = vec![0; length.unwrap()];
-    reader.read_exact(&mut body).unwrap();
-    let body: Value = serde_json::from_slice(&body).unwrap();
-    (stream, body)
-}
 
 fn request(listener: &TcpListener) -> TcpStream {
     let (stream, body) = request_with_body(listener);
@@ -159,5 +127,5 @@ async fn seed(restriction: &Arc<Restricted>) -> String {
 }
 
 mod approval;
-mod read;
+
 mod sessions;

@@ -74,6 +74,8 @@ impl Isolation {
     }
 }
 
+pub(crate) mod provider;
 mod scope;
+#[cfg(test)]
 mod tests;
 pub(crate) use scope::Scope;

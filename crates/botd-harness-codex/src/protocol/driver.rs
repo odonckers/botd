@@ -19,6 +19,8 @@ use std::{
 use tokio::time::timeout;
 
 mod approval;
+#[cfg(all(feature = "offline-codex", target_os = "macos"))]
+pub(crate) mod offline;
 mod restricted;
 mod runtime;
 

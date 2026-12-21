@@ -19,7 +19,7 @@ pub(super) struct Restricted {
 }
 
 impl Restricted {
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "offline-codex"), target_os = "macos"))]
     pub(super) fn offline(
         ledger: Arc<ProcessLedger>,
         isolation: crate::isolation::Isolation,
@@ -32,7 +32,7 @@ impl Restricted {
         }
     }
 
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "offline-codex"), target_os = "macos"))]
     pub(super) fn offline_reads(
         ledger: Arc<ProcessLedger>,
         isolation: crate::isolation::Isolation,

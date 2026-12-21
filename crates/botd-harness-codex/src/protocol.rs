@@ -9,7 +9,7 @@ use std::{collections::HashSet, sync::Arc};
     all(test, not(target_os = "macos")),
     allow(dead_code, reason = "Only the macOS fixture can launch the driver")
 )]
-mod driver;
+pub(crate) mod driver;
 
 fn known(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
