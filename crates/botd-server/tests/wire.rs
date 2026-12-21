@@ -1569,6 +1569,7 @@ async fn editor_model_reload_distinguishes_saved_active_and_inherited_values() {
 /// A contact survives a profile change but its cached standing thread does not.
 #[tokio::test(flavor = "multi_thread")]
 async fn editor_model_profile_change_replaces_the_standing_thread() {
+    use botd_protocol::ModelPreviewChoice::{Inherit, OptionsOnly};
     let db = TestDatabase::new();
     let (dir, paths, config) = setup(Some(&db), &["threads.default_model=fake/first".into()]);
     let running = Running::boot(dir, Some(db), paths, &config, Harness::Pair).await;
@@ -1582,48 +1583,9 @@ async fn editor_model_profile_change_replaces_the_standing_thread() {
     .await;
     let bot = before.bots[0].id;
     let old = before.bots[0].standing_thread.unwrap();
-    use botd_protocol::ModelPreviewChoice::{Inherit, OptionsOnly, Select};
     let mut owner = running.connect().await;
     let form = read_presentation(&mut owner, 1, bot).await;
-    check_impact(
-        &mut owner,
-        &form,
-        Select {
-            model: "other/second".into(),
-        },
-        Ok(true),
-    )
-    .await;
-    check_impact(
-        &mut owner,
-        &form,
-        Select {
-            model: "fake/vendor/name".into(),
-        },
-        Ok(false),
-    )
-    .await;
-    check_impact(&mut owner, &form, Inherit, Ok(false)).await;
-    check_impact(
-        &mut owner,
-        &form,
-        Select {
-            model: "absent/invalid".into(),
-        },
-        Err(ErrorCode::Unavailable),
-    )
-    .await;
-    for model in ["bare", "fake/", "fake/line\nbreak", &"a".repeat(8001)] {
-        check_impact(
-            &mut owner,
-            &form,
-            Select {
-                model: model.into(),
-            },
-            Err(ErrorCode::InvalidConfig),
-        )
-        .await;
-    }
+    verify_initial_choices(&mut owner, &form).await;
     let untouched = shell_snapshot(&mut running.connect().await, 1).await;
     assert_eq!(untouched.bots, before.bots);
     assert_eq!(untouched.thread(old), before.thread(old));
@@ -1699,6 +1661,37 @@ async fn editor_model_profile_change_replaces_the_standing_thread() {
     running.stop().await;
 }
 
+async fn verify_initial_choices(owner: &mut UnixStream, form: &botd_protocol::BotSettings) {
+    use botd_protocol::ModelPreviewChoice::{Inherit, Select};
+    for (model, result) in [
+        ("other/second", Ok(true)),
+        ("fake/vendor/name", Ok(false)),
+        ("absent/invalid", Err(ErrorCode::Unavailable)),
+    ] {
+        check_impact(
+            owner,
+            form,
+            Select {
+                model: model.into(),
+            },
+            result,
+        )
+        .await;
+    }
+    check_impact(owner, form, Inherit, Ok(false)).await;
+    for model in ["bare", "fake/", "fake/line\nbreak", &"a".repeat(8001)] {
+        check_impact(
+            owner,
+            form,
+            Select {
+                model: model.into(),
+            },
+            Err(ErrorCode::InvalidConfig),
+        )
+        .await;
+    }
+}
+
 async fn check_impact(
     owner: &mut UnixStream,
     form: &botd_protocol::BotSettings,
@@ -1737,7 +1730,7 @@ async fn check_impact(
 async fn model_preview_without_a_profile_or_revision_is_unavailable() {
     let running = Running::start().await;
     let mut owner = running.connect().await;
-    assert!(describe(&running).await.profiles.is_empty());
+    assert_eq!(describe(&running).await.profiles.len(), 0);
     send(
         &mut owner,
         &request(
