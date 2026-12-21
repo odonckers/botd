@@ -980,3 +980,77 @@ async fn a_silent_pi_holds_the_probe_for_ten_seconds_at_most() {
         started.elapsed()
     );
 }
+
+#[tokio::test]
+async fn an_unlisted_model_between_turns_neither_sends_the_prompt_nor_loses_the_selection() {
+    let set = "expect set_model\nreply {}\n";
+    let refresh =
+        "expect get_available_models\nreply {\"models\":[{\"id\":\"m2\",\"provider\":\"mock\"}]}\n";
+    let script = format!(
+        "{}{set}{PROMPT_STARTED}{}{set}{PROMPT_STARTED}{}{refresh}{PROMPT_STARTED}{}",
+        start("retained"),
+        run(&["one"]),
+        run(&["two"]),
+        run(&["three"])
+    );
+    let rig = RigSpec::new(vec![script]).build();
+    assert!(
+        rig.driver
+            .capabilities()
+            .features
+            .contains(&Feature::LiveModelSwitch)
+    );
+    let mut session = rig.open().await;
+    let native = session.runtime.ensure_thread(ensure(None)).await.unwrap();
+    let input = |n, name: &str, text: &str| TurnInput {
+        turn: TurnId::from_u128(n),
+        model: model(name),
+        ..turn(text)
+    };
+
+    for (n, name, text) in [
+        (1, "mock/m1", "first"),
+        (2, "mock/m2", "second"),
+        (4, "mock/m2", "after refusal"),
+    ] {
+        if n == 4 {
+            let error = session
+                .runtime
+                .start_turn(input(3, "mock/missing", "withheld"))
+                .await
+                .unwrap_err();
+            assert!(failure(error).contains("pi has no model"));
+        }
+        session
+            .runtime
+            .start_turn(input(n, name, text))
+            .await
+            .unwrap();
+        let events = until(&mut session.events, turn_ended).await;
+        assert_eq!(
+            ended(&events),
+            (&TurnOutcome::Completed, ThreadDisposition::Reusable)
+        );
+        assert!(
+            matches!(events.last(), Some(HarnessEvent::TurnEnded {turn,..}) if *turn == TurnId::from_u128(n))
+        );
+    }
+    assert_eq!(
+        session.runtime.ensure_thread(ensure(None)).await.unwrap(),
+        native
+    );
+    session.runtime.close().await;
+    let selections = rig.commands("set_model");
+    assert_eq!(selections.len(), 2);
+    for (command, expected) in selections.iter().zip(["m1", "m2"]) {
+        assert_eq!(command["provider"], "mock");
+        assert_eq!(command["modelId"], expected);
+    }
+    let prompts = rig.commands("prompt");
+    let messages: Vec<_> = prompts
+        .iter()
+        .map(|p| p["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(messages, ["first", "second", "after refusal"]);
+    assert_eq!(rig.commands("get_available_models").len(), 2);
+}
