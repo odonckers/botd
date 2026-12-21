@@ -152,6 +152,70 @@ fn phase(view: &View<ThreadMirror>) -> Option<TurnPhase> {
         .map(botd_client::domain::Turn::phase)
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_sessions_reuse_the_same_project_through_a_symlink() {
+    let home = Home::new();
+    let root = home.path().join("real project");
+    let alias = home.path().join("alias project");
+    std::fs::create_dir(&root).unwrap();
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    let canonical = root.canonicalize().unwrap();
+    let (stop, served) = serve(&home).await;
+    let mut sessions = Vec::new();
+
+    for (path, title) in [(&root, "Real path session"), (&alias, "Alias path session")] {
+        let result = home.botd(&[
+            "new",
+            "--project",
+            path.to_str().unwrap(),
+            "--title",
+            title,
+            "hello",
+        ]);
+        let (out, err) = text(&result);
+        assert!(result.status.success(), "{err}");
+        sessions.push((out.trim().parse::<ThreadId>().unwrap(), title));
+    }
+
+    let client = client(&home).await;
+    let mut shell = client.subscribe_shell();
+    let view = tokio::time::timeout(
+        PATIENCE,
+        shell.wait_for(|view| {
+            view.mirror.as_ref().is_some_and(|mirror| {
+                sessions
+                    .iter()
+                    .all(|(id, _)| mirror.shell.thread(*id).is_some())
+            })
+        }),
+    )
+    .await
+    .expect("both sessions arrive")
+    .unwrap();
+    let shell = &view.mirror.as_ref().unwrap().shell;
+    let project = shell
+        .projects
+        .iter()
+        .find(|p| Path::new(&p.root) == canonical)
+        .unwrap();
+    assert_eq!(
+        shell
+            .projects
+            .iter()
+            .filter(|p| Path::new(&p.root).canonicalize().ok().as_ref() == Some(&canonical))
+            .count(),
+        1,
+    );
+    for (id, title) in sessions {
+        let session = shell.thread(id).unwrap();
+        assert_eq!(session.project, project.id);
+        assert_eq!(session.title, title);
+    }
+    drop(view);
+    let _ = stop.send(());
+    served.await.unwrap();
+}
+
 #[expect(clippy::too_many_lines, reason = "one story from start to restart")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
