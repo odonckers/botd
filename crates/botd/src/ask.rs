@@ -21,7 +21,7 @@ use botd_config::{Config, XdgPaths, schema::PresetFile};
 use botd_engine::presets::{self, Said};
 use clap::{Args, ValueEnum};
 
-use crate::decisions::answer;
+use crate::decisions::{answer, approval_label};
 use crate::log::plain;
 use crate::session::{
     Failed, Scope, accepted, ensure_project, fail, find, new_id, project_folder, prompt,
@@ -372,8 +372,8 @@ async fn ask_in_terminal(details: &RequestDetails) -> Result<RequestAnswer, Fail
     loop {
         let question = match details {
             RequestDetails::Approval { options, .. } => {
-                let ids: Vec<&str> = options.iter().map(|o| o.id.as_str()).collect();
-                format!("{} [{}] ", summary(details), ids.join("/"))
+                let ids: Vec<_> = options.iter().map(|o| plain(&o.id)).collect();
+                format!("{}\n[{}] ", summary(details), ids.join("/"))
             }
             RequestDetails::Question { .. } => format!("{} ", summary(details)),
         };
@@ -391,7 +391,11 @@ fn summary(details: &RequestDetails) -> String {
     match details {
         RequestDetails::Approval {
             action, summary, ..
-        } => format!("{action:?}: {summary}").to_lowercase(),
+        } => {
+            let label = approval_label(*action);
+            let lines: Vec<_> = summary.lines().map(plain).collect();
+            format!("{label} approval:\n  {}", lines.join("\n  "))
+        }
         RequestDetails::Question { questions } => questions
             .iter()
             .map(|q| q.prompt.as_str())
@@ -402,12 +406,12 @@ fn summary(details: &RequestDetails) -> String {
 
 fn tool_line(content: &HarnessContent) -> String {
     match content {
-        HarnessContent::Command { command } => format!("$ {command}"),
+        HarnessContent::Command { command } => format!("$ {}", plain(command)),
         HarnessContent::FileChange { files } => {
-            let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-            format!("changed {}", paths.join(", "))
+            let paths: Vec<_> = files.iter().map(|f| plain(&f.path)).collect();
+            format!("file change: {}", paths.join(", "))
         }
-        HarnessContent::Tool { name, .. } => name.clone(),
+        HarnessContent::Tool { name, .. } => plain(name),
         HarnessContent::AssistantMessage { .. }
         | HarnessContent::Reasoning { .. }
         | HarnessContent::Plan { .. } => String::new(),
@@ -658,6 +662,29 @@ async fn sessions_saying(client: &Client, text: &str) -> Result<BTreeSet<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edit_preview_preserves_case_and_does_not_claim_success() {
+        use botd_client::domain::{ApprovalAction, FileChange, FileChangeKind};
+
+        let details = RequestDetails::Approval {
+            action: ApprovalAction::FileChange,
+            summary: "edit CaseFile.txt\n@@\n- ValueABC\n+ ValueXYZ\u{1b}[31m\n[cut]".into(),
+            options: vec![],
+        };
+        let shown = summary(&details);
+        assert!(shown.contains("CaseFile.txt"));
+        assert!(shown.contains("\n  - ValueABC\n  + ValueXYZ"));
+        assert!(shown.ends_with("\n  [cut]"));
+        assert!(!shown.contains('\u{1b}'));
+        let item = HarnessContent::FileChange {
+            files: vec![FileChange {
+                path: "CaseFile.txt\r".into(),
+                change: FileChangeKind::Modify,
+            }],
+        };
+        assert_eq!(tool_line(&item), "file change: CaseFile.txt ");
+    }
 
     #[test]
     fn only_operators_get_approval_commands() {

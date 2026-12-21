@@ -17,7 +17,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Feature | Notes | Docs |
 | --- | --- | --- |
 | The daemon and its user services | `botd service install` for `botd`, and for `botd-mem` through its own command, `botd status`, and `botd` starting the daemon when none runs. | [Install botd](./docs/install.md) |
-| Sessions | `botui`, `botd new`, `botui attach --session` and `--thread`, and `botd sessions` with `--grep`. [`botd sessions --inspect`](./docs/commands.md#botd-sessions) separates recorded settings from advertised adapter features. Negotiated behavior remains open. | [Install botd](./docs/install.md#start) |
+| Sessions | `botui`, `botd new`, `botui attach --session` and `--thread`, and `botd sessions` with `--grep`. [`botd sessions --inspect`](./docs/commands.md#botd-sessions) separates recorded settings from advertised adapter features. Negotiated behavior remains open. [CLI approvals](./docs/commands.md#botd-decide) preserve case, and interactive `botd ask` shows proposed edits before the choices. | [Install botd](./docs/install.md#start) |
 | Quick questions | `botd ask`, and resuming any session by id. `tools` in a preset is honored by the Claude Code harness only. | [`botd ask`](./docs/commands.md#botd-ask) |
 | Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Architecture](./docs/concepts.md#bots), [Souls](./docs/souls.md) |
 | Tasks | `botd run`, `botd capture`, `botd decide`, `botd tasks` and `botd task`, worker threads, subtasks and decisions an agent raises. | [`botd run`](./docs/commands.md#botd-run) |

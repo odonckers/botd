@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use botd_client::domain::{
-    CommandId, DecisionAnswer, DecisionKind, QuestionAnswer, RequestAnswer, RequestDetails,
-    ThreadCommand,
+    ApprovalAction, CommandId, DecisionAnswer, DecisionKind, QuestionAnswer, RequestAnswer,
+    RequestDetails, ThreadCommand,
 };
 use botd_client::protocol::{
     AgentDecision, CommandOutcome, Decision, Role, ShellSnapshot, TaskSummary,
@@ -224,6 +224,16 @@ fn asked_by(shell: &ShellSnapshot, thread: botd_client::domain::ThreadId) -> Str
     )
 }
 
+pub(crate) const fn approval_label(action: ApprovalAction) -> &'static str {
+    match action {
+        ApprovalAction::Command => "command",
+        ApprovalAction::FileChange => "file change",
+        ApprovalAction::FileRead => "file read",
+        ApprovalAction::Tool => "tool",
+        ApprovalAction::Other => "other",
+    }
+}
+
 /// A harness's request, as one line of the queue.
 fn request_line(shell: &ShellSnapshot, decision: &Decision) -> String {
     let what = match &decision.details {
@@ -234,11 +244,11 @@ fn request_line(shell: &ShellSnapshot, decision: &Decision) -> String {
         } => {
             let options: Vec<String> = options.iter().map(|o| plain(&o.id)).collect();
             format!(
-                "{action:?} approval: {} [{}]",
+                "{} approval: {} [{}]",
+                approval_label(*action),
                 plain(summary),
                 options.join(", ")
             )
-            .to_lowercase()
         }
         RequestDetails::Question { questions } => {
             let prompts: Vec<String> = questions
@@ -474,6 +484,35 @@ mod tests {
             options: options.iter().map(|o| (*o).to_owned()).collect(),
             raised_at: Timestamp(0),
         }
+    }
+
+    #[test]
+    fn an_approval_keeps_the_case_of_the_proposal_and_the_option_id() {
+        use botd_client::domain::{RequestId, RequestOption, TurnId};
+
+        let decision = Decision {
+            request: RequestId::from_u128(1),
+            thread: THREAD,
+            project: PROJECT,
+            turn: TurnId::from_u128(1),
+            details: RequestDetails::Approval {
+                action: ApprovalAction::FileChange,
+                summary: "edit CaseFile.txt\n@@\n- ValueABC\n+ ValueXYZ".into(),
+                options: vec![RequestOption {
+                    id: "AllowOnce".into(),
+                    label: "Allow".into(),
+                    description: None,
+                }],
+            },
+            task: None,
+            raised_at: Timestamp(0),
+        };
+        let line = request_line(&shell(), &decision);
+        assert!(
+            line.ends_with("edit CaseFile.txt @@ - ValueABC + ValueXYZ [AllowOnce]"),
+            "{line}"
+        );
+        assert!(!line.chars().any(char::is_control));
     }
 
     /// Whatever an agent wrote reaches the terminal as words.
