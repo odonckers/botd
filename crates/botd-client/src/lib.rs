@@ -325,6 +325,29 @@ impl Client {
         }
     }
 
+    /// A single live read. Discard on turn change or disconnect.
+    pub async fn inspect_turn(
+        &self,
+        thread: ThreadId,
+    ) -> Result<protocol::TurnInspection, CommandError> {
+        match self.request(RequestBody::InspectTurn { thread }).await {
+            Ok(ResponseBody::TurnObservation { thread: id, result }) if id == thread => Ok(result),
+            Ok(_) => Err(CommandError::Server {
+                code: ErrorCode::Internal,
+                message: "mismatched turn inspection".to_owned(),
+            }),
+            Err(CommandError::Server {
+                code: ErrorCode::UnknownMethod,
+                ..
+            }) => Ok(protocol::TurnInspection::Unavailable),
+            Err(CommandError::Server { code, .. }) => Err(CommandError::Server {
+                code,
+                message: "turn inspection failed".to_owned(),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn describe_server(&self) -> Result<ServerInfo, CommandError> {
         self.describe_server_for(None).await
     }

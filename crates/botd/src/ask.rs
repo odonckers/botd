@@ -581,6 +581,20 @@ async fn inspect(client: &Client, wanted: &str) -> Result<(), Failed> {
         },
         Err(e) => describe_failure(&e),
     };
+    let effective = match client.inspect_turn(id).await {
+        Ok(botd_client::protocol::TurnInspection::Observed { turn, observation })
+            if shell
+                .decisions
+                .iter()
+                .all(|d| d.thread != id || d.turn == turn) =>
+        {
+            json!({"turn": turn, "observation": observation})
+        }
+        Ok(_) => {
+            json!({"unavailable": "no current negotiation evidence"})
+        }
+        Err(_) => json!({"unavailable": "negotiation read failed"}),
+    };
     let requests = shell
         .decisions
         .iter()
@@ -597,9 +611,7 @@ async fn inspect(client: &Client, wanted: &str) -> Result<(), Failed> {
             "tools": thread.tools,
         },
         "adapter": adapter,
-        "effective": {
-            "unavailable": "the server does not report session negotiation for tools, policy or provider features"
-        }
+        "effective": effective
     });
     println!("{report:#}");
     Ok(())

@@ -75,6 +75,7 @@ struct PendingPermission {
 }
 
 struct Inner {
+    evidence: Mutex<botd_harness::ApprovalEvidence>,
     launch: Launch,
     transport: Mutex<Option<Arc<Transport>>>,
     hosted: Mutex<Option<Hosted>>,
@@ -126,6 +127,7 @@ impl AcpSession {
         let (tx, events) = mpsc::channel(SESSION_EVENT_BUFFER);
         let _ = tx.try_send(HarnessEvent::Status(SessionStatus::Starting));
         let inner = Arc::new(Inner {
+            evidence: Mutex::default(),
             launch,
             transport: Mutex::new(None),
             hosted: Mutex::new(None),
@@ -161,6 +163,10 @@ impl Inner {
     async fn emit(&self, event: HarnessEvent) {
         let tx = lock(&self.events).clone();
         if let Some(tx) = tx {
+            let evidence = lock(&self.evidence).observe(&event);
+            if let Some(observation) = evidence {
+                let _ = tx.send(observation).await;
+            }
             let _ = tx.send(event).await;
         }
     }

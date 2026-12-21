@@ -47,6 +47,7 @@ pub const METHODS: &[&str] = &[
     "list_contacts",
     "resolve_contact",
     "describe_server",
+    "inspect_turn",
     "thread_command",
     "project_command",
     "item_output",

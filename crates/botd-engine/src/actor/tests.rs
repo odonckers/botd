@@ -214,6 +214,7 @@ impl Harness {
             .unwrap();
         let (reports_tx, reports) = mpsc::channel(REPORT_MAILBOX);
         let actor = Actor {
+            observation: None,
             id,
             state,
             me: mpsc::unbounded_channel().0,
@@ -963,4 +964,54 @@ fn a_commit_refused_for_the_callers_mistake_answers_and_leaves_the_actor_going()
     let (went_on, said) = ask(CommitFailure::Storage);
     assert!(!went_on);
     assert!(matches!(said, Err(EngineError::Unavailable)), "{said:?}");
+}
+
+#[tokio::test]
+async fn observations_are_transient_and_bound_to_a_confirmed_live_turn() {
+    use botd_domain::{ObservationGap, ToolKind, TurnObservation};
+    let (harness, _) = Harness::start(tempfile::tempdir().unwrap()).await;
+    let (mut actor, mut reports) = harness.actor(THREAD).await;
+    let evidence = |thread, turn, kinds: Vec<ToolKind>| HarnessEvent::CapabilitiesObserved {
+        thread,
+        turn,
+        observation: TurnObservation {
+            offered: Ok(kinds.into_iter().collect()),
+            enforcement: Err(ObservationGap::Unobserved),
+            provider: Err(ObservationGap::Unobserved),
+        },
+    };
+    let live = evidence(THREAD, TURN, vec![ToolKind::Read]);
+    assert_eq!(live.engine_commands(), Vec::<EngineCommand>::new());
+    client(&mut actor.state, &create());
+    client(&mut actor.state, &send());
+    engine_fact(&mut actor.state, &EngineCommand::StartTurn { turn: TURN });
+    actor.ingest(live.clone()).await.unwrap();
+    assert!(actor.observation.is_none());
+    engine_fact(
+        &mut actor.state,
+        &EngineCommand::ConfirmTurnStarted { turn: TURN },
+    );
+    actor.ingest(evidence(OTHER, TURN, vec![])).await.unwrap();
+    actor
+        .ingest(evidence(THREAD, TurnId::from_u128(2), vec![]))
+        .await
+        .unwrap();
+    assert!(actor.observation.is_none());
+    actor.ingest(live.clone()).await.unwrap();
+    assert!(actor.observation.is_some());
+    actor.ingest(evidence(THREAD, TURN, vec![])).await.unwrap();
+    assert_eq!(
+        actor.observation.as_ref().unwrap().1.offered,
+        Ok(BTreeSet::new())
+    );
+    actor
+        .on_report(Report::Ended { left_open: None })
+        .await
+        .unwrap();
+    assert!(actor.observation.is_none());
+    client(&mut actor.state, &ThreadCommand::Interrupt { turn: TURN });
+    actor.ingest(live).await.unwrap();
+    assert!(actor.observation.is_none());
+    actor.wind_down(&mut reports).await;
+    harness.engine.shutdown().await;
 }

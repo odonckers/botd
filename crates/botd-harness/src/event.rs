@@ -2,7 +2,7 @@
 
 use botd_domain::{
     Delta, EngineCommand, HarnessContent, ItemId, ItemOutcome, RequestDetails, RequestId, ThreadId,
-    TurnId, TurnOutcome, Usage,
+    TurnId, TurnObservation, TurnOutcome, Usage,
 };
 
 /// What a harness session reports, translated from its native frames.
@@ -16,6 +16,12 @@ use botd_domain::{
 /// [`TurnEnded`](Self::TurnEnded).
 #[derive(Clone, PartialEq, Debug)]
 pub enum HarnessEvent {
+    /// Replaces this active turn's ephemeral evidence. Never committed.
+    CapabilitiesObserved {
+        thread: ThreadId,
+        turn: TurnId,
+        observation: TurnObservation,
+    },
     /// The session's lifecycle, set only from protocol signals.
     Status(SessionStatus),
     /// The harness confirmed it started the turn.
@@ -95,7 +101,8 @@ impl HarnessEvent {
     pub const fn thread(&self) -> Option<ThreadId> {
         match self {
             Self::Status(_) => None,
-            Self::TurnStarted { thread, .. }
+            Self::CapabilitiesObserved { thread, .. }
+            | Self::TurnStarted { thread, .. }
             | Self::Item { thread, .. }
             | Self::ItemClosed { thread, .. }
             | Self::RequestOpened { thread, .. }
@@ -107,13 +114,13 @@ impl HarnessEvent {
     }
 
     /// The facts the event records on its thread, in order, as one batch.
-    /// Status and deltas record nothing.
+    /// Status, observations and deltas record nothing.
     ///
     /// Nothing the domain keeps is lost: the disposition is the only field
     /// left out, and it is live session state, not a fact about the thread.
     pub fn engine_commands(&self) -> Vec<EngineCommand> {
         match self.clone() {
-            Self::Status(_) | Self::Delta(_) => vec![],
+            Self::CapabilitiesObserved { .. } | Self::Status(_) | Self::Delta(_) => vec![],
             Self::TurnStarted { turn, .. } => vec![EngineCommand::ConfirmTurnStarted { turn }],
             Self::Item {
                 turn,
@@ -165,5 +172,63 @@ impl HarnessEvent {
                 commands
             }
         }
+    }
+}
+
+/// A remote harness can demonstrate that it asked for permission without
+/// telling us which tools it offered or what the provider accepted.
+/// Sending an answer alone cannot prove how the peer enforced it.
+#[derive(Default)]
+pub struct ApprovalEvidence {
+    active: Option<(ThreadId, TurnId)>,
+    asked: std::collections::BTreeSet<botd_domain::ToolKind>,
+}
+
+impl ApprovalEvidence {
+    /// Call in the adapter's event order, before forwarding each event.
+    pub fn observe(&mut self, event: &HarnessEvent) -> Option<HarnessEvent> {
+        use botd_domain::{ApprovalAction, ObservationGap, ToolDecision, ToolKind};
+
+        match event {
+            HarnessEvent::TurnStarted { thread, turn } => {
+                self.active = Some((*thread, *turn));
+                self.asked.clear();
+            }
+            HarnessEvent::TurnEnded { thread, turn, .. }
+                if self.active == Some((*thread, *turn)) =>
+            {
+                *self = Self::default();
+            }
+            HarnessEvent::RequestOpened {
+                thread,
+                turn,
+                details: RequestDetails::Approval { action, .. },
+                ..
+            } if self.active == Some((*thread, *turn)) => {
+                let kind = match action {
+                    ApprovalAction::FileRead => ToolKind::Read,
+                    ApprovalAction::FileChange => ToolKind::Edit,
+                    ApprovalAction::Command => ToolKind::Shell,
+                    ApprovalAction::Tool | ApprovalAction::Other => return None,
+                };
+                if self.asked.insert(kind) {
+                    return Some(HarnessEvent::CapabilitiesObserved {
+                        thread: *thread,
+                        turn: *turn,
+                        observation: TurnObservation {
+                            offered: Err(ObservationGap::Unobserved),
+                            provider: Err(ObservationGap::Unobserved),
+                            enforcement: Ok(self
+                                .asked
+                                .iter()
+                                .map(|&k| (k, ToolDecision::Asked))
+                                .collect()),
+                        },
+                    });
+                }
+            }
+            _ => {}
+        }
+        None
     }
 }

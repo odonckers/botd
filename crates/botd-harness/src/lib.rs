@@ -25,8 +25,9 @@ pub use adapter::{
 /// The domain vocabulary the interface is written in, for adapters, which
 /// reach the domain only through this crate.
 pub use botd_domain as domain;
+pub use botd_domain::TurnObservation;
 pub use env::Environment;
-pub use event::{HarnessEvent, SessionStatus, ThreadDisposition};
+pub use event::{ApprovalEvidence, HarnessEvent, SessionStatus, ThreadDisposition};
 
 pub use process::{
     AGENT_MARKER, LedgerEntry, OwnedProcess, ProcessLedger, ProgramSpec, Reaped, STDERR_KEPT,

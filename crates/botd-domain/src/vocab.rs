@@ -46,6 +46,42 @@ impl std::fmt::Display for PermissionMode {
     }
 }
 
+/// Transient evidence, never a permission or an event in the thread log.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TurnObservation {
+    pub offered: Result<BTreeSet<ToolKind>, ObservationGap>,
+    pub enforcement: Result<BTreeSet<(ToolKind, ToolDecision)>, ObservationGap>,
+    pub provider: Result<BTreeSet<ProviderFeature>, ObservationGap>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationGap {
+    Unsupported,
+    Unobserved,
+    HandshakeFailed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ToolDecision {
+    Asked,
+    Allowed,
+    Refused,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderFeature {
+    ToolCall,
+    Streaming,
+    Usage,
+}
+
 /// A kind of tool an agent may use, in botd's own terms. Each harness
 /// adapter maps a set of kinds to its CLI's own controls.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]

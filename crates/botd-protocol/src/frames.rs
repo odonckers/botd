@@ -247,6 +247,9 @@ pub enum RequestBody {
     Unsubscribe {
         subscription: SubscriptionId,
     },
+    InspectTurn {
+        thread: ThreadId,
+    },
     /// Asks what the server is and what it offers. With `project`, the
     /// defaults are the ones a new thread in that project takes.
     DescribeServer {
@@ -505,6 +508,17 @@ pub struct ContactEntry {
     pub standing_thread: Option<ThreadId>,
 }
 
+/// One read of a live, plain session. Never replayed.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum TurnInspection {
+    Observed {
+        turn: botd_domain::TurnId,
+        observation: botd_domain::TurnObservation,
+    },
+    Unavailable,
+}
+
 /// What a request got. Its `kind` matches the request's method.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -527,6 +541,10 @@ pub enum ResponseBody {
     },
     Unsubscribed,
     Server(ServerInfo),
+    TurnObservation {
+        thread: ThreadId,
+        result: TurnInspection,
+    },
     /// A thread or project command's outcome.
     Outcome(CommandOutcome),
     /// An item's output. Absent when the thread or item is unknown or the
