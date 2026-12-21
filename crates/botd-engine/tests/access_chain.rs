@@ -4,7 +4,7 @@
 
 mod support;
 
-use botd_domain::{Attention, DecisionKind, Hops, InboxSource, TaskId, TaskPhase};
+use botd_domain::{Attention, DecisionKind, Hops, InboxSource, TaskId, TaskPhase, TurnPhase};
 use botd_engine::{AgentTool, ToolError};
 use serde_json::{Value, json};
 use support::standing::{
@@ -14,7 +14,7 @@ use support::team::{
     ALICE, ALICE_TALKS_TO_BOB, BOB, CAROL, answer, inbox, message_bot, message_from, team,
     team_scripted, team_with, wait_entry, wait_in_flight, wait_task, working_task,
 };
-use support::{Env, state_of};
+use support::{Env, state_of, wait_until_on};
 
 #[test]
 fn fake_harness() {
@@ -231,8 +231,12 @@ async fn bob_answers_through_a_worker(max_hops: u32) -> (Result<Value, ToolError
     .unwrap();
     let theirs: TaskId = id_in(&handed, "task");
     wait_task(&engine, BOB, theirs, |phase| phase == TaskPhase::Working).await;
-    wait_in_flight(&engine, bob).await;
-    let bob_first = turn_hops(&engine, bob).await;
+    let first = wait_until_on(&engine, bob, "bob's first turn", |s| {
+        s.thread().and_then(|t| t.in_flight_turn()).is_some()
+    })
+    .await;
+    let original = first.thread().unwrap().in_flight_turn().unwrap();
+    let bob_first = original.hops();
 
     // Bob starts a worker, and its turn ends.
     let worker = running_worker(&engine, bob, theirs).await;
@@ -245,9 +249,24 @@ async fn bob_answers_through_a_worker(max_hops: u32) -> (Result<Value, ToolError
 
     // Bob reads the result in a turn of its own, and answers alice.
     end_turn(&engine, bob).await;
-    wait_in_flight(&engine, bob).await;
-    let bob_next = turn_hops(&engine, bob).await;
-    let answer = message_bot(&engine, bob, "alice", "Ported.").await;
+    let next = wait_until_on(&engine, bob, "bob to read the worker's result", |s| {
+        s.thread()
+            .and_then(|t| t.in_flight_turn())
+            .is_some_and(|turn| {
+                turn.id() != original.id()
+                    && turn.phase() == TurnPhase::Running
+                    && turn.carries() == Some(result.id())
+            })
+    })
+    .await;
+    let bob_next = next.thread().unwrap().in_flight_turn().unwrap().hops();
+    let answer = engine
+        .call_tool(
+            bob,
+            AgentTool::MessageBot,
+            Some(json!({"bot": "alice", "text": "Ported."})),
+        )
+        .await;
     engine.shutdown().await;
     (answer, [bob_first, worker_first, result.hops(), bob_next])
 }

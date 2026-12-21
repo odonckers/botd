@@ -811,3 +811,73 @@ async fn a_newer_minor_version_than_the_one_checked_is_refused() {
         }
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ready_probe_does_not_authorize_a_signed_out_resume_or_replay_a_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("account.script");
+    let ready = include_str!("fixtures/turn.script");
+    let handshake = ready.split_once("expect user").unwrap().0;
+    std::fs::write(&script, handshake).unwrap();
+    let rig = Rig::new(script.to_str().unwrap());
+    let first = rig.open().await;
+    let native = first.runtime.ensure_thread(ensure(None)).await.unwrap();
+    close(&rig, first).await;
+    assert!(matches!(rig.driver.probe().await, Probe::Ready { .. }));
+
+    // The account changed after the earlier status check.
+    std::fs::write(
+        &script,
+        include_str!("fixtures/signed-out-handshake.script"),
+    )
+    .unwrap();
+    let signed_out = rig.open().await;
+    assert_eq!(
+        signed_out
+            .runtime
+            .ensure_thread(ensure(Some(&native.0)))
+            .await,
+        Err(HarnessError::SignInRequired)
+    );
+    assert!(
+        signed_out
+            .runtime
+            .start_turn(turn("withheld"))
+            .await
+            .is_err()
+    );
+    close(&rig, signed_out).await;
+    let args = rig.args();
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == "--resume" && w[1] == native.0)
+    );
+    assert!(!args.iter().any(|arg| arg == "--session-id"));
+    assert!(!rig.received().iter().any(|frame| frame["type"] == "user"));
+
+    std::fs::write(&script, ready).unwrap();
+    let mut recovered = rig.open().await;
+    assert_eq!(
+        recovered
+            .runtime
+            .ensure_thread(ensure(Some(&native.0)))
+            .await
+            .unwrap(),
+        native
+    );
+    recovered.runtime.start_turn(turn("fresh")).await.unwrap();
+    let events = until(&mut recovered.events, ended).await;
+    assert!(matches!(
+        events.last(),
+        Some(HarnessEvent::TurnEnded {
+            outcome: TurnOutcome::Completed,
+            ..
+        })
+    ));
+    close(&rig, recovered).await;
+    let frames = rig.received();
+    let messages: Vec<_> = frames.iter().filter(|f| f["type"] == "user").collect();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["message"]["content"][0]["text"], "fresh");
+    assert!(!messages[0].to_string().contains("withheld"));
+}
