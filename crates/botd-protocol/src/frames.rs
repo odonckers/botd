@@ -187,6 +187,9 @@ pub struct BotSettings {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<AvatarSetting>,
+    /// Exactly one description operation and one animation operation together.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub atomic_description_avatar: bool,
 }
 
 /// What a request asks for. Its `method` names it.

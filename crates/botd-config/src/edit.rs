@@ -185,6 +185,86 @@ pub fn preview(kind: FileKind, path: &Path, change: &Change) -> Result<Applied, 
     })
 }
 
+/// A validated replacement for just the two presentation fields. Construction
+/// and application share the same source bytes, including unprojected keys.
+pub struct BotPresentation {
+    path: PathBuf,
+    before: String,
+    after: String,
+}
+
+impl BotPresentation {
+    pub fn plan(
+        path: &Path,
+        before: &str,
+        description: Option<String>,
+        avatar: Option<crate::value::Avatar>,
+    ) -> Result<Self, Error> {
+        check_text(FileKind::Bot, path, before).map_err(Error::Invalid)?;
+        let mut after = before.to_owned();
+        for (field, value) in [
+            ("description", description),
+            ("avatar", avatar.map(|a| a.as_str().to_owned())),
+        ] {
+            let key = field.to_owned();
+            let change = match value {
+                Some(text) => Change::Set {
+                    key,
+                    value: crate::quote_string(&text),
+                },
+                None => Change::Unset { key },
+            };
+            after = Checked::new(FileKind::Bot, &change)?.run(&after)?.0;
+        }
+        check_text(FileKind::Bot, path, &after).map_err(Error::Invalid)?;
+        Ok(Self {
+            path: path.to_owned(),
+            before: before.to_owned(),
+            after,
+        })
+    }
+
+    pub fn after(&self) -> &str {
+        &self.after
+    }
+
+    pub fn diff(&self) -> String {
+        // Context lines in a full-file diff can contain instructions or local paths.
+        fn projection(text: &str) -> String {
+            let Ok(doc) = Document::parse(text) else {
+                return String::new();
+            };
+            let mut visible = DocumentMut::new();
+            for key in ["description", "avatar"] {
+                if let Some(value) = doc.get(key).and_then(Item::as_str) {
+                    visible[key] = toml_edit::value(value);
+                }
+            }
+            visible.to_string()
+        }
+        diff::unified(&projection(&self.before), &projection(&self.after))
+    }
+
+    /// One lock and one replacement, even when both operations are clears.
+    pub fn apply(&self, waiting: impl FnOnce()) -> Result<(), Error> {
+        edit(
+            FileKind::Bot,
+            &self.path,
+            Some(&self.before),
+            waiting,
+            false,
+            |_| Ok(self.after.clone()),
+        )?;
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for BotPresentation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BotPresentation").finish_non_exhaustive()
+    }
+}
+
 /// Reads the file (empty if missing), applies `change`, validates the result
 /// and replaces the file atomically. Writes nothing, and checks nothing about
 /// the file's permissions, when the text is unchanged, unless `owner_only`.
