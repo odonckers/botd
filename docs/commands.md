@@ -172,6 +172,7 @@ Hands a bot a thought that is not yet work, and returns as soon as the daemon ha
 ```sh
 botd tasks          # open tasks as a tree
 botd tasks --all    # finished tasks too
+botd tasks --all --title "train tickets"
 ```
 
 Lists tasks, oldest first, one a line: the start of its id, its phase, its bot, its title and, for an open task, the bot's latest status line. Subtasks are indented under their parent, and a task waiting on you is marked.
@@ -180,7 +181,10 @@ Lists tasks, oldest first, one a line: the start of its id, its phase, its bot, 
 | --- | --- |
 | `--all` | Show finished tasks too. |
 | `--bot <name>` | Show only this bot's tasks. |
+| `--title <text>` | Match a literal part of the title, ignoring case. A matching subtask appears at the top level if its parent is filtered out. |
 | `--json` | Print JSON. |
+
+The title filter runs on the task list already visible to you. It skips briefs, status lines, journals and messages. Use `--all` to include finished tasks.
 
 ## `botd task`
 
