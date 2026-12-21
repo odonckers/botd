@@ -1,26 +1,30 @@
 ---
 title: Run botd in Docker
-description: Run botd, its database and botd-mem in Docker Compose on a NAS or any always-on machine, give its bots a model provider, and reach it from your other machines.
+description: Start the published botd image with its matching Docker Compose files, check PostgreSQL and memory, and test a source build separately.
 ---
 
-Run botd with Docker Compose on a machine you would rather not install software on, such as a NAS. The stack is two containers made from one image: `botd`, which runs its own PostgreSQL inside it, and `botd-mem`, the [memory server](https://github.com/odonckers/botd-mem). Its bots think with a model provider you choose, such as Mistral or any OpenAI-compatible service. Nothing in the image needs Claude Code or a sign-in.
+For a new installation, use the [v0.2.0 release](https://github.com/odonckers/botd/releases/tag/v0.2.0) on Linux AMD64 or ARM64. The same image runs two services, `botd` with managed PostgreSQL and `botmemd` for memory. Neither publishes a port.
+
+Already running botd? Keep your existing files and data together. [Back up](#back-up) before changing versions. For a disposable test of current source, skip to [Test two locations on a Mac](#test-two-locations-on-a-mac).
 
 ## What you need
 
-- Docker with Compose v2. `docker compose version` prints its version.
-- An API key from a model provider, or an OpenAI-compatible server on your network, such as Ollama.
-- SSH to the machine, to reach botd from your other machines.
+- Docker with Compose v2 or later. Check with `docker compose version`.
+- A model provider only when you want a bot to answer. You can check the services without a key.
 
 ## Get the files
 
-The stack is three files in the [`docker/`](https://github.com/odonckers/botd/tree/main/docker) folder of the repository. Put them in a folder of their own:
+Start in a directory where you can create a new `botd` folder. Use a machine without an existing `botd` Compose project or containers named `botd` or `botmemd`. The Git tag has a leading `v`. The image tag in `.env` omits it.
 
 ```sh
-mkdir botd && cd botd
-for file in compose.yaml env.example config.example.toml; do
-  curl -fsSLO "https://raw.githubusercontent.com/odonckers/botd/main/docker/$file"
-done
-cp env.example .env
+mkdir botd && cd botd && (
+  set -e
+  version=0.2.0
+  for file in compose.yaml env.example config.example.toml; do
+    curl -fsSLO "https://raw.githubusercontent.com/odonckers/botd/v$version/docker/$file"
+  done
+  sed "s/^BOTD_VERSION=.*/BOTD_VERSION=$version/" env.example > .env
+)
 ```
 
 A NAS's Docker app usually calls a Compose file a project. Make the project in this folder, or paste `compose.yaml` into the app and keep `.env` in the folder the app gives the project.
@@ -29,57 +33,76 @@ A NAS's Docker app usually calls a Compose file a project. Make the project in t
 
 `.env` holds every setting the stack reads:
 
-| Variable | Default | Meaning |
+| Variable | Starting value | Meaning |
 | --- | --- | --- |
 | `BOTD_NAME` | `nas` | The daemon's name, the part after the `@` in `chief@nas`. |
-| `BOTD_USER` | `botd` | Your name on the daemon, as in `me@nas`. botd runs as this account inside the container. It may not be the name of a bot. |
+| `BOTD_USER` | `me` | Your name on the daemon, as in `me@nas`. botd runs as this account inside the container. It may not be the name of a bot. |
 | `PUID`, `PGID` | `1000` | The user and group that own the data folders. Run `id` on the machine as the user whose files these are. Never `0`: botd does not run as root. |
 | `BOTD_DATA` | `./data` | Settings, the database and memories. This is the folder to back up. |
 | `BOTD_PROJECTS` | `./projects` | The folders bots work in, seen as `/projects` inside the container. |
-| `BOTD_VERSION` | `latest` | The image's tag: a release, such as `0.2.0`, or `latest`. |
+| `BOTD_VERSION` | `0.2.0` | Keep this image tag paired with the files from `v0.2.0`. |
 | `TZ` | `Etc/UTC` | Your time zone, such as `America/New_York`. |
 
 Put each folder on your storage pool, not on the system disk, and make it as the `PUID` user so that it is theirs.
 
+## Start it
+
+With the default folder names, run these commands from the directory containing `.env`.
+
+```sh
+mkdir -p data projects
+docker compose config --images
+```
+
+Both services should use `ghcr.io/odonckers/botd:0.2.0`. If another tag appears, check `.env` and unset any shell variable named `BOTD_VERSION` before continuing.
+
+```sh
+docker compose pull
+docker compose up -d --no-build
+docker compose logs
+```
+
+Wait for both services to report that they are serving on their sockets. Replace `me` with your `BOTD_USER` if you changed it.
+
+```sh
+docker compose exec -u me botd botd status
+docker compose exec -u me botd bot --version
+```
+
+Look for `running  yes` under `botd`, `database` and `botmemd`, and for `bot 0.2.0`. The first start can report `no profile` until you configure a model. To stop the stack and keep the data folders, run `docker compose down`.
+
 ## Give the bots a model
 
-Copy the starting config into the data folder and put your API key beside it, alone in its file:
+Stop the new stack with `docker compose down` before adding a provider. For Mistral, copy the release example and save your key in the file opened by the editor.
 
 ```sh
 mkdir -p data/.config/botd/keys
 cp config.example.toml data/.config/botd/config.toml
-printf '%s' "your-api-key" > data/.config/botd/keys/mistral
+(umask 077 && "${EDITOR:-vi}" data/.config/botd/keys/mistral)
 ```
 
-The example uses Mistral's API. For Fireworks AI or any other OpenAI-compatible service, use the commented `[providers.fireworks]` table instead. A provider's `model` is the model bots run on when they name none. [Harnesses](./harnesses.md#the-botd-harness) says how a provider and a profile fit together.
+The example uses Mistral's API. For Fireworks AI or any other OpenAI-compatible service, use the commented `[providers.fireworks]` table instead. A provider's `model` is the model bots run on when they name none. Keep `harness = "bitloop"` in the v0.2.0 profile.
 
 A key file must be readable by botd's account only. The container makes sure of that each time it starts: it gives everything in `keys/` to that account and closes it to everyone else.
 
-## Start it
+Start the stack again.
 
 ```sh
-docker compose up -d
+docker compose up -d --no-build
 docker compose logs
 ```
 
-The logs end with each container serving on its socket:
-
-```text
-botd-mem  | botd-mem: serving on /run/botd/botd-mem/memory.sock
-botd     | botd: serving on /run/botd/botd/server.sock
-```
-
-The first start writes [chief](./configuration.md#chief), the default bot. To use it on the machine itself, run it in the container as your account, the `BOTD_USER` from `.env`:
+Once both sockets are ready, list the bots with the release CLI. Expect `chief` as the default bot.
 
 ```sh
-docker compose exec -u me botd botd ask "hello"
-docker compose exec -u me botd botd status     # botd, its database and the memory server
-docker compose exec -u me botd man botd-ask     # the manual page of a command
+docker compose exec -u me botd bot bots
 ```
+
+Use the release's [Docker guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/docker.md#reach-it-from-your-other-machines) for SSH access. The client command in this image is `bot`.
 
 ## Reach it from your other machines
 
-On each machine that should reach the daemon, add a host whose [bridge](./commands.md#botd-bridge) runs `botd bridge` in the container over SSH, in `~/.config/botd/config.toml`:
+**[Source builds](#build-the-image-yourself) only.** On each machine that should reach the daemon, add a host whose [bridge](./commands.md#botd-bridge) runs `botd bridge` in the container over SSH, in `~/.config/botd/config.toml`:
 
 ```toml
 [hosts.nas]
@@ -96,7 +119,7 @@ botd opens no port of its own until you ask it to, as below.
 
 ## Reach it from a phone
 
-A phone has no SSH bridge, so it connects over TCP with TLS, after pairing once. Have botd listen inside the container, in `data/.config/botd/config.toml`:
+**[Source builds](#build-the-image-yourself) only.** The v0.2.0 image has no paired TCP listener. A phone connects over TCP with TLS after pairing once. Have botd listen inside the container, in `data/.config/botd/config.toml`:
 
 ```toml
 [server]
@@ -110,7 +133,7 @@ Publish the port in `compose.yaml`, under the `botd` service. Bind it to the mac
       - "100.64.0.12:7443:7443"
 ```
 
-Then restart the stack and make a code:
+From the checkout's `docker/` directory, restart the stack and make a code.
 
 ```sh
 docker compose up -d
@@ -121,29 +144,24 @@ The phone app scans the QR code. On a laptop, run the `botd host add` command it
 
 ## Upgrade
 
-```sh
-docker compose pull
-docker compose up -d
-```
-
-Set `BOTD_VERSION` to a release to stay on it. The image runs PostgreSQL 16. A database belongs to the major version of PostgreSQL that made it, so an image that moves to a new major version will say so in its release notes, and botd stops and names both versions rather than open a database it cannot read.
+Check the target release's migration notes first. Back up your data, compare its Compose and example files with your own, and carry your settings forward. Change the image tag and its matching files together. Pulling an image alone leaves the old service commands in place.
 
 ## Back up
 
-Everything the stack keeps is in `BOTD_DATA`. `botd backup` writes a copy of the database, which is safe to take while botd runs:
+Everything the stack keeps is in `BOTD_DATA`. In v0.2.0, `bot backup` writes a copy of the database, which is safe to take while botd runs:
 
 ```sh
-docker compose exec -u me botd botd backup
+docker compose exec -u me botd bot backup
 ```
 
-The backup is in `data/.local/share/botd/backups/`. Copy it off the machine: a backup beside the data it protects does not survive losing the disk. A snapshot of the whole data folder works too, taken while the stack is stopped. [Back up and restore](./backup.md) has the rest.
+For current source, use `botd backup` in place of `bot backup`. The backup is in `data/.local/share/botd/backups/`. Copy it off the machine: a backup beside the data it protects does not survive losing the disk. A snapshot of the whole data folder works too, taken while the stack is stopped. [Back up and restore](./backup.md) has the rest.
 
 ## Build the image yourself
 
-From a clone of the repository, Compose builds the image from source when you ask:
+Current source uses `botd serve` and `botd-mem serve`. The v0.2.0 image cannot run those commands. Use a separate checkout and a Docker host without the release stack. Set `BOTD_VERSION=local` in the checkout's `docker/.env` so later Compose commands keep using the local build. From the checkout root, run
 
 ```sh
-docker compose -f docker/compose.yaml up -d --build
+docker compose -f docker/compose.yaml up -d --build --pull never
 ```
 
 This compiles botd, which takes many minutes on a NAS's processor. Released images come from the release's own Linux binaries, for Intel and Arm.
@@ -156,7 +174,7 @@ Use a clean clone on a Mac with Docker Desktop running on the `desktop-linux` co
 bash docker/test-routing.sh
 ```
 
-The script validates `docker/compose.yaml` with test settings and builds the image from the Git commit at `HEAD`. It prints the commit and image ID. The published `latest` image with digest starting `9829bd19e20f` lacks `botd-mem` and rejects `botd serve`. The source build uses the repository's Dockerfile and its pinned memory server.
+The script validates `docker/compose.yaml` with test settings and builds the image from the Git commit at `HEAD`. It prints the commit and image ID. The published `0.2.0` image with digest starting `9829bd19e20f` lacks `botd-mem` and rejects `botd serve`. The source build uses the repository's Dockerfile and its pinned memory server.
 
 Each location gets a separate Compose project with fresh volumes for the home, projects and sockets. The override in `docker/routing.yaml` gives the containers unique names, disables restarts and publishes TLS on a temporary port on `127.0.0.1`. Check for PostgreSQL running and memory answering in both status reports.
 
@@ -175,7 +193,7 @@ fi
 ## What runs
 
 - **botd**, in the `botd` container, which starts PostgreSQL 16 as its own child process, on a Unix socket only. See [`[store]`](./configuration.md#store).
-- **botd-mem**, in the `botd-mem` container, built into the image from its own repository.
+- **Memory**, provided by `botmemd` in v0.2.0 and `botd-mem` in current source.
 - **A shared folder in memory**, `/run/botd`, where the two containers keep their sockets. It is gone when the stack stops.
 - **The entrypoint**, [`docker/entrypoint.sh`](https://github.com/odonckers/botd/blob/main/docker/entrypoint.sh), which runs before each container's command. It makes the `BOTD_USER` account from `PUID` and `PGID`, gives it the data folder when another owner has it and `/projects` when Docker made it for root, closes `keys/`, and runs the command as that account. It leaves nothing running.
 
