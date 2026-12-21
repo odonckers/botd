@@ -376,6 +376,162 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
     served.await.unwrap();
 }
 
+/// The daemon owns the queue while every viewer is gone. Hold the first
+/// turn at a decision so none of the three follow-ups can race cancellation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queue_survives_reconnect_without_delivering_the_cancelled_middle() {
+    let home = Home::new();
+    home.write_config("[memory]\nserver = \"off\"\n");
+    let script = "started\nask fixture\ncomplete\n---\nstarted\nsay first reply\ncomplete\n---\nstarted\nsay last reply\ncomplete";
+    let (stop, served) = serve_with(&home, script, botd_server::HEARTBEAT).await;
+    let created = home.botd(&["new", "--project", home.path().to_str().unwrap(), "hold"]);
+    assert!(created.status.success(), "{}", text(&created).1);
+    let id: ThreadId = text(&created).0.trim().parse().unwrap();
+    let initial = client(&home).await;
+    let status = initial.status().borrow().clone();
+    assert!(matches!(status, Status::Connected { .. }));
+    let mut live = initial.subscribe_thread(id);
+    let before = tokio::time::timeout(
+        PATIENCE,
+        live.wait_for(|v| phase(v) == Some(TurnPhase::WaitingOnUser)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let held = before.mirror.as_ref().unwrap().stream.thread().unwrap();
+    let project = held.project();
+    let binding = held.native_thread().unwrap().clone();
+    let decision = held.requests()[0].id();
+    drop(before);
+
+    let turns = [1, 2, 3].map(|n| TurnId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0000 + n));
+    let (key, command) = queue_three(&initial, id, turns).await;
+    let mut connection = initial.status();
+    drop(live);
+    drop(initial);
+    // Wait for the client task to exit before opening a fresh socket.
+    tokio::time::timeout(PATIENCE, connection.wait_for(|_| false))
+        .await
+        .unwrap()
+        .unwrap_err();
+
+    let attached = client(&home).await;
+    assert_eq!(*attached.status().borrow(), status);
+    let mut mirror = attached.subscribe_thread(id);
+    let snapshot = tokio::time::timeout(PATIENCE, mirror.wait_for(|v| v.sync == SyncState::Live))
+        .await
+        .unwrap()
+        .unwrap();
+    let thread = snapshot.mirror.as_ref().unwrap().stream.thread().unwrap();
+    assert_eq!((thread.id(), thread.project()), (id, project));
+    assert_eq!(thread.native_thread(), Some(&binding));
+    assert_eq!(thread.requests()[0].id(), decision);
+    assert_eq!(thread.turns().len(), 4);
+    assert_eq!(
+        turns.map(|t| thread.turn(t).unwrap().phase()),
+        [TurnPhase::Queued, TurnPhase::Cancelled, TurnPhase::Queued]
+    );
+    drop(snapshot);
+
+    // A reconnecting sender may retry its original command id.
+    let retry = attached.thread_command(id, key, command).await.unwrap();
+    assert!(
+        matches!(retry, CommandOutcome::Accepted { .. }),
+        "{retry:?}"
+    );
+    let denied = home.botd(&["decide", &decision.to_string(), "deny"]);
+    assert!(denied.status.success(), "{}", text(&denied).1);
+    let finished = tokio::time::timeout(
+        PATIENCE,
+        mirror.wait_for(|v| {
+            v.mirror
+                .as_ref()
+                .and_then(|m| m.stream.thread())
+                .and_then(|t| t.turn(turns[2]))
+                .is_some_and(|t| t.phase() == TurnPhase::Completed)
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let thread = finished.mirror.as_ref().unwrap().stream.thread().unwrap();
+    assert_eq!(thread.native_thread(), Some(&binding));
+    check_delivery(&home, &finished, turns);
+    drop(finished);
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+async fn queue_three(
+    initial: &Client,
+    id: ThreadId,
+    turns: [TurnId; 3],
+) -> (botd_client::domain::CommandId, ThreadCommand) {
+    let mut commands = turns
+        .into_iter()
+        .zip(["first", "middle", "last"])
+        .map(|(turn, prompt)| {
+            let command = ThreadCommand::SendMessage {
+                turn,
+                item: ItemId::from_uuid(botd_client::command_id().as_uuid()),
+                message: UserMessage {
+                    text: prompt.into(),
+                    attachments: vec![],
+                },
+            };
+            (botd_client::command_id(), command)
+        })
+        .collect::<Vec<_>>();
+    for (key, command) in &commands {
+        let out = initial
+            .thread_command(id, *key, command.clone())
+            .await
+            .unwrap();
+        assert!(matches!(out, CommandOutcome::Accepted { .. }), "{out:?}");
+    }
+    let cancel = ThreadCommand::CancelQueuedTurn { turn: turns[1] };
+    let result = initial
+        .thread_command(id, botd_client::command_id(), cancel)
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, CommandOutcome::Accepted { events: 1, .. }),
+        "{result:?}"
+    );
+    commands.pop().unwrap()
+}
+
+fn check_delivery(home: &Home, finished: &View<ThreadMirror>, turns: [TurnId; 3]) {
+    use botd_client::domain::{ClosedStatus, TurnOutcome};
+    let thread = finished.mirror.as_ref().unwrap().stream.thread().unwrap();
+    assert_eq!(thread.turns().len(), 4);
+    assert_eq!(said(finished), ["first reply", "last reply"]);
+    for t in [turns[0], turns[2]] {
+        let delivered = thread.turn(t).unwrap();
+        assert!(delivered.prompt_delivered());
+        assert_eq!(delivered.outcome(), Some(&TurnOutcome::Completed));
+    }
+    let middle = thread.turn(turns[1]).unwrap();
+    assert_eq!(middle.phase(), TurnPhase::Cancelled);
+    assert!(!middle.prompt_delivered());
+    assert_eq!(middle.outcome(), None);
+    assert_eq!(
+        thread
+            .item(middle.prompt())
+            .unwrap()
+            .outcome()
+            .unwrap()
+            .status,
+        ClosedStatus::Interrupted
+    );
+    let log = std::fs::read_to_string(home.path().join("fake.log")).unwrap();
+    let deliveries = log
+        .lines()
+        .filter_map(|line| line.strip_prefix("start_turn "))
+        .collect::<Vec<_>>();
+    assert_eq!(deliveries, ["hold", "first", "last"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_person_who_runs_botd_session_with_a_server_up_is_pointed_to_botui_and_ask() {
     let home = Home::new();
