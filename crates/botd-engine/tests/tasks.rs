@@ -1644,3 +1644,150 @@ async fn order_report_retry_leaves_one_notice_for_both_gates() {
     assert_eq!(notices[0].matches("no longer waits to finish").count(), 1);
     engine.shutdown().await;
 }
+
+fn seed_peer_submission(
+    store: &mut botd_store::Store,
+    bot_id: BotId,
+) -> (TaskId, botd_domain::Origin) {
+    use botd_domain::federation::{Action, Actor, Delivery, Principal, Scope, Subject};
+    use botd_domain::{Address, BotEngineCommand, DaemonName, Timestamp};
+    use botd_store::{Batch, Decision, PeerTask, testing::identity};
+    use uuid::Uuid;
+
+    let mac = DaemonName::new("mac").unwrap();
+    let issuer = Uuid::from_u128(71);
+    let remote = |name, subject| Actor {
+        principal: Principal { issuer, subject },
+        address: Address::new(name, &mac).unwrap(),
+    };
+    let scope = Scope {
+        person: remote("ana", Subject::Person(Uuid::from_u128(72))),
+        bots: vec![remote("reviewer", Subject::Bot(BotId::from_u128(73)))],
+        recipient: Actor {
+            principal: Principal {
+                issuer: Uuid::from_u128(74),
+                subject: Subject::Bot(bot_id),
+            },
+            address: Address::new("chief", identity().daemon()).unwrap(),
+        },
+        action: Action::HandOff,
+    };
+    let origin =
+        identity().daemon_origin(&[scope.person.address.clone(), scope.bots[0].address.clone()]);
+    let request = PeerTask {
+        delivery: Delivery {
+            issuer,
+            command: command(71),
+        },
+        scope,
+        parent: None,
+        title: "Review".into(),
+        brief: "Do not run".into(),
+    };
+    let task = request.task_id();
+    let state: BotStream = store.read(|r| r.load(bot_id)).unwrap();
+    let events = state
+        .decide(&BotEngineCommand::SubmitTask {
+            task,
+            title: request.title.clone(),
+            brief: request.brief.clone(),
+            project: None,
+            after: vec![],
+        })
+        .unwrap();
+    let batch = Batch {
+        command: request.local_command(),
+        recorded_at: Timestamp(1),
+        origin: origin.clone(),
+        steps: vec![],
+        decision: Decision::Accept {
+            events,
+            effects: vec![],
+        },
+    };
+    store
+        .commit_peer_task(&request, state, batch, || Ok(()), |(), _| Ok(()))
+        .unwrap();
+    (task, origin)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_drops_a_previously_queued_peer_prompt_before_starting_it() {
+    use botd_domain::{InboxId, TurnId, TurnPhase};
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    wait_no_pending_effects(&engine).await;
+    engine.shutdown().await;
+    drop(engine);
+    env.wait_ledger_free().await;
+    let target = env.database();
+    let bot_id = bot.id;
+    let turn = TurnId::from_u128(7001);
+    let item = InboxId::from_u128(7002);
+    tokio::task::spawn_blocking(move || {
+        use botd_domain::{EngineCommand, ItemId, ThreadStream, Timestamp};
+        use botd_store::{Batch, Decision, Durability, Store};
+        let mut store = Store::open(&target, Durability::Full).unwrap();
+        let (task, origin) = seed_peer_submission(&mut store, bot_id);
+
+        // Reproduce the old crash window between DeliverInbox and StartTurn.
+        for (id, fact) in [
+            (
+                command(72),
+                EngineCommand::QueueInbox {
+                    item,
+                    source: InboxSource::Task { task },
+                    text: "Do not run".to_owned(),
+                    hops: Hops::new(1),
+                },
+            ),
+            (
+                command(73),
+                EngineCommand::DeliverInbox {
+                    item,
+                    turn,
+                    prompt: ItemId::from_u128(7003),
+                },
+            ),
+        ] {
+            let state: ThreadStream = store.read(|r| r.load(standing)).unwrap();
+            let events = state.decide_engine(&fact).unwrap();
+            let batch = Batch {
+                command: id,
+                recorded_at: Timestamp(2),
+                origin: origin.clone(),
+                steps: vec![],
+                decision: Decision::Accept {
+                    events,
+                    effects: vec![],
+                },
+            };
+            store.commit(state, batch).unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    let mut setup = Setup::new(SAYS);
+    setup.bots = declared(&[&bot]);
+    let (engine, _) = env.start_setup(setup).await;
+    let state = wait_until_on(
+        &engine,
+        standing,
+        "the recovered turn to be cancelled",
+        |s| {
+            s.thread()
+                .and_then(|t| t.turn(turn))
+                .is_some_and(|t| t.phase() == TurnPhase::Cancelled)
+        },
+    )
+    .await;
+    let thread = state.thread().unwrap();
+    assert_eq!(thread.turn(turn).unwrap().phase(), TurnPhase::Cancelled);
+    assert_eq!(
+        thread.inbox_state(thread.inbox_entry(item).unwrap()),
+        InboxState::Dropped
+    );
+    assert_eq!(env.log_lines(), Vec::<String>::new());
+    engine.shutdown().await;
+}

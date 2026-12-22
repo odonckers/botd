@@ -222,7 +222,12 @@ impl Store {
             return Err(PeerCommitError::Conflict);
         }
         request.check_fresh(&state, &batch)?;
-        let committed = commit_batch(&mut tx, &self.sink, state, batch)?;
+        let mut committed = commit_batch(&mut tx, &self.sink, state, batch)?;
+        let hops = u32::try_from(request.scope.bots.len()).map_err(|_| PeerCommitError::Invalid)?;
+        committed
+            .state
+            .bind_peer_task(request.task_id(), request.local_command(), Hops::new(hops))
+            .map_err(|_| PeerCommitError::Invalid)?;
         let inserted = tx.query_one(
             "INSERT INTO peer_receipts (issuer,remote_command,local_command,task_id,request)
              VALUES ($1,$2,$3,$4,$5)

@@ -91,6 +91,15 @@ fn submission(work: &PeerTask) -> Batch<BotEvent> {
     batch
 }
 
+fn local_submission(work: &PeerTask) -> Batch<BotEvent> {
+    let mut local = submission(work);
+    local.origin = identity().local_origin();
+    if let Decision::Accept { effects, .. } = &mut local.decision {
+        effects[0].origin = local.origin.clone();
+    }
+    local
+}
+
 fn load(store: &mut Store) -> BotStream {
     store.read(|r| r.load(BUILDER)).unwrap()
 }
@@ -287,7 +296,7 @@ fn an_existing_local_command_is_never_adopted_as_a_peer_delivery() {
     let work = request(11);
     let mut store = open(&db);
     let state = load(&mut store);
-    let (state, _) = commit(&mut store, state, submission(&work));
+    let (state, _) = commit(&mut store, state, local_submission(&work));
     let before = high_water(&mut store);
     assert!(matches!(
         store.commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(())),
@@ -307,7 +316,7 @@ fn an_unrelated_pending_effect_is_never_consumed_by_a_peer_delivery() {
     let mut store = open(&db);
     let work = request(11);
     let other = request(12);
-    let mut batch = submission(&other);
+    let mut batch = local_submission(&other);
     if let Decision::Accept { effects, .. } = &mut batch.decision {
         effects[0].command = work.local_command();
     }
@@ -503,6 +512,60 @@ fn expiry_at_the_last_check_rolls_back_or_withholds_the_receipt() {
                 .unwrap()
                 .is_some(),
             existing
+        );
+    }
+}
+
+#[test]
+fn a_peer_task_cannot_enter_through_local_commits_or_run_as_local_after_rebuild() {
+    let db = declared();
+    let mut store = open(&db);
+    let work = request(11);
+    let state = load(&mut store);
+    let before = high_water(&mut store);
+    assert!(store.commit(state.clone(), submission(&work)).is_err());
+    assert!(
+        store
+            .commit_group(vec![(state.clone(), submission(&work))])
+            .unwrap()[0]
+            .is_err()
+    );
+    assert_eq!(high_water(&mut store), before);
+    let first = store
+        .commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(()))
+        .unwrap();
+    drop(store);
+    let mut store = open(&db);
+    store.rebuild().unwrap();
+    let local = load(&mut store);
+    assert!(matches!(
+        store.commit(local, local_submission(&work)),
+        Err(botd_store::CommitError::CommandIdTaken { .. })
+    ));
+    let mut model = botd_domain::ReadModel::default();
+    for record in store.read(|r| r.events_after(None, 50)).unwrap() {
+        assert_eq!(model.apply(&record), botd_domain::ApplyOutcome::Applied);
+    }
+    let projected = model.bot(BUILDER).unwrap();
+    assert_eq!(projected, first.state.bot().unwrap());
+    assert!(projected.local_task(work.task_id()).is_none());
+    for state in [first.state, load(&mut store)] {
+        let bot = state.bot().unwrap();
+        let task = bot.task(work.task_id()).unwrap();
+        assert_eq!(task.hops().get(), 2);
+        assert_eq!(task.peer_command(), Some(work.local_command()));
+        assert!(task.handed_from().is_none());
+        assert_eq!(bot.open_tasks().count(), 0);
+        assert!(bot.open_task(task.id()).is_err());
+        assert!(
+            state
+                .decide(&BotEngineCommand::StartTask { task: task.id() })
+                .is_err()
+        );
+        assert!(
+            state
+                .decide_client(&botd_domain::BotCommand::CancelTask { task: task.id() })
+                .is_err()
         );
     }
 }

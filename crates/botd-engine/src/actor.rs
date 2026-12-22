@@ -674,6 +674,18 @@ impl Actor {
                 }
                 return Ok(());
             };
+            // Delivery and starting are separate commits. Recovery can
+            // reach this queue without visiting deliver_inbox again.
+            if self.restricted_turn(next).await? {
+                let id = Id::Derived(effects::derived("deny.peer", self.id, next.as_uuid()));
+                let cancel = ThreadCommand::CancelQueuedTurn { turn: next };
+                if let Outcome::Rejected(reason) =
+                    self.commit(id, Who::Daemon, |s| s.decide(&cancel)).await?
+                {
+                    return Err(Fatal::Refused(reason.to_string()));
+                }
+                continue;
+            }
             let id = Id::Derived(effects::derived("start", self.id, next.as_uuid()));
             let command = EngineCommand::StartTurn { turn: next };
             // The turn works for whom the message that queued it came from.

@@ -193,3 +193,65 @@ fn an_episode_fits_what_the_memory_protocol_takes() {
     // What fits is kept whole.
     assert_eq!(episode("hi", "yo"), "Event: hi\n\nReply: yo");
 }
+
+#[test]
+fn replacing_a_standing_thread_does_not_import_a_peer_task_as_local_work() {
+    let submit = |id| BotEngineCommand::SubmitTask {
+        task: botd_domain::TaskId::from_u128(id),
+        title: "Review".into(),
+        brief: format!("work {id}"),
+        project: None,
+        after: Vec::new(),
+    };
+    let (mut state, standing) = bot_after(&[submit(1), submit(2)]);
+    state
+        .bind_peer_task(
+            botd_domain::TaskId::from_u128(2),
+            botd_domain::CommandId::from_u128(3),
+            botd_domain::Hops::new(2),
+        )
+        .unwrap();
+    let commands = creation(&state, standing, &Directory::empty()).unwrap();
+    assert_eq!(commands.len(), 2);
+    assert!(matches!(&commands[1], EngineCommand::QueueInbox {
+        source: InboxSource::Task {task}, ..
+    } if *task == botd_domain::TaskId::from_u128(1)));
+}
+
+#[test]
+fn peer_descendants_stay_restricted_and_removal_closes_the_entire_tree() {
+    use botd_domain::{BotEvent, CommandId, Hops, TaskId, Timestamp};
+    let task = TaskId::from_u128(1);
+    let child = TaskId::from_u128(2);
+    let (mut state, _) = bot_after(&[BotEngineCommand::SubmitTask {
+        task,
+        title: "Review".into(),
+        brief: "Read".into(),
+        project: None,
+        after: vec![],
+    }]);
+    let command = CommandId::from_u128(3);
+    state.bind_peer_task(task, command, Hops::new(2)).unwrap();
+    state
+        .apply(
+            &BotEvent::SubtaskCreated {
+                task: child,
+                parent: task,
+                title: "Part".into(),
+                brief: "Check".into(),
+            },
+            Timestamp(2),
+        )
+        .unwrap();
+    let bot = state.bot().unwrap();
+    assert!(bot.local_task(child).is_none());
+    assert_eq!(bot.task(child).unwrap().peer_command(), Some(command));
+    assert_eq!(bot.task(child).unwrap().hops(), Hops::new(2));
+    for event in state.decide(&BotEngineCommand::Remove).unwrap() {
+        state.apply(&event, Timestamp(3)).unwrap();
+    }
+    state.apply(&BotEvent::BotRevived, Timestamp(4)).unwrap();
+    for id in [task, child] {
+        assert!(!state.bot().unwrap().task(id).unwrap().phase().is_open());
+    }
+}

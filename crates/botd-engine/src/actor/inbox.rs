@@ -121,6 +121,26 @@ impl Actor {
         }
     }
 
+    pub(super) async fn restricted_turn(&self, turn: TurnId) -> Result<bool, Fatal> {
+        let Some(bot) = self.role().bot() else {
+            return Ok(false);
+        };
+        let carried = self
+            .state
+            .thread()
+            .and_then(|t| t.carried_source(turn))
+            .and_then(|source| source.task());
+        let worker = self.role().task();
+        if carried.is_none() && worker.is_none() {
+            return Ok(false);
+        }
+        let state = self.bot_stream(bot).await?;
+        Ok(worker
+            .into_iter()
+            .chain(carried)
+            .any(|task| state.bot().and_then(|b| b.local_task(task)).is_none()))
+    }
+
     /// Whether an item from `source` no longer matters to this thread: it is
     /// about a task that has ended or a thought the bot filed, or the thread
     /// is a worker whose task has ended.
@@ -138,7 +158,7 @@ impl Actor {
                 .and_then(|b| b.capture(capture))
                 .is_some_and(|c| c.filed().is_none()),
             About::Task(task) => record
-                .and_then(|b| b.task(task))
+                .and_then(|b| b.local_task(task))
                 .is_some_and(|t| t.phase().is_open()),
         })
     }
@@ -210,7 +230,7 @@ impl Actor {
         let Some(record) = state.bot() else {
             return Ok(None);
         };
-        if !record.task(task).is_some_and(|t| t.phase().is_open()) {
+        if !record.local_task(task).is_some_and(|t| t.phase().is_open()) {
             return Ok(None);
         }
         let to = match self.role() {

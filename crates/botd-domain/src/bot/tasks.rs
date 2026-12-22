@@ -93,16 +93,7 @@ impl Bot {
                 title,
                 brief,
             } => {
-                let project = self.open_in(*parent)?.project;
-                self.add_task(Task::new(
-                    *task,
-                    Some(*parent),
-                    title,
-                    brief,
-                    project,
-                    TaskPhase::Working,
-                    at,
-                ))?;
+                self.add_child(*task, *parent, title, brief, at)?;
             }
             BotEvent::TaskCreated {
                 task,
@@ -173,6 +164,32 @@ impl Bot {
         Ok(())
     }
 
+    /// A replayed subtask keeps its parent’s peer restriction.
+    fn add_child(
+        &mut self,
+        task: TaskId,
+        parent: TaskId,
+        title: &str,
+        brief: &str,
+        at: Timestamp,
+    ) -> Result<(), Ignored> {
+        let root = self.open_in(parent)?;
+        let mut child = Task::new(
+            task,
+            Some(parent),
+            title,
+            brief,
+            root.project,
+            TaskPhase::Working,
+            at,
+        );
+        if root.peer_command.is_some() {
+            child.peer_command = root.peer_command;
+            child.hops = root.hops;
+        }
+        self.add_task(child)
+    }
+
     /// A worker on an open task, once.
     fn add_worker(&mut self, task: TaskId, worker: Worker, at: Timestamp) -> Result<(), Ignored> {
         if self.worker(worker.thread).is_some() {
@@ -212,6 +229,7 @@ impl Bot {
     pub(super) fn known_task(&self, id: TaskId) -> Result<&Task, Rejection> {
         self.tasks
             .get(&id)
+            .filter(|task| task.peer_command.is_none())
             .ok_or(Rejection::NoSuchTask { task: id })
     }
 
@@ -271,7 +289,11 @@ impl Bot {
         after: &[TaskLink],
     ) -> Result<Vec<BotEvent>, Rejection> {
         if let Some(existing) = self.tasks.get(&task) {
-            return already(existing.filed_as(None, title, brief) && existing.project == project);
+            return already(
+                existing.peer_command.is_none()
+                    && existing.filed_as(None, title, brief)
+                    && existing.project == project,
+            );
         }
         if self.removed {
             return Err(Rejection::Removed);

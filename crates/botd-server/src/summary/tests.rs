@@ -632,3 +632,39 @@ fn a_note_on_a_task_is_a_journal_line_of_its_own_kind() {
     );
     assert_eq!(detail.summary.doing, None, "a note is not progress");
 }
+
+#[test]
+fn a_foreign_submission_is_not_a_local_summary_or_task_detail() {
+    use botd_domain::{Address, BotEvent, DaemonName, Identity};
+    let mut log = started_task();
+    let peer_task = TaskId::from_u128(0x7b);
+    let sender = DaemonName::new("mac").unwrap();
+    let local = Identity::new(DaemonName::new("nas").unwrap(), "owner");
+    let record = RecordedEvent {
+        sequence: Sequence(log.sequence + 1),
+        version: log.bot.version().next(),
+        command: CommandId::from_u128(42),
+        recorded_at: Timestamp(log.at + 1),
+        origin: Some(local.daemon_origin(&[
+            Address::new("ana", &sender).unwrap(),
+            Address::new("reviewer", &sender).unwrap(),
+        ])),
+        event: Event::Bot {
+            bot: BOT,
+            event: BotEvent::TaskSubmitted {
+                task: peer_task,
+                title: "private".to_owned(),
+                brief: "peer work".to_owned(),
+                project: None,
+            },
+        },
+    };
+    assert_eq!(log.model.apply(&record), botd_domain::ApplyOutcome::Applied);
+    let update = log
+        .shell
+        .update(&log.model, &record.event, record.recorded_at);
+    assert_eq!(update.changes.len(), 0);
+    assert_eq!(log.shell.snapshot().tasks.len(), 1);
+    assert!(log.shell.task_detail(&log.model, TASK).is_some());
+    assert!(log.shell.task_detail(&log.model, peer_task).is_none());
+}

@@ -228,6 +228,7 @@ pub struct Task {
     pub(crate) after: std::collections::BTreeMap<TaskId, OrderKind>,
     /// Where a task another bot handed over came from.
     pub(crate) handed_from: Option<HandedFrom>,
+    pub(crate) peer_command: Option<crate::CommandId>,
     /// How many bot-to-bot steps led to the task, for one handed over.
     pub(crate) hops: Hops,
     pub(crate) created_at: Timestamp,
@@ -256,6 +257,7 @@ impl Task {
             workers: Vec::new(),
             after: std::collections::BTreeMap::new(),
             handed_from: None,
+            peer_command: None,
             hops: Hops::ZERO,
             created_at: at,
             updated_at: at,
@@ -278,6 +280,11 @@ impl Task {
     /// Where the task came from, when another bot handed it over.
     pub const fn handed_from(&self) -> Option<&HandedFrom> {
         self.handed_from.as_ref()
+    }
+
+    /// The local submission command for a task requiring peer authorization.
+    pub const fn peer_command(&self) -> Option<crate::CommandId> {
+        self.peer_command
     }
 
     /// How many bot-to-bot steps led to the task.

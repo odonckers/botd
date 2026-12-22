@@ -659,6 +659,7 @@ pub(crate) fn fold_stream<S: Stream>(
         if page.is_empty() {
             return Ok(state);
         }
+        let mut peer = peer_submissions(db, &page)?;
         for recorded in page {
             if recorded.version != state.version().next() {
                 return Err(StoreError::corrupt(format!(
@@ -675,6 +676,9 @@ pub(crate) fn fold_stream<S: Stream>(
             })?;
             if let Err(reason) = state.fold(&event, recorded.recorded_at) {
                 ignored(recorded.sequence, reason);
+            }
+            if let Some((task, hops)) = peer.remove(&recorded.command) {
+                state.bind_peer(task, recorded.command, hops)?;
             }
         }
     }
@@ -715,4 +719,67 @@ pub(crate) fn receipt(
         recorded_at: Timestamp(row.try_get(1)?),
         outcome,
     }))
+}
+
+/// Resolve one bounded page using the private local-command index. Never let
+/// an ordinary inbox treat a foreign submission with missing evidence as local.
+fn peer_submissions(
+    db: &mut Transaction<'_>,
+    page: &[RecordedEvent],
+) -> Result<
+    std::collections::HashMap<CommandId, (botd_domain::TaskId, botd_domain::Hops)>,
+    StoreError,
+> {
+    use botd_domain::{BotEvent, Hops, TaskId};
+    use std::collections::HashMap;
+    let mut submissions = HashMap::new();
+    for record in page {
+        if let Event::Bot {
+            event: BotEvent::TaskSubmitted { task, .. },
+            ..
+        } = &record.event
+        {
+            submissions.insert(record.command, (*task, record.origin.as_ref()));
+        }
+    }
+    let mut peers = HashMap::new();
+    if submissions.is_empty() {
+        return Ok(peers);
+    }
+    let commands: Vec<_> = submissions.keys().map(ToString::to_string).collect();
+    let invalid = || StoreError::corrupt("inconsistent peer task submission");
+    for row in db.query(
+        "SELECT local_command, task_id FROM peer_receipts WHERE local_command = ANY($1)",
+        params![commands],
+    )? {
+        let command: CommandId = parse(&row, 0)?;
+        let task: TaskId = parse(&row, 1)?;
+        let (expected, origin) = submissions.remove(&command).ok_or_else(invalid)?;
+        let origin = origin.ok_or_else(invalid)?;
+        let chain = origin.on_behalf_of();
+        if expected != task
+            || !origin.author().is_daemon()
+            || !matches!(origin.via(), botd_domain::Via::Daemon)
+            || chain.len() < 2
+            || chain
+                .iter()
+                .any(|actor| actor.daemon_name() == origin.author().daemon_name())
+        {
+            return Err(invalid());
+        }
+        peers.insert(
+            command,
+            (
+                task,
+                Hops::new(u32::try_from(chain.len() - 1).map_err(|_| invalid())?),
+            ),
+        );
+    }
+    if submissions
+        .values()
+        .any(|(_, origin)| origin.is_some_and(Origin::carries_foreign_work))
+    {
+        return Err(invalid());
+    }
+    Ok(peers)
 }

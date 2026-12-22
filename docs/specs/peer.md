@@ -86,3 +86,11 @@ Recover the original delivery, resolved scope, remote parent and incoming hop co
 Release the initial admission guard before queueing a write. The store takes its PostgreSQL writer lock first. Only then may the writer acquire the current enrollment and policy guard. A busy or unavailable guard must deny the operation without waiting for another store job. Never hold a service guard while waiting for a store job or network I/O.
 
 Under that guard, check the original authenticated request against current grants, actor bindings, policy generation and time before consulting a receipt. Compare the resolved delivery, complete scope and work to the queued request. Repeat the check with fresh time immediately before committing a new task or returning a duplicate. Failure rolls back all staged writes. Keep the guard through transaction completion. Check current authorization again before any external disclosure. Local audit records may distinguish reasons for denial. A peer must not learn whether a refused command already exists.
+
+### Local execution boundary
+
+For each stored bot submission, match the local command to its private receipt when loading the bot stream. Restore the local submission command and the incoming hop count on the task. Keep these tasks out of local inbox delivery, standing thread reconstruction, ordinary worker creation and local task decisions. A receiver daemon acting for remote addresses without a matching receipt is an inconsistent submission. Fail the load instead of treating the work as local.
+
+The private receipt is the source of routing information. A rebuilt task with a command and hop count still needs a verified source and live permissions before execution. Until an authorized peer dispatch path exists, leave these tasks queued. A generic local inbox effect cannot activate them. Do not use a local bot ID to return their outcomes.
+
+A queued turn can survive a stop between inbox delivery and turn start. Before starting it, check the carried task and the worker role against the loaded bot. Cancel a restricted turn and drop its carried item without invoking a harness. During replay a subtask inherits the peer restriction and incoming count. Removing the receiving bot closes every open task tree, including those excluded from local execution, so revival cannot reopen earlier work.

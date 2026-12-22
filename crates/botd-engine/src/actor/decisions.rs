@@ -35,7 +35,7 @@ impl Actor {
         };
         let command = match about {
             Subject::Task(task) => bot
-                .task(task)
+                .local_task(task)
                 .filter(|t| t.phase() == TaskPhase::Queued)
                 .map(|t| bots::task_item(self.id, t, &self.shared.bots.directory())),
             Subject::Capture(capture) => self

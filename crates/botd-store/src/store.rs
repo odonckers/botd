@@ -175,7 +175,7 @@ impl Store {
         batch: Batch<S::Event>,
     ) -> Result<Committed<S>, CommitError> {
         let mut tx = self.conn.begin_write()?;
-        let committed = commit_batch(&mut tx, &self.sink, state, batch)?;
+        let committed = commit_local(&mut tx, &self.sink, state, batch)?;
         tx.commit()?;
         Ok(committed)
     }
@@ -200,7 +200,7 @@ impl Store {
         for (state, batch) in batches {
             // Dropping a savepoint rolls back what the batch wrote.
             let mut savepoint = tx.transaction()?;
-            match commit_batch(&mut savepoint, &self.sink, state, batch) {
+            match commit_local(&mut savepoint, &self.sink, state, batch) {
                 Ok(committed) => {
                     savepoint.commit()?;
                     results.push(Ok(committed));
@@ -358,6 +358,33 @@ fn rebuild_in(tx: &mut Transaction<'_>) -> Result<RebuildReport, StoreError> {
 
 /// Checks and writes one batch inside the caller's transaction or savepoint.
 /// On an error the caller rolls back what it wrote.
+fn commit_local<S: Stream>(
+    db: &mut Transaction<'_>,
+    sink: &StepSink,
+    state: S,
+    batch: Batch<S::Event>,
+) -> Result<Committed<S>, CommitError> {
+    if matches!(state.stream_id(), StreamId::Bot(_))
+        && batch.origin.carries_foreign_work()
+        && let Decision::Accept { events, .. } = &batch.decision
+        && let Some(index) = events.iter().position(|event| {
+            matches!(
+                state.wrap(event.clone()),
+                Event::Bot {
+                    event: botd_domain::BotEvent::TaskSubmitted { .. },
+                    ..
+                }
+            )
+        })
+    {
+        return Err(CommitError::Unencodable {
+            index,
+            reason: "foreign task requires a peer receipt".into(),
+        });
+    }
+    commit_batch(db, sink, state, batch)
+}
+
 fn commit_batch<S: Stream>(
     db: &mut Transaction<'_>,
     sink: &StepSink,
@@ -366,7 +393,17 @@ fn commit_batch<S: Stream>(
 ) -> Result<Committed<S>, CommitError> {
     let stream = state.stream_id();
     if let Some(receipt) = read::receipt(db, batch.command)? {
-        if receipt.stream != stream {
+        // Peer retries have their own guarded lookup. A local command must
+        // never take the ordinary same-stream shortcut for that receipt.
+        if receipt.stream != stream
+            || (matches!(stream, StreamId::Bot(_))
+                && db
+                    .query_opt(
+                        "SELECT 1 FROM peer_receipts WHERE local_command = $1",
+                        params![batch.command.to_string()],
+                    )?
+                    .is_some())
+        {
             return Err(CommitError::CommandIdTaken {
                 command: batch.command,
                 stream: receipt.stream,
