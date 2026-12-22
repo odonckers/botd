@@ -25,19 +25,30 @@ pub struct PeerTask {
 }
 
 impl PeerTask {
-    fn derive(&self, namespace: u128) -> Uuid {
+    fn derive(delivery: Delivery, namespace: u128) -> Uuid {
         let mut key = [0; 32];
-        key[..16].copy_from_slice(self.delivery.issuer.as_bytes());
-        key[16..].copy_from_slice(self.delivery.command.as_uuid().as_bytes());
+        key[..16].copy_from_slice(delivery.issuer.as_bytes());
+        key[16..].copy_from_slice(delivery.command.as_uuid().as_bytes());
         Uuid::new_v5(&Uuid::from_u128(namespace), &key)
     }
 
     pub fn local_command(&self) -> CommandId {
-        CommandId::from_uuid(self.derive(0x626f_7464_7065_6572_8000_0000_0000_0001))
+        CommandId::from_uuid(Self::derive(
+            self.delivery,
+            0x626f_7464_7065_6572_8000_0000_0000_0001,
+        ))
     }
 
     pub fn task_id(&self) -> TaskId {
-        TaskId::from_uuid(self.derive(0x626f_7464_7065_6572_8000_0000_0000_0002))
+        Self::task_id_for(self.delivery)
+    }
+
+    /// Correlate a receipt with a sent command. This grants no authority.
+    pub fn task_id_for(delivery: Delivery) -> TaskId {
+        TaskId::from_uuid(Self::derive(
+            delivery,
+            0x626f_7464_7065_6572_8000_0000_0000_0002,
+        ))
     }
 
     fn canonical(&self) -> Result<String, StoreError> {

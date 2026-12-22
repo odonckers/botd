@@ -590,6 +590,20 @@ impl LinkPair {
             .await
     }
 
+    fn attempt(&self) -> Attempt<'_> {
+        let outbound = &self.outbound;
+        Attempt {
+            route: &outbound.route,
+            scope: &outbound.link[0].scope,
+            command: CommandId::from_u128(6),
+            enrollment: outbound.enrollment,
+            revision: outbound.revision,
+            generation: outbound.generation,
+            now: Timestamp(10),
+            hops: Hops::new(1),
+        }
+    }
+
     async fn receive(&self, work: &Handoff) -> botd_server::links::transport::Pending {
         let Self {
             links,
@@ -600,16 +614,7 @@ impl LinkPair {
             nas,
             ..
         } = self;
-        let attempt = Attempt {
-            route: &outbound.route,
-            scope: &outbound.link[0].scope,
-            command: CommandId::from_u128(6),
-            enrollment: outbound.enrollment,
-            revision: outbound.revision,
-            generation: outbound.generation,
-            now: Timestamp(10),
-            hops: Hops::new(1),
-        };
+        let attempt = self.attempt();
         let (sender, receiver) = (mac.endpoint(), nas.endpoint());
         let (from, to) = (mac.remote(), nas.remote());
 
@@ -622,6 +627,105 @@ impl LinkPair {
         .unwrap();
         pending
     }
+
+    async fn request(
+        &self,
+        work: &Handoff,
+        handle: impl AsyncFnOnce(botd_server::links::transport::Incoming),
+    ) -> std::io::Result<TaskId> {
+        let (client, server) = sockets().await;
+        let (sender, receiver) = (self.mac.endpoint(), self.nas.endpoint());
+        let (from, to) = (self.mac.remote(), self.nas.remote());
+        let attempt = self.attempt();
+        let (result, ()) = tokio::join!(
+            sender.request_handoff(
+                client,
+                &to,
+                self.token.expose(),
+                &self.outbound,
+                &attempt,
+                work
+            ),
+            async {
+                let incoming = receiver
+                    .receive_handoff(
+                        server,
+                        &from,
+                        Arc::clone(&self.links),
+                        Arc::clone(&self.policy),
+                    )
+                    .await
+                    .unwrap();
+                handle(incoming).await;
+            }
+        );
+        result
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_acknowledgement_requires_a_current_link_even_on_replay() {
+    let db = botd_engine::testing::TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let work = build_request();
+
+    // Commit durably but lose the reply. The TLS handshake alone cannot
+    // tell the sender that the recipient accepted the task.
+    let lost = pair
+        .request(&work, async |incoming| {
+            drop(incoming.commit(&engine).await.unwrap());
+        })
+        .await;
+    assert!(lost.is_err(), "{lost:?}");
+    let committed = db.session().scalar("SELECT task_id FROM peer_receipts");
+    engine.shutdown().await;
+    drop(engine);
+
+    let pair = pair.reopen(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let task = pair
+        .request(&work, async |incoming| {
+            incoming
+                .commit(&engine)
+                .await
+                .unwrap()
+                .send()
+                .await
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    assert_eq!(task.to_string(), committed);
+
+    let mut changed = work.clone();
+    changed.brief = "A different request under the same command".into();
+    let conflict = pair
+        .request(&changed, async |incoming| {
+            assert!(matches!(
+                incoming.commit(&engine).await,
+                Err(botd_engine::PeerError::Conflict)
+            ));
+        })
+        .await;
+    assert!(conflict.is_err(), "{conflict:?}");
+
+    let revoked = pair
+        .request(&work, async |incoming| {
+            let reply = incoming.commit(&engine).await.unwrap();
+            pair.links
+                .try_lock()
+                .unwrap()
+                .revoke(&pair.mac.authority, pair.version)
+                .unwrap();
+            assert!(reply.send().await.is_err());
+        })
+        .await;
+    assert!(revoked.is_err(), "{revoked:?}");
+    assert_one_queued_task(&engine, &db, task).await;
+    engine.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -847,4 +951,53 @@ async fn dropping_the_waiter_during_a_write_cannot_strand_the_publication() {
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
     ));
     engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prepared_reply_expires_on_policy_directory_or_engine_change() {
+    let db = botd_engine::testing::TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let work = build_request();
+
+    let changed = pair
+        .request(&work, async |incoming| {
+            let reply = incoming.commit(&engine).await.unwrap();
+            pair.policy.try_lock().unwrap().generation = Uuid::now_v7();
+            assert!(reply.send().await.is_err());
+        })
+        .await;
+    assert!(changed.is_err());
+
+    // Even an identical replacement may have removed and restored access.
+    let reloaded = pair
+        .request(&work, async |incoming| {
+            let reply = incoming.commit(&engine).await.unwrap();
+            let failures = engine
+                .set_bots(botd_engine::BotsConfig {
+                    declared: vec![builder_decl(root.path())],
+                    max_hops: Hops::new(1),
+                    ..botd_engine::BotsConfig::default()
+                })
+                .await;
+            assert!(failures.is_empty());
+            assert!(reply.send().await.is_err());
+        })
+        .await;
+    assert!(reloaded.is_err());
+
+    let stopped = pair
+        .request(&work, async |incoming| {
+            let reply = incoming.commit(&engine).await.unwrap();
+            engine.shutdown().await;
+            assert!(reply.send().await.is_err());
+        })
+        .await;
+    assert!(stopped.is_err());
+    assert_eq!(
+        db.session().scalar("SELECT count(*) FROM peer_receipts"),
+        "1"
+    );
 }

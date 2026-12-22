@@ -53,7 +53,7 @@ No pairing exchange, service listener or command dispatch is specified here.
 
 ## Handoff request v1
 
-After successful peer authentication, one connection carries at most one handoff request. Write an unsigned big-endian 32-bit length followed by exactly that many bytes of UTF-8 JSON. Reject zero or more than 131072 bytes before allocating the body. Allow ten seconds for the frame after authentication. Close the connection after reading one frame or on any error. There is no application acknowledgment in this first exchange. A completed local write does not prove acceptance. Never automatically generate a new command ID after an uncertain result.
+After successful peer authentication, one connection carries at most one handoff request. Write an unsigned big-endian 32-bit length followed by exactly that many bytes of UTF-8 JSON. Reject zero or more than 131072 bytes before allocating the body. Allow ten seconds for the frame after authentication. The write-only API closes after one request. The acknowledged API permits one acceptance on the same authenticated connection. Close on any error. A completed local write does not prove acceptance. Never automatically generate a new command ID after an uncertain result.
 
 The object has exactly these fields. Reject unknown fields, duplicate fields and unsupported versions. UUIDs are strings. No ID may be nil.
 
@@ -132,3 +132,19 @@ Resolve the frame under nonblocking guards, drop them and enqueue the owned requ
 Record a fresh task without local delivery effects. Publish its committed batch once to trusted engine readers from the writer, retaining the original qualified acting chain. The shell and local runner continue to withhold it. Replays return the prior result without a second publication. A cancelled waiter cannot undo a committed submission.
 
 Apply both the live directory's hop limit and the link's limit. Deny ambiguous IDs, ambiguous names and recipients retained only because a configuration file could not be read. A previous private declaration cannot replace current evidence of permission.
+
+
+### Acceptance reply v1
+
+The acknowledged path keeps the authenticated TLS connection with the original frame through commit. The server may return one 68-byte acceptance after a durable fresh or duplicate submission. Recheck the same live directory, link, policy generation, expiry and exact request immediately before releasing the reply. Drop the guards before waiting for network I/O. Never move a prepared acceptance onto another connection. If authorization fails, close without an application reply. Do not disclose denial reasons, receipt existence, titles, prompts or a duplicate flag.
+
+Use the following byte layout, with UUIDs in network byte order.
+
+| Offset | Size | Value |
+| --- | --- | --- |
+| 0 | 4 | ASCII `BDA1` |
+| 4 | 16 | Original sender command UUID |
+| 20 | 16 | Receiver task UUID derived by Receiver transaction v1 |
+| 36 | 32 | SHA-256 of the exact JSON request bytes, excluding the length prefix |
+
+Require an exact match, followed by TLS close notification. Authentication is supplied by the existing mutually authenticated TLS session. The digest correlates the payload. Enforce a ten-second deadline for the entire reply including close. An absent, truncated, trailing, malformed or mismatched reply leaves the sender uncertain. The sender must retain the original immutable request and command for reconciliation. Never infer execution or permission to retrieve results from acceptance.

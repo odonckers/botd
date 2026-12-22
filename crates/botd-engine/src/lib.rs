@@ -89,7 +89,7 @@ pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 pub use crate::bots::{BotDecl, BotFailure, BotsConfig, ProjectModels};
 pub use crate::captures::{CaptureRequest, Captured};
 pub use crate::configure::{BotForm, ConfigError, Folder, FormEdit, Made, Planned};
-pub use crate::peer::{PeerAccepted, PeerAuthority, PeerError, PeerTask};
+pub use crate::peer::{PeerAccepted, PeerAuthority, PeerError, PeerReceipt, PeerTask};
 pub use crate::sessions::SessionCount;
 pub use crate::steps::ActivityConfig;
 pub use crate::tasks::{Handed, SubmitError, Submitted, TaskRequest};

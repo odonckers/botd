@@ -6,6 +6,9 @@ use botd_domain::{
     Address, CommandId, Hops, MAX_CHAIN, TEXT_LIMIT, TITLE_LIMIT, TaskId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+mod reply;
+pub use reply::{Incoming, PreparedReply};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -99,7 +102,7 @@ impl Frame {
                 .zip(&scope.bots)
                 .all(|(claim, actor)| claim.matches(actor))
     }
-    async fn read(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<Self> {
+    async fn read(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<(Self, [u8; 32])> {
         let size = reader.read_u32().await? as usize;
         if !(1..=LIMIT).contains(&size) {
             return Err(malformed());
@@ -132,7 +135,7 @@ impl Frame {
             return Err(malformed());
         }
         frame.work.validate()?;
-        Ok(frame)
+        Ok((frame, Sha256::digest(&body).into()))
     }
 }
 
@@ -252,6 +255,23 @@ impl Endpoint {
         attempt: &Attempt<'_>,
         work: &Handoff,
     ) -> io::Result<()> {
+        let (mut stream, _) = self
+            .write_handoff(socket, receiver, token, policy, attempt, work)
+            .await?;
+        timeout(DEADLINE, stream.shutdown())
+            .await
+            .map_err(|_| io::ErrorKind::TimedOut)?
+    }
+
+    async fn write_handoff(
+        &self,
+        socket: TcpStream,
+        receiver: &Remote,
+        token: &[u8; 32],
+        policy: &Policy,
+        attempt: &Attempt<'_>,
+        work: &Handoff,
+    ) -> io::Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32])> {
         if attempt.route.from != self.local.authority
             || attempt.route.to != receiver.authority
             || attempt.scope.action != Action::HandOff
@@ -294,7 +314,8 @@ impl Endpoint {
         timeout(DEADLINE, async {
             stream.write_u32(size).await?;
             stream.write_all(&bytes).await?;
-            stream.shutdown().await
+            stream.flush().await?;
+            Ok((stream, Sha256::digest(&bytes).into()))
         })
         .await
         .map_err(|_| io::ErrorKind::TimedOut)?
@@ -308,6 +329,23 @@ impl Endpoint {
         registry: &Mutex<Registry>,
         generation: Uuid,
     ) -> io::Result<Pending> {
+        let (pending, _, _) = self
+            .read_frame(socket, sender, registry, generation)
+            .await?;
+        Ok(pending)
+    }
+
+    async fn read_frame(
+        &self,
+        socket: TcpStream,
+        sender: &Remote,
+        registry: &Mutex<Registry>,
+        generation: Uuid,
+    ) -> io::Result<(
+        Pending,
+        [u8; 32],
+        tokio_rustls::server::TlsStream<TcpStream>,
+    )> {
         let (mut stream, session) = self.accept(socket, sender, registry).await?;
         timeout(DEADLINE, async {
             let version = inspect(registry, |links| {
@@ -317,13 +355,17 @@ impl Endpoint {
                 links.version(&session.peer).ok_or_else(refused)
             })
             .await?;
-            let frame = Frame::read(&mut stream).await?;
-            Ok(Pending {
-                frame,
-                session,
-                version,
-                generation,
-            })
+            let (frame, digest) = Frame::read(&mut stream).await?;
+            Ok((
+                Pending {
+                    frame,
+                    session,
+                    version,
+                    generation,
+                },
+                digest,
+                stream,
+            ))
         })
         .await
         .map_err(|_| io::ErrorKind::TimedOut)?
@@ -345,7 +387,7 @@ mod tests {
         })
     }
 
-    async fn parse(bytes: &[u8]) -> io::Result<Frame> {
+    async fn parse(bytes: &[u8]) -> io::Result<(Frame, [u8; 32])> {
         let mut wire = u32::try_from(bytes.len()).unwrap().to_be_bytes().to_vec();
         wire.extend(bytes);
         Frame::read(&mut wire.as_slice()).await

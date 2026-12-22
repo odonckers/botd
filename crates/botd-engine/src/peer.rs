@@ -1,12 +1,13 @@
 //! Durable acceptance only. No local inbox or runner is authorized by a peer receipt.
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use botd_domain::federation::{Denial, Subject};
-use botd_domain::{BotEngineCommand, BotStream, TaskId};
+use botd_domain::{BotEngineCommand, BotStream, CommandId, TaskId};
 pub use botd_store::PeerTask;
 use botd_store::{Batch, Decision, Outcome, PeerCommitError};
 
-use crate::{Engine, now, stream};
+use crate::access::Directory;
+use crate::{Engine, Shared, now, stream};
 
 /// A trusted receiver with an authenticated frame and live policy.
 /// Both operations must be synchronous, nonblocking and free of store I/O.
@@ -22,6 +23,42 @@ pub trait PeerAuthority: Send + 'static {
 pub struct PeerAccepted {
     pub task: TaskId,
     pub duplicate: bool,
+}
+
+/// An accepted handoff awaiting a fresh disclosure decision. Keeping a
+/// receipt must not keep a stopped engine or its database writer alive.
+pub struct PeerReceipt<A> {
+    engine: Weak<Shared>,
+    directory: Arc<Directory>,
+    authority: A,
+    request: PeerTask,
+    accepted: PeerAccepted,
+}
+
+impl<A: PeerAuthority> PeerReceipt<A> {
+    /// Check immediately before writing a reply to the authenticated peer.
+    /// Return only the sender's command and the receiver's task. No guard
+    /// is held during the write. Retry this check for each new attempt.
+    pub fn authorize_reply(&self) -> Result<(CommandId, TaskId), PeerError> {
+        let engine = self.engine.upgrade().ok_or(PeerError::Unavailable)?;
+        let actors = engine
+            .actors
+            .try_lock()
+            .map_err(|_| PeerError::Unavailable)?;
+        if actors.stopping {
+            return Err(PeerError::Unavailable);
+        }
+        let current = engine.bots.try_directory().ok_or(Denial::ChangedPolicy)?;
+        if !Arc::ptr_eq(&current, &self.directory) {
+            return Err(Denial::ChangedPolicy.into());
+        }
+        let guard = self.authority.acquire()?;
+        let actual = self.authority.resolve(&guard)?;
+        if !same_request(&actual, &self.request) {
+            return Err(Denial::ChangedPolicy.into());
+        }
+        Ok((self.request.delivery.command, self.accepted.task))
+    }
 }
 
 /// Local diagnostics only. Never serialize these to the other endpoint.
@@ -87,6 +124,15 @@ impl Engine {
         &self,
         authority: impl PeerAuthority,
     ) -> Result<PeerAccepted, PeerError> {
+        Ok(self.accept_peer_for_reply(authority).await?.accepted)
+    }
+
+    /// Accept as for [`Self::accept_peer`], retaining the authenticated
+    /// request and live authority for [`PeerReceipt::authorize_reply`].
+    pub async fn accept_peer_for_reply<A: PeerAuthority>(
+        &self,
+        authority: A,
+    ) -> Result<PeerReceipt<A>, PeerError> {
         let directory = Arc::clone(
             &*self
                 .shared
@@ -168,9 +214,15 @@ impl Engine {
                             .collect(),
                     );
                 }
-                Ok(PeerAccepted {
-                    task,
-                    duplicate: committed.duplicate,
+                Ok(PeerReceipt {
+                    engine: Arc::downgrade(&shared),
+                    directory,
+                    authority,
+                    request,
+                    accepted: PeerAccepted {
+                        task,
+                        duplicate: committed.duplicate,
+                    },
                 })
             })
             .await

@@ -17,7 +17,7 @@ use tokio_rustls::{TlsAcceptor, TlsConnector, client, server};
 
 use super::{Binding, Registry, Session};
 mod handoff;
-pub use handoff::{Handoff, Pending};
+pub use handoff::{Handoff, Incoming, Pending, PreparedReply};
 
 const PROTOCOL: &[u8] = b"botd-peer/1";
 const DEADLINE: Duration = Duration::from_secs(10);
