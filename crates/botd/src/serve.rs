@@ -462,6 +462,15 @@ impl Serve {
 
 /// Runs the server in the foreground until SIGINT or SIGTERM.
 pub fn serve(args: &Serve, flags: &[String]) -> ExitCode {
+    if (args.receiver.is_some() || args.directory.is_some())
+        && let Err(code) = crate::peer_admin::require_owner()
+    {
+        return code;
+    }
+    run_server(args, flags)
+}
+
+fn run_server(args: &Serve, flags: &[String]) -> ExitCode {
     // Started in the background, as auto-start does with no standard
     // input, the server leaves the session of the terminal it came from,
     // so closing that terminal does not end it. Under a service manager it

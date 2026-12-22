@@ -15,6 +15,8 @@ pub mod help;
 pub mod log;
 pub mod memory;
 pub mod paths;
+pub mod peer_admin;
+pub mod peer_send;
 pub mod project;
 pub mod reload;
 pub mod serve;

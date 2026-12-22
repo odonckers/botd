@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use botd_domain::Hops;
-use botd_domain::federation::{Actor, Grant, Policy, Route, Subject};
+use botd_domain::federation::{Actor, Authority, Grant, Policy, Route, Subject};
 use rustix::fs::{Mode, OFlags, open, openat};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::CertifiedKey;
@@ -23,7 +23,7 @@ use super::{Binding, Grants, Ingress, Registry, Version, invalid, private};
 
 const LIMIT: u64 = 1024 * 1024;
 
-fn read(directory: &File, name: &str) -> io::Result<Vec<u8>> {
+pub(super) fn read(directory: &File, name: &str) -> io::Result<Vec<u8>> {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let file = File::from(openat(directory, name, flags, Mode::empty())?);
     private(&file, false)?;
@@ -54,19 +54,13 @@ struct Settings {
 
 impl Settings {
     fn load(directory: &File, config: &botd_config::Config) -> io::Result<Self> {
-        let bytes = read(directory, "receiver.json")?;
-        let malformed = |_| invalid("invalid receiver profile");
-        // Decode typed fields first to reject duplicates, then reject positional
-        // encodings of structs, including those nested inside grants.
-        let settings: Self = serde_json::from_slice(&bytes).map_err(malformed)?;
-        let document: serde_json::Value = serde_json::from_slice(&bytes).map_err(malformed)?;
+        let settings: Self = strict(directory, "receiver.json")?;
         if settings.version != 1
             || !settings.listen.ip().is_loopback()
             || !settings.local.valid()
             || !settings.sender.valid()
             || settings.local.overlaps(&settings.sender)
             || &settings.local.name != crate::info::identity(config).daemon()
-            || serde_json::to_value(&settings).map_err(malformed)? != document
         {
             return Err(invalid("invalid receiver profile or local identity"));
         }
@@ -97,19 +91,28 @@ impl Settings {
     }
 }
 
-fn endpoint(directory: &File, local: &Binding) -> io::Result<Endpoint> {
-    let cert = CertificateDer::from(read(directory, "receiver.der")?);
-    let key = PrivateKeyDer::try_from(read(directory, "receiver.pk8")?)
-        .map_err(|_| invalid("invalid receiver private key"))?;
+pub(super) fn endpoint(directory: &File, local: &Binding) -> io::Result<Endpoint> {
+    key_pair(directory, local, "receiver.der", "receiver.pk8")
+}
+
+pub(super) fn key_pair(
+    directory: &File,
+    local: &Binding,
+    cert_file: &str,
+    key_file: &str,
+) -> io::Result<Endpoint> {
+    let cert = CertificateDer::from(read(directory, cert_file)?);
+    let key = PrivateKeyDer::try_from(read(directory, key_file)?)
+        .map_err(|_| invalid("invalid peer private key"))?;
     if !matches!(key, PrivateKeyDer::Pkcs8(_)) {
-        return Err(invalid("receiver key must be PKCS#8 DER"));
+        return Err(invalid("peer key must be PKCS#8 DER"));
     }
     let provider = rustls::crypto::aws_lc_rs::default_provider();
     CertifiedKey::from_der(vec![cert.clone()], key.clone_key(), &provider)
         .and_then(|pair| pair.keys_match())
-        .map_err(|_| invalid("receiver certificate and key do not match"))?;
+        .map_err(|_| invalid("peer certificate and key do not match"))?;
     Endpoint::new(local.authority(), cert, key)
-        .map_err(|_| invalid("invalid receiver certificate or binding"))
+        .map_err(|_| invalid("invalid peer certificate or binding"))
 }
 
 /// Holds the registry and journal locks until attached or dropped.
@@ -194,4 +197,68 @@ impl ReceiverProfile {
         )
         .await
     }
+}
+
+/// A locked snapshot of the proposed replacement. The reviewed entries
+/// cannot change if the external proposal file is edited during the prompt.
+pub struct GrantChange {
+    registry: Registry,
+    sender: Authority,
+    version: Version,
+    entries: Vec<Grant>,
+}
+
+impl GrantChange {
+    pub fn open(
+        directory: &Path,
+        expected: &Authority,
+        sender: &Authority,
+        version: Version,
+    ) -> io::Result<Self> {
+        let registry = super::enrollment::registry(directory, expected)?;
+        if registry.version(sender) != Some(version) {
+            return Err(invalid("stale peer enrollment or grant revision"));
+        }
+        let entries: Vec<Grant> = strict(&registry.directory, "grants.json")?;
+        let grants = Grants {
+            revision: version.revision,
+            entries,
+        };
+        grants.validate(&Route {
+            from: sender.clone(),
+            to: expected.clone(),
+        })?;
+        Ok(Self {
+            registry,
+            sender: sender.clone(),
+            version,
+            entries: grants.entries,
+        })
+    }
+
+    pub fn entries(&self) -> &[Grant] {
+        &self.entries
+    }
+
+    pub fn apply(mut self) -> io::Result<Version> {
+        self.registry
+            .replace_grants(&self.sender, self.version, self.entries)
+    }
+}
+
+pub(super) fn strict<T: serde::de::DeserializeOwned + Serialize>(
+    root: &File,
+    name: &str,
+) -> io::Result<T> {
+    decode(&read(root, name)?)
+}
+
+pub(super) fn decode<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> io::Result<T> {
+    let malformed = |_| invalid("invalid peer profile document");
+    let parsed: T = serde_json::from_slice(bytes).map_err(malformed)?;
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(malformed)?;
+    if serde_json::to_value(&parsed).map_err(malformed)? != value {
+        return Err(invalid("expected named peer profile fields"));
+    }
+    Ok(parsed)
 }

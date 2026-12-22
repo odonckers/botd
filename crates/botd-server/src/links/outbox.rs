@@ -105,6 +105,19 @@ impl Outbox {
     pub fn open(directory: &Path, local: &Authority) -> io::Result<Self> {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         let directory = File::from(open(directory, flags | OFlags::DIRECTORY, Mode::empty())?);
+        Self::load(directory, local)
+    }
+
+    pub(super) fn open_child(root: &File, local: &Authority) -> io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY;
+        Self::load(
+            File::from(openat(root, "outbox", flags, Mode::empty())?),
+            local,
+        )
+    }
+
+    fn load(directory: File, local: &Authority) -> io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         private(&directory, true)?;
         directory.try_lock()?;
         let local = Binding::from(local);

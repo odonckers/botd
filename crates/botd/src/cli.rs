@@ -75,6 +75,11 @@ pub enum Command {
     Task(tasks::Task),
     /// List the decisions waiting on you, or answer one.
     Decide(decisions::Decide),
+    /// Manage local peer identities and inbound access while the receiver is offline.
+    #[command(subcommand)]
+    PeerAdmin(Box<crate::peer_admin::Command>),
+    /// Review one local handoff and deliver it or recover its saved receipt.
+    PeerSend(crate::peer_send::Send),
     /// Review one queued peer task by full ID on a trusted terminal.
     /// Recording approval or denial grants no execution rights.
     PeerReview {

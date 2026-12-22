@@ -204,3 +204,17 @@ In a private owner directory, use an existing registry `links.json`, a private `
 | bot | Array of exact bot grants with expiry |
 
 Use the registry's actor and grant encoding. The registry supplies independent link grants. Generate a fresh policy generation at startup. Do not write tokens or keys into the profile JSON. Reject invalid profiles before serving. The listener must stop before engine shutdown. A listener failure must also stop the service.
+
+### Offline peer administration
+
+The local owner may initialize a new identity in an empty private directory with `botd peer-admin init`. Use separate directories on the sender and receiver. Each stores a version-independent identity binding in identity.json, a role-specific DER certificate and PKCS#8 key, and a private outbox or decisions directory. Independently authenticate both complete names, issuer UUIDs and SHA-256 public key pins before enrollment. Never infer identity from a transferred certificate alone.
+
+On the stopped receiver, `peer-admin enroll` requires the reviewed bindings and the pinned sender certificate. A new registry record has zero grants. Deliver only the receiver certificate and one-time transfer.token file to the sender using an independently authenticated confidential channel. The token file contains exactly 32 bytes. The token is a reusable credential until revocation. Never include it in a command line, diagnostic, policy or journal. If credential publication is uncertain, keep the link offline and revoke the exact enrollment before replacing it.
+
+The receiver owner may use `peer-admin grants` with a private grants.json containing a JSON array of exact grants. Show the entire replacement before applying it. An empty list clears all grants. Both replacement and `peer-admin revoke` require current enrollment UUID and revision and explicit terminal confirmation. Reject stale changes. Changing a grant requires updating the receiver profile revision before restart. No administrative operation contacts a peer.
+
+### Manual sender profile version 1
+
+Use a locked 0700 directory with sender identity, sender.der, sender.pk8, receiver.der, transfer.token, a private outbox directory and two 0600 JSON objects. The local owner writes sender.json containing version 1, connect (a specific nonzero loopback socket), local and receiver bindings, enrollment UUID, positive revision, eligible actors, one exact link grant and one matching bot grant. Use the same grant encoding as the receiver. A manual dispatch can represent only the local owner delegating through one explicitly identified local non-internal bot. There is no synthetic parent or forwarded chain. The local operator must review the exact scope, authorities, command and content. Work is a private work.json containing title and brief. The command UUID is supplied separately.
+
+Use `botd peer-send` for one reviewed attempt. Never dial before durable local authorization. A previously confirmed command returns only its local receipt, without dialing. A pending command takes its request from the journal and requires renewed owner approval under current policy. Verify the local bot at approval and resolve the current time at dispatch. No automatic retry, owner execution or transfer of local sessions is permitted.
