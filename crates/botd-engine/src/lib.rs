@@ -336,13 +336,20 @@ impl Shared {
         thread: ThreadId,
         event: EventRef,
     ) -> Result<Vec<Address>, EngineError> {
-        let origin = self
-            .store
+        let origin = self.origin_of(thread, event).await?;
+        Ok(self.identity.acting_for(origin.as_ref()))
+    }
+
+    async fn origin_of(
+        &self,
+        thread: ThreadId,
+        event: EventRef,
+    ) -> Result<Option<botd_domain::Origin>, EngineError> {
+        self.store
             .run(move |s| s.read(|r| r.origin_of(thread, event)))
             .await
             .map_err(|_| EngineError::Unavailable)?
-            .map_err(EngineError::Store)?;
-        Ok(self.identity.acting_for(origin.as_ref()))
+            .map_err(EngineError::Store)
     }
 
     fn actors(&self) -> std::sync::MutexGuard<'_, Actors> {

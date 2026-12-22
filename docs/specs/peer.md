@@ -98,3 +98,11 @@ A queued turn can survive a stop between inbox delivery and turn start. Before s
 ### Ordinary thread subscriptions
 
 Once a thread carries work for a remote actor or refers to a peer task, withhold the whole thread from ordinary subscribers. Apply this rule before publishing the triggering event, shell updates or notifications. Drop existing thread subscriptions using the resync signal and refuse new snapshots and cursor resumes with `forbidden`. Withhold output bodies and live deltas. Refuse ordinary turn inspection and commands for the restricted thread. Keep earlier unrelated subscriptions working. Reconstruct the restriction from the log before serving clients after restart. A later local event does not reset the restriction. This conservative rule stays in force until a separate authorized peer history path exists.
+
+### Local memory and recovered work
+
+The local turn runner must check the complete acting chain even when a queued turn has no task ID. A remote actor anywhere in that chain requires a separately authorized execution path. Cancel the turn before gathering the bot's soul, priming memory or starting a harness.
+
+Before retrying a memory write, check both its stored origin and the original queued turn. Check the carried task and worker role too. A restricted write must leave no episode in local memory. Record the denial without the prompt or reply, settle the pending effect and let unrelated local work continue. These checks do not grant any caller access to a remote mind.
+
+The same restriction applies to plain sessions opened by a bot. A later foreign message makes the entire session unavailable through the list, read, message and stop tools, including to its opener and managers. Check the history in the same database snapshot as the read. Cancellation preserves the original message for the log, so a cancelled turn still counts. Use the existing missing-session refusal and audit path.

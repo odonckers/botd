@@ -580,7 +580,7 @@ impl Actor {
 
     /// Records that a turn will not be remembered, and why.
     fn record_dropped(&self, effect: &Effect, why: &str) {
-        tracing::warn!(thread = %self.id, %why, "a turn was not remembered; the memory server refused it");
+        tracing::warn!(thread = %self.id, %why, "a turn was not remembered");
         let whose = Whose::new(self.id, self.role(), effect.origin.clone());
         let mut step = whose.point(
             StepKind::BotRememberDropped,
@@ -676,7 +676,11 @@ impl Actor {
             };
             // Delivery and starting are separate commits. Recovery can
             // reach this queue without visiting deliver_inbox again.
-            if self.restricted_turn(next).await? {
+            let origin = self
+                .shared
+                .origin_of(self.id, EventRef::TurnQueued(next))
+                .await?;
+            if self.restricted_work(next, origin.as_ref()).await? {
                 let id = Id::Derived(effects::derived("deny.peer", self.id, next.as_uuid()));
                 let cancel = ThreadCommand::CancelQueuedTurn { turn: next };
                 if let Outcome::Rejected(reason) =
@@ -688,11 +692,7 @@ impl Actor {
             }
             let id = Id::Derived(effects::derived("start", self.id, next.as_uuid()));
             let command = EngineCommand::StartTurn { turn: next };
-            // The turn works for whom the message that queued it came from.
-            let chain = self
-                .shared
-                .chain_of(self.id, EventRef::TurnQueued(next))
-                .await?;
+            let chain = self.shared.identity.acting_for(origin.as_ref());
             self.refresh_author().await?;
             if let Outcome::Rejected(rejection) = self
                 .commit(id, Who::DaemonFor(chain.clone()), |s| {
@@ -707,6 +707,22 @@ impl Actor {
         }
     }
 
+    fn foreign_origin(&self, origin: &Origin) -> bool {
+        let here = self.shared.identity.daemon();
+        origin.author().daemon_name() != here
+            || origin
+                .on_behalf_of()
+                .iter()
+                .any(|actor| actor.daemon_name() != here)
+    }
+
+    async fn restricted_work(&self, turn: TurnId, queued: Option<&Origin>) -> Result<bool, Fatal> {
+        if queued.is_some_and(|origin| self.foreign_origin(origin)) {
+            return Ok(true);
+        }
+        self.restricted_turn(turn).await
+    }
+
     /// Hands an effect out, or records it done when the stream shows it is
     /// no longer needed.
     async fn start(&mut self, effect: Effect) -> Result<(), Fatal> {
@@ -714,9 +730,10 @@ impl Actor {
             return Ok(());
         }
         let handed = match (effect.kind, effect.subject) {
-            (Kind::Remember, Subject::Turn(turn)) => {
-                self.remembering(turn).await?.map(Handout::Remember)
-            }
+            (Kind::Remember, Subject::Turn(turn)) => self
+                .remembering(turn, &effect)
+                .await?
+                .map(Handout::Remember),
             (Kind::OpenThread, Subject::Bot(bot)) => self.opening(bot).await?.map(Handout::Facts),
             (Kind::InboxQueue, about) => self.queueing(about).await?.map(Handout::fact),
             (Kind::WorkerResult, Subject::Worker { thread, turn }) => {

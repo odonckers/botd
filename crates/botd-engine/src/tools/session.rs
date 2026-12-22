@@ -137,8 +137,9 @@ impl Engine {
 
     pub(super) async fn list_sessions(&self, caller: &Caller) -> Result<SessionList, ToolError> {
         self.allowed(caller, AgentTool::ListSessions, Sessions::Manage)?;
+        let daemon = self.shared.identity.daemon().clone();
         let found = self
-            .read(|r| r.plain_sessions(None, LIST_SESSIONS_LIMIT))
+            .read(move |r| r.local_plain_sessions(&daemon, LIST_SESSIONS_LIMIT))
             .await?;
         let sessions = found
             .into_iter()
@@ -165,9 +166,10 @@ impl Engine {
         id: ThreadId,
     ) -> Result<(PlainSession, Thread), ToolError> {
         self.allowed(caller, tool, Sessions::Start)?;
+        let daemon = self.shared.identity.daemon().clone();
         let found = self
             .read(move |r| {
-                let Some(row) = r.plain_session(id)? else {
+                let Some(row) = r.local_plain_session(&daemon, id)? else {
                     return Ok(None);
                 };
                 let stream = r.load::<ThreadStream>(id)?;

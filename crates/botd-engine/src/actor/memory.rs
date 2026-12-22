@@ -46,7 +46,21 @@ impl Remembered {
 impl Actor {
     /// What the bot's memory is to be told of `turn`, or `None` when there
     /// is nothing to tell: no memory server, or the turn has no reply.
-    pub(super) async fn remembering(&self, turn: TurnId) -> Result<Option<RememberJob>, Fatal> {
+    pub(super) async fn remembering(
+        &self,
+        turn: TurnId,
+        effect: &Effect,
+    ) -> Result<Option<RememberJob>, Fatal> {
+        let queued = self
+            .shared
+            .origin_of(self.id, botd_store::EventRef::TurnQueued(turn))
+            .await?;
+        if self.foreign_origin(&effect.origin)
+            || self.restricted_work(turn, queued.as_ref()).await?
+        {
+            self.record_dropped(effect, "peer work requires separate memory authorization");
+            return Ok(None);
+        }
         let (Ok(_), Some(thread)) = (&self.shared.memory, self.state.thread()) else {
             return Ok(None);
         };

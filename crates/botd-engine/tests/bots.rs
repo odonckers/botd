@@ -643,3 +643,101 @@ async fn a_memory_server_that_refuses_the_bots_token_says_so_in_the_item() {
     .await;
     engine.shutdown().await;
 }
+
+fn foreign_work() -> botd_domain::Origin {
+    let remote = botd_domain::DaemonName::new("mac").unwrap();
+    let identity = botd_store::testing::identity();
+    identity.daemon_origin(&[
+        botd_domain::Address::new("ana", &remote).unwrap(),
+        botd_domain::Address::new("reviewer", &remote).unwrap(),
+        botd_domain::Address::new("helper", identity.daemon()).unwrap(),
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn foreign_work_without_a_task_cannot_prime_or_populate_local_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, fake, _bot, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+    engine
+        .dispatch(
+            thread,
+            command(1),
+            foreign_work(),
+            ThreadCommand::SendMessage {
+                turn: turn(0),
+                item: support::item(0),
+                message: UserMessage {
+                    text: "private peer context".into(),
+                    attachments: vec![],
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let state = wait_until_on(&engine, thread, "the first turn to stop", |state| {
+        state
+            .thread()
+            .and_then(|t| t.turn(turn(0)))
+            .is_some_and(|t| t.phase() == TurnPhase::Cancelled || t.phase().is_settled())
+    })
+    .await;
+    wait_no_pending_effects(&engine).await;
+    assert_eq!(fake.primes().len(), 0);
+    assert_eq!(fake.memories("chief").len(), 0);
+    assert_eq!(
+        state.thread().unwrap().turn(turn(0)).unwrap().phase(),
+        TurnPhase::Cancelled
+    );
+    assert_eq!(env.log_lines(), Vec::<String>::new());
+    send_on(&engine, thread, command(2), 1, "local context").await;
+    wait_phase_on(&engine, thread, turn(1), TurnPhase::Completed).await;
+    wait_no_pending_effects(&engine).await;
+    assert_eq!(fake.primes().len(), 1);
+    let episodes = fake.memories("chief");
+    assert_eq!(episodes.len(), 1);
+    assert!(episodes[0].content.contains("local context"));
+    assert!(!episodes[0].content.contains("private peer context"));
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovered_foreign_memory_effect_is_denied_before_network_io() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let socket = dir.path().join("memory.sock");
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, BotsConfig::default()))
+        .await;
+    let bot = chief(dir.path());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let thread = standing_of(&engine, bot.id).await.unwrap();
+    send_on(&engine, thread, command(1), 0, "sensitive material").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    engine.shutdown().await;
+    drop(engine);
+    env.wait_ledger_free().await;
+
+    // Seed an old queued effect independently of today's admission checks.
+    let db = env.session();
+    let origin = serde_json::to_string(&foreign_work()).unwrap();
+    assert_eq!(
+        db.scalar("SELECT count(*) FROM pending_effects WHERE kind='memory.remember'"),
+        "1"
+    );
+    db.execute(&format!(
+        "UPDATE pending_effects SET origin=$json${origin}$json$::jsonb WHERE kind='memory.remember'"
+    ));
+    let fake = FakeMemoryServer::start(&socket, &["prime", "remember"]);
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, declared(&[&bot])))
+        .await;
+    wait_no_pending_effects(&engine).await;
+    assert_eq!(fake.agents(), Vec::<String>::new());
+    assert_eq!(fake.memories("chief").len(), 0);
+    engine.shutdown().await;
+    assert_eq!(
+        db.scalar("SELECT summary FROM steps WHERE kind = 'bot.remember_dropped'"),
+        "not remembered: peer work requires separate memory authorization"
+    );
+}

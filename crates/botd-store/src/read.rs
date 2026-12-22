@@ -376,6 +376,36 @@ impl Reader<'_> {
         Ok(collect(&rows, plain_row)?.pop())
     }
 
+    /// Tool-visible plain sessions. Filter before limiting, so restricted
+    /// rows cannot displace local sessions from the result.
+    pub fn local_plain_sessions(
+        &mut self,
+        daemon: &botd_domain::DaemonName,
+        limit: usize,
+    ) -> Result<Vec<PlainSession>, StoreError> {
+        let rows = self.tx.query(
+            &format!(
+                "{PLAIN_SESSION_SELECT} AND NOT t.archived AND {LOCAL_HISTORY}
+                      ORDER BY t.last_activity_at DESC, t.thread_id DESC LIMIT $2"
+            ),
+            params![daemon.as_str(), self::limit(limit)],
+        )?;
+        collect(&rows, plain_row)
+    }
+
+    /// Look up a tool-visible session in the same snapshot as its stream.
+    pub fn local_plain_session(
+        &mut self,
+        daemon: &botd_domain::DaemonName,
+        id: ThreadId,
+    ) -> Result<Option<PlainSession>, StoreError> {
+        let rows = self.tx.query(
+            &format!("{PLAIN_SESSION_SELECT} AND t.thread_id = $2 AND {LOCAL_HISTORY}"),
+            params![daemon.as_str(), id.to_string()],
+        )?;
+        Ok(collect(&rows, plain_row)?.pop())
+    }
+
     /// How many sessions `bot` opened that are open: not archived, with a
     /// turn running or waiting.
     pub fn open_sessions_of(&mut self, bot: BotId) -> Result<u64, StoreError> {
@@ -512,6 +542,19 @@ const PLAIN_SESSION_SELECT: &str =
     "SELECT t.thread_id, t.title, p.root, t.last_activity_at, t.opened_by
      FROM rm_threads t JOIN rm_projects p ON p.project_id = t.project_id
      WHERE t.bot_id IS NULL";
+
+// Addresses serialize as name@daemon. SQL NULL predates origin recording.
+// Any recorded foreign author or intermediary permanently restricts the row.
+const LOCAL_HISTORY: &str =
+    "NOT EXISTS (
+        SELECT 1 FROM events e
+        WHERE e.stream = 'thread:' || t.thread_id AND e.origin IS NOT NULL
+          AND (split_part(e.origin->>'author', '@', 2) IS DISTINCT FROM $1
+               OR EXISTS (
+                   SELECT 1 FROM jsonb_array_elements_text(e.origin->'on_behalf_of') AS actor(address)
+                   WHERE split_part(actor.address, '@', 2) IS DISTINCT FROM $1
+               ))
+    )";
 
 /// A plain session from a row of [`PLAIN_SESSION_SELECT`].
 fn plain_row(row: &postgres::Row) -> Result<PlainSession, StoreError> {

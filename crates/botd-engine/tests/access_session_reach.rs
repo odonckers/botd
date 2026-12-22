@@ -87,6 +87,71 @@ async fn start_reaches_the_sessions_a_bot_opened_and_manage_reaches_every_one() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn foreign_history_hides_a_plain_session_from_its_opener_and_managers() {
+    use botd_domain::{Address, DaemonName, ThreadCommand, UserMessage};
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let shop = project(dir.path());
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), [START, MANAGE, ""]).await;
+    let local = open(&engine, alice, &shop, "Check the cart.").await;
+    let mixed = open(&engine, alice, &shop, "Check the till.").await;
+
+    // The session started locally. Only a later message carries foreign work.
+    let remote = DaemonName::new("mac").unwrap();
+    let origin = botd_store::testing::identity().daemon_origin(&[
+        Address::new("ana", &remote).unwrap(),
+        Address::new("reviewer", &remote).unwrap(),
+    ]);
+    let outcome = engine
+        .dispatch(
+            mixed,
+            support::command(71),
+            origin,
+            ThreadCommand::SendMessage {
+                turn: support::turn(71),
+                item: support::item(71),
+                message: UserMessage {
+                    text: "private peer context".into(),
+                    attachments: vec![],
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(outcome, botd_store::Outcome::Accepted { .. }));
+
+    let nowhere = ThreadId::from_uuid(uuid::Uuid::now_v7());
+    for caller in [alice, bob] {
+        for (which, extra) in [
+            (AgentTool::ReadSession, json!({})),
+            (AgentTool::MessageSession, json!({"text":"continue"})),
+            (AgentTool::StopSession, json!({})),
+        ] {
+            let refusal = async |id: ThreadId| {
+                let result = call(&engine, caller, which, id, extra.clone()).await;
+                let Err(ToolError::Refused(why)) = result else {
+                    panic!("expected a generic refusal, got {result:?}");
+                };
+                why.replace(&id.to_string(), "<session>")
+            };
+            assert_eq!(refusal(mixed).await, refusal(nowhere).await);
+        }
+        let read = call(&engine, caller, AgentTool::ReadSession, local, json!({}))
+            .await
+            .unwrap();
+        assert_eq!(read["session"]["title"], "Check the cart.");
+    }
+    let listed = tool(&engine, bob, AgentTool::ListSessions, json!({}))
+        .await
+        .unwrap();
+    let rows = listed["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{listed}");
+    assert_eq!(rows[0]["id"], json!(local));
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_thread_that_is_not_a_plain_session_is_never_reached() {
     let dir = tempfile::tempdir().unwrap();
     let env = support::Env::new(dir.path());
