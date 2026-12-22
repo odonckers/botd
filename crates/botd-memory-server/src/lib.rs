@@ -127,8 +127,8 @@ pub struct ServerInfo {
     pub policy_version: &'static str,
 }
 
-/// Serves the memory protocol on `socket` until `shutdown` completes, then
-/// removes the socket.
+/// Serves the memory protocol on `socket` to peers with the server's
+/// effective UID until `shutdown` completes, then removes the socket.
 pub async fn serve<S: Server>(
     server: S,
     info: ServerInfo,
@@ -146,6 +146,9 @@ pub async fn serve<S: Server>(
             () = &mut shutdown => break,
             accepted = socket.listener.accept() => {
                 let Ok((stream, _)) = accepted else { continue };
+                if !socket::owner_peer(&stream, rustix::process::geteuid().as_raw()) {
+                    continue;
+                }
                 let shared = Arc::clone(&shared);
                 tokio::spawn(async move {
                     let service = service_fn(move |request| http::handle(Arc::clone(&shared), request));

@@ -6,7 +6,26 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-use tokio::net::UnixListener;
+use tokio::net::{UnixListener, UnixStream};
+
+/// Check before handing the connection to HTTP, even for capabilities.
+pub(crate) fn owner_peer(stream: &UnixStream, owner: u32) -> bool {
+    // Tokio supplies a synthetic UID of zero on targets without credentials.
+    if cfg!(any(
+        target_os = "espidf",
+        target_os = "fuchsia",
+        target_os = "hurd",
+        target_os = "nuttx",
+        target_os = "vita"
+    )) {
+        return false;
+    }
+    matches_owner(stream.peer_cred().ok().map(|cred| cred.uid()), owner)
+}
+
+fn matches_owner(peer: Option<u32>, owner: u32) -> bool {
+    owner != u32::MAX && peer == Some(owner)
+}
 
 #[derive(Debug)]
 pub enum BindError {
@@ -85,5 +104,31 @@ impl Socket {
 impl Drop for Socket {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_known_matching_uid_is_accepted() {
+        assert!(matches_owner(Some(1001), 1001));
+        assert!(!matches_owner(Some(1002), 1001));
+        assert!(!matches_owner(Some(0), 1001));
+        assert!(!matches_owner(None, 0));
+        assert!(!matches_owner(None, 1001));
+        assert!(!matches_owner(Some(u32::MAX), u32::MAX));
+    }
+
+    #[tokio::test]
+    async fn accepted_connection_identifies_the_peer_before_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = Socket::bind(&dir.path().join("memory.sock")).unwrap();
+        let _client = UnixStream::connect(socket.path()).await.unwrap();
+        let (stream, _) = socket.listener.accept().await.unwrap();
+        let uid = rustix::process::geteuid().as_raw();
+        assert!(owner_peer(&stream, uid));
+        assert!(!owner_peer(&stream, uid ^ 1));
     }
 }

@@ -11,6 +11,8 @@ The wire protocol connects a botd server to its front ends: botui, the command l
 
 The protocol needs only an ordered, reliable byte stream, such as a Unix socket, a bridge command's standard input and output, or TLS over TCP.
 
+Before the hello exchange on the local Unix socket, botd requires kernel credentials with a user ID matching the daemon's effective user ID. Missing, unsupported or mismatched credentials close the connection without a frame. This applies even to observers. For a matching account, process and harness classification still determine the role. A bridge authenticates locally as the account running the bridge. Pairing over TCP has its own authentication rules.
+
 1. Each side sends a **hello**. The hellos fix the protocol version. The server's hello tells the client the id of its event log and its highest committed sequence.
 2. The client sends **requests**. The server answers each one with a **response** or an **error** that carries the same id.
 3. The client **subscribes** to what it wants to follow. The server sends a **snapshot** at a sequence, then every later **event**. Each event carries its own sequence and the one before it on that subscription, so a client can tell when it missed one.

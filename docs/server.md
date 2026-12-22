@@ -11,6 +11,12 @@ Install [PostgreSQL and botd](./install.md#what-you-need), then [set up a provid
 
 Run `botd serve` to watch a foreground server. For a service that starts at login, follow [Run the daemon](./install.md#run-the-daemon). Check `botd status` before starting another server. Look for the socket, the database and whether the memory server answers.
 
+## Local account access
+
+Run botd, its local clients and the memory service under the same dedicated operating system account. Keep their sockets and runtime directories private. The daemon checks the user ID on each accepted Unix connection before the hello exchange. The updated memory server library performs the same check before HTTP. A different user ID can see a closed connection even if filesystem access is possible. For containers, verify the effective user IDs inside the container and the user namespace mappings.
+
+A bridge running as the owner has that account's local access. Processes sharing an account can still choose a memory agent header. Keep untrusted people and harnesses out of that account. Use separate profiles and separate storage for independent owners.
+
 ## Remote access
 
 1. Choose a reachable address on a network you trust and configure [the TCP listener](./configuration.md#server). Keep PostgreSQL and the memory socket private.

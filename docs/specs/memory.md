@@ -20,14 +20,16 @@ The protocol is HTTP/1.1 with JSON bodies (`content-type: application/json`). It
 
 | Way in | Who is calling | Rules |
 | --- | --- | --- |
-| A Unix socket | The `Memory-Agent` header names the agent. | The socket must be readable and writable by its owner only. The server trusts every caller, so it needs no token. |
+| A Unix socket | The kernel identifies the connecting user. The `Memory-Agent` header names the agent. | The socket must be readable and writable by its owner only. Only peers with the server's effective UID may connect. No bearer token is required. |
 | TCP | A bearer token in `Authorization`, one per agent. | HTTPS, unless the host is a loopback address (`127.0.0.1`, `::1` or `localhost`). |
 
 An agent name is 1 to 64 characters of lowercase ASCII letters, digits and `-`. The name `person` is reserved for the person's mind.
 
 A request with no agent, or with a name that breaks this rule, is answered `400`. Over TCP, a missing or unknown token is answered `401`.
 
-On the socket, `Memory-Agent` names an agent; it does not prove who is calling. Anyone who can open the socket, an agent running as the same user among them, can act as any agent and on every mind, just as it could edit the server's files.
+On every accepted Unix connection, check the kernel peer credentials before reading any bytes. Close the connection without an HTTP response if the peer UID is unavailable or differs from the server's effective UID. This applies even to observers requesting capabilities without an agent header.
+
+The UID check identifies the local account. Any process running under that account can still choose the `Memory-Agent` header and act as any agent. Separate users and agents that do not trust one another need a stronger authorization boundary.
 
 ## Errors
 

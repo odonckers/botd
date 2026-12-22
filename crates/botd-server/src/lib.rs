@@ -734,7 +734,11 @@ impl Server {
                 () = &mut shutdown => break,
                 accepted = self.listener.accept() => match accepted {
                     Ok((stream, _)) => {
-                        let caller = caller(&self.ledger, &stream);
+                        let Some(cred) = owner_peer(&stream, rustix::process::geteuid().as_raw()) else {
+                            tracing::warn!("refused local connection without matching account credentials");
+                            continue;
+                        };
+                        let caller = caller(&self.ledger, cred.pid());
                         let (reader, writer) = stream.into_split();
                         connections.spawn(connection::serve(Arc::clone(&context), reader, writer, connection::Peer::Local(caller)));
                     }
@@ -770,9 +774,26 @@ impl Server {
     }
 }
 
+/// The socket path alone cannot establish the peer's account. In particular,
+/// never grant observer access when the kernel cannot identify that account.
+fn owner_peer(stream: &UnixStream, owner: u32) -> Option<tokio::net::unix::UCred> {
+    // Tokio reports a synthetic zero on targets without peer credentials.
+    if cfg!(any(
+        target_os = "espidf",
+        target_os = "fuchsia",
+        target_os = "hurd",
+        target_os = "nuttx",
+        target_os = "vita"
+    )) {
+        return None;
+    }
+    let cred = stream.peer_cred().ok()?;
+    (owner != u32::MAX && cred.uid() == owner).then_some(cred)
+}
+
 /// Who a peer on the socket is, from its process and the harness
 /// processes in the ledger.
-fn caller(ledger: &ProcessLedger, stream: &UnixStream) -> Caller {
+fn caller(ledger: &ProcessLedger, pid: Option<i32>) -> Caller {
     let leaders = ledger.entries().map(|entries| {
         entries
             .iter()
@@ -782,11 +803,7 @@ fn caller(ledger: &ProcessLedger, stream: &UnixStream) -> Caller {
             })
             .collect::<Vec<_>>()
     });
-    let peer = stream
-        .peer_cred()
-        .ok()
-        .and_then(|c| c.pid())
-        .and_then(Peer::read);
+    let peer = pid.and_then(Peer::read);
     classify(peer.as_ref(), leaders.as_deref().ok())
 }
 
@@ -1090,6 +1107,15 @@ mod tests {
         assert_eq!(other, "the database: it broke");
     }
 
+    #[tokio::test]
+    async fn the_local_account_gate_precedes_the_hello_and_role_assignment() {
+        let (stream, _silent_peer) = UnixStream::pair().unwrap();
+        let uid = rustix::process::geteuid().as_raw();
+        assert_eq!(owner_peer(&stream, uid).unwrap().uid(), uid);
+        assert!(owner_peer(&stream, uid ^ 1).is_none());
+        assert!(owner_peer(&stream, u32::MAX).is_none());
+    }
+
     fn peer(group: i32, ancestors: &[i32]) -> Peer {
         Peer {
             group,
@@ -1106,7 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn a_peer_the_server_cannot_identify_is_an_observer() {
+    fn a_same_account_peer_without_process_details_is_an_observer() {
         let leaders = [leader(40, Some(1))];
         assert_eq!(classify(None, Some(&leaders)), Caller::Observer);
         assert_eq!(classify(Some(&peer(7, &[])), None), Caller::Observer);
