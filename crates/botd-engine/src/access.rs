@@ -251,19 +251,24 @@ impl Directory {
 
     /// Resolve only a healthy, live identity. Implicit bot IDs are derived
     /// from the file name (UUID version 5) and may be reused by its next occupant.
+    pub(crate) fn stable_target(&self, id: BotId) -> Option<&BotDecl> {
+        let uuid = id.as_uuid();
+        let bot = self.unique(id)?;
+        (uuid.get_variant() == uuid::Variant::RFC4122
+            && matches!(uuid.get_version_num(), 4 | 7)
+            && !self.broken.contains(&bot.name))
+        .then_some(bot)
+    }
+
     pub(crate) fn memory_agent(
         &self,
         id: BotId,
         name: &botd_domain::BotName,
     ) -> Option<botd_domain::BotName> {
-        let uuid = id.as_uuid();
-        if uuid.get_variant() != uuid::Variant::RFC4122
-            || !matches!(uuid.get_version_num(), 4 | 7)
-            || &self.unique(id)?.name != name
-            || self.broken.contains(name)
-        {
+        if &self.stable_target(id)?.name != name {
             return None;
         }
+        let uuid = id.as_uuid();
         botd_domain::BotName::new(&format!("bot-{uuid}")).ok()
     }
 

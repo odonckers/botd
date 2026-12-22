@@ -24,6 +24,21 @@ A bridge running as the owner has that account's local access. The default memor
 3. On the client, [add the host](./commands.md#botd-host). Verify the server and its certificate before trusting the connection. You can also use a configured [SSH bridge](./commands.md#botd-bridge).
 4. [Review or revoke paired devices](./commands.md#botd-devices) when access changes. A tailnet provides connectivity. It does not decide a device's role.
 
+## Sharing a contact directory
+
+Operators and observers have broad access to the owner’s data. Use a [directory guest](./specs/wire/tcp.md#directory-guests) when a second person only needs to find selected bots. This role cannot open conversations, start tasks or use memory.
+
+1. On the server, use `botd bots --json` and check the declarations. Choose a public or private bot with an explicit version 4 or 7 UUID. Verify the recipient independently and assign a distinct stable person UUID.
+2. Set `PERSON_ID` and `BOT_ID` in the local operator shell. This example grants one hour of directory access. Repeat `--bot` to grant additional contacts.
+
+```sh
+botd pair --role guest --person "$PERSON_ID" --bot "$BOT_ID" \
+  --expires-at "$(( ($(date +%s) + 3600) * 1000 ))"
+```
+
+3. Deliver the one-time invitation privately. Verify the certificate fingerprint separately. Use `botd host add` on the guest device and run `botd --host nas bots --json` if you named the host `nas`. A private contact requires its exact address through the client library. Public contacts appear in the list.
+4. Check `botd devices --json` on the server. Use `botd devices revoke "$DEVICE"` for each device that should lose access. Grants follow bot UUIDs through renames. An internal bot disappears from guest lookups. Revoke the device if it should stay excluded when visibility changes again.
+
 ## Memory
 
 The standalone [memd](./architecture.md#memd) program is named `botd-mem`. Run `botd-mem paths` to locate the Markdown files, priming log, search index and socket. Its own `[priming]` settings control ranking and how much context a bot gets. See [Priming](./specs/priming.md) and the [memory server settings](https://github.com/odonckers/botd-mem#configuration).

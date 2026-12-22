@@ -735,6 +735,11 @@
           "description": "Read and subscribe.",
           "type": "string",
           "const": "observer"
+        },
+        {
+          "description": "Directory lookups within an explicit invitation only.",
+          "type": "string",
+          "const": "guest"
         }
       ]
     },
@@ -2136,6 +2141,40 @@
           ]
         },
         {
+          "description": "Invites a directory guest. Only the local operator may issue this code.",
+          "type": "object",
+          "properties": {
+            "bots": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BotId"
+              }
+            },
+            "expires_at": {
+              "$ref": "#/$defs/Timestamp"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "method": {
+              "type": "string",
+              "const": "create_guest_code"
+            },
+            "person": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "person",
+            "bots",
+            "expires_at"
+          ]
+        },
+        {
           "description": "Makes a one-time code a device pairs with over TCP. `role` defaults\nto `[server] default_device_role`. An operator only.",
           "type": "object",
           "properties": {
@@ -2540,6 +2579,11 @@
           "const": "ask"
         }
       ]
+    },
+    "Timestamp": {
+      "description": "Milliseconds since the Unix epoch, UTC. Always supplied by the caller.",
+      "type": "integer",
+      "format": "int64"
     },
     "ToolKind": {
       "description": "A kind of tool an agent may use, in botd's own terms. Each harness\nadapter maps a set of kinds to its CLI's own controls.",

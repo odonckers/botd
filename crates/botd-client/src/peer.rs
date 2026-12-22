@@ -187,7 +187,7 @@ pub struct PeerSendReview<'a> {
 }
 
 impl Client {
-    fn owner_socket(&self) -> Result<watch::Receiver<Status>, CommandError> {
+    pub(super) fn owner_socket(&self) -> Result<watch::Receiver<Status>, CommandError> {
         let connection = self.peer_connection()?;
         if !self.single_socket {
             return Err(CommandError::Server {

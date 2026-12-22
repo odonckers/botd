@@ -20,7 +20,7 @@ fn reads(caller: Caller) -> Option<Reads> {
     match caller {
         Caller::Operator => Some(Reads::Everything),
         Caller::Agent { thread } => thread.map(Reads::Thread),
-        Caller::Observer => None,
+        Caller::Observer | Caller::Guest => None,
     }
 }
 
@@ -53,7 +53,7 @@ pub(crate) async fn query(
     };
     let _turn = match caller {
         Caller::Agent { .. } => Some(turn.lock().await),
-        Caller::Operator | Caller::Observer => None,
+        Caller::Operator | Caller::Observer | Caller::Guest => None,
     };
     let answer = engine
         .read_activity(viewer, query)

@@ -2,14 +2,14 @@
 //! token hashes, authenticating a hello, and closing a revoked device's
 //! connections.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use botd_domain::{Address, DeviceName, Timestamp};
+use botd_domain::{Address, BotId, DeviceName, Timestamp};
 use botd_protocol::pairing::{self, CODE_ALPHABET, CODE_LENGTH, Fingerprint, Side};
 use botd_protocol::{
     ClientHello, DeviceInfo, DeviceRole, DeviceToken, ErrorCode, Paired, PairingCode,
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 use crate::hub::ConnId;
 
@@ -86,6 +87,59 @@ struct Record {
     paired_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_seen: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guest: Option<Guest>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Guest {
+    person: String,
+    bots: Vec<BotId>,
+    expires_at: Timestamp,
+}
+
+impl Guest {
+    fn member(&self, owner: &Address) -> Result<Address, String> {
+        let stable = |id: Uuid| {
+            id.get_variant() == uuid::Variant::RFC4122 && matches!(id.get_version_num(), 4 | 7)
+        };
+        let person = Uuid::parse_str(&self.person).map_err(|_| "invalid guest UUID")?;
+        if !stable(person) || person.to_string() != self.person {
+            return Err("expected a canonical version 4 or 7 guest UUID".into());
+        }
+        let mut ids = HashSet::new();
+        if !(1..=64).contains(&self.bots.len())
+            || self
+                .bots
+                .iter()
+                .any(|bot| !stable(bot.as_uuid()) || bot.as_uuid() == person || !ids.insert(*bot))
+        {
+            return Err(
+                "expected 1 to 64 distinct stable bot UUIDs separate from the guest".into(),
+            );
+        }
+        let address = Address::new(&format!("guest-{person}"), owner.daemon_name())?;
+        if &address == owner {
+            return Err("guest address matches the owner".into());
+        }
+        Ok(address)
+    }
+
+    fn active(&self, now: Timestamp) -> bool {
+        now.0 > 0 && now < self.expires_at
+    }
+}
+
+impl Record {
+    fn active(&self, now: Timestamp) -> bool {
+        match &self.guest {
+            Some(guest) => {
+                self.role == DeviceRole::Guest && guest.active(now) && now >= self.paired_at
+            }
+            None => self.role != DeviceRole::Guest,
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -99,6 +153,13 @@ struct Code {
     role: DeviceRole,
     label: Option<String>,
     expires: Instant,
+    guest: Option<Guest>,
+}
+
+impl Code {
+    fn active(&self, now: Instant, wall: Timestamp) -> bool {
+        self.expires > now && self.guest.as_ref().is_none_or(|g| g.active(wall))
+    }
 }
 
 /// Why a request about devices failed.
@@ -142,11 +203,29 @@ impl Devices {
         daemon: String,
         default_role: DeviceRole,
     ) -> Result<Self, String> {
-        let records = read(&path)?
-            .devices
-            .into_iter()
-            .map(|r| (r.device.clone(), r))
-            .collect();
+        if default_role == DeviceRole::Guest {
+            return Err("guest cannot be the default device role".into());
+        }
+        let mut records = BTreeMap::new();
+        let mut tokens = HashSet::new();
+        for record in read(&path)?.devices {
+            if record.device.is_local()
+                || !record.active(record.paired_at)
+                || record
+                    .guest
+                    .as_ref()
+                    .is_some_and(|g| g.member(&member).as_ref().ok() != Some(&record.member))
+                || record.token_sha256.len() != 64
+                || !record
+                    .token_sha256
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                || !tokens.insert(record.token_sha256.clone())
+                || records.insert(record.device.clone(), record).is_some()
+            {
+                return Err("invalid or duplicate device record".into());
+            }
+        }
         Ok(Self {
             path,
             member,
@@ -185,7 +264,62 @@ impl Devices {
         role: Option<DeviceRole>,
         label: Option<String>,
     ) -> Result<PairingCode, Refusal> {
+        self.issue(role, label, None)
+    }
+
+    pub(crate) fn create_guest_code(
+        &self,
+        person: String,
+        bots: Vec<BotId>,
+        expires_at: Timestamp,
+        label: Option<String>,
+    ) -> Result<PairingCode, Refusal> {
+        self.issue(
+            Some(DeviceRole::Guest),
+            label,
+            Some(Guest {
+                person,
+                bots,
+                expires_at,
+            }),
+        )
+    }
+
+    /// A device name can be reused after revocation. Resolve only a live connection.
+    pub(crate) fn guest_bots(&self, conn: ConnId) -> Option<Vec<BotId>> {
+        let state = self.state.lock().ok()?;
+        let mut devices = state
+            .live
+            .iter()
+            .filter(|(_, live)| live.iter().any(|(id, _)| *id == conn));
+        let (device, _) = devices.next()?;
+        let record = state.records.get(device)?;
+        if devices.next().is_some() || !record.active(Timestamp(now_ms())) {
+            return None;
+        }
+        Some(record.guest.as_ref()?.bots.clone())
+    }
+
+    fn issue(
+        &self,
+        role: Option<DeviceRole>,
+        label: Option<String>,
+        guest: Option<Guest>,
+    ) -> Result<PairingCode, Refusal> {
         let mut state = self.state();
+        let role = role.unwrap_or(state.default_role);
+        if (role == DeviceRole::Guest) != guest.is_some() {
+            return Err((
+                ErrorCode::Forbidden,
+                "guest devices require a dedicated invitation".into(),
+            ));
+        }
+        let member = match &guest {
+            Some(g) => g
+                .member(&self.member)
+                .map_err(|message| (ErrorCode::Malformed, message))?,
+            None => self.member.clone(),
+        };
         let Some(listening) = state.listening.clone() else {
             return Err((
                 ErrorCode::NotListening,
@@ -193,25 +327,37 @@ impl Devices {
             ));
         };
         let raw = random_code().map_err(internal)?;
-        let role = role.unwrap_or(state.default_role);
         let now = Instant::now();
-        state.codes.retain(|c| c.expires > now);
+        let wall = Timestamp(now_ms());
+        let mut expires_at = Timestamp(
+            wall.0
+                .saturating_add(i64::try_from(self.lifetime.as_millis()).unwrap_or(0)),
+        );
+        if let Some(g) = &guest {
+            if !g.active(wall) {
+                return Err((
+                    ErrorCode::Malformed,
+                    "guest access must expire in the future".into(),
+                ));
+            }
+            expires_at = expires_at.min(g.expires_at);
+        }
+        state.codes.retain(|c| c.active(now, wall));
         state.codes.push(Code {
             normal: raw.clone(),
             role,
             label: label.filter(|l| !l.trim().is_empty()),
             expires: now + self.lifetime,
+            guest,
         });
         state.failures = 0;
-        let expires_at =
-            Timestamp(now_ms() + i64::try_from(self.lifetime.as_millis()).unwrap_or(0));
         Ok(PairingCode {
             code: pairing::show_code(&raw),
             fingerprint: listening.fingerprint.to_string(),
             addresses: listening.addresses,
             role,
             expires_at,
-            notice: notice(role, &self.member, &self.daemon),
+            notice: notice(role, &member, &self.daemon),
         })
     }
 
@@ -245,6 +391,12 @@ impl Devices {
                 self.pair(state, at, pair.name.as_deref(), fingerprint)?
             }
         };
+        // The invitation can expire while its device record is being synced.
+        if authenticated.role == DeviceRole::Guest
+            && !state.records[&authenticated.device].active(Timestamp(now_ms()))
+        {
+            return Err(unauthenticated());
+        }
         state
             .live
             .entry(authenticated.device.clone())
@@ -283,7 +435,10 @@ impl Devices {
                         found = Some(record.device.clone());
                     }
                 }
-                found.map(Matched::Device).ok_or_else(unauthenticated)
+                found
+                    .filter(|device| state.records[device].active(Timestamp(now_ms())))
+                    .map(Matched::Device)
+                    .ok_or_else(unauthenticated)
             }
             (None, Some(pair)) => self
                 .find_code(state, &pair.proof, fingerprint, Source::of(from))
@@ -309,7 +464,8 @@ impl Devices {
             )
         };
         let now = Instant::now();
-        state.codes.retain(|c| c.expires > now);
+        let wall = Timestamp(now_ms());
+        state.codes.retain(|c| c.active(now, wall));
         state
             .strikes
             .retain(|_, (_, since)| now.duration_since(*since) < self.lifetime);
@@ -353,15 +509,24 @@ impl Devices {
             .unwrap_or_else(|| "device".to_owned());
         let device = unique_name(&state.records, &label);
         let token = random_token().map_err(internal)?;
+        let member = match &code.guest {
+            Some(g) => g.member(&self.member).map_err(internal)?,
+            None => self.member.clone(),
+        };
+        let paired_at = Timestamp(now_ms());
+        if !code.active(Instant::now(), paired_at) {
+            return Err((ErrorCode::InvalidCode, "the pairing code expired".into()));
+        }
         state.records.insert(
             device.clone(),
             Record {
                 device: device.clone(),
                 label,
-                member: self.member.clone(),
+                member,
                 role: code.role,
+                guest: code.guest,
                 token_sha256: sha256_hex(token.0.as_bytes()),
-                paired_at: Timestamp(now_ms()),
+                paired_at,
                 last_seen: None,
             },
         );
@@ -486,6 +651,9 @@ fn read(path: &Path) -> Result<File, String> {
 /// What the person making a code is told about the device it pairs.
 fn notice(role: DeviceRole, member: &Address, daemon: &str) -> String {
     match role {
+        DeviceRole::Guest => format!(
+            "This invitation lets {member} discover only selected bots on {daemon} until access expires."
+        ),
         DeviceRole::Operator => format!(
             "A device paired with this code is an operator: it acts as {member} on {daemon} with \
              full control. It can change settings, run work as the daemon's user, and pair other \
@@ -817,5 +985,151 @@ mod tests {
         let records = BTreeMap::new();
         assert_eq!(unique_name(&records, "local").as_str(), "local-2");
         assert_eq!(unique_name(&records, "!!!").as_str(), "device");
+    }
+
+    const PERSON: &str = "12345678-1234-4234-abcd-123456789012";
+    const BOT: BotId = BotId::from_u128(0x12345678_1234_7234_abcd_123456789013);
+
+    #[test]
+    fn only_a_dedicated_invitation_can_issue_a_scoped_guest_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = devices(dir.path());
+        assert!(registry.create_code(Some(DeviceRole::Guest), None).is_err());
+        registry.set_default_role(DeviceRole::Guest);
+        assert!(registry.create_code(None, None).is_err());
+        let deadline = Timestamp(now_ms() + 60_000);
+        for (person, bots, end) in [
+            (PERSON.to_uppercase(), vec![BOT], deadline),
+            (PERSON.replace("-4234", "-5234"), vec![BOT], deadline),
+            (PERSON.replace("-abcd", "-0bcd"), vec![BOT], deadline),
+            (PERSON.into(), vec![], deadline),
+            (PERSON.into(), vec![BOT, BOT], deadline),
+            (PERSON.into(), vec![PERSON.parse().unwrap()], deadline),
+            (PERSON.into(), vec![BotId::from_u128(1)], deadline),
+            (
+                PERSON.into(),
+                (0..65)
+                    .map(|i| BotId::from_u128(BOT.as_uuid().as_u128() + i))
+                    .collect(),
+                deadline,
+            ),
+            (PERSON.into(), vec![BOT], Timestamp(now_ms())),
+        ] {
+            assert!(registry.create_guest_code(person, bots, end, None).is_err());
+        }
+        assert!(registry.state().codes.is_empty());
+    }
+
+    #[test]
+    fn a_guest_survives_restart_but_only_a_live_connection_gets_its_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = devices(dir.path());
+        let fp = Fingerprint::of(b"cert");
+        let deadline = Timestamp(now_ms() + 60_000);
+        let code = registry
+            .create_guest_code(PERSON.into(), vec![BOT], deadline, None)
+            .unwrap();
+        assert_eq!(code.role, DeviceRole::Guest);
+        assert_eq!(code.expires_at, deadline);
+        let paired = registry
+            .authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp, phone())
+            .unwrap()
+            .paired
+            .unwrap();
+        assert_eq!(
+            registry.list()[0].member.to_string(),
+            format!("guest-{PERSON}@nas")
+        );
+        assert_eq!(registry.guest_bots(0), Some(vec![BOT]));
+        registry.detach(0);
+        assert_eq!(registry.guest_bots(0), None);
+        drop(registry);
+        let registry = devices(dir.path());
+        assert_eq!(registry.guest_bots(0), None);
+        let login = hello(Some(paired.token), None);
+        assert_eq!(
+            registry.authenticate(&login, &fp, phone()).unwrap().role,
+            DeviceRole::Guest
+        );
+        assert_eq!(registry.guest_bots(0), Some(vec![BOT]));
+        assert_eq!(registry.guest_bots(1), None);
+        assert_eq!(registry.revoke(&paired.device), Ok(1));
+        assert_eq!(registry.guest_bots(0), None);
+        assert!(registry.authenticate(&login, &fp, phone()).is_err());
+    }
+
+    #[test]
+    fn expiry_blocks_proofs_tokens_and_already_connected_guests() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = devices(dir.path());
+        let fp = Fingerprint::of(b"cert");
+        let invite = || {
+            let code = registry
+                .create_guest_code(
+                    PERSON.into(),
+                    vec![BOT],
+                    Timestamp(now_ms() + 600_000),
+                    None,
+                )
+                .unwrap();
+            assert!(code.expires_at.0 <= now_ms() + 300_000);
+            hello(None, Some(proof(&code.code, &fp)))
+        };
+        let login = invite();
+        registry.state().codes[0].guest.as_mut().unwrap().expires_at = Timestamp(now_ms());
+        assert!(registry.authenticate(&login, &fp, phone()).is_err());
+        let paired = registry
+            .authenticate(&invite(), &fp, phone())
+            .unwrap()
+            .paired
+            .unwrap();
+        {
+            let mut state = registry.state();
+            let record = state.records.get_mut(&paired.device).unwrap();
+            record.paired_at = Timestamp(1);
+            record.guest.as_mut().unwrap().expires_at = Timestamp(now_ms());
+            registry.save(&mut state).unwrap();
+        }
+        assert_eq!(registry.guest_bots(0), None);
+        let token = hello(Some(paired.token), None);
+        assert!(registry.recognizes(&token, &fp, phone().from).is_err());
+        assert!(
+            devices(dir.path())
+                .authenticate(&token, &fp, phone())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn malformed_guest_records_fail_closed_on_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = devices(dir.path());
+        let fp = Fingerprint::of(b"cert");
+        let code = registry
+            .create_guest_code(PERSON.into(), vec![BOT], Timestamp(now_ms() + 60_000), None)
+            .unwrap();
+        registry
+            .authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp, phone())
+            .unwrap();
+        let data: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&registry.path).unwrap()).unwrap();
+        for (field, value) in [
+            ("member", serde_json::json!("owen@nas")),
+            ("role", serde_json::json!("operator")),
+            ("guest", serde_json::Value::Null),
+        ] {
+            let mut bad = data.clone();
+            bad["devices"][0][field] = value;
+            std::fs::write(&registry.path, serde_json::to_vec(&bad).unwrap()).unwrap();
+            assert!(
+                Devices::open(
+                    registry.path.clone(),
+                    registry.member.clone(),
+                    registry.daemon.clone(),
+                    DeviceRole::Operator
+                )
+                .is_err()
+            );
+        }
     }
 }

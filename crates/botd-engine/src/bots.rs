@@ -260,6 +260,30 @@ impl Engine {
             .collect()
     }
 
+    /// Check each invitation against the same roster snapshot.
+    pub fn guest_scope(&self, bots: &[BotId]) -> bool {
+        let directory = self.shared.bots.directory();
+        (1..=64).contains(&bots.len())
+            && bots.iter().all(|&id| {
+                directory
+                    .stable_target(id)
+                    .is_some_and(|bot| !bot.internal())
+            })
+    }
+
+    /// Return directory data only, rechecking live identities and visibility.
+    pub fn guest_contacts(&self, bots: &[BotId], exact: Option<&str>) -> Vec<(BotId, BotName)> {
+        let directory = self.shared.bots.directory();
+        bots.iter()
+            .filter_map(|&id| directory.stable_target(id))
+            .filter(|bot| match exact {
+                Some(name) => !bot.internal() && bot.name.as_str() == name,
+                None => bot.contact == botd_config::value::ContactMode::Public,
+            })
+            .map(|bot| (bot.id, bot.name.clone()))
+            .collect()
+    }
+
     /// Makes these the bots, and sees that each has what it needs: a stream
     /// that knows its name, a home project and its standing thread. A bot
     /// that is no longer declared is removed, and keeps its history.

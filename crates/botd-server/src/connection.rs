@@ -29,6 +29,8 @@ use crate::devices::{self, Devices, REFUSAL_DELAY};
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
 use crate::tasks;
 
+mod guest;
+
 /// How long a quiet side waits before it sends a heartbeat, unless
 /// [`Server::heartbeat`](crate::Server::heartbeat) sets another interval.
 /// A side that hears nothing for three intervals closes the connection.
@@ -50,6 +52,7 @@ pub(crate) enum Caller {
     Operator,
     /// A paired reader, or an unidentified local peer refused at hello.
     Observer,
+    Guest,
     /// A harness's process or one it started.
     Agent {
         /// The thread of the harness process the ledger names. It is the
@@ -65,6 +68,7 @@ impl Caller {
         match self {
             Self::Operator => Role::Operator,
             Self::Observer => Role::Observer,
+            Self::Guest => Role::Guest,
             Self::Agent { .. } => Role::Agent,
         }
     }
@@ -143,6 +147,12 @@ fn no_origin(id: CallId) -> ServerFrame {
 /// Only paired observers reach this table. They may read events but
 /// never the activity log, which includes prompts and memory calls.
 fn allowed(role: Role, request: &RequestBody) -> bool {
+    if role == Role::Guest {
+        return matches!(
+            request,
+            RequestBody::ListContacts | RequestBody::ResolveContact { .. }
+        );
+    }
     let reader = matches!(role, Role::Operator | Role::Observer);
     match request {
         RequestBody::DescribeServer { project: None } => true,
@@ -178,10 +188,10 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::ReportPresence { .. }
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier
-        | RequestBody::PruneActivity { .. } => role == Role::Operator,
-        RequestBody::CreatePairingCode { .. } | RequestBody::RevokeDevice { .. } => {
-            role == Role::Operator
-        }
+        | RequestBody::PruneActivity { .. }
+        | RequestBody::CreateGuestCode { .. }
+        | RequestBody::CreatePairingCode { .. }
+        | RequestBody::RevokeDevice { .. } => role == Role::Operator,
     }
 }
 
@@ -284,25 +294,34 @@ async fn greet(
                     Some(identity.device_origin(device.device.clone())),
                 ),
                 DeviceRole::Observer => (Caller::Observer, None),
+                DeviceRole::Guest => (Caller::Guest, None),
             };
             (caller, by, device.paired)
         }
     };
-    #[expect(
-        clippy::redundant_closure_for_method_calls,
-        reason = "naming the reader's type would import the store, which the server may not"
-    )]
-    let Ok(high_water) = context.engine.read(|r| r.high_water()).await else {
-        let message = "the server cannot read its log; retry shortly".to_owned();
-        outbox.send(fail(ErrorCode::NotReady, message)).await;
-        return None;
+    let (log_id, high_water) = if caller == Caller::Guest {
+        (
+            botd_domain::LogId::from_u128(uuid::Uuid::now_v7().as_u128()),
+            None,
+        )
+    } else {
+        #[expect(
+            clippy::redundant_closure_for_method_calls,
+            reason = "naming the reader's type would import the store, which the server may not"
+        )]
+        let Ok(high_water) = context.engine.read(|r| r.high_water()).await else {
+            let message = "the server cannot read its log; retry shortly".to_owned();
+            outbox.send(fail(ErrorCode::NotReady, message)).await;
+            return None;
+        };
+        (context.engine.log_id(), high_water)
     };
     tracing::debug!(conn, role = ?caller.role(), "a client connected");
     outbox
         .send(ServerFrame::Hello(ServerHello {
             protocol: PROTOCOL_VERSION,
             server: context.info.get().name,
-            log_id: context.engine.log_id(),
+            log_id,
             high_water,
             role: caller.role(),
             heartbeat_ms: u64::try_from(context.heartbeat.as_millis()).unwrap_or(u64::MAX),
@@ -394,6 +413,7 @@ struct ConnectionState {
 
 fn paired_refusal(context: &Context, body: &RequestBody) -> Option<&'static str> {
     match body {
+        RequestBody::CreateGuestCode { .. } => Some("guest invitations require a local operator"),
         RequestBody::CurateMemory { .. } if context.engine.scoped_memory() => {
             Some("memory access denied")
         }
@@ -456,7 +476,10 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
-                if paired && let Some(reason) = paired_refusal(context, &body) {
+                if paired
+                    && caller != Caller::Guest
+                    && let Some(reason) = paired_refusal(context, &body)
+                {
                     tracing::warn!(conn, reason, "paired operation refused");
                     outbox
                         .send(error(id, ErrorCode::Forbidden, reason.into()))
@@ -464,6 +487,7 @@ async fn read(
                     continue;
                 }
                 if !allowed(caller.role(), &body) {
+                    tracing::warn!(conn, role = ?caller.role(), "request refused by role");
                     let message = format!(
                         "a connection with the {:?} role cannot do this",
                         caller.role()
@@ -694,6 +718,9 @@ async fn request(
     id: CallId,
     body: RequestBody,
 ) -> ServerFrame {
+    if caller == Caller::Guest {
+        return guest::answer(context, conn, id, body);
+    }
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
     match body {
         body @ (RequestBody::ReviewPeerSend { .. } | RequestBody::SendPeerTask { .. }) => {
@@ -776,6 +803,44 @@ async fn request(
         body @ (RequestBody::ReportPresence { .. }
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier) => respond(notify(context, conn, outbox, body)),
+        body @ (RequestBody::CreateGuestCode { .. }
+        | RequestBody::CreatePairingCode { .. }
+        | RequestBody::ListDevices
+        | RequestBody::RevokeDevice { .. }) => device_request(context, id, by.as_ref(), body),
+    }
+}
+
+fn device_request(
+    context: &Context,
+    id: CallId,
+    by: Option<&Origin>,
+    body: RequestBody,
+) -> ServerFrame {
+    let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
+    match body {
+        RequestBody::CreateGuestCode {
+            person,
+            bots,
+            expires_at,
+            label,
+        } => {
+            if by != Some(&context.engine.identity().local_origin())
+                || !context.engine.guest_scope(&bots)
+            {
+                return error(
+                    id,
+                    ErrorCode::Forbidden,
+                    "guest invitation unavailable".into(),
+                );
+            }
+            match context
+                .devices
+                .create_guest_code(person, bots, expires_at, label)
+            {
+                Ok(code) => respond(ResponseBody::PairingCode(code)),
+                Err((code, message)) => error(id, code, message),
+            }
+        }
         RequestBody::CreatePairingCode { role, label } => {
             match context.devices.create_code(role, label) {
                 Ok(code) => respond(ResponseBody::PairingCode(code)),
@@ -789,6 +854,11 @@ async fn request(
             Ok(closed) => respond(ResponseBody::DeviceRevoked { device, closed }),
             Err((code, message)) => error(id, code, message),
         },
+        _ => error(
+            id,
+            ErrorCode::Forbidden,
+            "device request unavailable".into(),
+        ),
     }
 }
 

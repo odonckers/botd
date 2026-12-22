@@ -105,6 +105,8 @@ pub enum DeviceRole {
     Operator,
     /// Read and subscribe.
     Observer,
+    /// Directory lookups within an explicit invitation only.
+    Guest,
 }
 
 impl DeviceRole {
@@ -113,6 +115,7 @@ impl DeviceRole {
         match self {
             Self::Operator => Role::Operator,
             Self::Observer => Role::Observer,
+            Self::Guest => Role::Guest,
         }
     }
 }
@@ -408,6 +411,14 @@ pub enum RequestBody {
     },
     /// Ends the registration. An operator only.
     UnregisterNotifier,
+    /// Invites a directory guest. Only the local operator may issue this code.
+    CreateGuestCode {
+        person: String,
+        bots: Vec<BotId>,
+        expires_at: Timestamp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
     /// Makes a one-time code a device pairs with over TCP. `role` defaults
     /// to `[server] default_device_role`. An operator only.
     CreatePairingCode {
@@ -501,6 +512,8 @@ pub enum Role {
     /// Read and subscribe. Every request that would change state is
     /// refused with `forbidden`.
     Observer,
+    /// Directory lookups within an explicit invitation only.
+    Guest,
     /// A harness agent the server started, connected on the local socket.
     /// Reads like an observer and can never answer a decision.
     Agent,

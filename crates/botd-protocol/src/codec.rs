@@ -69,6 +69,7 @@ pub const METHODS: &[&str] = &[
     "report_presence",
     "register_notifier",
     "unregister_notifier",
+    "create_guest_code",
     "create_pairing_code",
     "list_devices",
     "revoke_device",

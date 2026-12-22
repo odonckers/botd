@@ -109,6 +109,9 @@ impl Client {
         contact: &Contact,
         sending: bool,
     ) -> Result<ThreadId, ContactError> {
+        if self.role() == Role::Guest {
+            return Err(ContactError::Forbidden);
+        }
         if self.contact_pin.ok_or(ContactError::Unbound)? != contact.key.fingerprint {
             return Err(ContactError::WrongDaemon);
         }
@@ -146,11 +149,13 @@ impl Client {
         address: Option<&Address>,
         sending: bool,
     ) -> Result<(String, Vec<ContactEntry>), ContactError> {
-        let status = self.status.borrow().clone();
+        let mut connection = self.status();
+        let status = connection.borrow_and_update().clone();
         let Status::Connected { server, role, .. } = &status else {
             return Err(ContactError::Unavailable);
         };
-        if !matches!(role, Role::Operator | Role::Observer) || (sending && *role != Role::Operator)
+        if !matches!(role, Role::Operator | Role::Observer | Role::Guest)
+            || (sending && *role != Role::Operator)
         {
             return Err(ContactError::Forbidden);
         }
@@ -163,16 +168,22 @@ impl Client {
             },
             None => RequestBody::ListContacts,
         };
-        let answer = tokio::time::timeout(Duration::from_secs(10), self.request(body))
-            .await
-            .map_err(|_| ContactError::Unavailable)?
-            .map_err(|err| contact_error(&err))?;
-        if *self.status.borrow() != status {
+        let answer = tokio::time::timeout(
+            Duration::from_secs(10),
+            self.request_on(body, connection.clone()),
+        )
+        .await
+        .map_err(|_| ContactError::Unavailable)?
+        .map_err(|err| contact_error(&err))?;
+        if connection.has_changed().unwrap_or(true) {
             return Err(ContactError::Unavailable);
         }
         let ResponseBody::Contacts { entries } = answer else {
             return Err(ContactError::InvalidInventory);
         };
+        if *role == Role::Guest && entries.iter().any(|entry| entry.standing_thread.is_some()) {
+            return Err(ContactError::InvalidInventory);
+        }
         Ok((server.clone(), entries))
     }
 }

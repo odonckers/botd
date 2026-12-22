@@ -3,22 +3,48 @@
 
 use std::process::ExitCode;
 
-use botd_client::domain::{ConfigChange, ConfigFile, DeviceName};
+use botd_client::domain::{BotId, ConfigChange, ConfigFile, DeviceName, Timestamp};
 use botd_client::protocol::pairing::PairingUri;
 use botd_client::protocol::{DeviceRole, PairingCode, Role};
 use botd_client::{Credentials, pair};
 use botd_config::value::Route as Configured;
 use botd_config::{Config, Location, XdgPaths};
 use clap::{Args, Subcommand, ValueEnum};
+use uuid::Uuid;
 
 use crate::session::{Failed, fail, run};
 
 #[derive(Args)]
 pub struct Pair {
-    /// What the device may do: `operator` (everything) or `observer` (read
-    /// only). Defaults to `[server] default_device_role`.
+    /// Device access. Operators have full access, observers have read access,
+    /// guests can only discover selected contacts. Defaults to the server's
+    /// configured device role. Guests require an explicit role and scope.
     #[arg(long, value_enum)]
     role: Option<RoleArg>,
+    /// Guest's independently verified person UUID (version 4 or 7).
+    #[arg(
+        long,
+        value_name = "UUID",
+        requires = "role",
+        required_if_eq("role", "guest")
+    )]
+    person: Option<Uuid>,
+    /// Stable bot UUID the guest may discover. Repeat for up to 64 bots.
+    #[arg(
+        long,
+        value_name = "UUID",
+        requires = "role",
+        required_if_eq("role", "guest")
+    )]
+    bot: Vec<BotId>,
+    /// Exclusive guest access deadline in Unix milliseconds.
+    #[arg(
+        long,
+        value_name = "MS",
+        requires = "role",
+        required_if_eq("role", "guest")
+    )]
+    expires_at: Option<i64>,
     /// What to call the device, such as `owen's phone`. Defaults to the name
     /// the device gives.
     #[arg(long, value_name = "TEXT")]
@@ -37,6 +63,40 @@ pub struct Pair {
 enum RoleArg {
     Operator,
     Observer,
+    Guest,
+}
+
+enum Invitation {
+    Standard(Option<DeviceRole>),
+    Guest(Uuid, Timestamp),
+}
+
+impl Pair {
+    fn invitation(&self) -> Result<Invitation, &'static str> {
+        match (self.role, self.person, self.bot.is_empty(), self.expires_at) {
+            (Some(RoleArg::Guest), Some(person), false, Some(expires)) => {
+                Ok(Invitation::Guest(person, Timestamp(expires)))
+            }
+            (Some(RoleArg::Operator), None, true, None) => {
+                Ok(Invitation::Standard(Some(DeviceRole::Operator)))
+            }
+            (Some(RoleArg::Observer), None, true, None) => {
+                Ok(Invitation::Standard(Some(DeviceRole::Observer)))
+            }
+            (None, None, true, None) => Ok(Invitation::Standard(None)),
+            _ => Err(
+                "guest invitations require --role guest, --person, --bot and --expires-at together",
+            ),
+        }
+    }
+}
+
+fn role_name(role: DeviceRole) -> &'static str {
+    match role {
+        DeviceRole::Operator => "operator",
+        DeviceRole::Observer => "observer",
+        DeviceRole::Guest => "guest",
+    }
 }
 
 #[derive(Subcommand)]
@@ -84,15 +144,22 @@ enum DevicesCommand {
 /// `botd pair`: makes a one-time code and prints it with its pairing URI and
 /// a QR code of the URI.
 pub fn pair_device(args: &Pair, flags: &[String]) -> ExitCode {
-    let role = args.role.map(|r| match r {
-        RoleArg::Operator => DeviceRole::Operator,
-        RoleArg::Observer => DeviceRole::Observer,
-    });
+    let invitation = match args.invitation() {
+        Ok(invitation) => invitation,
+        Err(message) => return fail(message).0,
+    };
     run(flags, async move |client| {
-        let code = client
-            .create_pairing_code(role, args.label.clone())
-            .await
-            .map_err(fail)?;
+        let code = match invitation {
+            Invitation::Standard(role) => {
+                client.create_pairing_code(role, args.label.clone()).await
+            }
+            Invitation::Guest(person, expires) => {
+                client
+                    .create_guest_code(person, args.bot.clone(), expires, args.label.clone())
+                    .await
+            }
+        }
+        .map_err(fail)?;
         let server = client.describe_server().await.map_err(fail)?.name;
         let uri = uri(&code, args.address.as_deref(), &server)?;
         if args.json {
@@ -102,7 +169,7 @@ pub fn pair_device(args: &Pair, flags: &[String]) -> ExitCode {
             return Ok(());
         }
         let text = uri.to_string();
-        println!("On the device, scan the code or run:\n\n  bot host add {server} '{text}'\n");
+        println!("On the device, scan the code or run:\n\n  botd host add {server} '{text}'\n");
         if let Ok(qr) = qrcode::QrCode::new(text.as_bytes()) {
             // Light modules drawn, dark ones left blank: right on the dark
             // background most terminals have.
@@ -114,14 +181,16 @@ pub fn pair_device(args: &Pair, flags: &[String]) -> ExitCode {
                 .build();
             println!("{drawn}\n");
         }
-        let role = match code.role {
-            DeviceRole::Operator => "operator",
-            DeviceRole::Observer => "observer",
-        };
+        let role = role_name(code.role);
         println!("code         {}", code.code);
         println!("fingerprint  {}", code.fingerprint);
         println!("role         {role}");
-        println!("works        once, for 5 minutes");
+        if let Some(expires) = args.expires_at {
+            println!("code expiry  {} (Unix ms)", code.expires_at.0);
+            println!("access ends  {expires} (Unix ms)");
+        } else {
+            println!("works        once, for 5 minutes");
+        }
         println!("\n{}", code.notice);
         Ok(())
     })
@@ -230,10 +299,11 @@ pub fn host(command: HostCommand, flags: &[String]) -> ExitCode {
     if code != ExitCode::SUCCESS {
         return code;
     }
-    let role = if paired.role == Role::Observer {
-        "an observer"
-    } else {
-        "an operator"
+    let role = match paired.role {
+        Role::Operator => "an operator",
+        Role::Observer => "an observer",
+        Role::Guest => "a directory guest",
+        Role::Agent | Role::Unknown => "an unrecognized device role",
     };
     println!(
         "Paired with {} as `{}`, {role}. `botd --host {}` connects over TCP.",
@@ -304,10 +374,7 @@ pub fn devices(args: Devices, flags: &[String]) -> ExitCode {
             eprintln!("No device is paired. `botd pair` makes a code to pair one.");
         }
         for d in devices {
-            let role = match d.role {
-                DeviceRole::Operator => "operator",
-                DeviceRole::Observer => "observer",
-            };
+            let role = role_name(d.role);
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
@@ -322,4 +389,49 @@ pub fn devices(args: Devices, flags: &[String]) -> ExitCode {
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::{Cli, Command};
+    use clap::Parser as _;
+
+    #[test]
+    fn guest_options_never_fall_back_to_the_default_or_an_explicit_broader_role() {
+        let args = [
+            "botd",
+            "pair",
+            "--role",
+            "guest",
+            "--person",
+            "98f7c814-7286-4136-a4c0-01657d56643d",
+            "--bot",
+            "34d72505-d9b9-4e67-baac-b13a69540a1f",
+            "--expires-at",
+            "4000000000000",
+        ];
+        let parse = |argv: Vec<&str>| {
+            let Command::Pair(pair) = Cli::try_parse_from(argv).ok()?.command else {
+                return None;
+            };
+            pair.invitation().ok()
+        };
+        assert!(matches!(
+            parse(args.to_vec()),
+            Some(Invitation::Guest(_, _))
+        ));
+        for i in (2..args.len()).step_by(2) {
+            assert!(parse(args[..i].iter().chain(&args[i + 2..]).copied().collect()).is_none());
+        }
+        for role in ["observer", "operator"] {
+            let mut broader = args;
+            broader[3] = role;
+            assert!(parse(broader.to_vec()).is_none());
+        }
+        assert!(matches!(
+            parse(vec!["botd", "pair"]),
+            Some(Invitation::Standard(None))
+        ));
+    }
 }

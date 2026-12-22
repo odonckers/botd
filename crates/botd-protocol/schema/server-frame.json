@@ -1242,6 +1242,11 @@
           "description": "Read and subscribe.",
           "type": "string",
           "const": "observer"
+        },
+        {
+          "description": "Directory lookups within an explicit invitation only.",
+          "type": "string",
+          "const": "guest"
         }
       ]
     },
@@ -4714,6 +4719,11 @@
           "description": "Read and subscribe. Every request that would change state is\nrefused with `forbidden`.",
           "type": "string",
           "const": "observer"
+        },
+        {
+          "description": "Directory lookups within an explicit invitation only.",
+          "type": "string",
+          "const": "guest"
         },
         {
           "description": "A harness agent the server started, connected on the local socket.\nReads like an observer and can never answer a decision.",

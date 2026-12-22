@@ -37,9 +37,9 @@ use std::fmt;
 use std::time::Duration;
 
 use botd_domain::{
-    BotName, CommandId, ConfigChange, ConfigOutcome, ItemId, ItemResult, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, ProjectSelector, Sequence, ThreadCommand,
-    ThreadId,
+    BotId, BotName, CommandId, ConfigChange, ConfigOutcome, ItemId, ItemResult, LogId,
+    MemoryAnswer, MemoryCall, Mind, ProjectCommand, ProjectId, ProjectSelector, Sequence,
+    ThreadCommand, ThreadId, Timestamp,
 };
 use botd_protocol::Notification;
 use botd_protocol::codec::{self, Decoded};
@@ -536,12 +536,65 @@ impl Client {
         role: Option<DeviceRole>,
         label: Option<String>,
     ) -> Result<PairingCode, CommandError> {
+        if role == Some(DeviceRole::Guest) {
+            return Err(invalid_invitation());
+        }
         match self
             .request(RequestBody::CreatePairingCode { role, label })
             .await?
         {
-            ResponseBody::PairingCode(code) => Ok(code),
-            other => Err(unexpected(&other)),
+            ResponseBody::PairingCode(code)
+                if code.role != DeviceRole::Guest
+                    && role.is_none_or(|requested| requested == code.role) =>
+            {
+                Ok(code)
+            }
+            _ => Err(invalid_invitation()),
+        }
+    }
+
+    /// Issue a directory-only invitation for an independently verified person.
+    /// The access deadline is exclusive and separate from the code lifetime.
+    pub async fn create_guest_code(
+        &self,
+        person: uuid::Uuid,
+        bots: Vec<BotId>,
+        expires_at: Timestamp,
+        label: Option<String>,
+    ) -> Result<PairingCode, CommandError> {
+        let connection = self.owner_socket()?;
+        let stable = |id: uuid::Uuid| {
+            id.get_variant() == uuid::Variant::RFC4122 && matches!(id.get_version_num(), 4 | 7)
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .ok_or_else(invalid_invitation)?;
+        if !stable(person)
+            || !(1..=64).contains(&bots.len())
+            || expires_at.0 <= now
+            || bots.iter().enumerate().any(|(i, bot)| {
+                !stable(bot.as_uuid()) || bot.as_uuid() == person || bots[..i].contains(bot)
+            })
+        {
+            return Err(invalid_invitation());
+        }
+        let body = RequestBody::CreateGuestCode {
+            person: person.to_string(),
+            bots,
+            expires_at,
+            label,
+        };
+        match self.request_on(body, connection).await? {
+            ResponseBody::PairingCode(code)
+                if code.role == DeviceRole::Guest
+                    && code.expires_at <= expires_at
+                    && code.expires_at.0 > now =>
+            {
+                Ok(code)
+            }
+            _ => Err(invalid_invitation()),
         }
     }
 
@@ -594,10 +647,18 @@ fn outcome(body: ResponseBody) -> Result<CommandOutcome, CommandError> {
     }
 }
 
+fn invalid_invitation() -> CommandError {
+    CommandError::Server {
+        code: ErrorCode::Malformed,
+        message: "invalid invitation. Guests require a distinct person, 1 to 64 unique bot UUIDs (version 4 or 7) and a future expiry.".into(),
+    }
+}
+
 fn unexpected(body: &ResponseBody) -> CommandError {
     CommandError::Server {
         code: ErrorCode::Internal,
         message: match body {
+            ResponseBody::PairingCode(_) => "unexpected pairing response".into(),
             ResponseBody::PeerTaskReview { .. } | ResponseBody::PeerSendReview { .. } => {
                 "unexpected private peer review".into()
             }
@@ -976,12 +1037,21 @@ impl Conn {
         }
     }
 
+    fn guest(&self) -> bool {
+        matches!(self.scope, Some((_, _, _, Role::Guest)))
+    }
+
     fn prepare(&mut self, route: usize, hello: &ServerHello) {
         let scope = (route, hello.server.clone(), hello.log_id, hello.role);
         if self.scope.as_ref() != Some(&scope) || hello.role == Role::Unknown {
             self.invalidate();
         }
         self.scope = Some(scope);
+        if self.guest() {
+            for (_, sub) in self.subs.drain() {
+                sub.views.fail("directory guests cannot subscribe".into());
+            }
+        }
         for sub in self.subs.values() {
             if sub.views.sequence() > hello.high_water {
                 sub.views.clear();
@@ -1065,12 +1135,28 @@ impl Conn {
                     let _ = reply.send(Err(CommandError::NotConnected));
                     return;
                 }
+                if self.guest()
+                    && !matches!(
+                        body,
+                        RequestBody::ListContacts | RequestBody::ResolveContact { .. }
+                    )
+                {
+                    let _ = reply.send(Err(CommandError::Server {
+                        code: ErrorCode::Forbidden,
+                        message: "guests can only discover contacts".into(),
+                    }));
+                    return;
+                }
                 let id = self.call();
                 self.pending.insert(id, Pending::Request(reply));
                 out.push(ClientFrame::Request(RequestFrame { id, body }));
             }
             Cmd::Subscribe { key, kind, views } => {
                 if views.is_closed() {
+                    return;
+                }
+                if self.guest() {
+                    views.fail("directory guests cannot subscribe".into());
                     return;
                 }
                 self.subs.insert(
@@ -1099,7 +1185,7 @@ impl Conn {
                 }
             }
             Cmd::Tell(tell, connection) => {
-                if connection.has_changed().unwrap_or(true) {
+                if self.guest() || connection.has_changed().unwrap_or(true) {
                     return;
                 }
                 if let Some(body) = self.told.note(tell, Instant::now()) {
@@ -1312,7 +1398,9 @@ impl Conn {
             ServerFrame::Delta(delta) => self.delta(&delta, out),
             ServerFrame::Notification(frame) => {
                 // Nobody listening is not an error.
-                let _ = self.notices.send(frame.notification);
+                if !self.guest() {
+                    let _ = self.notices.send(frame.notification);
+                }
             }
             ServerFrame::Resync(resync) => {
                 if let Some(key) = self.key_of(resync.subscription) {

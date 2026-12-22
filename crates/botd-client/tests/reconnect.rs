@@ -790,3 +790,158 @@ mod peer_dispatch {
         ));
     }
 }
+
+#[tokio::test]
+async fn guest_sends_only_directory_requests_and_rejects_disclosed_threads() {
+    use botd_client::{CommandError, ContactError};
+    use botd_domain::{BotId, BotName};
+    use botd_protocol::{ContactEntry, DeviceRole, ResponseBody, ResponseFrame};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let listener = UnixListener::bind(&path).unwrap();
+    let mut greeting = hello(Role::Guest);
+    greeting.high_water = None;
+    let (connected, mut socket) = tokio::join!(
+        Client::connect(ConnectOptions {
+            routes: vec![Route::Socket(path)],
+            name: "test".into(),
+            autostart: None,
+        }),
+        accept(&listener, greeting)
+    );
+    let client = connected.unwrap();
+    let mut shell = client.subscribe_shell();
+    let test = async {
+        drop(
+            shell
+                .wait_for(|v| matches!(v.sync, SyncState::Failed(_)))
+                .await
+                .unwrap(),
+        );
+        assert!(matches!(
+            client
+                .create_pairing_code(Some(DeviceRole::Operator), None)
+                .await,
+            Err(CommandError::Server {
+                code: ErrorCode::Forbidden,
+                ..
+            })
+        ));
+        assert_eq!(
+            client.session_contacts(None).await,
+            Err(ContactError::InvalidInventory)
+        );
+    };
+    let server = async {
+        let req = request(&mut socket).await;
+        assert_eq!(req.body, RequestBody::ListContacts);
+        let entry = ContactEntry {
+            id: BotId::from_uuid(uuid::Uuid::now_v7()),
+            name: BotName::new("chief").unwrap(),
+            avatar: None,
+            standing_thread: Some(ThreadId::from_u128(8)),
+        };
+        codec::write(
+            &mut socket,
+            &ServerFrame::Response(ResponseFrame {
+                id: req.id,
+                body: ResponseBody::Contacts {
+                    entries: vec![entry],
+                },
+            }),
+        )
+        .await
+        .unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(test, server) })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn guest_invitation_has_no_standard_role_fallback() {
+    use botd_domain::{BotId, Timestamp};
+    use botd_protocol::{DeviceRole, PairingCode, ResponseBody, ResponseFrame};
+    use uuid::Uuid;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let listener = UnixListener::bind(&path).unwrap();
+    let (connected, mut socket) = tokio::join!(
+        Client::connect(ConnectOptions {
+            routes: vec![Route::Socket(path)],
+            name: "test".into(),
+            autostart: None,
+        }),
+        accept(&listener, hello(Role::Operator))
+    );
+    let client = connected.unwrap();
+    let person = Uuid::now_v7();
+    let bot = BotId::from_uuid(Uuid::now_v7());
+    let expires_at = Timestamp(4_000_000_000_000);
+    let test = async {
+        assert!(
+            client
+                .create_pairing_code(Some(DeviceRole::Guest), None)
+                .await
+                .is_err()
+        );
+        for bots in [
+            vec![],
+            vec![bot, bot],
+            vec![BotId::from_u128(1)],
+            vec![BotId::from_uuid(person)],
+        ] {
+            assert!(
+                client
+                    .create_guest_code(person, bots, expires_at, None)
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(
+            client
+                .create_guest_code(person, vec![bot], Timestamp(0), None)
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .create_guest_code(person, vec![bot], expires_at, None)
+                .await
+                .is_err()
+        );
+    };
+    let server = async {
+        let req = request(&mut socket).await;
+        assert_eq!(
+            req.body,
+            RequestBody::CreateGuestCode {
+                person: person.to_string(),
+                bots: vec![bot],
+                expires_at,
+                label: None,
+            }
+        );
+        let code = PairingCode {
+            code: "fixture".into(),
+            fingerprint: "00".repeat(32),
+            addresses: vec![],
+            role: DeviceRole::Operator,
+            expires_at,
+            notice: String::new(),
+        };
+        codec::write(
+            &mut socket,
+            &ServerFrame::Response(ResponseFrame {
+                id: req.id,
+                body: ResponseBody::PairingCode(code),
+            }),
+        )
+        .await
+        .unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(test, server) })
+        .await
+        .unwrap();
+}

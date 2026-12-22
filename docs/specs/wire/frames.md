@@ -42,6 +42,7 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `report_presence` | `presence`, `viewing` (optional) | Tells the server whether this front end is in use. See [Wire notifications](./notifications.md#presence). |
 | `register_notifier` | `events` (optional) | Registers the connection to receive notifications when no front end is in use. See [Wire notifications](./notifications.md#notifier-registration). |
 | `unregister_notifier` | | Ends the registration. |
+| `create_guest_code` | `person`, `bots`, `expires_at`, optional `label` | Local operator only. Creates a [directory guest invitation](./tcp.md#directory-guests). |
 | `create_pairing_code` | `role` (optional), `label` (optional) | Makes a one-time code a device pairs with over TCP. An operator only. See [Wire over TCP](./tcp.md#create_pairing_code). |
 | `list_devices` | | Lists the paired devices. An operator or an observer. See [Wire over TCP](./tcp.md#list_devices). |
 | `revoke_device` | `device` | Forgets a device and closes its connections. An operator only. See [Wire over TCP](./tcp.md#revoke_device). |
@@ -264,7 +265,7 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
 | `command_result` | `agent_command` | `result`, what the tool answered. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 | `presence_reported`, `notifier_registered`, `notifier_unregistered` | `report_presence`, `register_notifier`, `unregister_notifier` | Nothing. |
-| `pairing_code` | `create_pairing_code` | `code`, `fingerprint`, `addresses`, `role`, `expires_at` and `notice`. See [Wire over TCP](./tcp.md#create_pairing_code). |
+| `pairing_code` | `create_guest_code`, `create_pairing_code` | `code`, `fingerprint`, `addresses`, `role`, `expires_at` and `notice`. See [Wire over TCP](./tcp.md#create_pairing_code). |
 | `devices` | `list_devices` | `devices`, each paired device. See [Wire over TCP](./tcp.md#list_devices). |
 | `device_revoked` | `revoke_device` | `device`, and `closed`, how many of its connections were closed. |
 
@@ -318,7 +319,7 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 | `timed_out` | The query ran past its statement timeout and was cancelled. |
 | `unauthenticated` | On TCP, the hello carried no token, or one that is unknown or revoked. Sent after a fixed delay, without an `id`, and the connection closes. |
 | `invalid_code` | On TCP, the pairing proof matched no open code. Sent after a fixed delay, without an `id`, and the connection closes. |
-| `not_listening` | `create_pairing_code` on a server with no TCP listener: `[server] listen` is empty. |
+| `not_listening` | `create_guest_code` or `create_pairing_code` on a server with no TCP listener: `[server] listen` is empty. |
 | `no_such_device` | `revoke_device` named a device the server does not have. |
 | `log_unavailable` | The activity log cannot be read as the connection's role now: the database does not let botd make the role's login, or eight questions from agents are already waiting. |
 
@@ -459,3 +460,7 @@ Only the local Unix operator may request `revoke_peer_link`. Its fields are rece
 ### Scoped Unix memory curation
 
 When botd uses a scoped memory socket, only its local operator can curate through `curate_memory`, including reads. Use a current bot name and the bot mind. An unavailable or unbound identity returns a generic forbidden refusal before the store call. A successful record may show a stable UUID-based agent in its mind field. See [stable bot identities](../memory.md#stable-bot-identities-on-a-scoped-socket).
+
+### Directory guest invitation
+
+The local operator may request `create_guest_code` with `person` (canonical lowercase UUID string), `bots` (array of bot UUIDs), `expires_at` (exclusive access deadline, Unix milliseconds) and optional `label`. Return the usual pairing code with role `guest`. The shorter normal one-time code lifetime also applies. Reject guest in `create_pairing_code`. The device member address uses `guest-` followed by the person UUID at the issuing daemon. This address is administrative metadata only. See [directory guests](./tcp.md#directory-guests).

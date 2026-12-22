@@ -99,9 +99,9 @@ botd-pair://nas.tailnet.ts.net:7443?code=7KQ2-M9XD-4TRB-HC0W&fp=3b0c…&name=nas
 
 ## Roles
 
-A paired device is an `operator` or an `observer`, fixed when it pairs: by the role of its code, which defaults to `[server] default_device_role`. An observer may describe the server, subscribe, fetch item output, read tasks, list devices, and send the memory calls that read. Every other request gets `forbidden`. [Wire frames](./frames.md) says which role may send each request.
+The code fixes the device role at pairing. Ordinary codes grant `operator` or `observer` and default to `[server] default_device_role`. A [guest](#directory-guests) requires a dedicated invitation. An observer may describe the server, subscribe, fetch item output, read tasks, list devices, and send the memory calls that read. Every other request gets `forbidden`. [Wire frames](./frames.md) says which role may send each request.
 
-Paired devices of either role receive `forbidden` for `query_activity` and `prune_activity`. Device pairing does not grant access to the database owner’s activity log.
+All paired devices receive `forbidden` for `query_activity` and `prune_activity`. Device pairing does not grant access to the database owner’s activity log.
 
 What a device sends, the server records with the origin of the person the device belongs to, `via` `device`, with the device's name: `{"author":"owen@nas","via":{"type":"device","device":"owens-iphone"},"on_behalf_of":[]}`. A device runs turns on the daemon's harness accounts and inference keys, so it is for the use of that person alone.
 
@@ -148,3 +148,11 @@ A client reports two failures of its own, and stops reconnecting on either until
 
 - **Certificate changed.** The server's certificate differs from the pinned one. The client sent nothing.
 - **Authentication failed.** The server answered `unauthenticated`: the device was revoked, or its token is wrong.
+
+## Directory guests
+
+A guest device is bound to a separate person by a one-time invitation from the local Unix operator. Use a stable, distinct version 4 or 7 person UUID. A label or a caller-supplied name never establishes the person. Deliver the invitation privately after verifying the recipient. Device possession authenticates that invitation's holder. Each device has its own credential and independent revocation.
+
+The optional `guest` role can only list and resolve contacts in its explicit bot UUID allowlist. It has no observer or operator authority. A guest cannot subscribe, inspect history, send a message, run a task, use tools, access memory, pair another device or inspect the device registry. The hello has no high-water mark and uses an isolated log ID. No standing thread IDs are returned. This is discovery only. Do not use an operator or observer invitation to share a restricted directory.
+
+Only the dedicated guest invitation may grant this role. The owner supplies 1 to 64 distinct stable bot UUIDs and an exclusive expiry in Unix milliseconds. Access is checked upon pairing, on each connection and on each lookup. Persist the person, expiry and UUIDs alongside the token digest. Reject malformed records and expired authorizations. Device revocation invalidates active connections. Public bots in scope are listable. A private bot in scope requires an exact qualified address. Internal, missing, ambiguous, broken and name-derived bots are always absent. Renaming a bot preserves its UUID grant. Reusing its name grants no access.
