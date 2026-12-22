@@ -645,6 +645,24 @@ impl std::fmt::Debug for TaskProposal {
     }
 }
 
+/// Released proposal content stays private in diagnostic output.
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct ReleasedText(pub String);
+
+impl std::fmt::Debug for ReleasedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReleasedText([redacted])")
+    }
+}
+
+#[test]
+fn released_text_is_plain_on_wire_and_private_in_debug() {
+    let text = ReleasedText("private".into());
+    assert_eq!(serde_json::to_string(&text).unwrap(), r#""private""#);
+    assert!(!format!("{text:?}").contains("private"));
+}
+
 /// What a request got. Its `kind` matches the request's method.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -652,7 +670,8 @@ pub enum ResponseBody {
     ProposalAnswer {
         command: CommandId,
         bot: BotId,
-        answer: String,
+        #[schemars(with = "String")]
+        answer: ReleasedText,
     },
     Proposal {
         proposal: Box<TaskProposal>,

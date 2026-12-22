@@ -96,7 +96,7 @@ impl TextWorker {
                 .await
                 .ok()?
                 .to_bytes();
-            decode(&bytes)
+            decode(&bytes, &self.model)
         };
         tokio::pin!(exchange);
         tokio::select! {
@@ -108,6 +108,7 @@ impl TextWorker {
 
 #[derive(Deserialize)]
 struct Completion {
+    model: String,
     choices: [Choice; 1],
 }
 #[derive(Deserialize)]
@@ -123,11 +124,15 @@ struct Assistant {
     function_call: Option<()>,
 }
 
-fn decode(bytes: &[u8]) -> Option<String> {
-    let Completion { choices: [choice] } = serde_json::from_slice(bytes).ok()?;
+fn decode(bytes: &[u8], expected: &str) -> Option<String> {
+    let Completion {
+        model,
+        choices: [choice],
+    } = serde_json::from_slice(bytes).ok()?;
     let reply = choice.message;
     let answer = reply.content;
-    (choice.finish_reason == "stop"
+    (model == expected
+        && choice.finish_reason == "stop"
         && reply.role == "assistant"
         && reply.tool_calls.is_none()
         && reply.function_call.is_none()
@@ -146,8 +151,9 @@ mod tests {
 
     #[test]
     fn accept_only_one_finished_assistant_message_without_actions() {
-        let good = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"response"}}]});
-        let parse = |value: &serde_json::Value| decode(&serde_json::to_vec(value).unwrap());
+        let good = json!({"model":"approved","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"response"}}]});
+        let parse =
+            |value: &serde_json::Value| decode(&serde_json::to_vec(value).unwrap(), "approved");
         assert_eq!(parse(&good).as_deref(), Some("response"));
         for (key, value) in [
             ("role", json!("user")),
@@ -160,6 +166,11 @@ mod tests {
             bad["choices"][0]["message"][key] = value;
             assert!(parse(&bad).is_none());
         }
+        let mut mismatch = good.clone();
+        mismatch["model"] = json!("unexpected");
+        assert!(parse(&mismatch).is_none());
+        mismatch.as_object_mut().unwrap().remove("model");
+        assert!(parse(&mismatch).is_none());
         let mut incomplete = good;
         incomplete["choices"][0]["finish_reason"] = json!("length");
         assert!(parse(&incomplete).is_none());

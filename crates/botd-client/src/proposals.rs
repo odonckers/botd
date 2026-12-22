@@ -155,7 +155,7 @@ impl Client {
                 command: id,
                 bot: target,
                 answer,
-            } if command == id && bot == target && valid_text(&answer, 8192) => Ok(answer),
+            } if command == id && bot == target && valid_text(&answer.0, 8192) => Ok(answer.0),
             _ => Err(CommandError::OutcomeUnknown),
         }
     }

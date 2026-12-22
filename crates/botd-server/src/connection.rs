@@ -881,9 +881,10 @@ async fn device_request(
                 Err((code, message)) => error(id, code, message),
             }
         }
-        RequestBody::ListDevices => respond(ResponseBody::Devices {
-            devices: context.devices.list(),
-        }),
+        RequestBody::ListDevices => match context.devices.try_list() {
+            Ok(devices) => respond(ResponseBody::Devices { devices }),
+            Err((code, message)) => error(id, code, message),
+        },
         RequestBody::RevokeDevice { device } => match context.devices.revoke(&device) {
             Ok(closed) => respond(ResponseBody::DeviceRevoked { device, closed }),
             Err((code, message)) => error(id, code, message),
@@ -1146,7 +1147,10 @@ async fn write(
                 .collect(),
             () = tokio::time::sleep(context.heartbeat), if greeted => vec![ServerFrame::Heartbeat],
         };
-        for frame in frames {
+        for mut frame in frames {
+            guest::recheck(&mut frame, &context.devices, conn, |bot| {
+                context.engine.guest_scope(&[bot])
+            });
             let instead = match codec::write(&mut writer, &frame).await {
                 Ok(()) => {
                     greeted |= matches!(frame, ServerFrame::Hello(_));

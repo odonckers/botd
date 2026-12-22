@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{Address, BotId, DeviceName, Timestamp};
@@ -58,10 +58,29 @@ pub(crate) struct Devices {
     daemon: String,
     /// How long a code works: [`CODE_LIFETIME`], shorter in tests.
     lifetime: Duration,
-    state: Mutex<State>,
+    state: Registry,
+    sync_parent: fn(&Path) -> std::io::Result<()>,
+}
+
+/// Every device and proposal operation goes through the same gate. Check
+/// after taking the lock so queued operations see a preceding sync failure.
+struct Registry(Mutex<State>);
+
+impl Registry {
+    fn lock(&self) -> Result<MutexGuard<'_, State>, Refusal> {
+        let unavailable = || internal("device registry unavailable until restart".into());
+        let guard = self.0.lock().map_err(|_| unavailable())?;
+        if guard.uncertain.is_some() {
+            return Err(unavailable());
+        }
+        Ok(guard)
+    }
 }
 
 struct State {
+    /// Last renamed snapshot if its durability could not be confirmed.
+    /// No caller may observe or write back its rolled-back working copy.
+    uncertain: Option<File>,
     records: BTreeMap<DeviceName, Record>,
     proposals: Vec<TaskProposal>,
     /// A `last_seen` changed since the file was written.
@@ -239,7 +258,9 @@ impl Devices {
             member,
             daemon,
             lifetime: CODE_LIFETIME,
-            state: Mutex::new(State {
+            sync_parent: crate::tls::sync_parent,
+            state: Registry(Mutex::new(State {
+                uncertain: None,
                 records,
                 proposals: file.proposals,
                 unsaved: false,
@@ -249,22 +270,27 @@ impl Devices {
                 default_role,
                 listening: None,
                 live: HashMap::new(),
-            }),
+            })),
         })
     }
 
-    fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    #[cfg(test)]
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
     }
 
     /// Records that the server listens with this certificate.
     pub(crate) fn listen(&self, listening: Listening) {
-        self.state().listening = Some(listening);
+        if let Ok(mut state) = self.state.lock() {
+            state.listening = Some(listening);
+        }
     }
 
     /// The role a code gets when its request names none.
     pub(crate) fn set_default_role(&self, role: DeviceRole) {
-        self.state().default_role = role;
+        if let Ok(mut state) = self.state.lock() {
+            state.default_role = role;
+        }
     }
 
     /// Makes a one-time code.
@@ -307,7 +333,7 @@ impl Devices {
         label: Option<String>,
         guest: Option<Guest>,
     ) -> Result<PairingCode, Refusal> {
-        let mut state = self.state();
+        let mut state = self.state.lock()?;
         let role = role.unwrap_or(state.default_role);
         if (role == DeviceRole::Guest) != guest.is_some() {
             return Err((
@@ -372,7 +398,7 @@ impl Devices {
         fingerprint: &Fingerprint,
         caller: Caller,
     ) -> Result<Authenticated, Refusal> {
-        let mut guard = self.state();
+        let mut guard = self.state.lock().map_err(|_| unauthenticated())?;
         let state = &mut *guard;
         let matched = self.check(state, hello, fingerprint, caller.from)?;
         let authenticated = match matched {
@@ -415,8 +441,8 @@ impl Devices {
         fingerprint: &Fingerprint,
         from: IpAddr,
     ) -> Result<(), Refusal> {
-        self.check(&mut self.state(), hello, fingerprint, from)
-            .map(drop)
+        let mut state = self.state.lock().map_err(|_| unauthenticated())?;
+        self.check(&mut state, hello, fingerprint, from).map(drop)
     }
 
     fn check(
@@ -548,9 +574,9 @@ impl Devices {
     }
 
     /// Each paired device.
-    pub(crate) fn list(&self) -> Vec<DeviceInfo> {
-        let state = self.state();
-        state
+    pub(crate) fn try_list(&self) -> Result<Vec<DeviceInfo>, Refusal> {
+        let state = self.state.lock()?;
+        Ok(state
             .records
             .values()
             .map(|r| DeviceInfo {
@@ -565,12 +591,12 @@ impl Devices {
                     .get(&r.device)
                     .map_or(0, |v| u32::try_from(v.len()).unwrap_or(u32::MAX)),
             })
-            .collect()
+            .collect())
     }
 
     /// Forgets `device` and closes its open connections, answering how many.
     pub(crate) fn revoke(&self, device: &DeviceName) -> Result<u32, Refusal> {
-        let mut state = self.state();
+        let mut state = self.state.lock()?;
         let Some(record) = state.records.remove(device) else {
             return Err((
                 ErrorCode::NoSuchDevice,
@@ -595,7 +621,9 @@ impl Devices {
 
     /// Forgets a connection that ended, whichever device it was.
     pub(crate) fn detach(&self, conn: ConnId) {
-        let mut state = self.state();
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
         state.live.retain(|_, live| {
             live.retain(|(c, _)| *c != conn);
             !live.is_empty()
@@ -605,17 +633,21 @@ impl Devices {
     /// Writes when each device was last seen, if that changed since the
     /// file was last written. It blocks on the disk.
     pub(crate) fn flush(&self) {
-        let mut state = self.state();
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
         if !state.unsaved {
             return;
         }
         if let Err(e) = self.save(&mut state) {
-            // Only when devices were seen is lost.
             tracing::warn!("recording when devices were last seen: {e}");
         }
     }
 
     fn save(&self, state: &mut State) -> Result<(), String> {
+        if state.uncertain.is_some() {
+            return Err("device registry unavailable until restart".into());
+        }
         let file = File {
             devices: state.records.values().cloned().collect(),
             proposals: state.proposals.clone(),
@@ -626,6 +658,18 @@ impl Devices {
             crate::private_dir(dir).map_err(|e| e.to_string())?;
         }
         crate::tls::write(&self.path, text.as_bytes(), 0o600).map_err(|e| e.to_string())?;
+        if let Err(error) = (self.sync_parent)(&self.path) {
+            state.uncertain = Some(file);
+            state.codes.clear();
+            for (_, close) in state.live.drain().flat_map(|(_, live)| live) {
+                close.notify_one();
+            }
+            tracing::error!(%error, "device registry rename durability uncertain, restart required");
+            return Err(
+                "device registry persistence uncertain, restart and inspect before proceeding"
+                    .into(),
+            );
+        }
         state.unsaved = false;
         Ok(())
     }
@@ -651,6 +695,9 @@ fn read(path: &Path) -> Result<File, String> {
     let mut text = String::new();
     file.read_to_string(&mut text)
         .map_err(|e| format!("{shown}: {e}"))?;
+    // Re-establish the directory barrier after an interrupted or uncertain
+    // write before allowing any persisted credential or claim to be used.
+    crate::tls::sync_parent(path).map_err(|e| format!("syncing registry directory: {e}"))?;
     // A malformed proposal may contain private text even in a serde error.
     serde_json::from_str(&text)
         .map_err(|e| format!("{shown}: invalid registry at line {}", e.line()))
@@ -897,7 +944,7 @@ mod tests {
         devices
             .authenticate(&hello(Some(token), None), &fp, phone())
             .unwrap();
-        assert!(devices.list()[0].last_seen.is_some());
+        assert!(devices.try_list().unwrap()[0].last_seen.is_some());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         devices.flush();
         assert!(
@@ -1045,7 +1092,7 @@ mod tests {
             .paired
             .unwrap();
         assert_eq!(
-            registry.list()[0].member.to_string(),
+            registry.try_list().unwrap()[0].member.to_string(),
             format!("guest-{PERSON}@nas")
         );
         assert_eq!(registry.guest_bots(0), Some(vec![BOT]));
@@ -1174,6 +1221,87 @@ mod tests {
             assert!(registry.claim_text(&slot, "local").is_err());
             registry.propose(0, COMMAND, BOT, "test".into()).unwrap();
             registry.read_proposal(COMMAND).unwrap()
+        }
+
+        #[test]
+        fn uncertain_claim_stops_dispatch_and_cannot_be_replaced_by_a_flush() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut registry = devices(dir.path());
+            let slot = submitted(&registry);
+            registry.state().unsaved = true;
+            registry.sync_parent = |path| {
+                // Exercise the real file sync and rename, then fail the final barrier.
+                let file: File = serde_json::from_slice(&std::fs::read(path)?).unwrap();
+                assert!(file.proposals[0].run.is_some());
+                Err(std::io::Error::other("directory sync failed"))
+            };
+            assert!(registry.claim_text(&slot, "local").is_err());
+            assert!(registry.try_list().is_err());
+            assert!(registry.read_proposal(COMMAND).is_err());
+            assert!(registry.guest_bots(0).is_none());
+            assert!(registry.create_code(None, None).is_err());
+            assert!(registry.propose(0, COMMAND, BOT, "test".into()).is_err());
+            registry.sync_parent = crate::tls::sync_parent;
+            registry.flush();
+            assert!(registry.claim_text(&slot, "local").is_err());
+            let reopened = devices(dir.path());
+            let claimed = reopened.read_proposal(COMMAND).unwrap();
+            assert!(claimed.run.as_ref().unwrap().finished_at.is_none());
+            assert!(!registry.text_active(&claimed));
+            assert!(reopened.claim_text(&slot, "local").is_err());
+            assert!(reopened.claim_text(&claimed, "local").is_err());
+        }
+
+        #[test]
+        fn uncertain_device_revoke_closes_all_devices_and_keeps_the_renamed_record() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut registry = devices(dir.path());
+            let paired = guest(&registry, 0);
+            let other = guest(&registry, 1);
+            reserve(&registry, &paired.device).unwrap();
+            let fp = Fingerprint::of(b"cert");
+            let survivor = hello(Some(other.token), None);
+            let close = Arc::new(Notify::new());
+            registry
+                .authenticate(
+                    &survivor,
+                    &fp,
+                    Caller {
+                        conn: 2,
+                        close: Arc::clone(&close),
+                        ..phone()
+                    },
+                )
+                .unwrap();
+            let code = registry.create_code(None, None).unwrap();
+            registry.sync_parent = |_| Err(std::io::Error::other("directory sync failed"));
+            assert!(registry.revoke(&paired.device).is_err());
+            let closed = close.notified();
+            tokio::pin!(closed);
+            assert!(closed.as_mut().enable());
+            assert!(registry.recognizes(&survivor, &fp, phone().from).is_err());
+            assert!(registry.authenticate(&survivor, &fp, phone()).is_err());
+            assert!(
+                registry
+                    .authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp, phone())
+                    .is_err()
+            );
+            assert!(registry.revoke(&other.device).is_err());
+            registry.flush();
+            let reopened = devices(dir.path());
+            assert!(
+                reopened
+                    .read_proposal(COMMAND)
+                    .unwrap()
+                    .revoked_at
+                    .is_some()
+            );
+            assert!(
+                reopened
+                    .authenticate(&hello(Some(paired.token), None), &fp, phone())
+                    .is_err()
+            );
+            assert!(reopened.authenticate(&survivor, &fp, phone()).is_ok());
         }
 
         #[test]

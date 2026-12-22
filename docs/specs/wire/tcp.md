@@ -170,3 +170,11 @@ An installed local worker may answer a single-use proposal as text. This require
 The daemon must have a dedicated text worker. Pass only a fixed system instruction, approved model and proposal text to a trusted local inference socket. No profiles, standing history, project instructions, tools, keys or redirects. No automatic retries. Refuse an inactive slot, an ineligible bot, an unexpected model or a different reviewed record. Persist the model, start time and claim before inference. An interrupted claim is never dispatched again. The operator can inspect the record after disconnect or restart. A failed or uncertain run requires a fresh proposal if another attempt is needed.
 
 Recheck authority during processing and before storing or releasing the result. Withdrawal prevents future delivery. It cannot retract bytes already received by the inference server or guest. Retain submitted and reviewed history for the local owner. Treat all output as untrusted. The owner must verify that the inference service itself is isolated, local and suitable for this data.
+
+Before writing a queued answer, the server rechecks the guest connection, command, bot eligibility, active grant and exact released answer. A failed check yields a denial or a closed connection. Revocation cannot recall a write already in progress.
+
+On Unix the registry writer syncs both the replacement file and the directory containing the renamed entry before acknowledging a change or dispatching inference. If the rename succeeded but directory sync failed, retain the replacement in memory and fail closed on uncertain persistence.
+
+While persistence is uncertain the daemon disables registry operations and disconnects enrolled devices. Reopening requires a successful directory sync and registry validation. Inspect the stored state before taking any new action.
+
+The worker requires the response model identifier to match the configured identifier exactly. This consistency check relies on the trusted endpoint to identify its weights truthfully. Debug formatting of a released answer must omit its text.

@@ -48,10 +48,10 @@ pub use frames::{
     AvatarSetting, BotSettingEdit, BotSettings, CallId, ClientFrame, ClientHello, CommandOutcome,
     ContactAvatar, ContactEntry, Credit, DeltaFrame, DeviceInfo, DeviceRole, DeviceToken,
     ErrorCode, ErrorFrame, EventBody, EventFrame, ModelPreviewChoice, PairRequest, Paired,
-    PairingCode, ProfileInfo, ProfileSessions, RequestBody, RequestFrame, ResponseBody,
-    ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
-    SnapshotBody, SnapshotFrame, SubscriptionId, Target, TaskProposal, TextRun, ThreadDefaults,
-    ThreadRecord, ThreadSnapshot, TurnInspection,
+    PairingCode, ProfileInfo, ProfileSessions, ReleasedText, RequestBody, RequestFrame,
+    ResponseBody, ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello,
+    ServerInfo, SnapshotBody, SnapshotFrame, SubscriptionId, Target, TaskProposal, TextRun,
+    ThreadDefaults, ThreadRecord, ThreadSnapshot, TurnInspection,
 };
 pub use notify::{Ask, Notification, NotificationFrame, NotifiedEvent, Presence};
 pub use shell::{
