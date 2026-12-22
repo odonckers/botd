@@ -28,6 +28,15 @@ Reserve one guest proposal slot on this daemon. Print the slot as JSON
 botd\-devices\-read\-proposal(1)
 Print one local proposal as JSON. Treat the prompt as untrusted text
 .TP
+botd\-devices\-run\-proposal(1)
+Review a submitted prompt and approve one local text run on a trusted terminal
+.TP
+botd\-devices\-release\-proposal(1)
+Review an answer and allow the original guest to read it
+.TP
+botd\-devices\-proposal\-answer(1)
+As a paired guest, read the released answer as JSON
+.TP
 botd\-devices\-revoke\-proposal(1)
 Close one local proposal slot and print its retained history as JSON
 .TP

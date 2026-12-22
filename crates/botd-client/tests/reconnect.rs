@@ -682,6 +682,141 @@ mod peer_dispatch {
         }
     }
 
+    fn submitted() -> botd_protocol::TaskProposal {
+        use botd_domain::{BotId, Timestamp};
+        use uuid::Uuid;
+        botd_protocol::TaskProposal {
+            command: CommandId::from_uuid(Uuid::now_v7()),
+            device: "visitor".parse().unwrap(),
+            person: Uuid::now_v7().to_string(),
+            bot: BotId::from_uuid(Uuid::now_v7()),
+            created_at: Timestamp(1),
+            expires_at: Timestamp(i64::MAX),
+            submitted_at: Some(Timestamp(2)),
+            revoked_at: None,
+            prompt: Some("private".into()),
+            run: None,
+        }
+    }
+
+    fn slot(record: &botd_protocol::TaskProposal) -> ResponseBody {
+        ResponseBody::Proposal {
+            proposal: Box::new(record.clone()),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_and_disclosure_each_send_the_complete_review_once() {
+        use botd_domain::Timestamp;
+        let dir = tempfile::tempdir().unwrap();
+        let (client, _listener, mut socket) = connect(&dir, Role::Operator).await;
+        let record = submitted();
+        let command = record.command;
+        let model = String::from("local:worker");
+        let (pending, ()) = tokio::join!(
+            client.review_proposal_run(command, model.clone()),
+            reply(
+                &mut socket,
+                RequestBody::ReadProposal { command },
+                slot(&record)
+            )
+        );
+        let pending = pending.unwrap();
+        assert_eq!(pending.reviewed(), &record);
+        assert_eq!(pending.requested_model(), Some(model.as_str()));
+        let mut finished = record.clone();
+        finished.run = Some(botd_protocol::TextRun {
+            model: model.clone(),
+            started_at: Timestamp(3),
+            finished_at: Some(Timestamp(4)),
+            answer: Some("private answer".into()),
+            released_at: None,
+        });
+        let (result, ()) = tokio::join!(
+            pending.confirm(),
+            reply(
+                &mut socket,
+                RequestBody::RunProposal {
+                    reviewed: Box::new(record),
+                    model
+                },
+                slot(&finished)
+            )
+        );
+        assert_eq!(result.unwrap(), finished);
+        for changed in [true, false] {
+            let (pending, ()) = tokio::join!(
+                client.review_proposal_release(command),
+                reply(
+                    &mut socket,
+                    RequestBody::ReadProposal { command },
+                    slot(&finished)
+                )
+            );
+            let pending = pending.unwrap();
+            assert_eq!(pending.reviewed(), &finished);
+            let mut released = finished.clone();
+            let run = released.run.as_mut().unwrap();
+            run.released_at = Some(Timestamp(5));
+            if changed {
+                run.answer = Some("changed".into());
+            }
+            let (result, ()) = tokio::join!(
+                pending.confirm(),
+                reply(
+                    &mut socket,
+                    RequestBody::ReleaseProposal {
+                        reviewed: Box::new(finished.clone())
+                    },
+                    slot(&released)
+                )
+            );
+            if changed {
+                assert!(matches!(result, Err(CommandError::OutcomeUnknown)));
+            } else {
+                assert_eq!(result.unwrap(), released);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn reconnect_even_to_the_same_operator_invalidates_a_reviewed_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (client, listener, mut socket) = connect(&dir, Role::Operator).await;
+        let record = submitted();
+        let command = record.command;
+        let (pending, ()) = tokio::join!(
+            client.review_proposal_run(command, "worker".into()),
+            reply(
+                &mut socket,
+                RequestBody::ReadProposal { command },
+                slot(&record)
+            )
+        );
+        let pending = pending.unwrap();
+        let mut status = client.status();
+        drop(socket);
+        drop(
+            status
+                .wait_for(|s| !matches!(s, Status::Connected { .. }))
+                .await
+                .unwrap(),
+        );
+        let _replacement = accept(&listener, hello(Role::Operator)).await;
+        drop(
+            status
+                .wait_for(|s| matches!(s, Status::Connected { .. }))
+                .await
+                .unwrap(),
+        );
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(1), pending.confirm())
+                .await
+                .unwrap(),
+            Err(CommandError::NotConnected)
+        ));
+    }
+
     fn revocation(client: &Client) -> Result<botd_client::PeerRevocation<'_>, CommandError> {
         use botd_domain::federation::Authority;
         use uuid::Uuid;
@@ -974,6 +1109,7 @@ async fn proposal_roles_are_distinct_and_a_mismatched_owner_response_is_discarde
                     .await
                     .is_err()
             );
+            assert!(client.read_proposal_answer(command, bot).await.is_err());
             if role == Role::Operator {
                 let (answer, ()) = tokio::join!(client.read_proposal(command), async {
                     let req = request(&mut socket).await;
@@ -988,6 +1124,7 @@ async fn proposal_roles_are_distinct_and_a_mismatched_owner_response_is_discarde
                         submitted_at: Some(Timestamp(2)),
                         revoked_at: None,
                         prompt: Some("private".into()),
+                        run: None,
                     };
                     codec::write(
                         &mut socket,
@@ -1003,6 +1140,13 @@ async fn proposal_roles_are_distinct_and_a_mismatched_owner_response_is_discarde
                 });
                 assert!(matches!(answer, Err(CommandError::OutcomeUnknown)));
             } else {
+                assert!(
+                    client
+                        .review_proposal_run(command, "worker".into())
+                        .await
+                        .is_err()
+                );
+                assert!(client.review_proposal_release(command).await.is_err());
                 assert!(client.read_proposal(command).await.is_err());
                 assert!(client.revoke_proposal(command).await.is_err());
             }

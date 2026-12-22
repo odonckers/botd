@@ -1,6 +1,7 @@
 //! A bounded, operator-reviewed inbox. Nothing here enters the task engine.
 
 use botd_domain::CommandId;
+use botd_protocol::TextRun;
 
 use super::{
     BTreeMap, BotId, ConnId, DeviceName, DeviceRole, Devices, ErrorCode, HashSet, Record, Refusal,
@@ -13,12 +14,47 @@ fn refused() -> Refusal {
     (ErrorCode::Forbidden, "task proposal refused".into())
 }
 
-fn valid_prompt(text: &str) -> bool {
-    text.len() <= 4096
+fn valid_text(text: &str, limit: usize) -> bool {
+    text.len() <= limit
         && !text.trim().is_empty()
         && text
             .chars()
             .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+}
+
+fn valid_model(model: &str) -> bool {
+    (1..=128).contains(&model.len())
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-:/".contains(&b))
+}
+
+fn latest(slot: &TaskProposal) -> Timestamp {
+    slot.run.as_ref().map_or_else(
+        || slot.submitted_at.unwrap_or(slot.created_at),
+        |run| {
+            run.released_at
+                .or(run.finished_at)
+                .unwrap_or(run.started_at)
+        },
+    )
+}
+
+fn valid_run(slot: &TaskProposal) -> bool {
+    let Some(run) = &slot.run else {
+        return true;
+    };
+    valid_model(&run.model)
+        && slot.submitted_at.is_some_and(|at| at <= run.started_at)
+        && run.finished_at.is_none_or(|at| at >= run.started_at)
+        && run
+            .answer
+            .as_deref()
+            .is_none_or(|text| run.finished_at.is_some() && valid_text(text, 8192))
+        && run
+            .released_at
+            .is_none_or(|at| run.answer.is_some() && run.finished_at.is_some_and(|end| end <= at))
+        && latest(slot) < slot.expires_at
 }
 
 fn independent(command: CommandId, bot: BotId, person: &str) -> bool {
@@ -54,13 +90,13 @@ pub(super) fn validate(
     for slot in slots {
         let valid_submission = match (&slot.prompt, slot.submitted_at) {
             (Some(text), Some(at)) => {
-                valid_prompt(text) && slot.created_at <= at && at < slot.expires_at
+                valid_text(text, 4096) && slot.created_at <= at && at < slot.expires_at
             }
             (None, None) => true,
             _ => false,
         };
         let valid_binding = match slot.revoked_at {
-            Some(at) => at >= slot.submitted_at.unwrap_or(slot.created_at),
+            Some(at) => at >= latest(slot),
             None => records
                 .get(&slot.device)
                 .is_some_and(|record| bound(slot, record)),
@@ -71,6 +107,7 @@ pub(super) fn validate(
             || slot.created_at.0 <= 0
             || slot.created_at >= slot.expires_at
             || !valid_submission
+            || !valid_run(slot)
             || !valid_binding
         {
             return Err("invalid or duplicate task proposal".into());
@@ -81,7 +118,7 @@ pub(super) fn validate(
 
 // Even a clock adjustment must never prevent a revocation.
 fn revoke(slot: &mut TaskProposal, now: Timestamp) {
-    slot.revoked_at = Some(now.max(slot.submitted_at.unwrap_or(slot.created_at)));
+    slot.revoked_at = Some(now.max(latest(slot)));
 }
 
 pub(super) fn revoke_device(slots: &mut [TaskProposal], device: &DeviceName) -> Vec<usize> {
@@ -147,6 +184,7 @@ impl Devices {
             submitted_at: None,
             revoked_at: None,
             prompt: None,
+            run: None,
         };
         state.proposals.push(slot.clone());
         if let Err(e) = self.save(&mut state) {
@@ -181,7 +219,7 @@ impl Devices {
         bot: BotId,
         prompt: String,
     ) -> Result<(), Refusal> {
-        if !valid_prompt(&prompt) {
+        if !valid_text(&prompt, 4096) {
             return Err(refused());
         }
         let mut state = self.state.lock().map_err(|_| refused())?;
@@ -208,5 +246,130 @@ impl Devices {
             return Err(internal("could not save task proposal".into()));
         }
         Ok(())
+    }
+}
+
+impl State {
+    /// No snapshot can authorize action after its record or device changes.
+    fn reviewed_slot(&self, reviewed: &TaskProposal, now: Timestamp) -> Result<usize, Refusal> {
+        let index = self.slot(reviewed.command)?;
+        let slot = &self.proposals[index];
+        if slot != reviewed
+            || slot.revoked_at.is_some()
+            || slot.submitted_at.is_none()
+            || now < latest(slot)
+            || !self
+                .records
+                .get(&slot.device)
+                .is_some_and(|r| r.active(now) && bound(slot, r))
+        {
+            return Err(refused());
+        }
+        Ok(index)
+    }
+}
+
+impl Devices {
+    fn update_run(
+        &self,
+        reviewed: &TaskProposal,
+        change: impl FnOnce(&mut Option<TextRun>, Timestamp) -> Result<(), Refusal>,
+    ) -> Result<TaskProposal, Refusal> {
+        let mut state = self.state.lock().map_err(|_| refused())?;
+        let now = Timestamp(now_ms());
+        let index = state.reviewed_slot(reviewed, now)?;
+        let mut updated = reviewed.clone();
+        change(&mut updated.run, now)?;
+        if !valid_run(&updated) {
+            return Err(refused());
+        }
+        let previous = std::mem::replace(&mut state.proposals[index], updated);
+        if self.save(&mut state).is_err() {
+            state.proposals[index] = previous;
+            return Err(internal("could not save reviewed text run".into()));
+        }
+        Ok(state.proposals[index].clone())
+    }
+
+    pub(crate) fn claim_text(
+        &self,
+        reviewed: &TaskProposal,
+        model: &str,
+    ) -> Result<TaskProposal, Refusal> {
+        self.update_run(reviewed, |run, now| {
+            if run.is_some() || !valid_model(model) {
+                return Err(refused());
+            }
+            *run = Some(TextRun {
+                model: model.to_owned(),
+                started_at: now,
+                finished_at: None,
+                answer: None,
+                released_at: None,
+            });
+            Ok(())
+        })
+    }
+
+    pub(crate) fn text_active(&self, claimed: &TaskProposal) -> bool {
+        claimed
+            .run
+            .as_ref()
+            .is_some_and(|run| run.finished_at.is_none())
+            && self
+                .state
+                .lock()
+                .is_ok_and(|state| state.reviewed_slot(claimed, Timestamp(now_ms())).is_ok())
+    }
+
+    pub(crate) fn finish_text(
+        &self,
+        claimed: &TaskProposal,
+        answer: Option<String>,
+    ) -> Result<TaskProposal, Refusal> {
+        self.update_run(claimed, |run, now| {
+            let run = run.as_mut().ok_or_else(refused)?;
+            if run.finished_at.is_some() {
+                return Err(refused());
+            }
+            run.finished_at = Some(now);
+            run.answer = answer;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn release_text(&self, reviewed: &TaskProposal) -> Result<TaskProposal, Refusal> {
+        self.update_run(reviewed, |run, now| {
+            let run = run.as_mut().ok_or_else(refused)?;
+            if run.answer.is_none() || run.released_at.is_some() {
+                return Err(refused());
+            }
+            run.released_at = Some(now);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn guest_answer(
+        &self,
+        conn: ConnId,
+        command: CommandId,
+        bot: BotId,
+    ) -> Result<String, Refusal> {
+        let state = self.state.lock().map_err(|_| refused())?;
+        let slot = &state.proposals[state.slot(command)?];
+        let now = Timestamp(now_ms());
+        let record = state.live_guest(conn, now).ok_or_else(refused)?;
+        if slot.bot != bot
+            || slot.revoked_at.is_some()
+            || now < latest(slot)
+            || !bound(slot, record)
+        {
+            return Err(refused());
+        }
+        slot.run
+            .as_ref()
+            .filter(|r| r.released_at.is_some())
+            .and_then(|r| r.answer.clone())
+            .ok_or_else(refused)
     }
 }

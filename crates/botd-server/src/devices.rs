@@ -1168,6 +1168,186 @@ mod tests {
             registry.grant_proposal(COMMAND, device.clone(), PERSON.into(), BOT)
         }
 
+        fn submitted(registry: &Devices) -> TaskProposal {
+            let device = guest(registry, 0).device;
+            let slot = reserve(registry, &device).unwrap();
+            assert!(registry.claim_text(&slot, "local").is_err());
+            registry.propose(0, COMMAND, BOT, "test".into()).unwrap();
+            registry.read_proposal(COMMAND).unwrap()
+        }
+
+        #[test]
+        fn only_the_reviewed_answer_reaches_the_original_active_guest() {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = devices(dir.path());
+            let slot = submitted(&registry);
+            let _other = guest(&registry, 1);
+            let mut altered = slot.clone();
+            altered.prompt = Some("changed".into());
+            assert!(registry.claim_text(&altered, "local").is_err());
+            let claim = registry
+                .claim_text(&slot, "local/runner_v1.0:tiny-2")
+                .unwrap();
+            assert!(registry.text_active(&claim));
+            assert!(registry.release_text(&claim).is_err());
+            let mut forged = claim.clone();
+            forged.run.as_mut().unwrap().model = "other".into();
+            assert!(!registry.text_active(&forged));
+            assert!(
+                registry
+                    .finish_text(&forged, Some("answer".into()))
+                    .is_err()
+            );
+            let answer = format!("{}\n\t", "é".repeat(4095));
+            let completed = registry.finish_text(&claim, Some(answer.clone())).unwrap();
+            assert!(!registry.text_active(&claim));
+            assert!(!registry.text_active(&completed));
+            assert!(registry.finish_text(&completed, None).is_err());
+            assert!(registry.guest_answer(0, COMMAND, BOT).is_err());
+            let mut edited = completed.clone();
+            edited.run.as_mut().unwrap().answer = Some("replacement".into());
+            assert!(registry.release_text(&edited).is_err());
+            let released = registry.release_text(&completed).unwrap();
+            assert!(registry.release_text(&released).is_err());
+            assert_eq!(registry.guest_answer(0, COMMAND, BOT).unwrap(), answer);
+            assert!(registry.guest_answer(1, COMMAND, BOT).is_err());
+            assert!(registry.guest_answer(0, COMMAND, OTHER).is_err());
+            assert_eq!(
+                devices(dir.path()).read_proposal(COMMAND).unwrap(),
+                released
+            );
+            let revoked = registry.revoke_proposal(COMMAND).unwrap();
+            assert!(registry.guest_answer(0, COMMAND, BOT).is_err());
+            assert_eq!(revoked.run, released.run);
+            assert_eq!(devices(dir.path()).read_proposal(COMMAND).unwrap(), revoked);
+        }
+
+        #[test]
+        fn interrupted_or_failed_runs_cannot_be_dispatched_again() {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = devices(dir.path());
+            let slot = submitted(&registry);
+            for model in ["", "with space", "x\n", "é", &"a".repeat(129)] {
+                assert!(registry.claim_text(&slot, model).is_err());
+            }
+            let claim = registry.claim_text(&slot, &"a".repeat(128)).unwrap();
+            for invalid in [
+                " \t".into(),
+                "a\r".into(),
+                "a\u{85}".into(),
+                "é".repeat(4097),
+            ] {
+                assert!(registry.finish_text(&claim, Some(invalid)).is_err());
+            }
+            assert!(registry.text_active(&claim));
+            let reopened = devices(dir.path());
+            assert_eq!(reopened.read_proposal(COMMAND).unwrap(), claim);
+            assert!(reopened.claim_text(&slot, "local").is_err());
+            assert!(reopened.claim_text(&claim, "local").is_err());
+            let failed = registry.finish_text(&claim, None).unwrap();
+            assert!(registry.release_text(&failed).is_err());
+            assert!(registry.claim_text(&failed, "local").is_err());
+            assert!(registry.finish_text(&failed, Some("late".into())).is_err());
+            assert_eq!(devices(dir.path()).read_proposal(COMMAND).unwrap(), failed);
+        }
+
+        #[test]
+        fn an_expired_guest_loses_even_an_already_released_answer() {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = devices(dir.path());
+            let claim = registry.claim_text(&submitted(&registry), "local").unwrap();
+            let completed = registry.finish_text(&claim, Some("answer".into())).unwrap();
+            let mut released = registry.release_text(&completed).unwrap();
+            released.created_at = Timestamp(2);
+            released.submitted_at = Some(Timestamp(3));
+            let run = released.run.as_mut().unwrap();
+            run.started_at = Timestamp(4);
+            run.finished_at = Some(Timestamp(5));
+            run.released_at = Some(Timestamp(6));
+            released.expires_at = Timestamp(7);
+            {
+                let mut state = registry.state();
+                let record = state.records.get_mut(&released.device).unwrap();
+                record.paired_at = Timestamp(1);
+                record.guest.as_mut().unwrap().expires_at = released.expires_at;
+                state.proposals[0] = released.clone();
+                registry.save(&mut state).unwrap();
+            }
+            assert!(registry.guest_answer(0, COMMAND, BOT).is_err());
+            assert_eq!(
+                devices(dir.path()).read_proposal(COMMAND).unwrap(),
+                released
+            );
+        }
+
+        #[test]
+        fn withdrawing_the_device_during_inference_prevents_completion() {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = devices(dir.path());
+            let claim = registry.claim_text(&submitted(&registry), "local").unwrap();
+            registry.revoke(&claim.device).unwrap();
+            assert!(!registry.text_active(&claim));
+            assert!(registry.finish_text(&claim, Some("late".into())).is_err());
+            let revoked = devices(dir.path()).read_proposal(COMMAND).unwrap();
+            assert!(revoked.revoked_at.is_some());
+            assert_eq!(revoked.run, claim.run);
+            assert!(registry.finish_text(&revoked, Some("late".into())).is_err());
+        }
+
+        #[test]
+        fn failed_saves_restore_the_exact_preceding_review() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut registry = devices(dir.path());
+            let slot = submitted(&registry);
+            let path = registry.path.clone();
+            registry.path = path.join("invalid");
+            assert!(registry.claim_text(&slot, "local").is_err());
+            assert_eq!(registry.read_proposal(COMMAND).unwrap(), slot);
+            registry.path = path.clone();
+            let claim = registry.claim_text(&slot, "local").unwrap();
+            registry.path = path.join("invalid");
+            assert!(registry.finish_text(&claim, Some("answer".into())).is_err());
+            assert!(registry.text_active(&claim));
+            registry.path = path.clone();
+            let completed = registry.finish_text(&claim, Some("answer".into())).unwrap();
+            registry.path = path.join("invalid");
+            assert!(registry.release_text(&completed).is_err());
+            assert!(registry.guest_answer(0, COMMAND, BOT).is_err());
+            assert_eq!(registry.read_proposal(COMMAND).unwrap(), completed);
+            assert_eq!(
+                devices(dir.path()).read_proposal(COMMAND).unwrap(),
+                completed
+            );
+        }
+
+        #[test]
+        fn reopening_refuses_out_of_order_or_unfinished_releases() {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = devices(dir.path());
+            let claim = registry.claim_text(&submitted(&registry), "local").unwrap();
+            let mut state = registry.state();
+            for case in 0..4 {
+                let mut run = claim.run.clone().unwrap();
+                match case {
+                    0 => run.started_at = Timestamp(1),
+                    1 => run.answer = Some("incomplete".into()),
+                    2 => run.released_at = Some(run.started_at),
+                    _ => run.finished_at = Some(claim.expires_at),
+                }
+                state.proposals[0].run = Some(run);
+                registry.save(&mut state).unwrap();
+                assert!(
+                    Devices::open(
+                        registry.path.clone(),
+                        registry.member.clone(),
+                        registry.daemon.clone(),
+                        DeviceRole::Operator
+                    )
+                    .is_err()
+                );
+            }
+        }
+
         #[test]
         fn one_submission_survives_reconnect_and_only_the_original_device_can_retry() {
             let dir = tempfile::tempdir().unwrap();

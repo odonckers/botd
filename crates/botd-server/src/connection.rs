@@ -77,6 +77,7 @@ impl Caller {
 /// What every connection shares.
 pub(crate) struct Context {
     pub(crate) engine: Engine,
+    pub(crate) proposals: Option<crate::proposals::Worker>,
     pub(crate) dispatcher: Option<crate::links::sender::dispatch::Dispatcher>,
     pub(crate) reviews: Option<crate::links::PeerReviews>,
     pub(crate) hub: mpsc::UnboundedSender<hub::Msg>,
@@ -153,6 +154,7 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
             RequestBody::ListContacts
                 | RequestBody::ResolveContact { .. }
                 | RequestBody::ProposeTask { .. }
+                | RequestBody::ReadProposalAnswer { .. }
         );
     }
     let reader = matches!(role, Role::Operator | Role::Observer);
@@ -170,8 +172,10 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
         RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
         RequestBody::AgentCommand { .. } => role == Role::Agent,
-        RequestBody::ProposeTask { .. } => false,
-        RequestBody::GrantProposal { .. }
+        RequestBody::ProposeTask { .. } | RequestBody::ReadProposalAnswer { .. } => false,
+        RequestBody::RunProposal { .. }
+        | RequestBody::ReleaseProposal { .. }
+        | RequestBody::GrantProposal { .. }
         | RequestBody::ReadProposal { .. }
         | RequestBody::RevokeProposal { .. }
         | RequestBody::ReviewPeerSend { .. }
@@ -419,7 +423,9 @@ struct ConnectionState {
 
 fn paired_refusal(context: &Context, body: &RequestBody) -> Option<&'static str> {
     match body {
-        RequestBody::GrantProposal { .. }
+        RequestBody::RunProposal { .. }
+        | RequestBody::ReleaseProposal { .. }
+        | RequestBody::GrantProposal { .. }
         | RequestBody::ReadProposal { .. }
         | RequestBody::RevokeProposal { .. } => Some("proposal review requires a local operator"),
         RequestBody::CreateGuestCode { .. } => Some("guest invitations require a local operator"),
@@ -812,18 +818,21 @@ async fn request(
         body @ (RequestBody::ReportPresence { .. }
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier) => respond(notify(context, conn, outbox, body)),
-        body @ (RequestBody::GrantProposal { .. }
+        body @ (RequestBody::RunProposal { .. }
+        | RequestBody::ReleaseProposal { .. }
+        | RequestBody::ReadProposalAnswer { .. }
+        | RequestBody::GrantProposal { .. }
         | RequestBody::ReadProposal { .. }
         | RequestBody::RevokeProposal { .. }
         | RequestBody::ProposeTask { .. }
         | RequestBody::CreateGuestCode { .. }
         | RequestBody::CreatePairingCode { .. }
         | RequestBody::ListDevices
-        | RequestBody::RevokeDevice { .. }) => device_request(context, id, by.as_ref(), body),
+        | RequestBody::RevokeDevice { .. }) => device_request(context, id, by.as_ref(), body).await,
     }
 }
 
-fn device_request(
+async fn device_request(
     context: &Context,
     id: CallId,
     by: Option<&Origin>,
@@ -831,6 +840,11 @@ fn device_request(
 ) -> ServerFrame {
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
     match body {
+        body @ (RequestBody::RunProposal { .. } | RequestBody::ReleaseProposal { .. })
+            if by == Some(&context.engine.identity().local_origin()) =>
+        {
+            crate::proposals::review(context, id, body).await
+        }
         body @ (RequestBody::GrantProposal { .. }
         | RequestBody::ReadProposal { .. }
         | RequestBody::RevokeProposal { .. })

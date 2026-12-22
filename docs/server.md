@@ -41,7 +41,7 @@ botd pair --role guest --person "$PERSON_ID" --bot "$BOT_ID" \
 
 ## Requesting one task proposal
 
-Each proposal needs a separate grant. The server keeps the text for local review. It never sends a proposal to the bot or starts work. Use only an isolated test profile and synthetic prompts.
+Each proposal needs a separate grant. The server keeps the text for local review. Submitting the proposal starts no work. Use only an isolated test profile and synthetic prompts.
 
 On the server, set `DEVICE` to the paired guest name from `botd devices --json`. Reuse the verified person UUID and bot UUID from pairing. Generate a fresh command UUID and save it for review.
 
@@ -58,14 +58,48 @@ printf '%s' 'Review the test failure in the sample project' |
   botd --host nas devices propose --command "$COMMAND" --bot "$BOT_ID"
 ```
 
-A lost reply can be retried with the same command, bot and exact input bytes while authorized. A different prompt needs a new grant. Only the server owner can read the JSON record and close the slot. Treat the text as untrusted. Never pipe it to a shell or an agent.
+A lost reply can be retried with the same command, bot and exact input bytes while authorized. A different prompt needs a new grant. Only the server owner can read the full JSON record and close the slot. To review an answer, complete the optional text workflow below before revoking access. Treat the text as untrusted. Never pipe it to a shell or an agent.
 
 ```sh
 botd devices read-proposal --command "$COMMAND"
+# When finished, close this slot
 botd devices revoke-proposal --command "$COMMAND"
 ```
 
 The registry stores up to 256 slots, including expired and revoked history. Revocation closes access and preserves the original text. Each prompt must be nonblank and at most 4096 UTF-8 bytes. Only newline and tab are permitted control characters. Keep the registry private. Older daemons can discard this history when rewriting the registry. Never downgrade this test profile.
+
+## Reviewing a text answer
+
+This optional path uses a dedicated, stateless model endpoint. It sends one prompt with a fixed system instruction, using the Bitloop chat completions format. It has no bot session, project files, API key, shell, tool definitions, memory or remote provider fallback. The bot UUID determines eligibility. It does not select a standing bot’s model or instructions.
+
+Use a trusted local OpenAI-compatible service that accepts nonstreaming HTTP/1.1 POST requests at `/v1/chat/completions` over a Unix socket. Verify the service has no outbound forwarding, independent tools, private context or unwanted logging. The daemon cannot enforce those properties inside the service. Use an isolated account and disposable test data. Keep other harnesses and untrusted processes out of this account.
+
+1. Start the inference service first. Set `SOCKET` to its canonical absolute socket path and `MODEL` to its exact model ID. The daemon user must own the socket and its immediate directory. The directory must have mode 0700 and the socket 0600 or 0700. Configure both values at daemon startup. Omit both to leave execution disabled.
+
+```sh
+BOTD_PROPOSAL_SOCKET="$SOCKET" BOTD_PROPOSAL_MODEL="$MODEL" botd serve
+```
+
+2. Pair a guest and have them submit a proposal using the steps above. On the server’s local terminal inspect the entire record and model. Confirm only if the prompt is suitable for the service. Enter the requested command UUID with the verb shown. Press Enter alone to cancel.
+
+```sh
+botd devices run-proposal --command "$COMMAND" --model "$MODEL"
+botd devices read-proposal --command "$COMMAND"
+```
+
+3. Review the answer independently. Leave it private or release the exact answer to that guest.
+
+```sh
+botd devices release-proposal --command "$COMMAND"
+```
+
+4. On the original paired device, use its pinned host. Treat the answer as untrusted text.
+
+```sh
+botd --host nas devices proposal-answer --command "$COMMAND" --bot "$BOT_ID"
+```
+
+If disconnected, inspect the record on the server. A run with no finish time has an uncertain outcome. A finished run with no answer failed. The daemon makes no automatic retries. Reconcile with the local service before issuing any fresh proposal. The daemon allows four concurrent runs, waits up to 60 seconds per request and accepts at most 8192 UTF-8 bytes of answer text. A changed socket identity requires restarting the daemon after verifying the replacement. The private registry keeps answers after revocation. Revocation cannot recall previously delivered data.
 
 ## Memory
 

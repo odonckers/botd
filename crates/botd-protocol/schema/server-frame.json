@@ -3983,6 +3983,30 @@
         {
           "type": "object",
           "properties": {
+            "answer": {
+              "type": "string"
+            },
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "proposal_answer"
+            }
+          },
+          "required": [
+            "kind",
+            "command",
+            "bot",
+            "answer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "kind": {
               "type": "string",
               "const": "proposal"
@@ -5470,6 +5494,16 @@
             }
           ]
         },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "submitted_at": {
           "anyOf": [
             {
@@ -5732,6 +5766,49 @@
           "type": "string",
           "const": "soul"
         }
+      ]
+    },
+    "TextRun": {
+      "description": "An immutable execution claim. No finish time means the outcome may be unknown.",
+      "type": "object",
+      "properties": {
+        "answer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "released_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "started_at"
       ]
     },
     "Thread": {

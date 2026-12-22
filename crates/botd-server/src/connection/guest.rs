@@ -17,6 +17,23 @@ pub(super) fn answer(
         error(id, ErrorCode::Forbidden, "directory unavailable".into())
     };
     let address = match body {
+        RequestBody::ReadProposalAnswer { command, bot } => {
+            if context.engine.guest_scope(&[bot])
+                && let Ok(answer) = context.devices.guest_answer(conn, command, bot)
+            {
+                tracing::info!(conn, %command, "guest answer delivered");
+                return ServerFrame::Response(ResponseFrame {
+                    id,
+                    body: ResponseBody::ProposalAnswer {
+                        command,
+                        bot,
+                        answer,
+                    },
+                });
+            }
+            tracing::warn!(conn, %command, "guest answer refused");
+            return error(id, ErrorCode::Forbidden, "answer unavailable".into());
+        }
         RequestBody::ProposeTask {
             command,
             bot,

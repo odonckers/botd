@@ -537,6 +537,11 @@ fn run_server(args: &Serve, flags: &[String]) -> ExitCode {
                 return ExitCode::from(exit::FAILURE);
             }
         };
+        if !attach_text_worker(&mut server) {
+            eprintln!("botd: invalid proposal worker. Set both BOTD_PROPOSAL_SOCKET and BOTD_PROPOSAL_MODEL and use a private local inference socket.");
+            server.run(async {}).await;
+            return ExitCode::from(exit::FAILURE);
+        }
         let ingress = match attach_peers(&mut server, args, &config, history, receiver).await {
             Ok(listener) => listener,
             Err(error) => {
@@ -572,6 +577,25 @@ fn run_server(args: &Serve, flags: &[String]) -> ExitCode {
             }
         }
     })
+}
+
+fn attach_text_worker(server: &mut Server) -> bool {
+    let path = std::env::var_os("BOTD_PROPOSAL_SOCKET");
+    let name = std::env::var_os("BOTD_PROPOSAL_MODEL");
+    if path.is_none() && name.is_none() {
+        return true;
+    }
+    let (Some(path), Some(model)) = (path, name.and_then(|v| v.into_string().ok())) else {
+        return false;
+    };
+    let Some(worker) = botd_harness_botd::text::TextWorker::new(path.into(), model.clone()) else {
+        return false;
+    };
+    server.proposal_worker(model, move |text| {
+        let worker = worker.clone();
+        Box::pin(async move { worker.answer(text).await })
+    });
+    true
 }
 
 async fn attach_peers(

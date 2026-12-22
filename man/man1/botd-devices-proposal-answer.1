@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-devices-proposal-answer 1 "" botd "botd manual"
+.SH NAME
+botd\-devices\-proposal\-answer \- As a paired guest, read the released answer as JSON
+.SH SYNOPSIS
+\fBbotd devices proposal\-answer\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-command\fR> <\fB\-\-bot\fR> 
+.SH DESCRIPTION
+As a paired guest, read the released answer as JSON
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-command\fR \fI<UUID>\fR
+Command UUID from the original proposal grant
+.TP
+\fB\-\-bot\fR \fI<UUID>\fR
+Bot UUID named in the grant
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH "SEE ALSO"
+.BR botd\-devices (1)
+.PP
+The documentation at https://botd.sh.

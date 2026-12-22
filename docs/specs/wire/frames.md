@@ -42,6 +42,9 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `report_presence` | `presence`, `viewing` (optional) | Tells the server whether this front end is in use. See [Wire notifications](./notifications.md#presence). |
 | `register_notifier` | `events` (optional) | Registers the connection to receive notifications when no front end is in use. See [Wire notifications](./notifications.md#notifier-registration). |
 | `unregister_notifier` | | Ends the registration. |
+| `run_proposal` | `reviewed`, `model` | Local operator approves one [reviewed text run](./tcp.md#reviewed-text-runs) for the exact submitted proposal. |
+| `release_proposal` | `reviewed` | Local operator approves delivery of the exact completed answer. |
+| `read_proposal_answer` | `command`, `bot` | Only the original guest device may fetch a released answer. |
 | `grant_proposal` | `command`, `device`, `person`, `bot` | Reserve one [proposal](./tcp.md#single-use-task-proposals). Local operator only. |
 | `read_proposal`, `revoke_proposal` | `command` | Inspect or permanently close a slot. Local operator only. |
 | `propose_task` | `command`, `bot`, `prompt` | Submit untrusted text as the authorized guest. Never starts work. |
@@ -268,7 +271,8 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
 | `command_result` | `agent_command` | `result`, what the tool answered. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 | `presence_reported`, `notifier_registered`, `notifier_unregistered` | `report_presence`, `register_notifier`, `unregister_notifier` | Nothing. |
-| `proposal` | `grant_proposal`, `read_proposal`, `revoke_proposal` | `proposal` contains command, device, person, bot, created_at, expires_at, submitted_at, revoked_at and prompt. Unset values are null. Times are Unix milliseconds. |
+| `proposal_answer` | `read_proposal_answer` | `command`, `bot`, `answer`. Treat the text as untrusted. |
+| `proposal` | `run_proposal`, `release_proposal`, `grant_proposal`, `read_proposal`, `revoke_proposal` | `proposal` contains command, device, person, bot, created_at, expires_at, submitted_at, revoked_at, prompt and optional run. A run contains model, started_at, finished_at, answer and released_at. Omit run before the first claim. Other unset values are null. Times are Unix milliseconds. |
 | `proposal_received` | `propose_task` | `command` only. Retry with identical bytes if the response is lost. |
 | `pairing_code` | `create_guest_code`, `create_pairing_code` | `code`, `fingerprint`, `addresses`, `role`, `expires_at` and `notice`. See [Wire over TCP](./tcp.md#create_pairing_code). |
 | `devices` | `list_devices` | `devices`, each paired device. See [Wire over TCP](./tcp.md#list_devices). |

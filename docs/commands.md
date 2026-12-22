@@ -498,7 +498,7 @@ Lists the devices paired with the daemon: each one's name, role, when it paired,
 
 What a paired operator device sends is written as yours, with the device's name in its origin, so `botd log show` says which device sent it. An observer device sends nothing that is written. Run `botd log` on the server through its local socket. Paired devices cannot query or prune the activity log.
 
-See [single-use proposals](./server.md#requesting-one-task-proposal) for the separate grant, submission, review and revocation commands.
+See [single-use proposals](./server.md#requesting-one-task-proposal) for the separate grant, submission, review and revocation commands. See [reviewed text answers](./server.md#reviewing-a-text-answer) for owner-run inference and separate disclosure.
 
 ## Set up a phone or laptop over Tailscale
 

@@ -2141,6 +2141,65 @@
           ]
         },
         {
+          "description": "Approve this exact submitted record and model. Local operator only.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "run_proposal"
+            },
+            "model": {
+              "type": "string"
+            },
+            "reviewed": {
+              "$ref": "#/$defs/TaskProposal"
+            }
+          },
+          "required": [
+            "method",
+            "reviewed",
+            "model"
+          ]
+        },
+        {
+          "description": "Release the reviewed answer to the submitting device. Local operator only.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "release_proposal"
+            },
+            "reviewed": {
+              "$ref": "#/$defs/TaskProposal"
+            }
+          },
+          "required": [
+            "method",
+            "reviewed"
+          ]
+        },
+        {
+          "description": "Fetch an answer after release. Only the original guest device.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "method": {
+              "type": "string",
+              "const": "read_proposal_answer"
+            }
+          },
+          "required": [
+            "method",
+            "command",
+            "bot"
+          ]
+        },
+        {
           "description": "Reserve one proposal for a currently paired guest. Local operator only.",
           "type": "object",
           "properties": {
@@ -2411,6 +2470,118 @@
       },
       "required": [
         "task"
+      ]
+    },
+    "TaskProposal": {
+      "description": "An owner-reserved slot for one untrusted proposal. Never an execution grant.",
+      "type": "object",
+      "properties": {
+        "bot": {
+          "$ref": "#/$defs/BotId"
+        },
+        "command": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "device": {
+          "$ref": "#/$defs/DeviceName"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "person": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revoked_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "submitted_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "device",
+        "person",
+        "bot",
+        "created_at",
+        "expires_at"
+      ]
+    },
+    "TextRun": {
+      "description": "An immutable execution claim. No finish time means the outcome may be unknown.",
+      "type": "object",
+      "properties": {
+        "answer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "released_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "started_at"
       ]
     },
     "ThreadCommand": {

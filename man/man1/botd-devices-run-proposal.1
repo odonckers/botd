@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-devices-run-proposal 1 "" botd "botd manual"
+.SH NAME
+botd\-devices\-run\-proposal \- Review a submitted prompt and approve one local text run on a trusted terminal
+.SH SYNOPSIS
+\fBbotd devices run\-proposal\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-command\fR> <\fB\-\-model\fR> 
+.SH DESCRIPTION
+Review a submitted prompt and approve one local text run on a trusted terminal
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-command\fR \fI<UUID>\fR
+Command UUID from the original proposal grant
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-model\fR \fI<NAME>\fR
+Exact model configured on the dedicated local worker
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH "SEE ALSO"
+.BR botd\-devices (1)
+.PP
+The documentation at https://botd.sh.

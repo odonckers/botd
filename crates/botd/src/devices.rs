@@ -368,6 +368,8 @@ impl Devices {
             Some(DevicesCommand::Proposal(
                 proposals::Command::GrantProposal { .. }
                     | proposals::Command::ReadProposal { .. }
+                    | proposals::Command::RunProposal { .. }
+                    | proposals::Command::ReleaseProposal { .. }
                     | proposals::Command::RevokeProposal { .. }
             ))
         )

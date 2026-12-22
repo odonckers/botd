@@ -24,6 +24,7 @@ mod info;
 pub mod links;
 mod live;
 mod notify;
+mod proposals;
 mod summary;
 mod tasks;
 mod tls;
@@ -456,6 +457,7 @@ impl Server {
                     paths: paths.clone(),
                     flags: Vec::new(),
                     devices: booted.devices,
+                    proposals: None,
                     reviews: None,
                     dispatcher: None,
                 },

@@ -62,6 +62,7 @@ pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
 pub use peer::{
     PeerDecisionStatus, PeerRevocation, PeerSend, PeerSendReview, PeerTaskDetails, PeerTaskReview,
 };
+pub use proposals::ProposalReview;
 use route::Stream;
 pub use route::{Route, open_socket};
 pub use tasks::{NewCapture, NewTask};
@@ -660,6 +661,9 @@ fn unexpected(body: &ResponseBody) -> CommandError {
         code: ErrorCode::Internal,
         message: match body {
             ResponseBody::PairingCode(_) => "unexpected pairing response".into(),
+            ResponseBody::Proposal { .. } | ResponseBody::ProposalAnswer { .. } => {
+                "unexpected private proposal".into()
+            }
             ResponseBody::PeerTaskReview { .. } | ResponseBody::PeerSendReview { .. } => {
                 "unexpected private peer review".into()
             }
@@ -1142,6 +1146,7 @@ impl Conn {
                         RequestBody::ListContacts
                             | RequestBody::ResolveContact { .. }
                             | RequestBody::ProposeTask { .. }
+                            | RequestBody::ReadProposalAnswer { .. }
                     )
                 {
                     let _ = reply.send(Err(CommandError::Server {
