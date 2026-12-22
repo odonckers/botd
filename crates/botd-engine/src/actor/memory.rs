@@ -26,6 +26,16 @@ pub(crate) enum Remembered {
 }
 
 impl Remembered {
+    /// Restoring a scoped grant must not authorize a backlog of denied turns.
+    pub(super) fn for_write<T>(answer: &Result<T, botd_memory::Error>, scoped: bool) -> Self {
+        match Self::of(answer) {
+            Self::Retry(MemoryFault::Credentials(_)) if scoped => {
+                Self::Dropped("scoped memory write denied".to_owned())
+            }
+            outcome => outcome,
+        }
+    }
+
     /// What the memory server's answer to a `remember` means for the turn.
     ///
     /// A refusal of the request, or a server that does not offer the call,
@@ -84,9 +94,8 @@ impl Actor {
     }
 
     /// Records the turn in the bot's memory on a task of its own, so a slow
-    /// memory server holds up neither the actor nor the runner. A failure
-    /// waits a while and tries again: the effect stays pending until the
-    /// memory server has the turn.
+    /// memory server holds up neither the actor nor the runner. Only retryable
+    /// failures leave the effect pending.
     pub(super) fn remember(&mut self, effect: Effect, job: RememberJob) {
         self.settling.retain(|task| !task.is_finished());
         let Ok(memory) = self.shared.memory.clone() else {
@@ -96,7 +105,7 @@ impl Actor {
         let memory = memory.acting(effect.origin.clone());
         let task = tokio::spawn(async move {
             let answer = memory.remember(&job.bot, &job.memory).await;
-            let outcome = Remembered::of(&answer);
+            let outcome = Remembered::for_write(&answer, memory.scoped_socket());
             if let (Remembered::Retry(_), Err(e)) = (&outcome, &answer) {
                 tracing::warn!(bot = %job.bot, error = %e, "a turn was not remembered; trying again later");
                 tokio::time::sleep(REMEMBER_RETRY).await;
