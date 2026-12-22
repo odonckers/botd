@@ -824,6 +824,20 @@ async fn gather(
         Err(_) => Memory::Off,
         Ok(_) if text.trim().is_empty() => Memory::Off,
         Ok(memory) => {
+            let agent = if memory.scoped_socket() {
+                let Some(agent) = shared.bots.directory().memory_agent(bot.id, &bot.name) else {
+                    tracing::warn!(bot = %bot.id, "unbound memory identity refused");
+                    return (
+                        soul,
+                        Memory::Missing(Some(MemoryFault::Credentials(
+                            "no stable bot identity".to_owned(),
+                        ))),
+                    );
+                };
+                agent
+            } else {
+                bot.name.clone()
+            };
             let request = PrimeRequest {
                 channel_id: None,
                 event: PrimeEvent {
@@ -838,7 +852,7 @@ async fn gather(
                 PRIMING_DEADLINE,
                 memory
                     .acting(whose.origin().clone())
-                    .prime(&bot.name, &request),
+                    .prime(&agent, &request),
             )
             .await
             {

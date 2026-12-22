@@ -14,6 +14,10 @@ use tokio::net::UnixStream;
 use crate::Error;
 
 const VARIABLE: &str = "BOTD_MEM_SOCKET_CREDENTIALS";
+pub(crate) fn configured() -> bool {
+    std::env::var_os(VARIABLE).is_some()
+}
+
 const LIMIT: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]

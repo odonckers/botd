@@ -511,7 +511,9 @@ impl Engine {
         .map_err(EngineError::Store)?;
         let bots = Arc::new(bots::Registry::new(config.bots.as_ref()));
         let memory = config.memory.map(|client| {
+            let scoped = client.scoped_socket();
             client.observed(steps::memory_observer(
+                scoped,
                 &steps,
                 Arc::clone(&bots),
                 config.identity.clone(),
@@ -727,6 +729,15 @@ impl Engine {
         self.project_fact(project, id, origin, command).await
     }
 
+    /// Scoped sockets accept curation only from the local owner, even for
+    /// capability queries. A paired device cannot borrow that authority.
+    pub fn scoped_memory(&self) -> bool {
+        self.shared
+            .memory
+            .as_ref()
+            .is_ok_and(MemoryClient::scoped_socket)
+    }
+
     /// Passes a curation call to the memory server as `bot`'s agent and
     /// returns what it answered, a refusal included. Who may send which
     /// call is the caller's to enforce.
@@ -742,11 +753,32 @@ impl Engine {
             .memory
             .as_ref()
             .map_err(|why| MemoryError::MemoryUnavailable(why.clone()))?;
+        let agent = if memory.scoped_socket() {
+            let directory = self.directory();
+            let binding = directory
+                .named(bot.as_str())
+                .filter(|decl| {
+                    !decl.internal()
+                        && origin == self.identity().local_origin()
+                        && mind == Mind::Bot
+                })
+                .and_then(|decl| directory.memory_agent(decl.id, bot));
+            let Some(agent) = binding else {
+                tracing::warn!("scoped memory curation refused");
+                return Ok(MemoryAnswer::Refused {
+                    code: botd_domain::MemoryRefusal::Forbidden,
+                    message: "Memory access denied.".to_owned(),
+                });
+            };
+            agent
+        } else {
+            bot.clone()
+        };
         // The client answers a refusal of the call itself as
         // `MemoryAnswer::Refused`; one left here refused the capabilities.
         memory
             .acting(origin)
-            .curate(bot, mind, call)
+            .curate(&agent, mind, call)
             .await
             .map_err(|e| match e {
                 botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),

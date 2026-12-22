@@ -728,3 +728,47 @@ async fn a_harness_cannot_review_or_decide_peer_tasks_on_the_local_socket() {
     );
     running.stop().await;
 }
+
+#[tokio::test]
+async fn scoped_memory_refuses_both_paired_roles_before_contacting_memory() {
+    use botd_domain::{BotName, MemoryCall, Mind};
+    const CHILD: &str = "BOTD_TEST_SCOPED_MEMORY";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "scoped_memory_refuses_both_paired_roles_before_contacting_memory",
+            ])
+            .env(CHILD, "1")
+            .env("BOTD_MEM_SOCKET_CREDENTIALS", "/missing/credentials.json")
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    }
+    let running = listening().await;
+    for role in [DeviceRole::Operator, DeviceRole::Observer] {
+        let invitation = code(&running, Some(role)).await;
+        let device = pair(&running, &invitation.code).await.paired.unwrap();
+        let (mut stream, _) = with_token(&running, &device.token).await;
+        for (id, call) in [
+            (1, MemoryCall::Capabilities),
+            (2, MemoryCall::List(botd_domain::MemoryQuery::default())),
+            (3, MemoryCall::Import { files: vec![] }),
+        ] {
+            let body = RequestBody::CurateMemory {
+                bot: BotName::new("chief").unwrap(),
+                mind: Mind::Bot,
+                call,
+            };
+            codec::write(&mut stream, &request(id, body)).await.unwrap();
+            let ServerFrame::Error(error) = recv(&mut stream).await else {
+                panic!("paired device reached scoped memory");
+            };
+            assert_eq!(error.id, Some(botd_protocol::CallId(id)));
+            assert_eq!(error.code, ErrorCode::Forbidden);
+            assert_eq!(error.message, "memory access denied");
+        }
+    }
+    running.stop().await;
+}

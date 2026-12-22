@@ -203,11 +203,13 @@ pub(crate) fn for_events(
 /// The observer to give the memory client, so its calls are steps of the
 /// bots they were made for.
 pub(crate) fn memory_observer(
+    scoped: bool,
     recorder: &Recorder,
     bots: Arc<Registry>,
     identity: Identity,
 ) -> Arc<dyn Observer> {
     Arc::new(MemorySteps {
+        scoped,
         recorder: recorder.clone(),
         bots,
         identity,
@@ -736,6 +738,7 @@ impl ModelWait {
 /// bot. The call names who it is by when its client was made to act for
 /// someone; one that was not is the daemon's own housekeeping.
 struct MemorySteps {
+    scoped: bool,
     recorder: Recorder,
     bots: Arc<Registry>,
     identity: Identity,
@@ -748,7 +751,17 @@ impl MemorySteps {
     }
 
     fn of(&self, bot: &BotName, step: NewStep) -> NewStep {
-        match self.bots.id_of(bot) {
+        // A scoped agent is constructed only by the engine. Resolving its
+        // name against a later roster could attribute a completed call to
+        // another bot, including one named like the storage key.
+        let id = if self.scoped {
+            bot.as_str()
+                .strip_prefix("bot-")
+                .and_then(|raw| raw.parse::<BotId>().ok())
+        } else {
+            self.bots.id_of(bot)
+        };
+        match id {
             Some(id) => step.for_bot(id.to_string()),
             None => step,
         }

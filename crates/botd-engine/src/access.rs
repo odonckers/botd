@@ -249,6 +249,24 @@ impl Directory {
             .then_some(bot)
     }
 
+    /// Resolve only a healthy, live identity. Implicit bot IDs are derived
+    /// from the file name (UUID version 5) and may be reused by its next occupant.
+    pub(crate) fn memory_agent(
+        &self,
+        id: BotId,
+        name: &botd_domain::BotName,
+    ) -> Option<botd_domain::BotName> {
+        let uuid = id.as_uuid();
+        if uuid.get_variant() != uuid::Variant::RFC4122
+            || !matches!(uuid.get_version_num(), 4 | 7)
+            || &self.unique(id)?.name != name
+            || self.broken.contains(name)
+        {
+            return None;
+        }
+        botd_domain::BotName::new(&format!("bot-{uuid}")).ok()
+    }
+
     /// A fallback declaration from a broken file is not a live peer grant.
     pub(crate) fn peer_target(&self, id: BotId, name: &str) -> bool {
         self.unique(id).is_some_and(|bot| {
@@ -906,3 +924,6 @@ mod tests {
         assert!(no_one.contains("does not reach `mid`"), "{no_one}");
     }
 }
+
+#[cfg(test)]
+mod memory_tests;

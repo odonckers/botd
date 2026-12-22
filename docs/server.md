@@ -32,6 +32,8 @@ The standalone [memd](./architecture.md#memd) program is named `botd-mem`. Run `
 
 Use a memory server built with [scoped Unix credentials](./specs/memory.md#scoped-unix-credentials-version-1). Verify the exact library build first. An older server can ignore the setting and accept an agent name alone. Work in an isolated test profile until verified.
 
+Give each bot an explicit UUID version 4 or 7 in its declaration. Verify the current IDs with `botd bots --json`. Use the [stable agent name](./specs/memory.md#stable-bot-identities-on-a-scoped-socket) in both private files. For example, a bot with ID `902aec08-443d-4f5a-9ba2-5c83de1b57f3` has agent `bot-902aec08-443d-4f5a-9ba2-5c83de1b57f3`. The CLI still accepts its ordinary name. A local operator can curate these records. Paired clients cannot.
+
 Prepare a private server policy and a separate client file as specified in the protocol. Set each path in its service definition. For a foreground test start each program in a separate trusted terminal with the same XDG settings.
 
 ```sh
@@ -43,6 +45,8 @@ BOTD_MEM_SOCKET_CREDENTIALS="$PRIVATE/client.json" botd serve
 ```
 
 Use `botd memory list chief` from a third terminal. Confirm the expected records. Withdraw the chief grant by atomically replacing the server policy. Check that listing now fails and that another authorized bot retains access. Repeat after restart. Keep the policy setting on every launch. Omitting it starts the single-owner mode.
+
+Keep the ID when renaming a bot. Assign a new ID when replacing one. Never reuse an old ID to grant a replacement access. The daemon leaves historical name-based records untouched. Review any transfer of those records separately.
 
 Keep credentials out of projects, agent environments and logs. Restrict grants to the calls each agent needs. The optional `prime_with_person` grant includes the person's memories in recall. Omit it when the person has not authorized that access. Priming will be denied. A user who can read the client credentials or memory files directly remains trusted.
 

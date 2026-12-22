@@ -61,13 +61,25 @@ impl Actor {
             self.record_dropped(effect, "peer work requires separate memory authorization");
             return Ok(None);
         }
-        let (Ok(_), Some(thread)) = (&self.shared.memory, self.state.thread()) else {
+        let (Ok(memory), Some(thread)) = (&self.shared.memory, self.state.thread()) else {
             return Ok(None);
         };
         let Some(bot) = thread.role().standing_bot() else {
             return Ok(None);
         };
-        let name = self.bot_stream(bot).await?.bot().map(|b| b.name().clone());
+        let name = if memory.scoped_socket() {
+            // Never redirect a pending turn to the new occupant of a name.
+            let directory = self.shared.bots.directory();
+            let agent = directory
+                .decl(bot)
+                .and_then(|decl| directory.memory_agent(bot, &decl.name));
+            if agent.is_none() {
+                self.record_dropped(effect, "no stable memory identity for this thread");
+            }
+            agent
+        } else {
+            self.bot_stream(bot).await?.bot().map(|b| b.name().clone())
+        };
         Ok(name.and_then(|name| bots::remember_job(thread, turn, name)))
     }
 

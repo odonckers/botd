@@ -455,3 +455,7 @@ After explicit operator confirmation, `send_peer_task` supplies the same `parent
 ### Live peer revocation
 
 Only the local Unix operator may request `revoke_peer_link`. Its fields are receiver_name, receiver_issuer, receiver_key, sender_name, sender_issuer, sender_key, enrollment and revision. Names and UUIDs are strings. Each key is a 32-element byte array containing the SHA-256 fingerprint. Revision is a positive integer. Both bindings and the enrollment version must match the attached receiver. Success returns `peer_link_revoked` with enrollment and revision. Refuse missing, stale or unauthorized targets generically. A lost response or internal error leaves the result uncertain. There is no automatic retry.
+
+### Scoped Unix memory curation
+
+When botd uses a scoped memory socket, only its local operator can curate through `curate_memory`, including reads. Use a current bot name and the bot mind. An unavailable or unbound identity returns a generic forbidden refusal before the store call. A successful record may show a stable UUID-based agent in its mind field. See [stable bot identities](../memory.md#stable-bot-identities-on-a-scoped-socket).

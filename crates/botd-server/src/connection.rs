@@ -392,16 +392,22 @@ struct ConnectionState {
     review: tokio::sync::Mutex<Option<crate::links::Challenge>>,
 }
 
-fn local_peer_operation(body: &RequestBody) -> bool {
-    matches!(
-        body,
+fn paired_refusal(context: &Context, body: &RequestBody) -> Option<&'static str> {
+    match body {
+        RequestBody::CurateMemory { .. } if context.engine.scoped_memory() => {
+            Some("memory access denied")
+        }
         RequestBody::ReviewPeerSend { .. }
-            | RequestBody::SendPeerTask { .. }
-            | RequestBody::RevokePeerLink { .. }
-            | RequestBody::ReadPeerDecision { .. }
-            | RequestBody::ReviewPeerTask { .. }
-            | RequestBody::DecidePeerTask { .. }
-    )
+        | RequestBody::SendPeerTask { .. }
+        | RequestBody::RevokePeerLink { .. }
+        | RequestBody::ReadPeerDecision { .. }
+        | RequestBody::ReviewPeerTask { .. }
+        | RequestBody::DecidePeerTask { .. } => Some("peer review requires a local operator"),
+        RequestBody::QueryActivity { .. } | RequestBody::PruneActivity { .. } => {
+            Some("activity administration requires a local connection")
+        }
+        _ => None,
+    }
 }
 
 async fn read(
@@ -450,28 +456,10 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
-                if paired && local_peer_operation(&body) {
+                if paired && let Some(reason) = paired_refusal(context, &body) {
+                    tracing::warn!(conn, reason, "paired operation refused");
                     outbox
-                        .send(error(
-                            id,
-                            ErrorCode::Forbidden,
-                            "peer review requires a local operator".into(),
-                        ))
-                        .await;
-                    continue;
-                }
-                if paired
-                    && matches!(
-                        body,
-                        RequestBody::QueryActivity { .. } | RequestBody::PruneActivity { .. }
-                    )
-                {
-                    outbox
-                        .send(error(
-                            id,
-                            ErrorCode::Forbidden,
-                            "activity administration requires a local connection".into(),
-                        ))
+                        .send(error(id, ErrorCode::Forbidden, reason.into()))
                         .await;
                     continue;
                 }

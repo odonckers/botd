@@ -124,6 +124,12 @@ impl Client {
         })
     }
 
+    /// Whether this target requires per-agent Unix credentials. The engine
+    /// addresses such a mind by stable bot ID instead of display name.
+    pub fn scoped_socket(&self) -> bool {
+        matches!(self.route, Route::Socket(_)) && socket_credentials::configured()
+    }
+
     /// The same client reporting every prime, remember and curation call to
     /// `observer`, in place of any observer it had.
     #[must_use]
