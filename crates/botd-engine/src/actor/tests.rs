@@ -1028,7 +1028,7 @@ fn scoped_memory_denial_ends_the_write_without_changing_transport_recovery() {
         });
         assert!(matches!(
             Remembered::for_write(&answer, true),
-            Remembered::Dropped(reason) if reason == "scoped memory write denied"
+            Remembered::Denied
         ));
         assert!(matches!(
             Remembered::for_write(&answer, false),

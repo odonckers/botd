@@ -213,6 +213,17 @@ impl Store {
         Ok(results)
     }
 
+    /// Commit an audit step before the caller settles its effect. Unlike
+    /// queued activity, a refused insert must reach the caller as an error.
+    pub fn commit_audit(&mut self, step: activity::PreparedStep) -> Result<(), StoreError> {
+        let mut tx = self.conn.begin_write()?;
+        if activity::insert(&mut tx, &self.sink, &[step])? != 1 {
+            return Err(StoreError::other("audit step was not inserted"));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Counts one attempt at a pending effect, with the error if it failed.
     /// Returns `false` when the effect is no longer pending.
     pub fn record_effect_attempt(

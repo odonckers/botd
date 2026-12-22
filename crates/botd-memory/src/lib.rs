@@ -72,6 +72,15 @@ pub enum Error {
     },
 }
 
+impl Error {
+    fn denied(code: MemoryRefusal) -> Self {
+        Self::Refused {
+            code,
+            message: "scoped memory access denied".to_owned(),
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -349,6 +358,15 @@ impl Client {
         }
         let refusal = serde_json::from_slice::<Body>(&reply.body).ok();
         match refusal {
+            Some(Body { error })
+                if self.scoped_socket()
+                    && matches!(
+                        error.code,
+                        MemoryRefusal::Unauthorized | MemoryRefusal::Forbidden
+                    ) =>
+            {
+                Err(Error::denied(error.code))
+            }
             Some(Body { error }) if reply.status.is_client_error() => Err(Error::Refused {
                 code: error.code,
                 message: error.message,

@@ -20,6 +20,8 @@ const UNCERTAIN: &str = "scoped memory write outcome unknown";
 /// How a call to the memory server for a turn ended.
 pub(crate) enum Remembered {
     Stored,
+    /// A scoped credential refusal needs a durable, redacted audit.
+    Denied,
     /// The server refused the turn in a way sending it again cannot mend.
     /// The turn is given up on, with the reason.
     Dropped(String),
@@ -32,9 +34,7 @@ impl Remembered {
     /// Restoring a scoped grant must not authorize a backlog of denied turns.
     pub(super) fn for_write<T>(answer: &Result<T, botd_memory::Error>, scoped: bool) -> Self {
         match Self::of(answer) {
-            Self::Retry(MemoryFault::Credentials(_)) if scoped => {
-                Self::Dropped("scoped memory write denied".to_owned())
-            }
+            Self::Retry(MemoryFault::Credentials(_)) if scoped => Self::Denied,
             outcome => outcome,
         }
     }
@@ -157,6 +157,16 @@ impl Actor {
         self.running.remove(&effect.id);
         match outcome {
             Remembered::Stored => {
+                self.memory_reached().await?;
+                self.record_done(&effect, &[]).await?;
+            }
+            Remembered::Denied => {
+                let step = self.dropped_step(&effect, "scoped memory write denied");
+                let audit = self.shared.steps.prepare(step);
+                let written = self.shared.store.run(move |s| s.commit_audit(audit)).await;
+                if !matches!(written, Ok(Ok(()))) {
+                    return Err(Fatal::Storage);
+                }
                 self.memory_reached().await?;
                 self.record_done(&effect, &[]).await?;
             }

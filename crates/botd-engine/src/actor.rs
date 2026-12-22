@@ -580,6 +580,10 @@ impl Actor {
 
     /// Records that a turn will not be remembered, and why.
     fn record_dropped(&self, effect: &Effect, why: &str) {
+        self.shared.steps.record(self.dropped_step(effect, why));
+    }
+
+    fn dropped_step(&self, effect: &Effect, why: &str) -> botd_store::NewStep {
         tracing::warn!(thread = %self.id, %why, "a turn was not remembered");
         let whose = Whose::new(self.id, self.role(), effect.origin.clone());
         let mut step = whose.point(
@@ -589,7 +593,7 @@ impl Actor {
         if let Subject::Turn(turn) = effect.subject {
             step = step.in_turn(turn);
         }
-        self.shared.steps.record(step);
+        step
     }
 
     async fn on_report(&mut self, report: Report) -> Result<(), Fatal> {

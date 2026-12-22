@@ -968,3 +968,21 @@ fn an_event_keeps_its_origin_and_a_row_from_before_origins_has_none() {
         ["owen@test", "-"]
     );
 }
+
+#[test]
+fn an_audit_is_visible_on_return_and_an_ignored_insert_is_an_error() {
+    let db = TestDatabase::new();
+    let rec = recorder(&db);
+    let mut store = open(&db);
+    let audit = rec.prepare(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::BotRememberDropped,
+        "scoped memory write denied",
+    ));
+    store.commit_audit(audit.clone()).unwrap();
+    let session = db.session();
+    let sql = "SELECT count(*) FROM steps WHERE kind = 'bot.remember_dropped'";
+    assert_eq!(count(&session, sql), 1);
+    assert!(store.commit_audit(audit).is_err());
+    assert_eq!(count(&session, sql), 1);
+}
