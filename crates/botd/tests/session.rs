@@ -2988,6 +2988,7 @@ async fn guest_pairing_allows_only_scoped_directory_discovery() {
         Err(ContactError::Unavailable)
     );
     assert!(guest.list_devices().await.is_err());
+    guest_proposal_flow(&server, &device, &person, public);
     drop(guest);
     stop.send(()).unwrap();
     daemon_task.await.unwrap();
@@ -3011,4 +3012,69 @@ async fn guest_client(device: &Home) -> Client {
     })
     .await
     .unwrap()
+}
+
+fn guest_proposal_flow(server: &Home, device: &Home, person: &str, bot: uuid::Uuid) {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let command = uuid::Uuid::now_v7().to_string();
+    let bot = bot.to_string();
+    let owner = |verb: &str, extra: &[&str]| {
+        let mut args = vec!["devices", verb, "--command", &command];
+        args.extend_from_slice(extra);
+        let result = server.botd(&args);
+        assert!(result.status.success(), "{}", text(&result).1);
+        assert!(result.stdout.is_ascii());
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()
+    };
+    let propose = |prompt: &[u8]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_botd"))
+            .args([
+                "--host",
+                "fixture",
+                "devices",
+                "propose",
+                "--command",
+                &command,
+                "--bot",
+                &bot,
+            ])
+            .env_clear()
+            .envs(device.vars())
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .current_dir(device.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(prompt).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let prompt = "Review this proposal.\nA second line.";
+    assert!(!propose(prompt.as_bytes()).status.success());
+    let grant = owner(
+        "grant-proposal",
+        &["--device", "visitor", "--person", person, "--bot", &bot],
+    );
+    assert_eq!(grant["person"], person);
+    assert_eq!(grant["command"], command);
+    assert_eq!(grant["bot"], bot);
+    assert!(grant["prompt"].is_null());
+    for _ in 0..2 {
+        let result = propose(prompt.as_bytes());
+        assert!(result.status.success(), "{}", text(&result).1);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap(),
+            serde_json::json!({"command":command})
+        );
+    }
+    assert!(!propose(b"different").status.success());
+    let record = owner("read-proposal", &[]);
+    assert_eq!(record["prompt"], prompt);
+    assert!(record["submitted_at"].is_number());
+    assert!(owner("revoke-proposal", &[])["revoked_at"].is_number());
+    assert!(!propose(prompt.as_bytes()).status.success());
+    assert_eq!(owner("read-proposal", &[])["prompt"], prompt);
 }

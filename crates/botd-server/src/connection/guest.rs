@@ -1,4 +1,4 @@
-//! Directory-only requests have no reason to access the owner's projections.
+//! Guest directory and proposal requests never consult owner threads or start work.
 
 use super::{
     CallId, ConnId, Context, ErrorCode, RequestBody, ResponseBody, ResponseFrame, ServerFrame,
@@ -17,6 +17,29 @@ pub(super) fn answer(
         error(id, ErrorCode::Forbidden, "directory unavailable".into())
     };
     let address = match body {
+        RequestBody::ProposeTask {
+            command,
+            bot,
+            prompt,
+        } => {
+            let result = if context.engine.guest_scope(&[bot]) {
+                context
+                    .devices
+                    .propose(conn, command, bot, prompt)
+                    .map_err(|(code, _)| code)
+            } else {
+                Err(ErrorCode::Forbidden)
+            };
+            if let Err(code) = result {
+                tracing::warn!(conn, %command, ?code, "guest proposal refused");
+                return error(id, code, "proposal unavailable".into());
+            }
+            tracing::info!(conn, %command, %bot, "guest proposal received");
+            return ServerFrame::Response(ResponseFrame {
+                id,
+                body: ResponseBody::ProposalReceived { command },
+            });
+        }
         RequestBody::ListContacts => None,
         RequestBody::ResolveContact { address } => Some(address),
         _ => return denied(),
@@ -55,4 +78,69 @@ pub(super) fn answer(
         id,
         body: ResponseBody::Contacts { entries },
     })
+}
+
+pub(super) fn review(context: &Context, id: CallId, body: RequestBody) -> ServerFrame {
+    let result = match body {
+        RequestBody::GrantProposal {
+            command,
+            device,
+            person,
+            bot,
+        } if context.engine.guest_scope(&[bot]) => {
+            context.devices.grant_proposal(command, device, person, bot)
+        }
+        RequestBody::ReadProposal { command } => context.devices.read_proposal(command),
+        RequestBody::RevokeProposal { command } => context.devices.revoke_proposal(command),
+        _ => return error(id, ErrorCode::Forbidden, "proposal unavailable".into()),
+    };
+    match result {
+        Ok(proposal) => ServerFrame::Response(ResponseFrame {
+            id,
+            body: ResponseBody::Proposal {
+                proposal: Box::new(proposal),
+            },
+        }),
+        Err((code, message)) => error(id, code, message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::allowed;
+    use botd_domain::{BotId, CommandId, DeviceName};
+    use botd_protocol::{RequestBody, Role};
+
+    #[test]
+    fn guest_can_offer_work_but_only_an_operator_can_review_it() {
+        let command = CommandId::from_u128(1);
+        let bot = BotId::from_u128(2);
+        let offer = RequestBody::ProposeTask {
+            command,
+            bot,
+            prompt: "test".into(),
+        };
+        let reviews = [
+            RequestBody::GrantProposal {
+                command,
+                bot,
+                device: DeviceName::local(),
+                person: String::new(),
+            },
+            RequestBody::ReadProposal { command },
+            RequestBody::RevokeProposal { command },
+        ];
+        for role in [
+            Role::Guest,
+            Role::Operator,
+            Role::Observer,
+            Role::Agent,
+            Role::Unknown,
+        ] {
+            assert_eq!(allowed(role, &offer), role == Role::Guest);
+            for review in &reviews {
+                assert_eq!(allowed(role, review), role == Role::Operator);
+            }
+        }
+    }
 }

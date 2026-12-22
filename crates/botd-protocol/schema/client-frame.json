@@ -737,7 +737,7 @@
           "const": "observer"
         },
         {
-          "description": "Directory lookups within an explicit invitation only.",
+          "description": "Scoped directory access. Proposals require a separate grant.",
           "type": "string",
           "const": "guest"
         }
@@ -2138,6 +2138,94 @@
           },
           "required": [
             "method"
+          ]
+        },
+        {
+          "description": "Reserve one proposal for a currently paired guest. Local operator only.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "device": {
+              "$ref": "#/$defs/DeviceName"
+            },
+            "method": {
+              "type": "string",
+              "const": "grant_proposal"
+            },
+            "person": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "command",
+            "device",
+            "person",
+            "bot"
+          ]
+        },
+        {
+          "description": "Inspect a slot, including any untrusted prompt. Local operator only.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "method": {
+              "type": "string",
+              "const": "read_proposal"
+            }
+          },
+          "required": [
+            "method",
+            "command"
+          ]
+        },
+        {
+          "description": "Permanently close a slot. Local operator only.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "method": {
+              "type": "string",
+              "const": "revoke_proposal"
+            }
+          },
+          "required": [
+            "method",
+            "command"
+          ]
+        },
+        {
+          "description": "Fill a slot as the invited guest. This never starts work.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "method": {
+              "type": "string",
+              "const": "propose_task"
+            },
+            "prompt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "command",
+            "bot",
+            "prompt"
           ]
         },
         {

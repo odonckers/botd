@@ -1,6 +1,8 @@
 //! `botd pair`, `botd host add` and `botd devices`: pairing a device with a
 //! daemon over TCP, and seeing and revoking the devices paired with one.
 
+mod proposals;
+
 use std::process::ExitCode;
 
 use botd_client::domain::{BotId, ConfigChange, ConfigFile, DeviceName, Timestamp};
@@ -134,6 +136,8 @@ pub struct Devices {
 
 #[derive(Subcommand)]
 enum DevicesCommand {
+    #[command(flatten)]
+    Proposal(proposals::Command),
     /// Forget a device and close its connections. It must pair again.
     Revoke {
         /// The device's name, as `botd devices` lists it.
@@ -356,8 +360,25 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| format!("\"{text}\""))
 }
 
+impl Devices {
+    /// Owner proposal operations never follow a configured host or bridge.
+    pub fn local_proposal(&self) -> bool {
+        matches!(
+            &self.command,
+            Some(DevicesCommand::Proposal(
+                proposals::Command::GrantProposal { .. }
+                    | proposals::Command::ReadProposal { .. }
+                    | proposals::Command::RevokeProposal { .. }
+            ))
+        )
+    }
+}
+
 /// `botd devices`: lists the paired devices, or revokes one.
 pub fn devices(args: Devices, flags: &[String]) -> ExitCode {
+    if let Some(DevicesCommand::Proposal(command)) = args.command {
+        return proposals::execute(command, flags);
+    }
     run(flags, async move |client| {
         if let Some(DevicesCommand::Revoke { device }) = args.command {
             let device = DeviceName::new(&device).map_err(fail)?;

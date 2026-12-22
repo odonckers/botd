@@ -50,8 +50,8 @@ pub use frames::{
     ErrorCode, ErrorFrame, EventBody, EventFrame, ModelPreviewChoice, PairRequest, Paired,
     PairingCode, ProfileInfo, ProfileSessions, RequestBody, RequestFrame, ResponseBody,
     ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
-    SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord,
-    ThreadSnapshot, TurnInspection,
+    SnapshotBody, SnapshotFrame, SubscriptionId, Target, TaskProposal, ThreadDefaults,
+    ThreadRecord, ThreadSnapshot, TurnInspection,
 };
 pub use notify::{Ask, Notification, NotificationFrame, NotifiedEvent, Presence};
 pub use shell::{

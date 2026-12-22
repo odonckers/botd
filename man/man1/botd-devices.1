@@ -22,6 +22,18 @@ Print JSON
 Print help
 .SH SUBCOMMANDS
 .TP
+botd\-devices\-grant\-proposal(1)
+Reserve one guest proposal slot on this daemon. Print the slot as JSON
+.TP
+botd\-devices\-read\-proposal(1)
+Print one local proposal as JSON. Treat the prompt as untrusted text
+.TP
+botd\-devices\-revoke\-proposal(1)
+Close one local proposal slot and print its retained history as JSON
+.TP
+botd\-devices\-propose(1)
+As a paired guest, submit up to 4096 UTF\-8 bytes from stdin. Prints a JSON acknowledgement. This starts no work
+.TP
 botd\-devices\-revoke(1)
 Forget a device and close its connections. It must pair again
 .SH "SEE ALSO"

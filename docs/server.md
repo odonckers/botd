@@ -39,6 +39,34 @@ botd pair --role guest --person "$PERSON_ID" --bot "$BOT_ID" \
 3. Deliver the one-time invitation privately. Verify the certificate fingerprint separately. Use `botd host add` on the guest device and run `botd --host nas bots --json` if you named the host `nas`. A private contact requires its exact address through the client library. Public contacts appear in the list.
 4. Check `botd devices --json` on the server. Use `botd devices revoke "$DEVICE"` for each device that should lose access. Grants follow bot UUIDs through renames. An internal bot disappears from guest lookups. Revoke the device if it should stay excluded when visibility changes again.
 
+## Requesting one task proposal
+
+Each proposal needs a separate grant. The server keeps the text for local review. It never sends a proposal to the bot or starts work. Use only an isolated test profile and synthetic prompts.
+
+On the server, set `DEVICE` to the paired guest name from `botd devices --json`. Reuse the verified person UUID and bot UUID from pairing. Generate a fresh command UUID and save it for review.
+
+```sh
+COMMAND=$(uuidgen | tr '[:upper:]' '[:lower:]')
+botd devices grant-proposal --command "$COMMAND" --device "$DEVICE" \
+  --person "$PERSON_ID" --bot "$BOT_ID"
+```
+
+Give the guest the command and bot UUIDs privately. On the paired guest device, set those two variables and substitute the correct host alias for `nas`.
+
+```sh
+printf '%s' 'Review the test failure in the sample project' |
+  botd --host nas devices propose --command "$COMMAND" --bot "$BOT_ID"
+```
+
+A lost reply can be retried with the same command, bot and exact input bytes while authorized. A different prompt needs a new grant. Only the server owner can read the JSON record and close the slot. Treat the text as untrusted. Never pipe it to a shell or an agent.
+
+```sh
+botd devices read-proposal --command "$COMMAND"
+botd devices revoke-proposal --command "$COMMAND"
+```
+
+The registry stores up to 256 slots, including expired and revoked history. Revocation closes access and preserves the original text. Each prompt must be nonblank and at most 4096 UTF-8 bytes. Only newline and tab are permitted control characters. Keep the registry private. Older daemons can discard this history when rewriting the registry. Never downgrade this test profile.
+
 ## Memory
 
 The standalone [memd](./architecture.md#memd) program is named `botd-mem`. Run `botd-mem paths` to locate the Markdown files, priming log, search index and socket. Its own `[priming]` settings control ranking and how much context a bot gets. See [Priming](./specs/priming.md) and the [memory server settings](https://github.com/odonckers/botd-mem#configuration).

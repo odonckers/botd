@@ -27,6 +27,7 @@ mod host;
 mod mirror;
 mod notify;
 mod peer;
+mod proposals;
 mod route;
 mod tasks;
 mod tcp;
@@ -563,19 +564,19 @@ impl Client {
         label: Option<String>,
     ) -> Result<PairingCode, CommandError> {
         let connection = self.owner_socket()?;
-        let stable = |id: uuid::Uuid| {
-            id.get_variant() == uuid::Variant::RFC4122 && matches!(id.get_version_num(), 4 | 7)
-        };
+
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .ok_or_else(invalid_invitation)?;
-        if !stable(person)
+        if !proposals::stable(person)
             || !(1..=64).contains(&bots.len())
             || expires_at.0 <= now
             || bots.iter().enumerate().any(|(i, bot)| {
-                !stable(bot.as_uuid()) || bot.as_uuid() == person || bots[..i].contains(bot)
+                !proposals::stable(bot.as_uuid())
+                    || bot.as_uuid() == person
+                    || bots[..i].contains(bot)
             })
         {
             return Err(invalid_invitation());
@@ -1138,12 +1139,14 @@ impl Conn {
                 if self.guest()
                     && !matches!(
                         body,
-                        RequestBody::ListContacts | RequestBody::ResolveContact { .. }
+                        RequestBody::ListContacts
+                            | RequestBody::ResolveContact { .. }
+                            | RequestBody::ProposeTask { .. }
                     )
                 {
                     let _ = reply.send(Err(CommandError::Server {
                         code: ErrorCode::Forbidden,
-                        message: "guests can only discover contacts".into(),
+                        message: "operation unavailable to directory guests".into(),
                     }));
                     return;
                 }

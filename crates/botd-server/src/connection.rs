@@ -150,7 +150,9 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
     if role == Role::Guest {
         return matches!(
             request,
-            RequestBody::ListContacts | RequestBody::ResolveContact { .. }
+            RequestBody::ListContacts
+                | RequestBody::ResolveContact { .. }
+                | RequestBody::ProposeTask { .. }
         );
     }
     let reader = matches!(role, Role::Operator | Role::Observer);
@@ -168,7 +170,11 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
         RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
         RequestBody::AgentCommand { .. } => role == Role::Agent,
-        RequestBody::ReviewPeerSend { .. }
+        RequestBody::ProposeTask { .. } => false,
+        RequestBody::GrantProposal { .. }
+        | RequestBody::ReadProposal { .. }
+        | RequestBody::RevokeProposal { .. }
+        | RequestBody::ReviewPeerSend { .. }
         | RequestBody::SendPeerTask { .. }
         | RequestBody::RevokePeerLink { .. }
         | RequestBody::ReadPeerDecision { .. }
@@ -413,6 +419,9 @@ struct ConnectionState {
 
 fn paired_refusal(context: &Context, body: &RequestBody) -> Option<&'static str> {
     match body {
+        RequestBody::GrantProposal { .. }
+        | RequestBody::ReadProposal { .. }
+        | RequestBody::RevokeProposal { .. } => Some("proposal review requires a local operator"),
         RequestBody::CreateGuestCode { .. } => Some("guest invitations require a local operator"),
         RequestBody::CurateMemory { .. } if context.engine.scoped_memory() => {
             Some("memory access denied")
@@ -803,7 +812,11 @@ async fn request(
         body @ (RequestBody::ReportPresence { .. }
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier) => respond(notify(context, conn, outbox, body)),
-        body @ (RequestBody::CreateGuestCode { .. }
+        body @ (RequestBody::GrantProposal { .. }
+        | RequestBody::ReadProposal { .. }
+        | RequestBody::RevokeProposal { .. }
+        | RequestBody::ProposeTask { .. }
+        | RequestBody::CreateGuestCode { .. }
         | RequestBody::CreatePairingCode { .. }
         | RequestBody::ListDevices
         | RequestBody::RevokeDevice { .. }) => device_request(context, id, by.as_ref(), body),
@@ -818,6 +831,13 @@ fn device_request(
 ) -> ServerFrame {
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
     match body {
+        body @ (RequestBody::GrantProposal { .. }
+        | RequestBody::ReadProposal { .. }
+        | RequestBody::RevokeProposal { .. })
+            if by == Some(&context.engine.identity().local_origin()) =>
+        {
+            guest::review(context, id, body)
+        }
         RequestBody::CreateGuestCode {
             person,
             bots,

@@ -105,7 +105,7 @@ pub enum DeviceRole {
     Operator,
     /// Read and subscribe.
     Observer,
-    /// Directory lookups within an explicit invitation only.
+    /// Scoped directory access. Proposals require a separate grant.
     Guest,
 }
 
@@ -411,6 +411,27 @@ pub enum RequestBody {
     },
     /// Ends the registration. An operator only.
     UnregisterNotifier,
+    /// Reserve one proposal for a currently paired guest. Local operator only.
+    GrantProposal {
+        command: CommandId,
+        device: DeviceName,
+        person: String,
+        bot: BotId,
+    },
+    /// Inspect a slot, including any untrusted prompt. Local operator only.
+    ReadProposal {
+        command: CommandId,
+    },
+    /// Permanently close a slot. Local operator only.
+    RevokeProposal {
+        command: CommandId,
+    },
+    /// Fill a slot as the invited guest. This never starts work.
+    ProposeTask {
+        command: CommandId,
+        bot: BotId,
+        prompt: String,
+    },
     /// Invites a directory guest. Only the local operator may issue this code.
     CreateGuestCode {
         person: String,
@@ -512,7 +533,7 @@ pub enum Role {
     /// Read and subscribe. Every request that would change state is
     /// refused with `forbidden`.
     Observer,
-    /// Directory lookups within an explicit invitation only.
+    /// Scoped directory access. Proposals require a separate grant.
     Guest,
     /// A harness agent the server started, connected on the local socket.
     /// Reads like an observer and can never answer a decision.
@@ -565,10 +586,40 @@ pub enum TurnInspection {
     Unavailable,
 }
 
+/// An owner-reserved slot for one untrusted proposal. Never an execution grant.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskProposal {
+    pub command: CommandId,
+    pub device: DeviceName,
+    pub person: String,
+    pub bot: BotId,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub submitted_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+    pub prompt: Option<String>,
+}
+
+impl std::fmt::Debug for TaskProposal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskProposal")
+            .field("command", &self.command)
+            .field("bot", &self.bot)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What a request got. Its `kind` matches the request's method.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResponseBody {
+    Proposal {
+        proposal: Box<TaskProposal>,
+    },
+    ProposalReceived {
+        command: CommandId,
+    },
     PeerLinkRevoked {
         enrollment: String,
         revision: u64,

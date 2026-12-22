@@ -1244,7 +1244,7 @@
           "const": "observer"
         },
         {
-          "description": "Directory lookups within an explicit invitation only.",
+          "description": "Scoped directory access. Proposals require a separate grant.",
           "type": "string",
           "const": "guest"
         }
@@ -3983,6 +3983,38 @@
         {
           "type": "object",
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "proposal"
+            },
+            "proposal": {
+              "$ref": "#/$defs/TaskProposal"
+            }
+          },
+          "required": [
+            "kind",
+            "proposal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "proposal_received"
+            }
+          },
+          "required": [
+            "kind",
+            "command"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "enrollment": {
               "type": "string"
             },
@@ -4721,7 +4753,7 @@
           "const": "observer"
         },
         {
-          "description": "Directory lookups within an explicit invitation only.",
+          "description": "Scoped directory access. Proposals require a separate grant.",
           "type": "string",
           "const": "guest"
         },
@@ -5398,6 +5430,65 @@
           "type": "string",
           "const": "queued"
         }
+      ]
+    },
+    "TaskProposal": {
+      "description": "An owner-reserved slot for one untrusted proposal. Never an execution grant.",
+      "type": "object",
+      "properties": {
+        "bot": {
+          "$ref": "#/$defs/BotId"
+        },
+        "command": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "device": {
+          "$ref": "#/$defs/DeviceName"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "person": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revoked_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "submitted_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "device",
+        "person",
+        "bot",
+        "created_at",
+        "expires_at"
       ]
     },
     "TaskResult": {

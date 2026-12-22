@@ -13,6 +13,7 @@ use clap::{CommandFactory, Parser};
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let socket_only = match &cli.command {
+        Command::Devices(args) if args.local_proposal() => Some("devices"),
         Command::PeerDispatch(_) => Some("peer-dispatch"),
         Command::PeerRevoke(_) => Some("peer-revoke"),
         _ => None,

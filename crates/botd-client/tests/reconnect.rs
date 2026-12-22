@@ -945,3 +945,70 @@ async fn guest_invitation_has_no_standard_role_fallback() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn proposal_roles_are_distinct_and_a_mismatched_owner_response_is_discarded() {
+    use botd_client::CommandError;
+    use botd_domain::{BotId, CommandId, Timestamp};
+    use botd_protocol::{ResponseBody, ResponseFrame, TaskProposal};
+    use uuid::Uuid;
+    let command = CommandId::from_uuid(Uuid::now_v7());
+    let bot = BotId::from_uuid(Uuid::now_v7());
+    for role in [Role::Guest, Role::Agent, Role::Observer, Role::Operator] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("socket");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (connected, mut socket) = tokio::join!(
+            Client::connect(ConnectOptions {
+                routes: vec![Route::Socket(path)],
+                name: "test".into(),
+                autostart: None,
+            }),
+            accept(&listener, hello(role))
+        );
+        let client = connected.unwrap();
+        let checks = async {
+            assert!(
+                client
+                    .propose_task(command, bot, "untrusted".into())
+                    .await
+                    .is_err()
+            );
+            if role == Role::Operator {
+                let (answer, ()) = tokio::join!(client.read_proposal(command), async {
+                    let req = request(&mut socket).await;
+                    assert_eq!(req.body, RequestBody::ReadProposal { command });
+                    let proposal = TaskProposal {
+                        command: CommandId::from_uuid(Uuid::now_v7()),
+                        device: "visitor".parse().unwrap(),
+                        person: Uuid::now_v7().to_string(),
+                        bot,
+                        created_at: Timestamp(1),
+                        expires_at: Timestamp(10),
+                        submitted_at: Some(Timestamp(2)),
+                        revoked_at: None,
+                        prompt: Some("private".into()),
+                    };
+                    codec::write(
+                        &mut socket,
+                        &ServerFrame::Response(ResponseFrame {
+                            id: req.id,
+                            body: ResponseBody::Proposal {
+                                proposal: Box::new(proposal),
+                            },
+                        }),
+                    )
+                    .await
+                    .unwrap();
+                });
+                assert!(matches!(answer, Err(CommandError::OutcomeUnknown)));
+            } else {
+                assert!(client.read_proposal(command).await.is_err());
+                assert!(client.revoke_proposal(command).await.is_err());
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(3), checks)
+            .await
+            .unwrap();
+    }
+}

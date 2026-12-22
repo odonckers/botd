@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use botd_domain::{Address, BotId, DeviceName, Timestamp};
 use botd_protocol::pairing::{self, CODE_ALPHABET, CODE_LENGTH, Fingerprint, Side};
 use botd_protocol::{
-    ClientHello, DeviceInfo, DeviceRole, DeviceToken, ErrorCode, Paired, PairingCode,
+    ClientHello, DeviceInfo, DeviceRole, DeviceToken, ErrorCode, Paired, PairingCode, TaskProposal,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -21,6 +21,8 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::hub::ConnId;
+
+mod proposals;
 
 /// How long a pairing code works.
 pub(crate) const CODE_LIFETIME: Duration = Duration::from_mins(5);
@@ -61,6 +63,7 @@ pub(crate) struct Devices {
 
 struct State {
     records: BTreeMap<DeviceName, Record>,
+    proposals: Vec<TaskProposal>,
     /// A `last_seen` changed since the file was written.
     unsaved: bool,
     /// Kept in memory only: a restart voids every open code.
@@ -99,11 +102,12 @@ struct Guest {
     expires_at: Timestamp,
 }
 
+fn stable(id: Uuid) -> bool {
+    id.get_variant() == uuid::Variant::RFC4122 && matches!(id.get_version_num(), 4 | 7)
+}
+
 impl Guest {
     fn member(&self, owner: &Address) -> Result<Address, String> {
-        let stable = |id: Uuid| {
-            id.get_variant() == uuid::Variant::RFC4122 && matches!(id.get_version_num(), 4 | 7)
-        };
         let person = Uuid::parse_str(&self.person).map_err(|_| "invalid guest UUID")?;
         if !stable(person) || person.to_string() != self.person {
             return Err("expected a canonical version 4 or 7 guest UUID".into());
@@ -145,6 +149,8 @@ impl Record {
 #[derive(Default, Serialize, Deserialize)]
 struct File {
     devices: Vec<Record>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    proposals: Vec<TaskProposal>,
 }
 
 struct Code {
@@ -208,7 +214,8 @@ impl Devices {
         }
         let mut records = BTreeMap::new();
         let mut tokens = HashSet::new();
-        for record in read(&path)?.devices {
+        let file = read(&path)?;
+        for record in file.devices {
             if record.device.is_local()
                 || !record.active(record.paired_at)
                 || record
@@ -226,6 +233,7 @@ impl Devices {
                 return Err("invalid or duplicate device record".into());
             }
         }
+        proposals::validate(&file.proposals, &records)?;
         Ok(Self {
             path,
             member,
@@ -233,6 +241,7 @@ impl Devices {
             lifetime: CODE_LIFETIME,
             state: Mutex::new(State {
                 records,
+                proposals: file.proposals,
                 unsaved: false,
                 codes: Vec::new(),
                 failures: 0,
@@ -288,15 +297,7 @@ impl Devices {
     /// A device name can be reused after revocation. Resolve only a live connection.
     pub(crate) fn guest_bots(&self, conn: ConnId) -> Option<Vec<BotId>> {
         let state = self.state.lock().ok()?;
-        let mut devices = state
-            .live
-            .iter()
-            .filter(|(_, live)| live.iter().any(|(id, _)| *id == conn));
-        let (device, _) = devices.next()?;
-        let record = state.records.get(device)?;
-        if devices.next().is_some() || !record.active(Timestamp(now_ms())) {
-            return None;
-        }
+        let record = state.live_guest(conn, Timestamp(now_ms()))?;
         Some(record.guest.as_ref()?.bots.clone())
     }
 
@@ -576,7 +577,11 @@ impl Devices {
                 format!("no paired device is called `{device}`"),
             ));
         };
+        let changed = proposals::revoke_device(&mut state.proposals, device);
         if let Err(e) = self.save(&mut state) {
+            for index in changed {
+                state.proposals[index].revoked_at = None;
+            }
             state.records.insert(device.clone(), record);
             return Err(internal(e));
         }
@@ -613,6 +618,7 @@ impl Devices {
     fn save(&self, state: &mut State) -> Result<(), String> {
         let file = File {
             devices: state.records.values().cloned().collect(),
+            proposals: state.proposals.clone(),
         };
         let mut text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
         text.push('\n');
@@ -645,7 +651,9 @@ fn read(path: &Path) -> Result<File, String> {
     let mut text = String::new();
     file.read_to_string(&mut text)
         .map_err(|e| format!("{shown}: {e}"))?;
-    serde_json::from_str(&text).map_err(|e| format!("{shown}: {e}"))
+    // A malformed proposal may contain private text even in a serde error.
+    serde_json::from_str(&text)
+        .map_err(|e| format!("{shown}: invalid registry at line {}", e.line()))
 }
 
 /// What the person making a code is told about the device it pairs.
@@ -1121,6 +1129,193 @@ mod tests {
             let mut bad = data.clone();
             bad["devices"][0][field] = value;
             std::fs::write(&registry.path, serde_json::to_vec(&bad).unwrap()).unwrap();
+            assert!(
+                Devices::open(
+                    registry.path.clone(),
+                    registry.member.clone(),
+                    registry.daemon.clone(),
+                    DeviceRole::Operator
+                )
+                .is_err()
+            );
+        }
+    }
+
+    mod proposals {
+        use super::*;
+        use botd_domain::CommandId;
+
+        const COMMAND: CommandId = CommandId::from_u128(0x12345678_1234_7234_abcd_123456789014);
+        const OTHER: BotId = BotId::from_u128(0x12345678_1234_7234_abcd_123456789015);
+
+        fn guest(registry: &Devices, conn: ConnId) -> Paired {
+            let fp = Fingerprint::of(b"cert");
+            let invite = registry
+                .create_guest_code(PERSON.into(), vec![BOT], Timestamp(now_ms() + 60_000), None)
+                .unwrap();
+            registry
+                .authenticate(
+                    &hello(None, Some(proof(&invite.code, &fp))),
+                    &fp,
+                    Caller { conn, ..phone() },
+                )
+                .unwrap()
+                .paired
+                .unwrap()
+        }
+
+        fn reserve(registry: &Devices, device: &DeviceName) -> Result<TaskProposal, Refusal> {
+            registry.grant_proposal(COMMAND, device.clone(), PERSON.into(), BOT)
+        }
+
+        #[test]
+        fn one_submission_survives_reconnect_and_only_the_original_device_can_retry() {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = devices(dir.path());
+            let paired = guest(&registry, 0);
+            let _second = guest(&registry, 1);
+            assert!(registry.propose(0, COMMAND, BOT, "test".into()).is_err());
+            for (id, person, bot) in [
+                (CommandId::from_u128(1), PERSON.to_owned(), BOT),
+                (COMMAND, PERSON.to_uppercase(), BOT),
+                (COMMAND, PERSON.to_owned(), OTHER),
+            ] {
+                assert!(
+                    registry
+                        .grant_proposal(id, paired.device.clone(), person, bot)
+                        .is_err()
+                );
+            }
+            reserve(&registry, &paired.device).unwrap();
+            assert!(registry.propose(1, COMMAND, BOT, "test".into()).is_err());
+            assert!(registry.propose(0, COMMAND, OTHER, "test".into()).is_err());
+            for prompt in [
+                " \t\n".into(),
+                "bad\r".into(),
+                "bad\u{85}".into(),
+                "é".repeat(2049),
+            ] {
+                assert!(registry.propose(0, COMMAND, BOT, prompt).is_err());
+            }
+            let prompt = format!("{}\t\n", "é".repeat(2047));
+            registry.propose(0, COMMAND, BOT, prompt.clone()).unwrap();
+            let saved = registry.read_proposal(COMMAND).unwrap();
+            assert!(saved.submitted_at.is_some());
+            assert_eq!(saved.prompt.as_ref(), Some(&prompt));
+            drop(registry);
+            let registry = devices(dir.path());
+            assert!(registry.propose(0, COMMAND, BOT, prompt.clone()).is_err());
+            registry
+                .authenticate(
+                    &hello(Some(paired.token), None),
+                    &Fingerprint::of(b"cert"),
+                    phone(),
+                )
+                .unwrap();
+            registry.propose(0, COMMAND, BOT, prompt.clone()).unwrap();
+            assert!(
+                registry
+                    .propose(0, COMMAND, BOT, "different".into())
+                    .is_err()
+            );
+            assert_eq!(registry.read_proposal(COMMAND).unwrap(), saved);
+            let revoked = registry.revoke_proposal(COMMAND).unwrap();
+            assert!(revoked.revoked_at.is_some());
+            assert!(registry.propose(0, COMMAND, BOT, prompt).is_err());
+            assert_eq!(devices(dir.path()).read_proposal(COMMAND).unwrap(), revoked);
+        }
+
+        #[test]
+        fn device_reuse_does_not_reactivate_a_slot() {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = devices(dir.path());
+            let device = guest(&registry, 0).device;
+            reserve(&registry, &device).unwrap();
+            registry.revoke(&device).unwrap();
+            drop(registry);
+            let registry = devices(dir.path());
+            assert!(
+                registry
+                    .read_proposal(COMMAND)
+                    .unwrap()
+                    .revoked_at
+                    .is_some()
+            );
+            assert_eq!(guest(&registry, 1).device, device);
+            assert!(reserve(&registry, &device).is_err());
+            assert!(registry.propose(1, COMMAND, BOT, "test".into()).is_err());
+        }
+
+        #[test]
+        fn failed_registry_writes_roll_back_slots_and_live_grants_together() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut registry = devices(dir.path());
+            let device = guest(&registry, 0).device;
+            let path = registry.path.clone();
+            registry.path = path.join("cannot-write-here");
+            assert!(reserve(&registry, &device).is_err());
+            assert!(registry.read_proposal(COMMAND).is_err());
+            registry.path = path.clone();
+            let original = reserve(&registry, &device).unwrap();
+            registry.path = path.join("cannot-write-here");
+            assert!(registry.propose(0, COMMAND, BOT, "test".into()).is_err());
+            assert!(registry.revoke_proposal(COMMAND).is_err());
+            assert!(registry.revoke(&device).is_err());
+            assert_eq!(registry.read_proposal(COMMAND).unwrap(), original);
+            assert_eq!(registry.guest_bots(0), Some(vec![BOT]));
+            assert_eq!(
+                devices(dir.path()).read_proposal(COMMAND).unwrap(),
+                original
+            );
+        }
+
+        #[test]
+        fn retained_history_counts_toward_the_slot_limit() {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = devices(dir.path());
+            let device = guest(&registry, 0).device;
+            reserve(&registry, &device).unwrap();
+            let revoked = registry.revoke_proposal(COMMAND).unwrap();
+            {
+                let mut state = registry.state();
+                for i in 1..256 {
+                    state.proposals.push(TaskProposal {
+                        command: CommandId::from_u128(COMMAND.as_uuid().as_u128() + i),
+                        ..revoked.clone()
+                    });
+                }
+                registry.save(&mut state).unwrap();
+            }
+            let reopened = devices(dir.path());
+            let next = CommandId::from_u128(COMMAND.as_uuid().as_u128() + 256);
+            assert!(
+                reopened
+                    .grant_proposal(next, device, PERSON.into(), BOT)
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn expired_and_inconsistent_slots_cannot_authorize_work() {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = devices(dir.path());
+            let device = guest(&registry, 0).device;
+            let mut slot = reserve(&registry, &device).unwrap();
+            slot.created_at = Timestamp(2);
+            slot.expires_at = Timestamp(3);
+            {
+                let mut state = registry.state();
+                let record = state.records.get_mut(&device).unwrap();
+                record.paired_at = Timestamp(1);
+                record.guest.as_mut().unwrap().expires_at = slot.expires_at;
+                state.proposals[0] = slot.clone();
+                registry.save(&mut state).unwrap();
+            }
+            assert!(registry.propose(0, COMMAND, BOT, "test".into()).is_err());
+            assert_eq!(devices(dir.path()).read_proposal(COMMAND).unwrap(), slot);
+            let mut state = registry.state();
+            state.proposals[0].prompt = Some("unattributed".into());
+            registry.save(&mut state).unwrap();
             assert!(
                 Devices::open(
                     registry.path.clone(),

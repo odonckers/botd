@@ -42,6 +42,9 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `report_presence` | `presence`, `viewing` (optional) | Tells the server whether this front end is in use. See [Wire notifications](./notifications.md#presence). |
 | `register_notifier` | `events` (optional) | Registers the connection to receive notifications when no front end is in use. See [Wire notifications](./notifications.md#notifier-registration). |
 | `unregister_notifier` | | Ends the registration. |
+| `grant_proposal` | `command`, `device`, `person`, `bot` | Reserve one [proposal](./tcp.md#single-use-task-proposals). Local operator only. |
+| `read_proposal`, `revoke_proposal` | `command` | Inspect or permanently close a slot. Local operator only. |
+| `propose_task` | `command`, `bot`, `prompt` | Submit untrusted text as the authorized guest. Never starts work. |
 | `create_guest_code` | `person`, `bots`, `expires_at`, optional `label` | Local operator only. Creates a [directory guest invitation](./tcp.md#directory-guests). |
 | `create_pairing_code` | `role` (optional), `label` (optional) | Makes a one-time code a device pairs with over TCP. An operator only. See [Wire over TCP](./tcp.md#create_pairing_code). |
 | `list_devices` | | Lists the paired devices. An operator or an observer. See [Wire over TCP](./tcp.md#list_devices). |
@@ -265,6 +268,8 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
 | `command_result` | `agent_command` | `result`, what the tool answered. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 | `presence_reported`, `notifier_registered`, `notifier_unregistered` | `report_presence`, `register_notifier`, `unregister_notifier` | Nothing. |
+| `proposal` | `grant_proposal`, `read_proposal`, `revoke_proposal` | `proposal` contains command, device, person, bot, created_at, expires_at, submitted_at, revoked_at and prompt. Unset values are null. Times are Unix milliseconds. |
+| `proposal_received` | `propose_task` | `command` only. Retry with identical bytes if the response is lost. |
 | `pairing_code` | `create_guest_code`, `create_pairing_code` | `code`, `fingerprint`, `addresses`, `role`, `expires_at` and `notice`. See [Wire over TCP](./tcp.md#create_pairing_code). |
 | `devices` | `list_devices` | `devices`, each paired device. See [Wire over TCP](./tcp.md#list_devices). |
 | `device_revoked` | `revoke_device` | `device`, and `closed`, how many of its connections were closed. |

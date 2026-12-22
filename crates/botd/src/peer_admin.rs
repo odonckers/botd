@@ -316,6 +316,11 @@ pub(crate) fn local_operator(
     {
         return fail("this operation requires input and output on the same trusted terminal").0;
     }
+    local_socket(operation)
+}
+
+/// Connect only to the already running local daemon, including for JSON commands.
+pub(crate) fn local_socket(operation: impl AsyncFnOnce(Client) -> Result<(), Failed>) -> ExitCode {
     let paths = match crate::serve::paths("botd") {
         Ok(paths) => paths,
         Err(code) => return code,
