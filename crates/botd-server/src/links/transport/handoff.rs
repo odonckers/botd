@@ -185,6 +185,13 @@ impl botd_engine::PeerAuthority for Receiver {
 pub struct Review(botd_engine::PeerReview<Receiver>);
 
 impl Review {
+    pub(in crate::links) fn with_current<T>(
+        &self,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, botd_engine::PeerError> {
+        self.0.with_current(operation)
+    }
+
     pub(in crate::links) async fn refresh(
         &self,
         engine: &botd_engine::Engine,

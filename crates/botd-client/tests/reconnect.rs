@@ -313,7 +313,7 @@ async fn peer_review_is_single_connection_even_with_an_identical_hello() {
     use botd_domain::{CommandId, TaskId};
     use botd_protocol::{ResponseBody, ResponseFrame};
 
-    for reconnect in [false, true] {
+    for (reconnect, uncertain) in [(false, false), (false, true), (true, false)] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("socket");
         let listener = UnixListener::bind(&path).unwrap();
@@ -384,20 +384,28 @@ async fn peer_review_is_single_connection_even_with_an_identical_hello() {
                         approve: false
                     }
                 );
-                codec::write(
-                    &mut socket,
-                    &ServerFrame::Response(ResponseFrame {
+                let response = if uncertain {
+                    ServerFrame::Error(ErrorFrame {
+                        id: Some(req.id),
+                        code: ErrorCode::Internal,
+                        message: "decision outcome unknown".into(),
+                    })
+                } else {
+                    ServerFrame::Response(ResponseFrame {
                         id: req.id,
                         body: ResponseBody::PeerTaskDecision {
                             task,
                             approved: false,
                         },
-                    }),
-                )
-                .await
-                .unwrap();
+                    })
+                };
+                codec::write(&mut socket, &response).await.unwrap();
             });
-            answer.unwrap();
+            if uncertain {
+                assert!(matches!(answer, Err(CommandError::OutcomeUnknown)));
+            } else {
+                answer.unwrap();
+            }
         }
     }
 }

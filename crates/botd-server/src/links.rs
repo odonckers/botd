@@ -210,6 +210,15 @@ fn private(file: &File, directory: bool) -> io::Result<()> {
 }
 
 fn replace_private(dir: &File, target: &str, bytes: &[u8]) -> io::Result<()> {
+    replace_checked(dir, target, bytes, |publish| publish())
+}
+
+fn replace_checked(
+    dir: &File,
+    target: &str,
+    bytes: &[u8],
+    check: impl FnOnce(&dyn Fn() -> io::Result<()>) -> io::Result<()>,
+) -> io::Result<()> {
     let name = format!(".links-{}", Uuid::now_v7());
 
     let mut file = File::from(openat(
@@ -221,7 +230,7 @@ fn replace_private(dir: &File, target: &str, bytes: &[u8]) -> io::Result<()> {
     let written = private(&file, false)
         .and_then(|()| file.write_all(bytes))
         .and_then(|()| file.sync_all())
-        .and_then(|()| Ok(renameat(dir, name.as_str(), dir, target)?));
+        .and_then(|()| check(&|| Ok(renameat(dir, name.as_str(), dir, target)?)));
     if let Err(error) = written {
         let _ = unlinkat(dir, name.as_str(), rustix::fs::AtFlags::empty());
         return Err(error);

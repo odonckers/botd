@@ -93,11 +93,16 @@ impl PeerTaskReview<'_> {
             approve,
         };
         // The connection owner checks this original watch version at dequeue.
-        match self.client.request_on(body, self.connection).await? {
-            ResponseBody::PeerTaskDecision {
+        match self.client.request_on(body, self.connection).await {
+            Err(CommandError::Server {
+                code: ErrorCode::Internal,
+                ..
+            }) => Err(CommandError::OutcomeUnknown),
+            Err(error) => Err(error),
+            Ok(ResponseBody::PeerTaskDecision {
                 task: received,
                 approved,
-            } if received == task && approved == approve => Ok(()),
+            }) if received == task && approved == approve => Ok(()),
             _ => Err(CommandError::OutcomeUnknown),
         }
     }

@@ -1464,15 +1464,21 @@ async fn a_denial_survives_reopen_and_cannot_be_replaced_or_disclose_the_prompt(
     let mut decisions = open().unwrap();
     assert!(open().is_err());
     let owner = engine.identity().owner();
-    let reviewed = review.request().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    assert!(
+        decisions
+            .record(
+                &review,
+                owner,
+                CommandId::from_u128(8),
+                true,
+                std::time::Instant::now()
+            )
+            .is_err()
+    );
+    assert_eq!(decisions.decision(task).unwrap(), None);
     decisions
-        .record(
-            reviewed,
-            owner,
-            CommandId::from_u128(9),
-            false,
-            Timestamp(10),
-        )
+        .record(&review, owner, CommandId::from_u128(9), false, deadline)
         .unwrap();
     drop(decisions);
     assert!(Decisions::open(path, &pair.mac.authority).is_err());
@@ -1480,13 +1486,7 @@ async fn a_denial_survives_reopen_and_cannot_be_replaced_or_disclose_the_prompt(
     assert_eq!(decisions.decision(task).unwrap(), Some(false));
     assert!(
         decisions
-            .record(
-                reviewed,
-                owner,
-                CommandId::from_u128(10),
-                true,
-                Timestamp(11)
-            )
+            .record(&review, owner, CommandId::from_u128(10), true, deadline)
             .is_err()
     );
     assert_eq!(decisions.decision(task).unwrap(), Some(false));

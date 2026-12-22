@@ -52,6 +52,13 @@ impl<A: PeerAuthority> PeerReceipt<A> {
 impl<A: PeerAuthority> PeerReview<A> {
     /// Revalidate immediately before presenting this snapshot to the local owner.
     pub fn request(&self) -> Result<&PeerTask, PeerError> {
+        self.with_current(|| ())?;
+        Ok(&self.request)
+    }
+
+    /// Keep the authority and directory guards for one short local operation.
+    /// Never wait on the store, a file sync, another lock or a network peer.
+    pub fn with_current<T>(&self, operation: impl FnOnce() -> T) -> Result<T, PeerError> {
         let engine = self.engine.upgrade().ok_or(PeerError::Unavailable)?;
         let actors = engine
             .actors
@@ -69,7 +76,7 @@ impl<A: PeerAuthority> PeerReview<A> {
         if !same_request(&actual, &self.request) {
             return Err(Denial::ChangedPolicy.into());
         }
-        Ok(&self.request)
+        Ok(operation())
     }
 }
 

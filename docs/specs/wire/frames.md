@@ -437,3 +437,5 @@ Only a local operator can request these methods. Paired connections, observers a
 * `decide_peer_task` takes `task`, `review` and a required boolean `approve`. Use only the same connection after inspecting this exact request. Replace the challenge on another review and invalidate it after one decision attempt, expiry, access change or disconnect. Recheck live authority and durable task state. Return `peer_task_decision` with `task` and `approved` only once the local decision is recorded. Never retry a decision automatically. A lost answer requires reconciliation.
 
 These decisions record operator intent only. No tool, model, memory, result disclosure or execution permission is conveyed.
+
+A decision storage failure returns `internal` with no work content. Its outcome is unknown. Check the local journal before taking any further action. A refusal before recording returns `forbidden`.

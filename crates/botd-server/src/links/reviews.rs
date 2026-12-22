@@ -1,7 +1,7 @@
 //! Staged local operator review. Decisions never start a runner.
 use super::Registry;
 use super::decisions::Decisions;
-use super::transport::{Pending, Review, now};
+use super::transport::{Pending, Review};
 use botd_domain::{CommandId, Origin, TaskId, federation::Policy};
 use botd_engine::{Engine, PeerAccepted, PeerError};
 use botd_protocol::{RequestBody, ResponseBody};
@@ -44,14 +44,35 @@ pub struct PeerReviews {
 }
 
 impl PeerReviews {
-    pub(crate) fn new(engine: Engine, journal: Decisions) -> Self {
-        Self {
-            engine,
-            state: Arc::new(Mutex::new(State {
-                journal,
-                pending: HashMap::new(),
-            })),
-        }
+    pub(crate) fn new(engine: Engine, journal: Decisions) -> std::io::Result<Self> {
+        let runtime = tokio::runtime::Handle::try_current().map_err(std::io::Error::other)?;
+        let state = Arc::new(Mutex::new(State {
+            journal,
+            pending: HashMap::new(),
+        }));
+        let weak = Arc::downgrade(&state);
+        runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let Some(live) = weak.upgrade() else { break };
+                if let Ok(mut state) = live.try_lock() {
+                    let now = Instant::now();
+                    state.pending.retain(|_, staged| now < staged.until);
+                }
+            }
+        });
+        Ok(Self { engine, state })
+    }
+
+    /// Stop old ingress and rotate its live generation before replacing the
+    /// policy or registry. Retry if a decision is being recorded.
+    pub fn invalidate(&self) -> Result<(), PeerError> {
+        self.state
+            .try_lock()
+            .map_err(|_| PeerError::Unavailable)?
+            .pending
+            .clear();
+        Ok(())
     }
 
     /// Accept into this server's queue without asking for or granting execution.
@@ -109,7 +130,7 @@ impl PeerReviews {
         by: &Origin,
         body: RequestBody,
         slot: &mut Option<Challenge>,
-    ) -> Option<ResponseBody> {
+    ) -> Option<Result<ResponseBody, ()>> {
         let previous = slot.take();
         let task = match &body {
             RequestBody::ReviewPeerTask { task } | RequestBody::DecidePeerTask { task, .. } => {
@@ -135,7 +156,7 @@ impl PeerReviews {
                     .chain(&work.scope.bots)
                     .map(|actor| actor.address.clone())
                     .collect();
-                Some(ResponseBody::PeerTaskReview {
+                Some(Ok(ResponseBody::PeerTaskReview {
                     task,
                     review,
                     from,
@@ -143,7 +164,7 @@ impl PeerReviews {
                     parent: work.parent,
                     title: work.title.clone(),
                     brief: work.brief.clone(),
-                })
+                }))
             }
             RequestBody::DecidePeerTask {
                 review, approve, ..
@@ -160,12 +181,25 @@ impl PeerReviews {
                     if !Arc::ptr_eq(&state.current(task)?, &staged) {
                         return None;
                     }
-                    let work = staged.review.request().ok()?;
-                    state.journal.record(work, &owner, review, approve, now().ok()?).ok()?;
+                    let result = state.journal.record(
+                        &staged.review, &owner, review, approve, staged.until,
+                    );
+                    if let Err(error) = result {
+                        tracing::warn!(%task, %review, %owner, %error, "peer task decision unconfirmed");
+                        return if error.kind() == std::io::ErrorKind::PermissionDenied
+                            && state.journal.decision(task).is_ok()
+                        {
+                            None
+                        } else {
+                            Some(Err(()))
+                        };
+                    }
                     state.pending.remove(&task);
                     tracing::info!(%task, %review, %owner, approved = approve, "peer task operator decision recorded");
-                    Some(ResponseBody::PeerTaskDecision { task, approved: approve })
-                }).await.ok()?
+                    Some(Ok(ResponseBody::PeerTaskDecision { task, approved: approve }))
+                })
+                .await
+                .unwrap_or(Some(Err(())))
             }
             _ => None,
         }

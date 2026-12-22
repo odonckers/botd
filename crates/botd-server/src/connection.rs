@@ -639,11 +639,15 @@ async fn peer_review(
         return refused();
     };
     let mut challenge = state.review.lock().await;
-    desk.answer(&by, body, &mut challenge)
-        .await
-        .map_or_else(refused, |body| {
-            ServerFrame::Response(ResponseFrame { id, body })
-        })
+    match desk.answer(&by, body, &mut challenge).await {
+        Some(Ok(body)) => ServerFrame::Response(ResponseFrame { id, body }),
+        Some(Err(())) => error(
+            id,
+            ErrorCode::Internal,
+            "peer decision outcome unknown".into(),
+        ),
+        None => refused(),
+    }
 }
 
 /// Answers one request. Each runs on its own, so a slow one does not hold

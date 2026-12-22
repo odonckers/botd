@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
-use super::transport::Handoff;
-use super::{Binding, invalid, private, replace_private};
+use super::transport::{Handoff, Review, now};
+use super::{Binding, invalid, private, replace_checked};
 
 const FILE: &str = "decisions.json";
 const LIMIT: usize = 16 * 1024 * 1024;
@@ -163,12 +163,15 @@ impl Decisions {
     /// The service must authenticate the owner and verify the reviewed work.
     pub fn record(
         &mut self,
-        request: &PeerTask,
+        staged: &Review,
         owner: &Address,
         review: CommandId,
         approved: bool,
-        at: Timestamp,
+        until: std::time::Instant,
     ) -> io::Result<()> {
+        let refused = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let request = staged.request().map_err(|_| refused())?;
+        let at = now()?;
         let task = request.task_id();
         if self
             .entries()?
@@ -206,8 +209,20 @@ impl Decisions {
         if bytes.len() > LIMIT {
             return Err(invalid("peer decision journal full"));
         }
-        self.healthy = false;
-        replace_private(&self.directory, FILE, &bytes)?;
+        // No storage failure before publication can make the old journal stale.
+        // Once rename succeeds, fail closed until the directory sync succeeds.
+        replace_checked(&self.directory, FILE, &bytes, |publish| {
+            staged
+                .with_current(|| {
+                    if std::time::Instant::now() >= until {
+                        return Err(refused());
+                    }
+                    publish()?;
+                    self.healthy = false;
+                    Ok(())
+                })
+                .map_err(|_| refused())?
+        })?;
         self.state = next;
         self.healthy = true;
         Ok(())

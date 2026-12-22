@@ -662,7 +662,7 @@ impl Server {
         if self.context.reviews.is_some() {
             return Err(std::io::ErrorKind::AlreadyExists.into());
         }
-        let reviews = links::PeerReviews::new(self.engine.clone(), journal);
+        let reviews = links::PeerReviews::new(self.engine.clone(), journal)?;
         self.context.reviews = Some(reviews.clone());
         Ok(reviews)
     }
