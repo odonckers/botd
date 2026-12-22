@@ -1,0 +1,335 @@
+//! Receiving a delegated task commits one task and one set of effects per delivery.
+
+mod support;
+
+use std::sync::{Arc, Barrier};
+use std::thread;
+
+use botd_domain::federation::{Action, Actor, Delivery, Principal, Scope, Subject};
+use botd_domain::{
+    Address, BotEngineCommand, BotEvent, BotId, BotStream, CommandId, DaemonName, StreamId, TaskId,
+    ThreadSpec,
+};
+use botd_store::testing::identity;
+use botd_store::{Batch, Decision, Durability, PeerCommitError, PeerTask, Store};
+use support::{
+    TestDatabase, assert_log_intact, batch, commit, effect, high_water, open, thread_id,
+};
+use uuid::Uuid;
+
+const BUILDER: BotId = BotId::from_u128(10);
+
+fn declared() -> TestDatabase {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let state = BotStream::new(BUILDER);
+    let events = state.decide(&BotEngineCommand::Declare {
+        name: "builder".parse().unwrap(),
+        description: "Runs tests".into(),
+        standing: thread_id(1),
+        spec: ThreadSpec::for_test(),
+    });
+    commit(&mut store, state, batch(CommandId::from_u128(1), 1, events));
+    db
+}
+
+fn request(issuer: u128) -> PeerTask {
+    let issuer = Uuid::from_u128(issuer);
+    let sender = DaemonName::new("mac").unwrap();
+    let actor = |name, subject| Actor {
+        principal: Principal { issuer, subject },
+        address: Address::new(name, &sender).unwrap(),
+    };
+    PeerTask {
+        delivery: Delivery {
+            issuer,
+            command: CommandId::from_u128(2),
+        },
+        scope: Scope {
+            person: actor("ana", Subject::Person(Uuid::from_u128(3))),
+            bots: vec![
+                actor("chief", Subject::Bot(BotId::from_u128(4))),
+                actor("reviewer", Subject::Bot(BotId::from_u128(5))),
+            ],
+            recipient: Actor {
+                principal: Principal {
+                    issuer: Uuid::from_u128(6),
+                    subject: Subject::Bot(BUILDER),
+                },
+                address: Address::new("builder", identity().daemon()).unwrap(),
+            },
+            action: Action::HandOff,
+        },
+        parent: Some(TaskId::from_u128(7)),
+        title: "Build".into(),
+        brief: "Run checks".into(),
+    }
+}
+
+fn submission(work: &PeerTask) -> Batch<BotEvent> {
+    let event = BotEvent::TaskSubmitted {
+        task: work.task_id(),
+        title: work.title.clone(),
+        brief: work.brief.clone(),
+        project: None,
+    };
+    let acting_for: Vec<_> = std::iter::once(&work.scope.person)
+        .chain(&work.scope.bots)
+        .map(|actor| actor.address.clone())
+        .collect();
+    let mut batch = batch(work.local_command(), 2, Ok(vec![event]));
+    batch.origin = identity().daemon_origin(&acting_for);
+    let mut owed = effect(
+        CommandId::from_u128(90 + work.delivery.issuer.as_u128()),
+        StreamId::Thread(thread_id(1)),
+    );
+    owed.origin = batch.origin.clone();
+    let Decision::Accept { effects, .. } = &mut batch.decision else {
+        unreachable!()
+    };
+    effects.push(owed);
+    batch
+}
+
+fn load(store: &mut Store) -> BotStream {
+    store.read(|r| r.load(BUILDER)).unwrap()
+}
+
+#[test]
+fn lost_ack_after_reopen_replays_only_the_original_request() {
+    let db = declared();
+    let work = request(11);
+    let mut store = open(&db);
+    let state = load(&mut store);
+    let first = store
+        .commit_peer_task(&work, state, submission(&work))
+        .unwrap();
+    assert!(!first.duplicate);
+    let through = high_water(&mut store);
+    drop(store);
+
+    let mut store = open(&db);
+    let state = load(&mut store);
+    let again = store
+        .commit_peer_task(&work, state, submission(&work))
+        .unwrap();
+    assert!(again.duplicate);
+    assert_eq!(again.outcome, first.outcome);
+    let mut changed = work.clone();
+    changed.brief.push_str(" twice");
+    let mut reparented = work.clone();
+    reparented.parent = None;
+    for conflict in [changed, reparented] {
+        let state = load(&mut store);
+        assert!(matches!(
+            store.commit_peer_task(&conflict, state, submission(&conflict)),
+            Err(PeerCommitError::Conflict)
+        ));
+    }
+    assert_eq!(high_water(&mut store), through);
+    let effects = store.read(|r| r.pending_effects(None, 10)).unwrap();
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].source_command, work.local_command());
+    assert_eq!(effects[0].origin, Some(submission(&work).origin));
+
+    let other = request(12);
+    assert_ne!(other.local_command(), work.local_command());
+    assert_ne!(other.task_id(), work.task_id());
+    let state = load(&mut store);
+    assert!(
+        !store
+            .commit_peer_task(&other, state, submission(&other))
+            .unwrap()
+            .duplicate
+    );
+    let state = load(&mut store);
+    let bot = state.bot().unwrap();
+    assert_eq!(bot.tasks().len(), 2);
+    assert!(bot.task(work.task_id()).is_some() && bot.task(other.task_id()).is_some());
+    assert_eq!(
+        store.read(|r| r.pending_effects(None, 10)).unwrap().len(),
+        2
+    );
+    assert_log_intact(&db);
+}
+
+#[test]
+fn concurrent_retries_commit_one_task_and_one_effect() {
+    let db = declared();
+    let start = Arc::new(Barrier::new(2));
+    let writers = [0, 1].map(|_| {
+        let start = Arc::clone(&start);
+        let target = db.target().clone();
+        thread::spawn(move || {
+            let mut store = Store::open(&target, Durability::Full).unwrap();
+            let state = load(&mut store);
+            let work = request(11);
+            start.wait();
+            let result = store
+                .commit_peer_task(&work, state, submission(&work))
+                .unwrap();
+            (result.duplicate, result.outcome)
+        })
+    });
+    let [a, b] = writers.map(|writer| writer.join().unwrap());
+    assert_ne!(a.0, b.0);
+    assert_eq!(a.1, b.1);
+    let mut store = open(&db);
+    assert_eq!(load(&mut store).bot().unwrap().tasks().len(), 1);
+    assert_eq!(
+        store.read(|r| r.pending_effects(None, 10)).unwrap().len(),
+        1
+    );
+    assert_log_intact(&db);
+}
+
+#[test]
+fn invalid_batches_leave_no_receipt_task_or_effect() {
+    let db = declared();
+    let mut store = open(&db);
+    let work = request(11);
+    let before = high_water(&mut store);
+    let mut wrong_command = submission(&work);
+    wrong_command.command = CommandId::from_u128(99);
+    let mut wrong_origin = submission(&work);
+    wrong_origin.origin = support::origin();
+    let mut other = work.clone();
+    other.title = "Wrong task".into();
+    let mut wrong_effect = submission(&work);
+    if let Decision::Accept { effects, .. } = &mut wrong_effect.decision {
+        effects[0].origin = support::origin();
+    }
+    for invalid in [
+        wrong_command,
+        wrong_origin,
+        wrong_effect,
+        submission(&other),
+    ] {
+        let state = load(&mut store);
+        assert!(matches!(
+            store.commit_peer_task(&work, state, invalid),
+            Err(PeerCommitError::Invalid)
+        ));
+    }
+    assert_eq!(high_water(&mut store), before);
+    assert!(
+        store
+            .read(|r| r.receipt(work.local_command()))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), []);
+    let state = load(&mut store);
+    assert!(state.bot().unwrap().tasks().is_empty());
+    assert!(
+        !store
+            .commit_peer_task(&other, state, submission(&other))
+            .unwrap()
+            .duplicate
+    );
+    assert_log_intact(&db);
+}
+
+#[test]
+fn losing_the_mapping_insert_rolls_back_the_whole_batch() {
+    let db = declared();
+    let direct = db.session();
+    direct.execute(
+        "CREATE FUNCTION skip_peer_record() RETURNS trigger LANGUAGE plpgsql
+            AS 'BEGIN RETURN NULL; END';
+         CREATE TRIGGER skip_peer_record BEFORE INSERT ON peer_receipts
+            FOR EACH ROW EXECUTE FUNCTION skip_peer_record()",
+    );
+    let work = request(11);
+    let mut store = open(&db);
+    let before = high_water(&mut store);
+    let state = load(&mut store);
+    assert!(
+        store
+            .commit_peer_task(&work, state, submission(&work))
+            .is_err()
+    );
+    drop(store);
+    let mut store = open(&db);
+    assert_eq!(high_water(&mut store), before);
+    assert!(load(&mut store).bot().unwrap().tasks().is_empty());
+    assert!(
+        store
+            .read(|r| r.receipt(work.local_command()))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), []);
+    assert_eq!(
+        direct.scalar("SELECT count(*)::text FROM peer_receipts"),
+        "0"
+    );
+    direct.execute("DROP TRIGGER skip_peer_record ON peer_receipts");
+    let state = load(&mut store);
+    assert!(
+        !store
+            .commit_peer_task(&work, state, submission(&work))
+            .unwrap()
+            .duplicate
+    );
+    assert_log_intact(&db);
+}
+
+#[test]
+fn an_existing_local_command_is_never_adopted_as_a_peer_delivery() {
+    let db = declared();
+    let work = request(11);
+    let mut store = open(&db);
+    let state = load(&mut store);
+    let (state, _) = commit(&mut store, state, submission(&work));
+    let before = high_water(&mut store);
+    assert!(matches!(
+        store.commit_peer_task(&work, state, submission(&work)),
+        Err(PeerCommitError::Conflict)
+    ));
+    assert_eq!(high_water(&mut store), before);
+    assert_eq!(
+        db.session()
+            .scalar("SELECT count(*)::text FROM peer_receipts"),
+        "0"
+    );
+}
+
+#[test]
+fn an_unrelated_pending_effect_is_never_consumed_by_a_peer_delivery() {
+    let db = declared();
+    let mut store = open(&db);
+    let work = request(11);
+    let other = request(12);
+    let mut batch = submission(&other);
+    if let Decision::Accept { effects, .. } = &mut batch.decision {
+        effects[0].command = work.local_command();
+    }
+    let state = load(&mut store);
+    let (state, _) = commit(&mut store, state, batch);
+    let before = store.read(|r| r.pending_effects(None, 10)).unwrap();
+    assert_eq!(before.len(), 1);
+    assert!(matches!(
+        store.commit_peer_task(&work, state, submission(&work)),
+        Err(PeerCommitError::Conflict)
+    ));
+    assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), before);
+    assert_eq!(load(&mut store).bot().unwrap().tasks().len(), 1);
+}
+
+#[test]
+fn invalid_peer_text_never_reaches_the_task_log() {
+    let db = declared();
+    let mut store = open(&db);
+    let mut work = request(11);
+    for (title, brief) in [(" ", "work"), ("title", "\0"), ("title", " ")] {
+        work.title = title.into();
+        work.brief = brief.into();
+        let state = load(&mut store);
+        assert!(matches!(
+            store.commit_peer_task(&work, state, submission(&work)),
+            Err(PeerCommitError::Invalid)
+        ));
+    }
+    assert!(load(&mut store).bot().unwrap().tasks().is_empty());
+}

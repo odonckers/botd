@@ -262,13 +262,20 @@ fn the_log_cannot_be_rewritten() {
         batch(CommandId::from_u128(1), 1, created),
     );
     let session = db.session();
+    session.execute(
+        "INSERT INTO peer_receipts (issuer, remote_command, local_command, request, task_id)
+         SELECT 'issuer', 'remote', command_id, '{}', 'task' FROM command_receipts",
+    );
     for sql in [
+        "UPDATE peer_receipts SET request = 'changed'",
+        "DELETE FROM peer_receipts",
+        "TRUNCATE peer_receipts",
         "UPDATE events SET payload = '{}'",
         "DELETE FROM events",
         "TRUNCATE events",
         "UPDATE command_receipts SET recorded_at = 0",
         "DELETE FROM command_receipts",
-        "TRUNCATE command_receipts",
+        "TRUNCATE command_receipts CASCADE",
     ] {
         let err = session.try_execute(sql).unwrap_err();
         let err = err.as_db_error().unwrap().message().to_owned();
@@ -278,4 +285,30 @@ fn the_log_cannot_be_rewritten() {
         );
     }
     assert_log_intact(&db);
+}
+
+#[test]
+fn peer_receipts_are_private_after_upgrading_from_version_four() {
+    let db = TestDatabase::new();
+    drop(open(&db));
+    let session = db.session();
+    session.execute(
+        "DROP TABLE peer_receipts;
+         UPDATE meta SET value = '4' WHERE key = 'schema_version'",
+    );
+    let _store = open(&db);
+    let _reader = botd_store::LogReader::open(db.target()).unwrap();
+    for role in [
+        session.scalar("SELECT botd_ensure_session_role('session')"),
+        session.scalar("SELECT botd_ensure_bot_role('bot', '{}')"),
+        session.scalar("SELECT botd_role_tag() || '_log'"),
+    ] {
+        assert_eq!(
+            session.scalar(&format!(
+                "SELECT has_any_column_privilege('{role}', 'peer_receipts', 'SELECT')::text"
+            )),
+            "false",
+            "{role} may read peer receipts"
+        );
+    }
 }

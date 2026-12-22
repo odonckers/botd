@@ -63,7 +63,7 @@ fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
     drop(open(&db));
     assert_eq!(
         session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
-        "4"
+        botd_store::SCHEMA_VERSION.to_string()
     );
     assert_eq!(count(&session, "SELECT count(*) FROM steps"), 0);
     assert_eq!(count(&session, "SELECT count(*) FROM activity"), 0);

@@ -39,14 +39,14 @@ pub struct Actor {
 }
 
 impl Actor {
-    fn belongs_to(&self, authority: &Authority) -> bool {
+    fn belongs_to(&self, issuer: Uuid, name: &DaemonName) -> bool {
         let id = match self.principal.subject {
             Subject::Person(id) => id,
             Subject::Bot(id) => id.as_uuid(),
         };
         !id.is_nil()
-            && self.principal.issuer == authority.issuer
-            && self.address.daemon_name() == &authority.name
+            && self.principal.issuer == issuer
+            && self.address.daemon_name() == name
             && !self.address.is_daemon()
     }
 }
@@ -141,20 +141,39 @@ impl Scope {
     /// Check an exact grant path before persisting it or using it.
     /// This checks structure only. It confers no authority.
     pub fn validate(&self, route: &Route) -> Result<(), Denial> {
-        let Route { from, to } = route;
+        self.validate_path(
+            route.from.issuer,
+            &route.from.name,
+            route.to.issuer,
+            &route.to.name,
+        )
+    }
+
+    /// Structural consistency of a recorded path, without any transport keys.
+    /// This cannot establish current authorization.
+    pub fn validate_path(
+        &self,
+        sender: Uuid,
+        source: &DaemonName,
+        receiver: Uuid,
+        target: &DaemonName,
+    ) -> Result<(), Denial> {
+        if sender.is_nil() || receiver.is_nil() || sender == receiver || source == target {
+            return Err(Denial::UnboundRoute);
+        }
         if self.bots.len() > MAX_CHAIN - 2 {
             return Err(Denial::HopLimit);
         }
         if self.bots.is_empty()
             || !matches!(self.person.principal.subject, Subject::Person(_))
-            || !self.person.belongs_to(from)
+            || !self.person.belongs_to(sender, source)
             || !matches!(self.recipient.principal.subject, Subject::Bot(_))
-            || !self.recipient.belongs_to(to)
+            || !self.recipient.belongs_to(receiver, target)
         {
             return Err(Denial::InvalidOrigin);
         }
         for (index, bot) in self.bots.iter().enumerate() {
-            if !bot.belongs_to(from)
+            if !bot.belongs_to(sender, source)
                 || !matches!(bot.principal.subject, Subject::Bot(_))
                 || bot.address == self.person.address
                 || self.bots[..index]
