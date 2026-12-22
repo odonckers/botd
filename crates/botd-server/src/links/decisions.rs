@@ -7,8 +7,8 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 
 use botd_domain::federation::{Action, Authority, Delivery, Scope};
-use botd_domain::{Address, CommandId, TaskId, Timestamp};
-use botd_engine::{PeerBinding, PeerTask};
+use botd_domain::{Address, CommandId, Origin, TaskId, Timestamp};
+use botd_engine::{Engine, PeerBinding, PeerError, PeerTask};
 use rustix::fs::{Mode, OFlags, open, openat};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -35,6 +35,11 @@ struct Entry {
     at: Timestamp,
     approved: bool,
     review: CommandId,
+}
+
+fn work_digest(request: &PeerTask) -> io::Result<[u8; 32]> {
+    let text = serde_json::to_vec(&(&request.title, &request.brief))?;
+    Ok(Sha256::digest(text).into())
 }
 
 impl Entry {
@@ -246,7 +251,6 @@ impl Decisions {
             brief: request.brief.clone(),
         };
         work.validate()?;
-        let text = serde_json::to_vec(&(&work.title, &work.brief))?;
         let entry = Entry {
             binding: request
                 .binding
@@ -256,7 +260,7 @@ impl Decisions {
             command: request.delivery.command,
             scope: request.scope.clone(),
             parent: request.parent,
-            work_sha256: Sha256::digest(text).into(),
+            work_sha256: work_digest(request)?,
             owner: owner.clone(),
             at,
             approved,
@@ -286,6 +290,58 @@ impl Decisions {
         self.state = next;
         self.healthy = true;
         Ok(())
+    }
+
+    /// Compare one live queue review with an exact local approval. The caller
+    /// supplies the authenticated operator. Success is only a snapshot and
+    /// cannot release work, disclose a result or replace a new permission check.
+    pub async fn check_approval(
+        &self,
+        engine: &Engine,
+        by: &Origin,
+        task: TaskId,
+        decision: CommandId,
+        review: Review,
+    ) -> Result<(), PeerError> {
+        let check = async {
+            if self.history_only {
+                return Err(PeerError::Unavailable);
+            }
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                review.refresh(engine, by),
+            )
+            .await
+            .map_err(|_| PeerError::Unavailable)??;
+            let request = review.request()?;
+            let entry = self
+                .entries()
+                .map_err(|_| PeerError::Unavailable)?
+                .iter()
+                .find(|entry| entry.task == task)
+                .ok_or(PeerError::Conflict)?;
+            if !entry.approved
+                || entry.review != decision
+                || entry.owner != *by.author()
+                || !self.bound_to(request)
+                || request.task_id() != task
+                || request.binding != Some(entry.binding)
+                || request.delivery.issuer != entry.issuer
+                || request.delivery.command != entry.command
+                || request.scope != entry.scope
+                || request.parent != entry.parent
+                || work_digest(request).map_err(|_| PeerError::Unavailable)? != entry.work_sha256
+            {
+                return Err(PeerError::Conflict);
+            }
+            review.with_current(|| ())
+        };
+        check
+            .await
+            .inspect(|()| tracing::info!(%task, %decision, "peer approval matched"))
+            .inspect_err(
+                |reason| tracing::warn!(%task, %decision, ?reason, "peer approval check refused"),
+            )
     }
 
     /// Historical status only. Never treat this as permission to execute.

@@ -1665,6 +1665,123 @@ async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() 
     assert_single_submission(&sql);
 }
 
+async fn queue_review(
+    pair: &LinkPair,
+    engine: &botd_engine::Engine,
+    work: &Handoff,
+) -> botd_server::links::transport::Review {
+    pair.receive(work)
+        .await
+        .review(engine, Arc::clone(&pair.links), Arc::clone(&pair.policy))
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn matching_an_approval_requires_live_work_and_cannot_release_it() {
+    use botd_domain::DeviceName;
+    use botd_engine::{PeerError, testing::TestDatabase};
+    use botd_server::links::decisions::Decisions;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let journal = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(journal.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let db = TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let work = build_request();
+    let task = pair
+        .submit(&engine, pair.receive(&work).await)
+        .await
+        .unwrap()
+        .task;
+    let decision = CommandId::from_u128(11);
+    let owner = engine.identity().local_origin();
+    let mut journal_writer = Decisions::open(journal.path(), &pair.nas.authority).unwrap();
+    let staged = queue_review(&pair, &engine, &work).await;
+    journal_writer
+        .record(
+            &staged,
+            owner.author(),
+            decision,
+            true,
+            std::time::Instant::now() + Duration::from_secs(60),
+        )
+        .unwrap();
+    drop(journal_writer);
+    drop(staged);
+    engine.shutdown().await;
+    drop(engine);
+
+    let pair = pair.reopen(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let log = Decisions::open(journal.path(), &pair.nas.authority).unwrap();
+    let check = async |by, id, nonce| {
+        log.check_approval(
+            &engine,
+            &by,
+            id,
+            nonce,
+            queue_review(&pair, &engine, &work).await,
+        )
+        .await
+    };
+    assert_eq!(check(owner.clone(), task, decision).await, Ok(()));
+    assert_eq!(
+        check(owner.clone(), task, CommandId::from_u128(12)).await,
+        Err(PeerError::Conflict)
+    );
+    assert_eq!(
+        check(owner.clone(), TaskId::from_u128(13), decision).await,
+        Err(PeerError::Conflict)
+    );
+    let phone = engine
+        .identity()
+        .device_origin(DeviceName::new("phone").unwrap());
+    assert_eq!(
+        check(phone, task, decision).await,
+        Err(PeerError::Denied(Denial::InvalidOrigin))
+    );
+    let stale = queue_review(&pair, &engine, &work).await;
+    pair.policy.lock().unwrap().generation = Uuid::now_v7();
+    assert!(matches!(
+        log.check_approval(&engine, &owner, task, decision, stale)
+            .await,
+        Err(PeerError::Denied(_))
+    ));
+    assert_eq!(log.decision(task).unwrap(), Some(true));
+    assert_one_queued_task(&engine, &db, task).await;
+    engine.shutdown().await;
+    drop(engine);
+    drop(db);
+
+    // Independent disposable queues can have the same issuer and command.
+    // A valid live review of the other queue cannot inherit this approval.
+    let mut changed = work.clone();
+    changed.brief.push_str(" Also build the docs.");
+    let mut moved = work;
+    moved.parent = Some(TaskId::from_u128(21));
+    for other in [changed, moved] {
+        let db = TestDatabase::new();
+        let root = tempfile::tempdir().unwrap();
+        let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+        let accepted = pair
+            .submit(&engine, pair.receive(&other).await)
+            .await
+            .unwrap();
+        assert_eq!(accepted.task, task);
+        let review = queue_review(&pair, &engine, &other).await;
+        assert_eq!(
+            log.check_approval(&engine, &owner, task, decision, review)
+                .await,
+            Err(PeerError::Conflict)
+        );
+        assert_one_queued_task(&engine, &db, task).await;
+        engine.shutdown().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_denial_survives_reopen_and_cannot_be_replaced_or_disclose_the_prompt() {
     use botd_server::links::decisions::Decisions;
@@ -1722,6 +1839,18 @@ async fn a_denial_survives_reopen_and_cannot_be_replaced_or_disclose_the_prompt(
             .is_err()
     );
     assert_eq!(decisions.decision(task).unwrap(), Some(false));
+    assert_eq!(
+        decisions
+            .check_approval(
+                &engine,
+                &engine.identity().local_origin(),
+                task,
+                CommandId::from_u128(9),
+                review
+            )
+            .await,
+        Err(botd_engine::PeerError::Conflict)
+    );
     let body = fs::read_to_string(path.join("decisions.json")).unwrap();
     assert!(!body.contains(&work.brief));
     assert_one_queued_task(&engine, &db, task).await;

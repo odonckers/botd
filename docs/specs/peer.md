@@ -174,6 +174,12 @@ Prepare and sync journal bytes before taking the final approval guards. Revalida
 
 Retain the original operator's access to their recorded local decision by full task ID. Verify the server-derived local origin and match the recorded owner. Do not consult a live peer, require a staged task, or use the answer as execution authority. A missing, inaccessible or uncertain record must never be translated into a negative decision. Never automatically resend a decision after losing the original reply.
 
+### Matching approved work before a separate local review
+
+A trusted local receiver can compare an authenticated queue review with a specific affirmative decision. Require the original authenticated local owner, the exact task and review IDs, a healthy writable journal, the original receiver binding and the complete sender, command, scope, parent and work digest. Recheck the current directory, enrollment, grants and durable queue against the same engine with a two-second read deadline. Revalidate live authority after matching. Fail closed on any mismatch or uncertainty, including a historical journal. Log the outcome locally without work content.
+
+This comparison consumes the supplied queue review and returns no task content, permission or reply to the peer. It cannot create a task, change an answer or start a worker. A later operation still requires independent authorization and fresh checks at the point of use.
+
 ### Staging an acknowledged delivery
 
 When a trusted receiver explicitly asks to stage an incoming handoff, authenticate the registry against the journal's local authority before committing. Use the same authenticated frame to perform a fresh read of the durable queue after the writer completes. Revalidate both the frame and current permissions. The resulting local review does not own a socket and cannot reply. Keep the authenticated reply single-use on the original stream.
