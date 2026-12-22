@@ -25,6 +25,40 @@ fn fake_harness() {
 }
 
 #[tokio::test]
+async fn heartbeats_start_only_after_the_server_hello() {
+    let db = TestDatabase::new();
+    let (_dir, paths, config) = setup(Some(&db), &[]);
+    let interval = Duration::from_millis(500);
+    let server = Server::start(&paths, &config, |_| Vec::new())
+        .await
+        .unwrap()
+        .heartbeat(interval);
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(server.run(async {
+        let _ = stopped.await;
+    }));
+    let mut stream = UnixStream::connect(paths.path(Location::Socket))
+        .await
+        .unwrap();
+    tokio::time::sleep(interval * 2).await;
+    send(&mut stream, &hello(PROTOCOL_VERSION)).await;
+    assert!(matches!(
+        codec::read::<ServerFrame>(&mut stream).await.unwrap(),
+        Some(Decoded::Frame(ServerFrame::Hello(_)))
+    ));
+    assert!(matches!(
+        tokio::time::timeout(interval * 2, codec::read::<ServerFrame>(&mut stream))
+            .await
+            .unwrap()
+            .unwrap(),
+        Some(Decoded::Frame(ServerFrame::Heartbeat))
+    ));
+    drop(stream);
+    stop.send(()).unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test]
 async fn an_unreadable_ledger_refuses_local_connections_until_recovery() {
     let server = Running::start().await;
     let ledger = server.paths.dir(botd_config::Dir::State).join("processes");

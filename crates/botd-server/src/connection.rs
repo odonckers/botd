@@ -894,6 +894,7 @@ async fn write(
     mut writer: impl AsyncWrite + Unpin,
     mut inbox: Inbox,
 ) {
+    let mut greeted = false;
     loop {
         // Queued frames first: a subscription is told to resync only after
         // every frame queued for it was written, so none follows the resync.
@@ -910,11 +911,14 @@ async fn write(
                     reason,
                 }))
                 .collect(),
-            () = tokio::time::sleep(context.heartbeat) => vec![ServerFrame::Heartbeat],
+            () = tokio::time::sleep(context.heartbeat), if greeted => vec![ServerFrame::Heartbeat],
         };
         for frame in frames {
             let instead = match codec::write(&mut writer, &frame).await {
-                Ok(()) => continue,
+                Ok(()) => {
+                    greeted |= matches!(frame, ServerFrame::Hello(_));
+                    continue;
+                }
                 Err(FrameError::TooLarge(_)) => too_large(context, conn, &frame),
                 Err(_) => return,
             };
