@@ -45,7 +45,7 @@ Every error answer has this body:
 | 401 | `unauthorized` | Over TCP, no token or an unknown one. |
 | 403 | `forbidden` | The agent may not make this call. |
 | 404 | `not_found` | No such memory, mind or route. |
-| 409 | `conflict` | An import holds two files with one id. |
+| 409 | `conflict` | An import holds two files with one id, or a forget request targets an id held by more than one file in the same mind. |
 | 501 | `unsupported` | The server knows the route but does not offer the call. It also leaves the call out of its capabilities. |
 
 `message` is one sentence for a person. A client shows it as it is.
@@ -161,7 +161,9 @@ Pins a memory, so it stands in every priming of the agent, or lets it go. Answer
 
 ### `DELETE /v1/memories/{id}`
 
-Forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice; botd-mem keeps the file in a `forgotten/` folder.
+If several active files in the target mind have the requested memory id, botd-mem returns `409 conflict` without moving any file. Resolve the duplicates before retrying. A matching id in a different mind does not cause a conflict.
+
+On success this call forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice; botd-mem keeps the file in a `forgotten/` folder.
 
 ### `GET /v1/export`
 
