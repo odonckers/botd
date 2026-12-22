@@ -104,3 +104,50 @@ fn denied_read_records_only_the_local_result() {
     assert_eq!(output, json!([{"type":"inputText","text":"denied"}]));
     assert!(routes.notify(&frame).is_err());
 }
+
+#[test]
+fn only_a_user_echo_can_complete_before_the_turn_start_reply() {
+    let mut routes = running();
+    routes
+        .notify(&json!({"method":"turn/completed","params":{
+            "threadId":"first","turn":{"id":"active","status":"completed"}
+        }}))
+        .unwrap();
+    routes.events.clear();
+    let frame = json!({"method":"turn/start","params":{"threadId":"first"}});
+    let mut msg = json!({"method":"item/completed","params":{
+        "threadId":"first","turnId":"new","item":{"type":"userMessage","id":"echo"}
+    }});
+    routes.notify_during_call(&frame, &msg).unwrap();
+    assert!(routes.events.is_empty());
+    assert!(routes.threads["first"].running.is_none());
+    let mut malformed = msg.clone();
+    malformed["params"]["turnId"] = Value::Null;
+    assert!(routes.notify_during_call(&frame, &malformed).is_err());
+
+    for kind in [
+        "agentMessage",
+        "dynamicToolCall",
+        "commandExecution",
+        "unknown",
+    ] {
+        msg["params"]["item"]["type"] = json!(kind);
+        assert!(routes.notify_during_call(&frame, &msg).is_err());
+    }
+    for method in ["item/agentMessage/delta", "turn/completed"] {
+        msg["method"] = json!(method);
+        assert!(routes.notify_during_call(&frame, &msg).is_err());
+    }
+    assert!(routes.events.is_empty());
+
+    // A different thread on the same process can finish while this RPC waits.
+    let other = json!({"method":"turn/completed","params":{
+        "threadId":"second","turn":{"id":"active","status":"completed"}
+    }});
+    routes.notify_during_call(&frame, &other).unwrap();
+    assert!(
+        matches!(routes.events.pop_front(), Some(HarnessEvent::TurnEnded {
+        thread, outcome: TurnOutcome::Completed, ..
+    }) if thread == ThreadId::from_u128(3))
+    );
+}

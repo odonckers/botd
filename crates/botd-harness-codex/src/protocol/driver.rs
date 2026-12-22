@@ -119,6 +119,30 @@ impl Routes {
         Ok(())
     }
 
+    fn notify_during_call(&mut self, frame: &Value, msg: &Value) -> Result<()> {
+        // App Server can echo the user's input before acknowledging the turn.
+        // This produces no event. Never discard output or settle a turn before
+        // we have its native ID.
+        let params = &msg["params"];
+        if frame["method"] == "turn/start" && params["threadId"] == frame["params"]["threadId"] {
+            match msg["method"].as_str() {
+                Some("item/completed") if params["item"]["type"] == "userMessage" => {
+                    identity(&params["turnId"])?;
+                    identity(&params["item"]["id"])?;
+                }
+                Some("item/agentMessage/delta" | "item/completed" | "turn/completed") => {
+                    return Err(invalid());
+                }
+                _ => {}
+            }
+        }
+        self.notify(msg)?;
+        if self.events.len() >= SESSION_EVENT_BUFFER {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     fn notify(&mut self, frame: &Value) -> Result<()> {
         let method = identity(&frame["method"])?;
         if !matches!(
@@ -279,21 +303,7 @@ impl Profile {
                     }
                     return Ok(raw);
                 }
-                // Until turn/start confirms the native ID, an early item
-                // cannot be attributed. Never silently lose its completion.
-                if frame["method"] == "turn/start"
-                    && msg["params"]["threadId"] == frame["params"]["threadId"]
-                    && matches!(
-                        msg["method"].as_str(),
-                        Some("item/agentMessage/delta" | "item/completed" | "turn/completed")
-                    )
-                {
-                    return Err(invalid());
-                }
-                self.routes.notify(&msg)?;
-                if self.routes.events.len() >= SESSION_EVENT_BUFFER {
-                    return Err(invalid());
-                }
+                self.routes.notify_during_call(&frame, &msg)?;
             }
         };
         let result = timeout(Duration::from_secs(15), rpc)
