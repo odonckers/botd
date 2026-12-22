@@ -103,6 +103,8 @@ botd peer-dispatch "$PARENT" "$COMMAND"
 
 Check the parent, recipient, identifiers and exact work before typing `send`. Each prompt expires after 60 seconds and works once on its original connection. If the terminal disconnects, the prompt expires or another operator finishes first, run the same command again. Review pending work carefully. The saved request takes precedence over edits to work.json. A confirmed command returns the saved task ID while the original parent is still eligible.
 
+Two terminals can review different tasks at the same time. The daemon takes turns accessing its outbox. Each request waits up to ten seconds for another request in the same daemon. The receiving daemon also queues local review and decision requests for up to ten seconds. It releases its turn before waiting for human input. Revocation bypasses the queue. Waiting does not extend a prompt’s expiry. For an interrupted or refused handoff, keep the original parent and command IDs and check the current task and permissions before requesting another review.
+
 If the parent closes during delivery, a refusal does not establish whether the receiver queued the task. Preserve the outbox and reconcile with the receiver owner before taking further action. Never resubmit under a new command or switch to standalone sending to bypass a refusal. Use the receiver review procedure above. This lab stops at recording a decision.
 
 ## Recover a pending review after a restart

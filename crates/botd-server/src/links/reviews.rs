@@ -57,6 +57,7 @@ pub struct PeerReviews {
     history_only: bool,
     engine: Engine,
     state: Arc<Mutex<State>>,
+    operator: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl PeerReviews {
@@ -94,6 +95,7 @@ impl PeerReviews {
             history_only,
             engine,
             state,
+            operator: Arc::default(),
         })
     }
 
@@ -296,30 +298,48 @@ impl PeerReviews {
         }))
     }
 
+    async fn revoke_local(&self, body: RequestBody) -> Option<Result<ResponseBody, ()>> {
+        if self.history_only {
+            return None;
+        }
+        let desk = self.clone();
+        let result = tokio::task::spawn_blocking(move || desk.revoke(body))
+            .await
+            .unwrap_or(Some(Err(())));
+        if result.is_none() {
+            tracing::warn!("peer revocation refused");
+        }
+        result
+    }
+
     pub(crate) async fn answer(
         &self,
         by: &Origin,
         body: RequestBody,
         slot: &mut Option<Challenge>,
     ) -> Option<Result<ResponseBody, ()>> {
-        if matches!(body, RequestBody::RevokePeerLink { .. }) {
-            if by != &self.engine.identity().local_origin() || self.history_only {
-                return None;
-            }
-            let desk = self.clone();
-            let result = tokio::task::spawn_blocking(move || desk.revoke(body))
-                .await
-                .unwrap_or(Some(Err(())));
-            if result.is_none() {
-                tracing::warn!("peer revocation refused");
-            }
-            return result;
+        if by != &self.engine.identity().local_origin() {
+            return None;
         }
-        // A history read cannot spend or replace an in-flight challenge.
+        if matches!(body, RequestBody::RevokePeerLink { .. }) {
+            return self.revoke_local(body).await;
+        }
+        // Consume challenges before waiting, except for read-only history.
+        let previous = if matches!(body, RequestBody::ReadPeerDecision { .. }) {
+            None
+        } else {
+            slot.take()
+        };
+        // Avoid conflicting try_locks between local clients. Revocation bypasses
+        // this queue and all authority and lifetime checks happen after waiting.
+        let turn =
+            tokio::time::timeout(Duration::from_secs(10), self.operator.clone().lock_owned())
+                .await
+                .ok()?;
+
         if let RequestBody::ReadPeerDecision { task } = body {
             return self.history(by, task);
         }
-        let previous = slot.take();
         let task = match &body {
             RequestBody::ReviewPeerTask { task } | RequestBody::DecidePeerTask { task, .. } => {
                 *task
@@ -365,6 +385,7 @@ impl PeerReviews {
                 let state = Arc::clone(&self.state);
                 let owner = by.author().clone();
                 tokio::task::spawn_blocking(move || {
+                    let _turn = turn;
                     let mut state = state.lock().ok()?;
                     if !Arc::ptr_eq(&state.current(task)?, &staged) {
                         return None;

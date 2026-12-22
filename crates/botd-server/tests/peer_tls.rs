@@ -1312,6 +1312,30 @@ async fn recorded_approval(running: &support::Running, task: TaskId) -> (Command
     (review, at)
 }
 
+async fn check_concurrent_prompts(running: &support::Running, task: TaskId) {
+    use botd_protocol::{RequestBody, ResponseBody, ServerFrame};
+
+    // Closing another local connection without deciding must leave this task available.
+    let request = async || {
+        let frame = support::ask(running, RequestBody::ReviewPeerTask { task }).await;
+        let ServerFrame::Response(response) = frame else {
+            panic!("expected a concurrent review, got {frame:?}");
+        };
+        let ResponseBody::PeerTaskReview {
+            task: reviewed,
+            review,
+            ..
+        } = response.body
+        else {
+            panic!("expected a task review");
+        };
+        assert_eq!(reviewed, task);
+        review
+    };
+    let (a, b, c, d) = tokio::join!(request(), request(), request(), request());
+    assert_eq!(std::collections::HashSet::from([a, b, c, d]).len(), 4);
+}
+
 async fn approve_on_original_connection(
     running: &support::Running,
     task: TaskId,
@@ -1604,6 +1628,7 @@ async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() 
         .unwrap();
 
     let running = run_peer_server(server, root, paths);
+    check_concurrent_prompts(&running, accepted).await;
     approve_on_original_connection(&running, accepted, pair.attempt().scope, &work).await;
     let recorded = recorded_approval(&running, accepted).await;
     assert_acknowledged_retry(&desk, &pair, &work, accepted).await;

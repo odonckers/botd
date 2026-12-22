@@ -10,10 +10,13 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use uuid::Uuid;
 
 pub(crate) struct Dispatcher {
+    writer: Arc<Mutex<()>>,
     path: PathBuf,
     root: File,
     local: Binding,
@@ -143,6 +146,7 @@ impl Dispatcher {
         }
         super::key_pair(&root, &local, "sender.der", "sender.pk8")?;
         Ok(Self {
+            writer: Arc::default(),
             path: path.to_owned(),
             root,
             local,
@@ -157,6 +161,29 @@ impl Dispatcher {
             (pinned.dev(), pinned.ino()) == (current.dev(), current.ino())
                 && Binding::from(&sender.policy.route.from) == self.local,
         )
+    }
+
+    async fn open_sender(
+        &self,
+        paths: &XdgPaths,
+        parent: TaskId,
+        command: CommandId,
+    ) -> Option<(Sender, OwnedMutexGuard<()>)> {
+        // Serialize only this daemon's access to its single-writer outbox.
+        // Reopen after waiting so each request sees the latest receipt and policy.
+        let turn = tokio::time::timeout(Duration::from_secs(10), self.writer.clone().lock_owned())
+            .await
+            .ok()?;
+        let path = self.path.clone();
+        let config = self.config.clone();
+        let local_paths = paths.clone();
+        tokio::task::spawn_blocking(move || {
+            Sender::open_for(&path, command, &local_paths, &config, Some(parent))
+                .map(|sender| (sender, turn))
+        })
+        .await
+        .ok()?
+        .ok()
     }
 
     pub(crate) async fn answer(
@@ -177,15 +204,10 @@ impl Dispatcher {
             restage,
             approval,
         } = Dispatch::parse(&body, prior)?;
-        let path = self.path.clone();
-        let config = self.config.clone();
-        let local_paths = paths.clone();
-        let sender = tokio::task::spawn_blocking(move || {
-            Sender::open_for(&path, command, &local_paths, &config, Some(parent))
-        })
-        .await
-        .ok()?
-        .ok()?;
+        let opened = self.open_sender(paths, parent, command).await?;
+        // Release the file locks before waking the next waiter, even on refusal.
+        let _turn = opened.1;
+        let sender = opened.0;
         if !self.matches(&sender).ok()? {
             return None;
         }
