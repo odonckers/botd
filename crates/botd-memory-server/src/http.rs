@@ -10,6 +10,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::access::{self, Permit, Proof};
 use crate::body::{self, PrimeBody};
 use crate::curation::{Call, ListQuery};
 use crate::error::{ApiError, Code};
@@ -76,6 +77,7 @@ pub struct Shared<S> {
     pub server: S,
     pub info: ServerInfo,
     pub capabilities: Vec<u8>,
+    pub policy: Option<std::path::PathBuf>,
 }
 
 pub async fn handle<S: Server>(
@@ -83,6 +85,25 @@ pub async fn handle<S: Server>(
     request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let (parts, body) = request.into_parts();
+    let public = parts.method == Method::GET
+        && parts.uri.path().trim_start_matches('/') == "v1/capabilities";
+    let proof = if let Some(policy) = shared.policy.clone().filter(|_| !public) {
+        let proof = Proof::parse(&parts.headers);
+        let Some(valid) = tokio::task::spawn_blocking(move || {
+            let proof = proof?;
+            proof.authenticate(&policy)?;
+            Some(proof)
+        })
+        .await
+        .ok()
+        .flatten() else {
+            eprintln!("memory authentication denied");
+            return Ok(respond(shared.info.name, Err(access::denied())));
+        };
+        Some(valid)
+    } else {
+        None
+    };
     let body = match Limited::new(body, MAX_BODY).collect().await {
         Ok(collected) => collected.to_bytes(),
         Err(_) => {
@@ -101,8 +122,17 @@ pub async fn handle<S: Server>(
         .map(str::to_owned);
     let name = shared.info.name;
     let answer = tokio::task::spawn_blocking(move || {
+        let permit = match (&shared.policy, proof) {
+            (Some(path), Some(proof)) => Some(proof.authenticate(path).ok_or_else(|| {
+                eprintln!("memory authorization expired or withdrawn");
+                access::denied()
+            })?),
+            (Some(_), None) if !public => return Err(access::denied()),
+            _ => None,
+        };
         route(
             &shared,
+            permit.as_ref(),
             &parts.method,
             parts.uri.path(),
             parts.uri.query().unwrap_or(""),
@@ -149,6 +179,7 @@ fn respond(name: &str, answer: Answer) -> Response<Full<Bytes>> {
 
 fn route<S: Server>(
     shared: &Shared<S>,
+    permit: Option<&Permit>,
     method: &Method,
     path: &str,
     query: &str,
@@ -166,7 +197,14 @@ fn route<S: Server>(
         )
     })?;
     let query = parse_query(query);
+    let authorize = |name: &str| {
+        if let Some(grant) = permit {
+            grant.check(name, &query)?;
+        }
+        Ok::<(), ApiError>(())
+    };
     let call = |call: Call| {
+        authorize(call.name())?;
         if offers::<S>(call) {
             mind(&agent, &query)
         } else {
@@ -175,6 +213,7 @@ fn route<S: Server>(
     };
     match (method, segments.as_slice()) {
         (&Method::POST, ["v1", "prime"]) => {
+            authorize("prime_with_person")?;
             let request = prime_request(body::parse(body)?);
             if agent.is_person() {
                 return Err(ApiError::new(
@@ -190,6 +229,7 @@ fn route<S: Server>(
             ))
         }
         (&Method::POST, ["v1", "memories"]) => {
+            authorize("remember")?;
             let body = body::parse(body)?;
             if agent.is_person() {
                 return Err(ApiError::new(

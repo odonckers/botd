@@ -40,6 +40,7 @@
 //! # }
 //! ```
 
+mod access;
 pub mod body;
 pub mod curation;
 mod error;
@@ -136,6 +137,7 @@ pub async fn serve<S: Server>(
     shutdown: impl Future<Output = ()>,
 ) {
     let shared = Arc::new(http::Shared {
+        policy: socket.policy.clone(),
         capabilities: http::capabilities::<S>(&info),
         server,
         info,

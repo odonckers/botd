@@ -3,7 +3,7 @@
 use std::fmt;
 use std::fs::{self, DirBuilder};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use tokio::net::{UnixListener, UnixStream};
@@ -58,6 +58,7 @@ impl std::error::Error for BindError {}
 pub struct Socket {
     pub(crate) listener: UnixListener,
     path: PathBuf,
+    pub(crate) policy: Option<PathBuf>,
 }
 
 impl Socket {
@@ -65,7 +66,30 @@ impl Socket {
     /// connection is a dead server's and is replaced; one that takes a
     /// connection is refused. Call it inside a Tokio runtime.
     pub fn bind(path: &Path) -> Result<Self, BindError> {
+        match std::env::var_os("BOTD_MEM_ACCESS_FILE") {
+            Some(policy) => Self::bind_scoped(path, Path::new(&policy)),
+            None => Self::bind_inner(path, None),
+        }
+    }
+
+    /// Require an explicit private grant file. Recheck on every data request.
+    pub fn bind_scoped(path: &Path, policy: &Path) -> Result<Self, BindError> {
+        if crate::access::Policy::read(policy).is_none() || path == policy {
+            return Err(BindError::Io {
+                doing: "loading memory access policy".to_owned(),
+                error: io::ErrorKind::InvalidData.into(),
+            });
+        }
+        Self::bind_inner(path, Some(policy.to_owned()))
+    }
+
+    fn bind_inner(path: &Path, policy: Option<PathBuf>) -> Result<Self, BindError> {
         let failed = |doing: String| move |error| BindError::Io { doing, error };
+        if fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_socket()) {
+            return Err(failed("refusing to replace a non-socket".to_owned())(
+                io::ErrorKind::AlreadyExists.into(),
+            ));
+        }
         if std::os::unix::net::UnixStream::connect(path).is_ok() {
             return Err(BindError::AlreadyRunning {
                 socket: path.to_owned(),
@@ -89,6 +113,7 @@ impl Socket {
             UnixListener::bind(path).map_err(failed(format!("binding {}", path.display())))?;
         let socket = Self {
             listener,
+            policy,
             path: path.to_owned(),
         };
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))

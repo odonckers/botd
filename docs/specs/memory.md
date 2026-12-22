@@ -225,3 +225,15 @@ A server may know more source types. One it does not know is refused with `400`.
 - After the turn, botd records it with `remember` as an `episode`, `source_type = "conversation"`, with the priming's `decision_id` and the cited refs in `payload`.
 - `botd memory` sends curation calls through botd, which passes them to the memory server as the named bot. botd never reads a memory server's files.
 - botd reads `memory.server` once at start. See [Configuration](../configuration.md).
+
+## Scoped Unix credentials, version 1
+
+For a service with separate agent credentials set `BOTD_MEM_ACCESS_FILE` to an absolute policy file path before binding. Keep this setting in the service definition across restarts. An unset variable retains the existing single-owner protocol. An empty, missing or invalid configured file must fail closed. The local UID check still applies. GET /v1/capabilities remains available without a token and carries no memory.
+
+The private JSON document has exactly `version` (1) and `grants` (an array). Each grant contains exactly `agent`, `token_sha256`, `expires` and `calls`. Use a unique non-person agent name and a unique lowercase SHA-256 digest of the exact ASCII bearer string. Generate 32 random bytes for each token and encode them as 64 lowercase hexadecimal characters. Expiry is exclusive Unix time in milliseconds. Grant only the required operations from `list`, `read`, `edit`, `forget`, `pin`, `export`, `import`, `remember` and `prime_with_person`. The last explicitly permits priming from both the agent and person stores. This version has no agent-only priming. Direct operations on the person or another agent are always forbidden.
+
+Every data request requires one Memory-Agent and one Authorization header containing Bearer and the matching token. Reject ambiguous credentials. Recheck policy after collecting a request body and before authorizing a store operation, including on persistent connections. A replacement applies to the next authorization. It cannot recall an already authorized operation. Return generic authorization failures without disclosing other agents, records or credentials. Audit authorization decisions without tokens or memory content.
+
+For a client set `BOTD_MEM_SOCKET_CREDENTIALS` to the absolute path of a private JSON document with exactly `version` (1), `socket` (the absolute destination path) and `tokens` (an array of objects with exactly `agent` and `token`). Only send a credential on its configured socket to a matching kernel user ID. Refuse invalid configuration and absent credentials for agent requests. Never forward these tokens over TCP. Keep the client credentials, policy and memory files inaccessible to untrusted processes. Processes with filesystem access to the owner's data remain inside that owner's trust boundary.
+
+Use regular, owner-controlled, single-link mode 0600 files up to 1 MiB. Replace atomically. Duplicate agent names, tokens or operations invalidate the document. An empty grant array withdraws all data permissions.

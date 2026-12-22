@@ -11,7 +11,7 @@ use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{Error, Tokens};
+use crate::{Error, Tokens, socket_credentials};
 
 /// How the client reaches the memory server.
 #[derive(Clone, Debug)]
@@ -134,7 +134,7 @@ impl Call {
 pub(crate) enum Caller<'a> {
     /// No one: capabilities, or a call made to see it refused.
     Nobody,
-    /// A bot: its name on the socket, its token over TCP.
+    /// A bot: its name and optional credential on the socket, its token over TCP.
     Agent(&'a BotName),
     /// The credential as it is sent, unchecked: the `Memory-Agent` value on
     /// the socket, the bearer token over TCP. For a check that sends one a
@@ -154,14 +154,23 @@ pub(crate) async fn send(route: &Route, caller: Caller<'_>, call: Call) -> Resul
     match route {
         Route::Socket(path) => {
             request = request.uri(call.path).header("host", "localhost");
-            match caller {
-                Caller::Nobody => {}
-                Caller::Agent(agent) => request = request.header("memory-agent", agent.as_str()),
-                Caller::Raw(value) => request = request.header("memory-agent", value),
-            }
+            let credential = match caller {
+                Caller::Nobody => None,
+                Caller::Agent(agent) => {
+                    request = request.header("memory-agent", agent.as_str());
+                    socket_credentials::for_agent(path, agent).await?
+                }
+                Caller::Raw(value) => {
+                    request = request.header("memory-agent", value);
+                    None
+                }
+            };
             let stream = tokio::net::UnixStream::connect(path)
                 .await
                 .map_err(|e| Error::Unavailable(format!("{}: {e}", path.display())))?;
+            if let Some(credential) = credential {
+                request = request.header("authorization", credential.for_peer(&stream)?);
+            }
             exchange(stream, request, call.body).await
         }
         Route::Tcp {

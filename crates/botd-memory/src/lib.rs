@@ -14,6 +14,7 @@ pub mod check;
 pub mod fake;
 mod observe;
 mod priming;
+mod socket_credentials;
 #[cfg(test)]
 mod tests;
 mod tokens;
@@ -47,7 +48,9 @@ use crate::transport::{Call, Caller, Route};
 /// Where the memory server is.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Target {
-    /// A Unix socket, owner-only.
+    /// An owner-only Unix socket. When `BOTD_MEM_SOCKET_CREDENTIALS`
+    /// is set, each agent call requires a token bound to this exact path
+    /// and a server with the same kernel user ID.
     Socket(PathBuf),
     /// An `http://` URL on a loopback host, with the file that holds each
     /// bot's bearer token.

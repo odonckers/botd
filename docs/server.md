@@ -15,7 +15,7 @@ Run `botd serve` to watch a foreground server. For a service that starts at logi
 
 Run botd, its local clients and the memory service under the same dedicated operating system account. Keep their sockets and runtime directories private. The daemon checks the user ID on each accepted Unix connection before the hello exchange. The updated memory server library performs the same check before HTTP. A different user ID can see a closed connection even if filesystem access is possible. For containers, verify the effective user IDs inside the container and the user namespace mappings.
 
-A bridge running as the owner has that account's local access. Processes sharing an account can still choose a memory agent header. Keep untrusted people and harnesses out of that account. Use separate profiles and separate storage for independent owners.
+A bridge running as the owner has that account's local access. The default memory mode trusts the agent header from the same account. [Scoped credentials](#scoped-memory-credentials) add per-agent checks. Keep untrusted people and harnesses out of that account. Use separate profiles and separate storage for independent owners.
 
 ## Remote access
 
@@ -27,6 +27,24 @@ A bridge running as the owner has that account's local access. Processes sharing
 ## Memory
 
 The standalone [memd](./architecture.md#memd) program is named `botd-mem`. Run `botd-mem paths` to locate the Markdown files, priming log, search index and socket. Its own `[priming]` settings control ranking and how much context a bot gets. See [Priming](./specs/priming.md) and the [memory server settings](https://github.com/odonckers/botd-mem#configuration).
+
+### Scoped memory credentials
+
+Use a memory server built with [scoped Unix credentials](./specs/memory.md#scoped-unix-credentials-version-1). Verify the exact library build first. An older server can ignore the setting and accept an agent name alone. Work in an isolated test profile until verified.
+
+Prepare a private server policy and a separate client file as specified in the protocol. Set each path in its service definition. For a foreground test start each program in a separate trusted terminal with the same XDG settings.
+
+```sh
+BOTD_MEM_ACCESS_FILE="$PRIVATE/policy.json" botd-mem serve
+```
+
+```sh
+BOTD_MEM_SOCKET_CREDENTIALS="$PRIVATE/client.json" botd serve
+```
+
+Use `botd memory list chief` from a third terminal. Confirm the expected records. Withdraw the chief grant by atomically replacing the server policy. Check that listing now fails and that another authorized bot retains access. Repeat after restart. Keep the policy setting on every launch. Omitting it starts the single-owner mode.
+
+Keep credentials out of projects, agent environments and logs. Restrict grants to the calls each agent needs. The optional `prime_with_person` grant includes the person's memories in recall. Omit it when the person has not authorized that access. Priming will be denied. A user who can read the client credentials or memory files directly remains trusted.
 
 ## Inspect and recover
 
