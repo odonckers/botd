@@ -38,7 +38,7 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `curate_memory` | `bot`, `mind`, `call` | Passes a curation call to the memory server as the bot's agent. See [Curating memory](#curating-memory). |
 | `query_activity` | `query` | Reads the activity log as the connection's role: filtered rows or spans, one row in full, or read-only SQL. See [Reading the activity log](#reading-the-activity-log). |
 | `agent_command` | `tool`, `arguments` | An agent runs one of the commands of `botd` as the bot it runs for. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
-| `prune_activity` | `before` | Deletes the steps recorded before an instant, which is a duration ago, a date or an RFC 3339 instant, and the body files no step or event names any more. Never events. An operator only. See [Reading the activity log](#reading-the-activity-log). |
+| `prune_activity` | `before` | Deletes the steps recorded before an instant, which is a duration ago, a date or an RFC 3339 instant, and the body files no step or event names any more. Never events. A local operator only. See [Reading the activity log](#reading-the-activity-log). |
 | `report_presence` | `presence`, `viewing` (optional) | Tells the server whether this front end is in use. See [Wire notifications](./notifications.md#presence). |
 | `register_notifier` | `events` (optional) | Registers the connection to receive notifications when no front end is in use. See [Wire notifications](./notifications.md#notifier-registration). |
 | `unregister_notifier` | | Ends the registration. |
@@ -175,6 +175,8 @@ The server rejects an answer, and keeps the rejection: `no_such_decision` when t
 
 ### Reading the activity log
 
+Only the local operator may query the full log or prune it. Paired connections cannot query or prune the log. Agents on the local socket retain their scoped queries.
+
 ```json
 {"type":"request","id":9,"body":{"method":"query_activity","query":{"by":"filter","kind":["tool.*"],"since":"2h","grep":"cargo","limit":50}}}
 {"type":"request","id":10,"body":{"method":"query_activity","query":{"by":"show","id":"3f2a9c01"}}}
@@ -182,7 +184,7 @@ The server rejects an answer, and keeps the rejection: `no_such_decision` when t
 {"type":"request","id":12,"body":{"method":"prune_activity","before":"2026-01-01"}}
 ```
 
-The server answers as the connection's role. An operator reads everything. An agent reads only the rows of its own session, or of its own bot and the bots it oversees. The [activity log](../../commands.md#botd-log) describes the rows and what the commands print. `query.by` names the form:
+The server answers as the connection's role. A local operator reads everything. An agent reads only the rows of its own session, or of its own bot and the bots it oversees. The [activity log](../../commands.md#botd-log) describes the rows and what the commands print. `query.by` names the form:
 
 | `by` | Fields | What it asks |
 | --- | --- | --- |
@@ -217,7 +219,7 @@ The answer is an `activity` response. Its `answer.answer` names the shape:
 
 Times in an answer are RFC 3339 in UTC, to the microsecond, as `2026-06-01T10:00:01.123456Z`. Every statement runs in a read-only transaction with a statement timeout of 10 seconds, and a `sql` statement returns at most 1000 rows. A statement that is not a `select`, `with`, `values` or `table` query, or that tries to write or to change its role, fails with `not_read_only` and nothing runs. One that runs past its timeout fails with `timed_out`. A filter or statement that does not parse fails with `invalid_query`, and the message says where. When the database cannot give a connection's role a login, the request fails with `log_unavailable`. So does an agent's request that finds eight questions from agents already waiting; asking again a moment later can succeed.
 
-An operator may send both requests. An observer may send neither. An agent may send `query_activity`, and the server answers as the role of the session the agent runs in; it fails with `forbidden` when the server cannot tell which session that is. An agent cannot send `prune_activity`. The `pruned` response says how many steps `prune_activity` deleted.
+A local operator may send both requests. An observer may send neither. An agent may send `query_activity`, and the server answers as the role of the session the agent runs in; it fails with `forbidden` when the server cannot tell which session that is. An agent cannot send `prune_activity`. The `pruned` response says how many steps `prune_activity` deleted.
 
 ### credit
 

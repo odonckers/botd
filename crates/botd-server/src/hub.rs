@@ -8,7 +8,7 @@
 //! queue is full is dropped and the client told to resynchronize, so a slow
 //! client costs the server a fixed amount and never holds up the others.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use botd_domain::{
@@ -157,6 +157,10 @@ pub(crate) enum Msg {
         conn: ConnId,
         subscription: SubscriptionId,
     },
+    LocalThread {
+        thread: ThreadId,
+        reply: oneshot::Sender<bool>,
+    },
     ItemOutput {
         thread: ThreadId,
         item: ItemId,
@@ -205,6 +209,8 @@ struct Hub {
     engine: Engine,
     model: ReadModel,
     shell: Shell,
+    /// A later local event cannot make earlier peer content safe to replay.
+    restricted: HashSet<ThreadId>,
     subs: HashMap<(ConnId, SubscriptionId), Sub>,
     /// Where a notification goes. What the hub reads at start is history,
     /// and notifies nobody.
@@ -226,6 +232,7 @@ pub(crate) async fn start(
         engine,
         model: ReadModel::default(),
         shell: Shell::default(),
+        restricted: HashSet::new(),
         subs: HashMap::new(),
     };
     hub.catch_up(false).await?;
@@ -310,6 +317,34 @@ impl Hub {
         }
     }
 
+    fn restricts(&self, id: ThreadId, event: &ThreadEvent, recorded: &RecordedEvent) -> bool {
+        if recorded
+            .origin
+            .as_ref()
+            .is_some_and(botd_domain::Origin::carries_foreign_work)
+        {
+            return true;
+        }
+        let Some(thread) = self.model.thread(id) else {
+            return false;
+        };
+        let role = thread.role();
+        let Some(bot) = role.bot().and_then(|bot| self.model.bot(bot)) else {
+            return false;
+        };
+        let source = match event {
+            ThreadEvent::InboxQueued { source, .. } => source.task(),
+            ThreadEvent::TurnQueued { turn, .. } => {
+                thread.carried_source(*turn).and_then(|s| s.task())
+            }
+            _ => None,
+        };
+        role.task()
+            .into_iter()
+            .chain(source)
+            .any(|task| bot.task(task).is_some_and(|t| t.peer_command().is_some()))
+    }
+
     /// Folds one event and publishes what it changed. `false` when the
     /// event does not follow its stream, which the hub cannot get past.
     fn apply(&mut self, event: &RecordedEvent, live: bool) -> bool {
@@ -319,6 +354,26 @@ impl Hub {
             ApplyOutcome::Gap => {
                 tracing::error!(sequence = event.sequence.0, "the log has a gap in a stream");
                 return false;
+            }
+        }
+        if let Event::Thread {
+            thread,
+            event: fact,
+        } = &event.event
+        {
+            if self.restricted.contains(thread) {
+                return true;
+            }
+            if self.restricts(*thread, fact, event) {
+                self.restricted.insert(*thread);
+                self.subs.retain(|_, sub| {
+                    let remove = matches!(sub.target, Target::Thread {thread: id} if id == *thread);
+                    if remove {
+                        sub.outbox.lose(sub.id, ResyncReason::Behind);
+                    }
+                    !remove
+                });
+                return true;
             }
         }
         let update = self
@@ -392,6 +447,9 @@ impl Hub {
     }
 
     fn delta(&mut self, delta: &Delta) {
+        if self.restricted.contains(&delta.thread) {
+            return;
+        }
         for sub in self.subs.values_mut() {
             let wanted = matches!(sub.target, Target::Thread { thread } if thread == delta.thread);
             if wanted && sub.credits > 0 {
@@ -422,9 +480,10 @@ impl Hub {
                     return None;
                 }
                 let standing_thread = bot.standing().map(|s| s.thread).filter(|thread| {
-                    self.model
-                        .thread(*thread)
-                        .is_some_and(|t| t.role().standing_bot() == Some(id) && !t.is_archived())
+                    !self.restricted.contains(thread)
+                        && self.model.thread(*thread).is_some_and(|t| {
+                            t.role().standing_bot() == Some(id) && !t.is_archived()
+                        })
                 });
                 Some(botd_protocol::ContactEntry {
                     avatar: icon.map(|id| match id {
@@ -482,6 +541,9 @@ impl Hub {
             Msg::Drop { conn, subscription } => {
                 self.subs.remove(&(conn, subscription));
             }
+            Msg::LocalThread { thread, reply } => {
+                let _ = reply.send(!self.restricted.contains(&thread));
+            }
             Msg::ItemOutput {
                 thread,
                 item,
@@ -490,6 +552,7 @@ impl Hub {
                 let result = self
                     .model
                     .thread(thread)
+                    .filter(|_| !self.restricted.contains(&thread))
                     .and_then(|t| t.item(item))
                     .and_then(|i| i.result())
                     .cloned();
@@ -536,6 +599,11 @@ impl Hub {
         target: Target,
         after: Option<Sequence>,
     ) -> Answer {
+        if let Target::Thread { thread } = target
+            && self.restricted.contains(&thread)
+        {
+            return Err((ErrorCode::Forbidden, "thread access denied".into()));
+        }
         let high = self.model.sequence();
         let mut sub = Sub {
             id: subscription,

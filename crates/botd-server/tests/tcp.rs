@@ -428,7 +428,12 @@ async fn what_an_operator_device_changes_names_the_device_as_its_origin() {
         },
     );
     send_on(&mut stream, &query).await;
-    let rows = match recv(&mut stream).await {
+    assert!(
+        matches!(recv(&mut stream).await, ServerFrame::Error(e) if e.code == ErrorCode::Forbidden)
+    );
+    let mut local = running.connect().await;
+    send(&mut local, &query).await;
+    let rows = match recv(&mut local).await {
         ServerFrame::Response(r) => match r.body {
             ResponseBody::Activity {
                 answer: botd_protocol::ActivityAnswer::Rows { rows, .. },
@@ -549,5 +554,42 @@ async fn a_missing_certificate_is_made_again_from_the_key() {
     let code = code(&running, None).await;
     let (_, seen) = tls(&running).await;
     assert_eq!(code.fingerprint, seen.to_string());
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn paired_operators_never_inherit_local_database_owner_access() {
+    use botd_domain::{ActivityBound, ActivityQuery};
+    let running = listening().await;
+    let code = code(&running, Some(DeviceRole::Operator)).await;
+    let device = pair(&running, &code.code).await.paired.unwrap();
+    let (mut stream, _) = with_token(&running, &device.token).await;
+    for body in [
+        RequestBody::QueryActivity {
+            query: ActivityQuery::Sql {
+                statement: "SELECT count(*) FROM peer_receipts".into(),
+                limit: None,
+            },
+        },
+        RequestBody::QueryActivity {
+            query: ActivityQuery::Show {
+                id: "deadbeef".into(),
+            },
+        },
+        RequestBody::PruneActivity {
+            before: ActivityBound::Ago(3600),
+        },
+    ] {
+        send_on(&mut stream, &request(11, body)).await;
+        assert!(
+            matches!(recv(&mut stream).await, ServerFrame::Error(e) if e.code == ErrorCode::Forbidden)
+        );
+    }
+    send_on(
+        &mut stream,
+        &request(12, RequestBody::DescribeServer { project: None }),
+    )
+    .await;
+    assert!(matches!(recv(&mut stream).await, ServerFrame::Response(_)));
     running.stop().await;
 }

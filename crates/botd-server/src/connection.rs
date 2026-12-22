@@ -391,6 +391,7 @@ async fn read(
     requests: &mut tokio::task::JoinSet<()>,
 ) {
     let silence = context.heartbeat * 3;
+    let paired = matches!(&peer.0, Peer::Tcp(_));
     let Some((caller, by)) = greet(context, conn, &mut reader, outbox, peer).await else {
         return;
     };
@@ -427,6 +428,21 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
+                if paired
+                    && matches!(
+                        body,
+                        RequestBody::QueryActivity { .. } | RequestBody::PruneActivity { .. }
+                    )
+                {
+                    outbox
+                        .send(error(
+                            id,
+                            ErrorCode::Forbidden,
+                            "activity administration requires a local connection".into(),
+                        ))
+                        .await;
+                    continue;
+                }
                 if !allowed(caller.role(), &body) {
                     let message = format!(
                         "a connection with the {:?} role cannot do this",
@@ -444,8 +460,11 @@ async fn read(
                 let state = Arc::clone(&state);
                 let by = by.clone();
                 requests.spawn(async move {
-                    let frame =
-                        request(&context, conn, &outbox, (caller, by), &state, id, body).await;
+                    let frame = if local_thread(&context, caller, &body).await {
+                        request(&context, conn, &outbox, (caller, by), &state, id, body).await
+                    } else {
+                        error(id, ErrorCode::Forbidden, "thread access denied".into())
+                    };
                     outbox.send(frame).await;
                     drop(permit);
                 });
@@ -552,6 +571,32 @@ async fn inspect_turn(context: &Context, thread: ThreadId) -> ResponseBody {
             TurnInspection::Observed { turn, observation }
         });
     ResponseBody::TurnObservation { thread, result }
+}
+
+/// A device request names its thread. An agent's thread comes only from
+/// the process ledger. The hub owns the history used for this decision.
+async fn local_thread(context: &Context, caller: Caller, body: &RequestBody) -> bool {
+    let thread = match body {
+        RequestBody::InspectTurn { thread }
+        | RequestBody::ThreadCommand { thread, .. }
+        | RequestBody::ItemOutput { thread, .. } => *thread,
+        RequestBody::QueryActivity { .. } | RequestBody::AgentCommand { .. } => {
+            let Caller::Agent {
+                thread: Some(thread),
+            } = caller
+            else {
+                return true;
+            };
+            thread
+        }
+        _ => return true,
+    };
+    let (reply, answer) = oneshot::channel();
+    context
+        .hub
+        .send(hub::Msg::LocalThread { thread, reply })
+        .is_ok()
+        && answer.await.unwrap_or(false)
 }
 
 /// Answers one request. Each runs on its own, so a slow one does not hold

@@ -101,6 +101,8 @@ botd-pair://nas.tailnet.ts.net:7443?code=7KQ2-M9XD-4TRB-HC0W&fp=3b0c…&name=nas
 
 A paired device is an `operator` or an `observer`, fixed when it pairs: by the role of its code, which defaults to `[server] default_device_role`. An observer may describe the server, subscribe, fetch item output, read tasks, list devices, and send the memory calls that read. Every other request gets `forbidden`. [Wire frames](./frames.md) says which role may send each request.
 
+Paired devices of either role receive `forbidden` for `query_activity` and `prune_activity`. Device pairing does not grant access to the database owner’s activity log.
+
 What a device sends, the server records with the origin of the person the device belongs to, `via` `device`, with the device's name: `{"author":"owen@nas","via":{"type":"device","device":"owens-iphone"},"on_behalf_of":[]}`. A device runs turns on the daemon's harness accounts and inference keys, so it is for the use of that person alone.
 
 ## Managing devices

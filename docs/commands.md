@@ -496,7 +496,7 @@ botd devices revoke owens-phone
 
 Lists the devices paired with the daemon: each one's name, role, when it paired, when it was last seen and how many connections it has open. `revoke <device>` forgets a device and closes its connections at once. It must pair again with a new code.
 
-What a paired operator device sends is written as yours, with the device's name in its origin, so `botd log show` says which device sent it. An observer device sends nothing that is written.
+What a paired operator device sends is written as yours, with the device's name in its origin, so `botd log show` says which device sent it. An observer device sends nothing that is written. Run `botd log` on the server through its local socket. Paired devices cannot query or prune the activity log.
 
 ## Set up a phone or laptop over Tailscale
 
