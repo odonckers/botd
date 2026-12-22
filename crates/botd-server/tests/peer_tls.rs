@@ -729,6 +729,70 @@ async fn tls_acknowledgement_requires_a_current_link_even_on_replay() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn reviewing_a_queued_handoff_requires_a_durable_match_and_live_access() {
+    use botd_engine::{Engine, PeerError, testing::TestDatabase};
+
+    let db = TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let work = build_request();
+    let review = async |pair: &LinkPair, engine: &Engine, work: &Handoff| {
+        pair.receive(work)
+            .await
+            .review(engine, Arc::clone(&pair.links), Arc::clone(&pair.policy))
+            .await
+    };
+
+    // An authenticated frame cannot create the receipt it asks to inspect.
+    assert!(matches!(
+        review(&pair, &engine, &work).await,
+        Err(PeerError::Conflict | PeerError::Denied(_))
+    ));
+    assert_eq!(
+        db.session().scalar("SELECT count(*) FROM peer_receipts"),
+        "0"
+    );
+    let accepted = pair
+        .submit(&engine, pair.receive(&work).await)
+        .await
+        .unwrap();
+    assert!(!accepted.duplicate);
+    engine.shutdown().await;
+    drop(engine);
+
+    let pair = pair.reopen(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let mut changed = work.clone();
+    changed.brief = "A different task under the original command".into();
+    assert!(matches!(
+        review(&pair, &engine, &changed).await,
+        Err(PeerError::Conflict | PeerError::Denied(_))
+    ));
+    let held = review(&pair, &engine, &work).await.unwrap();
+    let request = held.request().unwrap();
+    assert_eq!(request.task_id(), accepted.task);
+    assert_eq!(request.scope, pair.outbound.link[0].scope);
+    assert_eq!(request.parent, work.parent);
+    assert_eq!(request.title, work.title);
+    assert_eq!(request.brief, work.brief);
+    pair.policy.lock().unwrap().generation = Uuid::now_v7();
+    assert!(matches!(held.request(), Err(PeerError::Denied(_))));
+
+    let renewed = review(&pair, &engine, &work).await.unwrap();
+    assert_eq!(renewed.request().unwrap().task_id(), accepted.task);
+    pair.links
+        .lock()
+        .unwrap()
+        .revoke(&pair.mac.authority, pair.version)
+        .unwrap();
+    assert!(matches!(renewed.request(), Err(PeerError::Denied(_))));
+    assert_one_queued_task(&engine, &db, accepted.task).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn restoring_receiver_grants_or_reenrolling_cannot_replay_an_old_receipt() {
     let db = botd_engine::testing::TestDatabase::new();
     let root = tempfile::tempdir().unwrap();

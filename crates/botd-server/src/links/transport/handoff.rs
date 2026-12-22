@@ -181,7 +181,38 @@ impl botd_engine::PeerAuthority for Receiver {
     }
 }
 
+/// Receiver-local view for an authenticated owner. No authority to execute.
+pub struct Review(botd_engine::PeerReview<Receiver>);
+
+impl Review {
+    pub fn request(&self) -> Result<&botd_engine::PeerTask, botd_engine::PeerError> {
+        self.0
+            .request()
+            .inspect_err(|reason| tracing::warn!(?reason, "peer task review expired"))
+    }
+}
+
 impl Pending {
+    /// Compare a new authenticated frame to durable work without submitting it.
+    pub async fn review(
+        self,
+        engine: &botd_engine::Engine,
+        links: Arc<Mutex<Registry>>,
+        policy: Arc<Mutex<Policy>>,
+    ) -> Result<Review, botd_engine::PeerError> {
+        let command = self.frame.command;
+        engine
+            .review_peer(Receiver {
+                frame: self,
+                links,
+                policy,
+            })
+            .await
+            .map(Review)
+            .inspect(|_| tracing::info!(%command,"peer task matched for owner review"))
+            .inspect_err(|reason| tracing::warn!(%command,?reason,"peer task review denied"))
+    }
+
     /// Consumes this authenticated frame. A local acceptance is not permission
     /// to execute the work or disclose the result over the link.
     pub async fn commit(

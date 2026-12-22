@@ -2,7 +2,7 @@
 use std::sync::{Arc, Weak};
 
 use botd_domain::federation::{Denial, Subject};
-use botd_domain::{BotEngineCommand, BotStream, CommandId, TaskId};
+use botd_domain::{BotEngineCommand, BotId, BotStream, CommandId, TaskId, TaskPhase};
 use botd_store::{Batch, Decision, Outcome, PeerCommitError};
 pub use botd_store::{PeerBinding, PeerTask};
 
@@ -28,11 +28,16 @@ pub struct PeerAccepted {
 /// An accepted handoff awaiting a fresh disclosure decision. Keeping a
 /// receipt must not keep a stopped engine or its database writer alive.
 pub struct PeerReceipt<A> {
+    review: PeerReview<A>,
+    accepted: PeerAccepted,
+}
+
+/// A read-only owner review. This cannot release a task to the runner.
+pub struct PeerReview<A> {
     engine: Weak<Shared>,
     directory: Arc<Directory>,
     authority: A,
     request: PeerTask,
-    accepted: PeerAccepted,
 }
 
 impl<A: PeerAuthority> PeerReceipt<A> {
@@ -40,6 +45,13 @@ impl<A: PeerAuthority> PeerReceipt<A> {
     /// Return only the sender's command and the receiver's task. No guard
     /// is held during the write. Retry this check for each new attempt.
     pub fn authorize_reply(&self) -> Result<(CommandId, TaskId), PeerError> {
+        Ok((self.review.request()?.delivery.command, self.accepted.task))
+    }
+}
+
+impl<A: PeerAuthority> PeerReview<A> {
+    /// Revalidate immediately before presenting this snapshot to the local owner.
+    pub fn request(&self) -> Result<&PeerTask, PeerError> {
         let engine = self.engine.upgrade().ok_or(PeerError::Unavailable)?;
         let actors = engine
             .actors
@@ -57,7 +69,7 @@ impl<A: PeerAuthority> PeerReceipt<A> {
         if !same_request(&actual, &self.request) {
             return Err(Denial::ChangedPolicy.into());
         }
-        Ok((self.request.delivery.command, self.accepted.task))
+        Ok(&self.request)
     }
 }
 
@@ -120,20 +132,10 @@ fn submission(
 }
 
 impl Engine {
-    /// Accept on the single writer. Losing the waiter must not lose publication.
-    pub async fn accept_peer(
+    fn resolve_peer(
         &self,
-        authority: impl PeerAuthority,
-    ) -> Result<PeerAccepted, PeerError> {
-        Ok(self.accept_peer_for_reply(authority).await?.accepted)
-    }
-
-    /// Accept as for [`Self::accept_peer`], retaining the authenticated
-    /// request and live authority for [`PeerReceipt::authorize_reply`].
-    pub async fn accept_peer_for_reply<A: PeerAuthority>(
-        &self,
-        authority: A,
-    ) -> Result<PeerReceipt<A>, PeerError> {
+        authority: &impl PeerAuthority,
+    ) -> Result<(Arc<Directory>, PeerTask, BotId), PeerError> {
         let directory = Arc::clone(
             &*self
                 .shared
@@ -155,6 +157,78 @@ impl Engine {
         {
             return Err(Denial::BotAccess.into());
         }
+        Ok((directory, request, bot))
+    }
+
+    /// Match a newly authenticated request to already committed, queued work.
+    /// This operation cannot accept a fresh delivery or create any effects.
+    pub async fn review_peer<A: PeerAuthority>(
+        &self,
+        authority: A,
+    ) -> Result<PeerReview<A>, PeerError> {
+        let (directory, request, bot) = self.resolve_peer(&authority)?;
+        let engine = Arc::downgrade(&self.shared);
+        let review = self
+            .shared
+            .store
+            .run(move |store| {
+                let task_id = request.task_id();
+                let command = request.local_command();
+                let state: BotStream = store
+                    .read(|r| r.load(bot))
+                    .map_err(|_| PeerError::Unavailable)?;
+                let task = state
+                    .bot()
+                    .and_then(|b| b.task(task_id))
+                    .ok_or(PeerError::Conflict)?;
+                let source = store
+                    .peer_source(command, bot, task_id)
+                    .map_err(|_| PeerError::Unavailable)?;
+                if source.binding.is_none()
+                    || source.binding != request.binding
+                    || source.delivery != request.delivery
+                    || source.scope != request.scope
+                    || source.parent != request.parent
+                    || source.hops != task.hops()
+                    || task.peer_command() != Some(command)
+                    || task.title() != request.title
+                    || task.brief() != request.brief
+                    || task.phase() != TaskPhase::Queued
+                    || task.project().is_some()
+                    || !task.workers().is_empty()
+                    || task.outcome().is_some()
+                {
+                    return Err(PeerError::Conflict);
+                }
+                Ok(PeerReview {
+                    engine,
+                    directory,
+                    authority,
+                    request,
+                })
+            })
+            .await
+            .map_err(|_| PeerError::Unavailable)??;
+        review.request()?;
+        Ok(review)
+    }
+
+    /// Accept on the single writer. Losing the waiter must not lose publication.
+    pub async fn accept_peer(
+        &self,
+        authority: impl PeerAuthority,
+    ) -> Result<PeerAccepted, PeerError> {
+        Ok(self.accept_peer_for_reply(authority).await?.accepted)
+    }
+
+    /// Accept as for [`Self::accept_peer`], retaining the authenticated
+    /// request and live authority for [`PeerReceipt::authorize_reply`].
+    pub async fn accept_peer_for_reply<A: PeerAuthority>(
+        &self,
+        authority: A,
+    ) -> Result<PeerReceipt<A>, PeerError> {
+        let (directory, request, bot) = self.resolve_peer(&authority)?;
+        let identity = &self.shared.identity;
         let chain: Vec<_> = std::iter::once(&request.scope.person)
             .chain(&request.scope.bots)
             .map(|actor| actor.address.clone())
@@ -216,10 +290,12 @@ impl Engine {
                     );
                 }
                 Ok(PeerReceipt {
-                    engine: Arc::downgrade(&shared),
-                    directory,
-                    authority,
-                    request,
+                    review: PeerReview {
+                        engine: Arc::downgrade(&shared),
+                        directory,
+                        authority,
+                        request,
+                    },
                     accepted: PeerAccepted {
                         task,
                         duplicate: committed.duplicate,
