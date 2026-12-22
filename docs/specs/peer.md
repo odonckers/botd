@@ -106,3 +106,11 @@ The local turn runner must check the complete acting chain even when a queued tu
 Before retrying a memory write, check both its stored origin and the original queued turn. Check the carried task and worker role too. A restricted write must leave no episode in local memory. Record the denial without the prompt or reply, settle the pending effect and let unrelated local work continue. These checks do not grant any caller access to a remote mind.
 
 The same restriction applies to plain sessions opened by a bot. A later foreign message makes the entire session unavailable through the list, read, message and stop tools, including to its opener and managers. Check the history in the same database snapshot as the read. Cancellation preserves the original message for the log, so a cancelled turn still counts. Use the existing missing-session refusal and audit path.
+
+### Unknown origin formats
+
+Only an absent database origin (SQL NULL) on a legacy row permits the legacy owner fallback. A present origin that cannot be decoded, including JSON null, is never evidence that the owner requested work. Keep such effects pending without attempting them or counting them as handed on. Identify the affected command in a local warning without copying its payload. Continue processing other effects. Fail closed on unreadable event origins during acting-chain lookup, while allowing historical event replay for inspection. Recovery requires a daemon that understands the recorded origin.
+
+An escaped NUL anywhere in a stored prompt must not hide the queued turn's identity. Match the event's UUID independently of this text and preserve the original event bytes.
+
+A missing source event does not establish legacy authority. Keep recovered memory writes pending if their original queued event is absent or unreadable. A route understood only by a newer daemon and a chain that violates the origin constructor rules are unreadable for execution, even if the event remains readable for inspection.

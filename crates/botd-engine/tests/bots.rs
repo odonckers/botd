@@ -668,7 +668,7 @@ async fn foreign_work_without_a_task_cannot_prime_or_populate_local_memory() {
                 turn: turn(0),
                 item: support::item(0),
                 message: UserMessage {
-                    text: "private peer context".into(),
+                    text: "private peer context\0boundary".into(),
                     attachments: vec![],
                 },
             },
@@ -739,5 +739,86 @@ async fn a_recovered_foreign_memory_effect_is_denied_before_network_io() {
     assert_eq!(
         db.scalar("SELECT summary FROM steps WHERE kind = 'bot.remember_dropped'"),
         "not remembered: peer work requires separate memory authorization"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unreadable_pending_origin_stays_pending_while_local_work_continues() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let socket = dir.path().join("memory.sock");
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, BotsConfig::default()))
+        .await;
+    let bot = chief(dir.path());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let thread = standing_of(&engine, bot.id).await.unwrap();
+    send_on(&engine, thread, command(1), 0, "sensitive material").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    engine.shutdown().await;
+    drop(engine);
+    env.wait_ledger_free().await;
+
+    // Seed an old queued effect independently of today's admission checks.
+    let db = env.session();
+    // A second, decodable effect refers to a missing queued turn. Give
+    // it the exact derived command ID required by the durable format.
+    let missing = turn(9);
+    let namespace = uuid::Uuid::from_u128(0x7479_7433_2d65_6e67_696e_6500_0000_0001);
+    let mut name = thread.as_uuid().as_bytes().to_vec();
+    name.extend_from_slice(missing.as_uuid().as_bytes());
+    name.extend_from_slice(b"memory.remember");
+    let orphan = uuid::Uuid::new_v5(&namespace, &name);
+    db.execute(&format!(
+        "INSERT INTO pending_effects (command_id, source_command, target, kind, schema_version, payload, created_at, origin)
+         SELECT '{orphan}', source_command, target, kind, schema_version,
+                json_build_object('turn', '{missing}'::text)::text, created_at, origin
+         FROM pending_effects WHERE kind='memory.remember'"
+    ));
+    db.execute(&format!(r#"UPDATE pending_effects SET origin = '{{"future":true}}'::jsonb WHERE kind='memory.remember' AND command_id <> '{orphan}'"#));
+    let attempts = db.scalar("SELECT attempts FROM pending_effects WHERE origin ? 'future'");
+    let fake = FakeMemoryServer::start(&socket, &["prime", "remember"]);
+    let (engine, startup) = env
+        .start_setup(memory_setup(&socket, declared(&[&bot])))
+        .await;
+    assert_eq!(startup.effects, 0);
+    send_on(&engine, thread, command(2), 1, "local follow-up").await;
+    wait_phase_on(&engine, thread, turn(1), TurnPhase::Completed).await;
+    let until = Instant::now() + Duration::from_secs(10);
+    while fake.memories("chief").is_empty() {
+        assert!(Instant::now() < until, "local follow-up was never stored");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(fake.memories("chief").len(), 1);
+    assert!(
+        fake.memories("chief")[0]
+            .content
+            .contains("local follow-up")
+    );
+    engine.shutdown().await;
+    drop(engine);
+    env.wait_ledger_free().await;
+    assert_eq!(
+        db.scalar("SELECT attempts FROM pending_effects WHERE origin ? 'future'"),
+        attempts
+    );
+    assert!(
+        fake.memories("chief")
+            .iter()
+            .all(|m| !m.content.contains("sensitive material"))
+    );
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, declared(&[&bot])))
+        .await;
+    engine.shutdown().await;
+    assert_eq!(
+        db.scalar("SELECT count(*) FROM pending_effects WHERE origin ? 'future'"),
+        "1"
+    );
+    assert_eq!(
+        db.scalar(&format!(
+            "SELECT count(*) FROM pending_effects WHERE command_id='{orphan}' AND attempts=0"
+        )),
+        "1"
     );
 }

@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::codec::params;
 use crate::error::StoreError;
-use crate::read::{Reader, parse_origin};
+use crate::read::{Reader, acting_origin};
 
 /// One event of a thread's stream whose origin says whom something acts for:
 /// the message that queued a turn, the item that queued a delivery, the start
@@ -44,15 +44,33 @@ impl Reader<'_> {
         thread: ThreadId,
         event: EventRef,
     ) -> Result<Option<Origin>, StoreError> {
+        self.lookup_origin(thread, event, false)
+    }
+
+    /// An authority lookup must find the source event. Only an existing
+    /// row from before origin recording can act for the legacy owner.
+    pub fn required_origin_of(
+        &mut self,
+        thread: ThreadId,
+        event: EventRef,
+    ) -> Result<Option<Origin>, StoreError> {
+        self.lookup_origin(thread, event, true)
+    }
+
+    fn lookup_origin(
+        &mut self,
+        thread: ThreadId,
+        event: EventRef,
+        required: bool,
+    ) -> Result<Option<Origin>, StoreError> {
         let (kind, field, id) = event.key();
-        // The type is a literal so the partial index applies. A payload with
-        // an escaped NUL cannot be cast, and reads as no match, as the
-        // `activity` view does.
+        // Keep the literal type for the partial index. PostgreSQL jsonb
+        // rejects escaped NUL in free text. Replace it only in the lookup
+        // expression, where the sole value we need is a UUID.
         let sql = format!(
             "SELECT origin::text FROM events
              WHERE stream = $1 AND type = '{kind}'
-               AND (CASE WHEN position('\\u0000' IN payload) > 0 THEN NULL
-                         ELSE payload::jsonb END)->>'{field}' = $2
+               AND replace(payload, '\\u0000', '\\ufffd')::jsonb->>'{field}' = $2
              ORDER BY version DESC LIMIT 1"
         );
         let rows = self.tx.query(
@@ -60,7 +78,16 @@ impl Reader<'_> {
             params![StreamId::Thread(thread).to_string(), id.to_string()],
         )?;
         match rows.first() {
-            Some(row) => parse_origin(row, 0),
+            // An authority lookup cannot use the tolerant history decoder.
+            // A present but unreadable origin must never stand for the owner.
+            Some(row) => {
+                let raw: Option<String> = row.try_get(0)?;
+                raw.map(|s| {
+                    acting_origin(&s).ok_or_else(|| StoreError::corrupt("unreadable acting origin"))
+                })
+                .transpose()
+            }
+            None if required => Err(StoreError::corrupt("missing acting origin event")),
             None => Ok(None),
         }
     }

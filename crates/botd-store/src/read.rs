@@ -189,6 +189,8 @@ impl Reader<'_> {
             params![int(after.map_or(0, |p| p.0))?, self::limit(limit)],
         )?;
         collect(&rows, |row| {
+            let raw: Option<String> = row.try_get(11)?;
+            let origin = raw.as_deref().and_then(acting_origin);
             Ok(PendingEffect {
                 position: EffectPosition(u64_at(row, 0)?),
                 command: parse(row, 1)?,
@@ -201,7 +203,8 @@ impl Reader<'_> {
                 attempts: u32_at(row, 8)?,
                 last_attempt_at: row.try_get::<_, Option<i64>>(9)?.map(Timestamp),
                 last_error: row.try_get(10)?,
-                origin: parse_origin(row, 11)?,
+                origin_unreadable: raw.is_some() && origin.is_none(),
+                origin,
             })
         })
     }
@@ -631,6 +634,33 @@ fn collect<T>(
     read: impl Fn(&Row) -> Result<T, StoreError>,
 ) -> Result<Vec<T>, StoreError> {
     rows.iter().map(read).collect()
+}
+
+/// History is forward compatible. Running work needs a known route and
+/// a chain consistent with the domain constructors.
+pub(crate) fn acting_origin(raw: &str) -> Option<Origin> {
+    use botd_domain::{MAX_CHAIN, Via};
+
+    let origin: Origin = serde_json::from_str(raw).ok()?;
+    let author = origin.author();
+    let chain = origin.on_behalf_of();
+    let valid = match origin.via() {
+        Via::Unknown => false,
+        Via::Daemon => author.is_daemon(),
+        Via::Device { .. } => !author.is_daemon() && chain.is_empty(),
+        Via::Tool => !author.is_daemon(),
+        Via::Harness => true,
+    };
+    if !valid
+        || chain.len() >= MAX_CHAIN
+        || chain
+            .iter()
+            .enumerate()
+            .any(|(i, actor)| actor == author || actor.is_daemon() || chain[..i].contains(actor))
+    {
+        return None;
+    }
+    Some(origin)
 }
 
 /// The origin in column `at`, `None` when it is null or this build cannot

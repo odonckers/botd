@@ -346,7 +346,7 @@ impl Shared {
         event: EventRef,
     ) -> Result<Option<botd_domain::Origin>, EngineError> {
         self.store
-            .run(move |s| s.read(|r| r.origin_of(thread, event)))
+            .run(move |s| s.read(|r| r.required_origin_of(thread, event)))
             .await
             .map_err(|_| EngineError::Unavailable)?
             .map_err(EngineError::Store)
