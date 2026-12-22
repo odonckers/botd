@@ -30,7 +30,9 @@ The client's first frame is a `hello`. The server answers nothing before it. A f
 | `token` | On TCP, the device token of a paired device. See [Wire over TCP](./tcp.md#the-hello-on-tcp). |
 | `pair` | On TCP, the proof of a device that is pairing, in place of `token`. See [Pairing](./tcp.md#pairing). |
 
-The server answers with its own `hello`:
+If the server cannot identify a local process or read the process ledger, it sends `forbidden` without a request id and closes the connection before returning any log metadata. An authenticated observer on TCP keeps read access.
+
+The server answers an accepted client with its own `hello`:
 
 ```json
 {"type":"hello","protocol":1,"server":"laptop","log_id":"0190a000-0000-7000-8000-000000000000","high_water":42,"role":"operator","heartbeat_ms":10000}
@@ -42,7 +44,7 @@ The server answers with its own `hello`:
 | `server` | The name clients show for this server. |
 | `log_id` | The id of the server's event log. A client discards any state it kept from a log with another id. |
 | `high_water` | The highest committed sequence. Absent for an empty log. A client whose cursor is beyond it discards its state. |
-| `role` | What this connection may do: `operator` (everything), `observer` (read and subscribe), or `agent` (an agent in a harness the server started; reads like an observer and never answers a decision). |
+| `role` | What this connection may do: `operator` (everything), `observer` (read and subscribe), or `agent` (an agent in a harness the server started; can read its own activity and submit permitted agent commands). |
 | `heartbeat_ms` | The heartbeat interval. |
 | `paired` | Only in answer to a hello with `pair`: the new device's name, its token and the server's proof. See [Pairing](./tcp.md#pairing). |
 

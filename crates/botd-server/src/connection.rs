@@ -48,7 +48,7 @@ pub(crate) const MAX_IN_FLIGHT: usize = 64;
 pub(crate) enum Caller {
     /// The user, or something the user runs.
     Operator,
-    /// A peer the server could not identify. It never reads the activity log.
+    /// A paired reader, or an unidentified local peer refused at hello.
     Observer,
     /// A harness's process or one it started.
     Agent {
@@ -138,10 +138,8 @@ fn no_origin(id: CallId) -> ServerFrame {
 /// which the engine checks against the access of its bot. It reads nothing
 /// else, and changes nothing but that.
 ///
-/// An observer is a peer the server could not identify. It may read the
-/// event log, as before, but not the activity log, which holds more than
-/// the events do: the prompts and replies in full, the memory calls and the
-/// refusals. Only the operator prunes.
+/// Only paired observers reach this table. They may read events but
+/// never the activity log, which includes prompts and memory calls.
 fn allowed(role: Role, request: &RequestBody) -> bool {
     let reader = matches!(role, Role::Operator | Role::Observer);
     match request {
@@ -250,6 +248,12 @@ async fn greet(
             };
             if let Some((code, message)) = mismatch(&hello) {
                 outbox.send(fail(code, message)).await;
+                return None;
+            }
+            if caller == Caller::Observer {
+                tracing::warn!(conn, "refused an unidentified local peer");
+                let message = "cannot verify the local peer".to_owned();
+                outbox.send(fail(ErrorCode::Forbidden, message)).await;
                 return None;
             }
             (caller, caller.origin(identity), None)
@@ -387,7 +391,6 @@ async fn read(
     requests: &mut tokio::task::JoinSet<()>,
 ) {
     let silence = context.heartbeat * 3;
-    let unidentified = matches!(peer.0, Peer::Local(Caller::Observer));
     let Some((caller, by)) = greet(context, conn, &mut reader, outbox, peer).await else {
         return;
     };
@@ -424,13 +427,7 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
-                if !allowed(caller.role(), &body)
-                    || (unidentified
-                        && matches!(
-                            body,
-                            RequestBody::ListContacts | RequestBody::ResolveContact { .. }
-                        ))
-                {
+                if !allowed(caller.role(), &body) {
                     let message = format!(
                         "a connection with the {:?} role cannot do this",
                         caller.role()
@@ -1003,7 +1000,7 @@ mod tests {
     }
 
     /// The operator asks and prunes, an agent only asks, and the rest do
-    /// neither: an observer is a peer the server could not identify.
+    /// neither.
     #[test]
     fn the_activity_log_is_read_by_operators_and_agents_and_pruned_by_operators() {
         let query = RequestBody::QueryActivity {

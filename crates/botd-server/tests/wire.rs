@@ -24,6 +24,30 @@ fn fake_harness() {
     support::fake_harness();
 }
 
+#[tokio::test]
+async fn an_unreadable_ledger_refuses_local_connections_until_recovery() {
+    let server = Running::start().await;
+    let ledger = server.paths.dir(botd_config::Dir::State).join("processes");
+    let saved = ledger.with_extension("saved");
+    std::fs::rename(&ledger, &saved).unwrap();
+    let mut client = server.raw().await;
+    send(&mut client, &hello(PROTOCOL_VERSION)).await;
+    let reply = recv(&mut client).await;
+    std::fs::rename(saved, ledger).unwrap();
+    assert!(
+        matches!(&reply, ServerFrame::Error(e) if e.code == ErrorCode::Forbidden && e.id.is_none()),
+        "{reply:?}"
+    );
+    assert!(
+        codec::read::<ServerFrame>(&mut client)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    drop(server.connect().await);
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn hello_reports_the_log_and_another_version_is_refused() {
     let server = Running::start().await;

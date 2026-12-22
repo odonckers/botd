@@ -9,7 +9,7 @@
 //! this server started, or descends from a harness process, is an agent,
 //! with no operator rights, and the thread of that process, which the
 //! ledger records, is the one thread whose activity it may read. A peer the
-//! server cannot identify is an observer; any other peer is an operator.
+//! server cannot identify is refused at hello. Other local peers are operators.
 
 mod activity;
 mod agent_command;
@@ -814,8 +814,8 @@ impl Peer {
 
 /// A peer is an agent when it runs in a harness's process group or
 /// descends from a harness process. It fails closed: a peer the server
-/// cannot identify, or a ledger it cannot read, makes an observer, never an
-/// operator.
+/// cannot identify, or a ledger it cannot read, yields the local observer
+/// classification that the hello exchange refuses.
 ///
 /// On Linux and macOS, a process that leaves its harness's group with
 /// `setsid` can still be identified by its ancestors or by the marker in
