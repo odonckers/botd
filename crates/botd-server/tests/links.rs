@@ -2,8 +2,11 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-use botd_domain::{DaemonName, federation::Authority};
-use botd_server::links::Registry;
+use botd_domain::federation::{
+    Action, Actor, Attempt, Authority, Denial, Grant, Policy, Principal, Route, Scope, Subject,
+};
+use botd_domain::{Address, BotId, CommandId, DaemonName, Hops, Timestamp};
+use botd_server::links::{Registry, Version};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -63,7 +66,9 @@ fn revocation_survives_restart_and_relink_never_restores_an_old_session() {
     let mut registry = Registry::open(dir.path(), &local).unwrap();
     let old = registry.enroll(&peer).unwrap();
     let session = registry.authenticate(&peer, old.expose()).unwrap();
-    registry.revoke(&peer).unwrap();
+    registry
+        .revoke(&peer, registry.version(&peer).unwrap())
+        .unwrap();
     assert!(!registry.current(&session));
     assert!(registry.authenticate(&peer, old.expose()).is_none());
     drop(registry);
@@ -75,7 +80,9 @@ fn revocation_survives_restart_and_relink_never_restores_an_old_session() {
     assert!(registry.authenticate(&peer, old.expose()).is_none());
     let current = registry.authenticate(&peer, new.expose()).unwrap();
     assert!(registry.current(&current));
-    registry.revoke(&peer).unwrap();
+    registry
+        .revoke(&peer, registry.version(&peer).unwrap())
+        .unwrap();
     registry.enroll(&peer).unwrap();
     assert!(!registry.current(&current));
 }
@@ -112,21 +119,11 @@ fn a_malformed_registry_is_refused_and_left_intact() {
     assert_eq!(fs::read(file).unwrap(), b"{");
 }
 
-#[test]
-fn a_link_has_no_implicit_grants_and_revoke_overrides_an_existing_policy() {
-    use botd_domain::federation::{
-        Action, Actor, Attempt, Denial, Grant, Policy, Principal, Route, Scope, Subject,
-    };
-    use botd_domain::{Address, BotId, CommandId, Hops, Timestamp};
-    use std::num::NonZeroU64;
-    let dir = directory();
+fn handoff() -> (Route, Grant) {
     let route = Route {
         from: authority("mac", 1),
         to: authority("nas", 2),
     };
-    let mut registry = Registry::open(dir.path(), &route.to).unwrap();
-    let token = registry.enroll(&route.from).unwrap();
-    let session = registry.authenticate(&route.from, token.expose()).unwrap();
     let actor = |home: &Authority, name: &str, subject: Subject| Actor {
         principal: Principal {
             issuer: home.issuer,
@@ -144,49 +141,164 @@ fn a_link_has_no_implicit_grants_and_revoke_overrides_an_existing_policy() {
         recipient: actor(&route.to, "builder", Subject::Bot(BotId::from_u128(6))),
         action: Action::HandOff,
     };
-    let mut policy = Policy {
+    (
+        route,
+        Grant {
+            scope,
+            expires: Timestamp(20),
+        },
+    )
+}
+
+fn inbound<'a>(route: &'a Route, scope: &'a Scope, version: Version) -> (Policy, Attempt<'a>) {
+    let live = Grant {
+        scope: scope.clone(),
+        expires: Timestamp(40),
+    };
+    let policy = Policy {
         route: route.clone(),
-        enrollment: session.enrollment(),
-        revision: NonZeroU64::MIN,
+        enrollment: version.enrollment,
+        revision: version.revision,
+        generation: Uuid::from_u128(500),
         max_hops: Hops::new(2),
         eligible: vec![
             scope.person.clone(),
             scope.bots[0].clone(),
             scope.recipient.clone(),
         ],
-        link: Vec::new(),
-        bot: Vec::new(),
+        link: vec![live.clone()],
+        bot: vec![live],
     };
-    let request = Attempt {
-        route: &route,
-        scope: &scope,
+    let attempt = Attempt {
+        route,
+        scope,
         command: CommandId::from_u128(9),
-        enrollment: policy.enrollment,
-        revision: policy.revision,
+        enrollment: version.enrollment,
+        revision: version.revision,
+        generation: Uuid::from_u128(500),
         now: Timestamp(1),
         hops: Hops::new(1),
     };
-    let grant = Grant {
-        scope: scope.clone(),
-        expires: Timestamp(20),
-    };
+    (policy, attempt)
+}
+
+#[test]
+fn stored_grants_are_a_ceiling_on_current_link_and_bot_access() {
+    let dir = directory();
+    let (route, grant) = handoff();
+    let peer = &route.from;
+    let mut registry = Registry::open(dir.path(), &route.to).unwrap();
+    let token = registry.enroll(peer).unwrap();
+    let session = registry.authenticate(peer, token.expose()).unwrap();
+    let initial = registry.version(peer).unwrap();
+    assert_eq!(initial.revision.get(), 1);
+    let (policy, queued) = inbound(&route, &grant.scope, initial);
     assert_eq!(
-        registry.receive(&session, &policy, &request),
+        registry.receive(&session, &policy, &queued),
         Err(Denial::LinkAccess)
     );
-    policy.link.push(grant.clone());
+
+    let current = registry
+        .replace_grants(peer, initial, vec![grant.clone()])
+        .unwrap();
+    assert_eq!(current.revision.get(), 2);
+    assert!(registry.replace_grants(peer, initial, vec![]).is_err());
+    assert_eq!(
+        registry.receive(&session, &policy, &queued),
+        Err(Denial::ChangedPolicy)
+    );
+    let (mut live, mut request) = inbound(&route, &grant.scope, current);
     assert_eq!(
         registry.receive(&session, &policy, &request),
+        Err(Denial::ChangedPolicy)
+    );
+    assert_eq!(
+        registry.receive(&session, &live, &queued),
+        Err(Denial::ChangedPolicy)
+    );
+    assert_eq!(
+        registry.receive(&session, &live, &request).unwrap().issuer,
+        peer.issuer
+    );
+    request.now = grant.expires;
+    assert_eq!(
+        registry.receive(&session, &live, &request),
+        Err(Denial::LinkAccess)
+    );
+    request.now = Timestamp(19);
+    assert!(registry.receive(&session, &live, &request).is_ok());
+    let allowed = live.link.pop().unwrap();
+    assert_eq!(
+        registry.receive(&session, &live, &request),
+        Err(Denial::LinkAccess)
+    );
+    live.link.push(allowed);
+    live.bot.clear();
+    assert_eq!(
+        registry.receive(&session, &live, &request),
         Err(Denial::BotAccess)
     );
-    policy.bot.push(grant);
+
+    let mut message = grant.scope.clone();
+    message.action = Action::Message;
+    let (live, request) = inbound(&route, &message, current);
     assert_eq!(
-        registry
-            .receive(&session, &policy, &request)
-            .unwrap()
-            .issuer,
-        route.from.issuer
+        registry.receive(&session, &live, &request),
+        Err(Denial::LinkAccess)
     );
+}
+
+#[test]
+fn grant_replacement_and_removal_survive_restart() {
+    let dir = directory();
+    let (route, grant) = handoff();
+    let peer = &route.from;
+    let mut registry = Registry::open(dir.path(), &route.to).unwrap();
+    let token = registry.enroll(peer).unwrap();
+    let initial = registry.version(peer).unwrap();
+    let active = registry
+        .replace_grants(peer, initial, vec![grant.clone()])
+        .unwrap();
+    drop(registry);
+
+    let mut registry = Registry::open(dir.path(), &route.to).unwrap();
+    assert_eq!(registry.version(peer), Some(active));
+    let session = registry.authenticate(peer, token.expose()).unwrap();
+    let (live, queued) = inbound(&route, &grant.scope, active);
+    assert!(registry.receive(&session, &live, &queued).is_ok());
+    let empty = registry.replace_grants(peer, active, vec![]).unwrap();
+    assert_eq!(empty.revision.get(), active.revision.get() + 1);
+    assert_eq!(
+        registry.receive(&session, &live, &queued),
+        Err(Denial::ChangedPolicy)
+    );
+    drop(registry);
+
+    let mut registry = Registry::open(dir.path(), &route.to).unwrap();
+    assert_eq!(registry.version(peer), Some(empty));
+    let session = registry.authenticate(peer, token.expose()).unwrap();
+    let (live, request) = inbound(&route, &grant.scope, empty);
+    assert_eq!(
+        registry.receive(&session, &live, &request),
+        Err(Denial::LinkAccess)
+    );
+    let repeated = registry.replace_grants(peer, empty, vec![]).unwrap();
+    assert_eq!(repeated.revision.get(), empty.revision.get() + 1);
+}
+
+#[test]
+fn relinking_never_restores_old_grants_or_accepts_a_stale_update() {
+    let dir = directory();
+    let (route, grant) = handoff();
+    let peer = &route.from;
+    let mut registry = Registry::open(dir.path(), &route.to).unwrap();
+    let token = registry.enroll(peer).unwrap();
+    let session = registry.authenticate(peer, token.expose()).unwrap();
+    let initial = registry.version(peer).unwrap();
+    let active = registry
+        .replace_grants(peer, initial, vec![grant.clone()])
+        .unwrap();
+    let (policy, request) = inbound(&route, &grant.scope, active);
     let other = authority("linux", 3);
     let other_token = registry.enroll(&other).unwrap();
     let unrelated = registry.authenticate(&other, other_token.expose()).unwrap();
@@ -194,25 +306,45 @@ fn a_link_has_no_implicit_grants_and_revoke_overrides_an_existing_policy() {
         registry.receive(&unrelated, &policy, &request),
         Err(Denial::UnboundRoute)
     );
-    registry.revoke(&route.from).unwrap();
+    assert!(registry.revoke(peer, initial).is_err());
+    registry.revoke(peer, active).unwrap();
+    assert!(registry.version(peer).is_none());
     assert_eq!(
         registry.receive(&session, &policy, &request),
         Err(Denial::UnboundRoute)
     );
     assert!(registry.current(&unrelated));
-    let replacement = registry.enroll(&route.from).unwrap();
-    let renewed = registry
-        .authenticate(&route.from, replacement.expose())
+
+    let replacement = registry.enroll(peer).unwrap();
+    let renewed = registry.authenticate(peer, replacement.expose()).unwrap();
+    let fresh = registry.version(peer).unwrap();
+    assert_eq!(initial.revision, fresh.revision);
+    assert!(registry.revoke(peer, initial).is_err());
+    assert_ne!(initial.enrollment, fresh.enrollment);
+    assert!(
+        registry
+            .replace_grants(peer, initial, vec![grant.clone()])
+            .is_err()
+    );
+    let (live, new_request) = inbound(&route, &grant.scope, fresh);
+    assert_eq!(
+        registry.receive(&renewed, &live, &new_request),
+        Err(Denial::LinkAccess)
+    );
+    let restored = registry
+        .replace_grants(peer, fresh, vec![grant.clone()])
         .unwrap();
+    assert_eq!(restored.revision, active.revision);
+    let (live, new_request) = inbound(&route, &grant.scope, restored);
     assert_eq!(
         registry.receive(&renewed, &policy, &request),
         Err(Denial::UnboundRoute)
     );
-    policy.enrollment = renewed.enrollment();
     assert_eq!(
-        registry.receive(&renewed, &policy, &request),
+        registry.receive(&renewed, &live, &request),
         Err(Denial::ChangedPolicy)
     );
+    assert!(registry.receive(&renewed, &live, &new_request).is_ok());
 }
 
 #[test]
@@ -226,7 +358,11 @@ fn failed_replacement_disables_current_and_future_authentication_on_the_handle()
     let path = dir.path().join("links.json");
     fs::rename(&path, dir.path().join("saved")).unwrap();
     fs::create_dir(path).unwrap();
-    assert!(registry.revoke(&peer).is_err());
+    assert!(
+        registry
+            .revoke(&peer, registry.version(&peer).unwrap())
+            .is_err()
+    );
     assert!(!registry.current(&session));
     assert!(registry.authenticate(&peer, token.expose()).is_none());
     assert!(registry.enroll(&authority("linux", 3)).is_err());
@@ -250,7 +386,7 @@ fn linked_files_and_unknown_versions_are_refused() {
     assert!(Registry::open(dir.path(), &local).is_err());
     fs::rename(&path, dir.path().join("hard")).unwrap();
     let mut record: serde_json::Value = serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
-    record["version"] = 2.into();
+    record["version"] = 99.into();
     fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(Registry::open(dir.path(), &local).is_err());
@@ -267,7 +403,9 @@ fn a_separate_process_can_authenticate_and_revoke_before_abrupt_exit() {
         std::io::stdin().read_exact(&mut bytes).unwrap();
         let mut registry = Registry::open(std::path::Path::new("."), &local).unwrap();
         assert!(registry.authenticate(&peer, &bytes).is_some());
-        registry.revoke(&peer).unwrap();
+        registry
+            .revoke(&peer, registry.version(&peer).unwrap())
+            .unwrap();
         // Skip Rust destructors: returning from revoke must suffice.
         std::process::exit(42);
     }
@@ -295,4 +433,127 @@ fn a_separate_process_can_authenticate_and_revoke_before_abrupt_exit() {
     assert_eq!(child.wait().unwrap().code(), Some(42));
     let reopened = Registry::open(dir.path(), &local).unwrap();
     assert!(reopened.authenticate(&peer, token.expose()).is_none());
+}
+
+#[test]
+fn legacy_credentials_upgrade_without_grants_or_an_implicit_write() {
+    let dir = directory();
+    let (route, grant) = handoff();
+    let file = dir.path().join("links.json");
+    let mut registry = Registry::open(dir.path(), &route.to).unwrap();
+    let token = registry.enroll(&route.from).unwrap();
+    let initial = registry.version(&route.from).unwrap();
+    drop(registry);
+
+    let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    legacy["version"] = 1.into();
+    fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert!(Registry::open(dir.path(), &route.to).is_err());
+    legacy["records"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("grants");
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    fs::write(&file, &bytes).unwrap();
+    let mut upgraded = Registry::open(dir.path(), &route.to).unwrap();
+    let session = upgraded.authenticate(&route.from, token.expose()).unwrap();
+    assert_eq!(upgraded.version(&route.from), Some(initial));
+    let (policy, attempt) = inbound(&route, &grant.scope, initial);
+    assert_eq!(
+        upgraded.receive(&session, &policy, &attempt),
+        Err(Denial::LinkAccess)
+    );
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    upgraded
+        .replace_grants(&route.from, initial, vec![grant.clone()])
+        .unwrap();
+    drop(upgraded);
+    let current: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(current["version"], 2);
+    let registry = Registry::open(dir.path(), &route.to).unwrap();
+    assert_eq!(
+        registry.grants(&route.from).unwrap().1[0].scope,
+        grant.scope
+    );
+}
+
+#[test]
+fn malformed_or_ambiguous_grants_never_replace_current_state() {
+    let dir = directory();
+    let (route, grant) = handoff();
+    let file = dir.path().join("links.json");
+    let mut registry = Registry::open(dir.path(), &route.to).unwrap();
+    registry.enroll(&route.from).unwrap();
+    let initial = registry.version(&route.from).unwrap();
+    let bytes = fs::read(&file).unwrap();
+    let mut other = grant.clone();
+    other.scope.recipient.principal.issuer = route.from.issuer;
+    let mut repeated = grant.clone();
+    repeated.expires = Timestamp(25);
+    for entries in [vec![other], vec![grant, repeated]] {
+        assert!(
+            registry
+                .replace_grants(&route.from, initial, entries)
+                .is_err()
+        );
+        assert_eq!(registry.version(&route.from), Some(initial));
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+    }
+    drop(registry);
+    let mut record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    for invalid in [
+        serde_json::Value::Null,
+        serde_json::json!({"revision":0,"entries":[]}),
+        serde_json::json!({"revision":1,"entries":[],"extra":true}),
+    ] {
+        record["records"][0]["grants"] = invalid;
+        fs::write(&file, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(Registry::open(dir.path(), &route.to).is_err());
+    }
+    record["records"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("grants");
+    fs::write(&file, serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(Registry::open(dir.path(), &route.to).is_err());
+}
+
+#[test]
+fn a_legacy_registry_that_cannot_be_rewritten_stays_offline() {
+    let dir = directory();
+    let local = authority("home", 1);
+    let file = dir.path().join("links.json");
+    let mut registry = Registry::open(dir.path(), &local).unwrap();
+    registry.enroll(&authority("nas", 2)).unwrap();
+    drop(registry);
+    let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    legacy["version"] = 1.into();
+    let records = legacy["records"].as_array_mut().unwrap();
+    let mut item = records.pop().unwrap();
+    item.as_object_mut().unwrap().remove("grants");
+    let mut size = 0;
+    for n in 3_u32..5000 {
+        let mut key = [0_u8; 32];
+        key[..4].copy_from_slice(&n.to_be_bytes());
+        item["peer"]["issuer"] = Uuid::from_u128(n.into()).to_string().into();
+        item["peer"]["name"] = format!("node-{n}").into();
+        item["peer"]["key"] = serde_json::json!(key);
+        item["enrollment"] = Uuid::from_u128(u128::from(n) + 10000).to_string().into();
+        item["token_sha256"] = serde_json::json!(key);
+        size += serde_json::to_vec(&item).unwrap().len() + 1;
+        records.push(item.clone());
+        if size > 1_000_000 {
+            break;
+        }
+    }
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    assert!(bytes.len() <= 1024 * 1024);
+    fs::write(&file, &bytes).unwrap();
+    let error = Registry::open(dir.path(), &local).err().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("canonical link registry too large")
+    );
+    assert_eq!(fs::read(&file).unwrap(), bytes);
 }

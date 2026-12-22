@@ -3,12 +3,13 @@
 
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
+use std::num::NonZeroU64;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::sync::Arc;
 
 use botd_domain::DaemonName;
-use botd_domain::federation::{Attempt, Authority, Delivery, Denial, Policy};
+use botd_domain::federation::{Attempt, Authority, Delivery, Denial, Grant, Policy, Route};
 use rustix::fs::{Mode, OFlags, open, openat, renameat, unlinkat};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -67,6 +68,55 @@ impl Binding {
     fn overlaps(&self, other: &Self) -> bool {
         self.issuer == other.issuer || self.name == other.name || self.key == other.key
     }
+
+    fn authority(&self) -> Authority {
+        Authority {
+            issuer: self.issuer,
+            name: self.name.clone(),
+            key_fingerprint: self.key,
+        }
+    }
+}
+
+/// Local compare-and-swap key. Neither field authenticates a peer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Version {
+    pub enrollment: Uuid,
+    pub revision: NonZeroU64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Grants {
+    revision: NonZeroU64,
+    entries: Vec<Grant>,
+}
+
+impl Grants {
+    fn empty() -> Self {
+        Self {
+            revision: NonZeroU64::MIN,
+            entries: Vec::new(),
+        }
+    }
+
+    fn validate(&self, route: &Route) -> io::Result<()> {
+        for (index, entry) in self.entries.iter().enumerate() {
+            if entry.scope.validate(route).is_err()
+                || self.entries[..index]
+                    .iter()
+                    .any(|prior| prior.scope == entry.scope)
+            {
+                return Err(invalid("invalid or repeated link grant"));
+            }
+        }
+        Ok(())
+    }
+}
+
+// Only the original registry format omits the field. Explicit null is invalid.
+fn read_grants<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<Grants>, D::Error> {
+    Grants::deserialize(decoder).map(Some)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -75,6 +125,8 @@ struct Record {
     peer: Binding,
     enrollment: Uuid,
     token_sha256: [u8; 32],
+    #[serde(default, deserialize_with = "read_grants")]
+    grants: Option<Grants>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -86,11 +138,32 @@ struct State {
 }
 
 impl State {
+    fn upgrade(&mut self) -> io::Result<()> {
+        if self.version == 1 {
+            for record in &mut self.records {
+                if record.grants.is_some() {
+                    return Err(invalid("legacy registry cannot include grants"));
+                }
+                record.grants = Some(Grants::empty());
+            }
+            self.version = 2;
+        }
+        Ok(())
+    }
+
     fn validate(&self, local: &Binding) -> io::Result<()> {
-        if self.version != 1 || self.local != *local || !local.valid() {
+        if self.version != 2 || self.local != *local || !local.valid() {
             return Err(invalid("unsupported registry or wrong local authority"));
         }
         for (index, item) in self.records.iter().enumerate() {
+            let grants = item
+                .grants
+                .as_ref()
+                .ok_or_else(|| invalid("missing grant state"))?;
+            grants.validate(&Route {
+                from: item.peer.authority(),
+                to: local.authority(),
+            })?;
             if !item.peer.valid()
                 || item.peer.overlaps(local)
                 || item.enrollment.is_nil()
@@ -145,25 +218,32 @@ impl Registry {
         private(&directory, true)?;
         directory.try_lock()?;
         let local = Binding::from(local);
-        let state: State = match openat(&directory, FILE, flags | OFlags::NONBLOCK, Mode::empty()) {
-            Ok(fd) => {
-                let file = File::from(fd);
-                private(&file, false)?;
-                let mut bytes = Vec::new();
-                file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-                if bytes.len() as u64 > LIMIT {
-                    return Err(invalid("link registry too large"));
+        let mut state: State =
+            match openat(&directory, FILE, flags | OFlags::NONBLOCK, Mode::empty()) {
+                Ok(fd) => {
+                    let file = File::from(fd);
+                    private(&file, false)?;
+                    let mut bytes = Vec::new();
+                    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+                    if bytes.len() as u64 > LIMIT {
+                        return Err(invalid("link registry too large"));
+                    }
+                    serde_json::from_slice(&bytes).map_err(|_| invalid("invalid link registry"))?
                 }
-                serde_json::from_slice(&bytes).map_err(|_| invalid("invalid link registry"))?
-            }
-            Err(rustix::io::Errno::NOENT) => State {
-                version: 1,
-                local: local.clone(),
-                records: Vec::new(),
-            },
-            Err(e) => return Err(e.into()),
-        };
+                Err(rustix::io::Errno::NOENT) => State {
+                    version: 2,
+                    local: local.clone(),
+                    records: Vec::new(),
+                },
+                Err(e) => return Err(e.into()),
+            };
+        state.upgrade()?;
         state.validate(&local)?;
+        // Adding empty grant state to a legacy registry can push it over the
+        // write limit. Do not authenticate from a file we cannot rewrite.
+        if serde_json::to_vec(&state)?.len() as u64 > LIMIT {
+            return Err(invalid("canonical link registry too large"));
+        }
         Ok(Self {
             directory,
             state,
@@ -213,19 +293,67 @@ impl Registry {
         next.records.push(Record {
             peer: Binding::from(peer),
             enrollment: Uuid::now_v7(),
+            grants: Some(Grants::empty()),
             token_sha256: Sha256::digest(token.0).into(),
         });
         self.replace(next)?;
         Ok(token)
     }
 
-    pub fn revoke(&mut self, peer: &Authority) -> io::Result<()> {
-        let binding = Binding::from(peer);
-        let mut next = self.state.clone();
-        next.records.retain(|record| record.peer != binding);
-        if next.records.len() == self.state.records.len() {
-            return Err(io::ErrorKind::NotFound.into());
+    /// Snapshot for an owner reviewing this peer's current grants.
+    pub fn grants(&self, peer: &Authority) -> Option<(Version, &[Grant])> {
+        let record = self.record(peer)?;
+        let grants = record.grants.as_ref()?;
+        Some((
+            Version {
+                enrollment: record.enrollment,
+                revision: grants.revision,
+            },
+            &grants.entries,
+        ))
+    }
+
+    pub fn version(&self, peer: &Authority) -> Option<Version> {
+        self.grants(peer).map(|(version, _)| version)
+    }
+
+    /// Owner-only replacement. Refuse stale edits including those made before
+    /// a revoke and re-enrollment of exactly the same remote authority.
+    pub fn replace_grants(
+        &mut self,
+        peer: &Authority,
+        expected: Version,
+        entries: Vec<Grant>,
+    ) -> io::Result<Version> {
+        if self.version(peer) != Some(expected) {
+            return Err(invalid("link enrollment or grant revision changed"));
         }
+        let revision = expected
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("link revision exhausted"))?;
+        let mut next = self.state.clone();
+        let record = next
+            .records
+            .iter_mut()
+            .find(|r| r.enrollment == expected.enrollment)
+            .ok_or_else(|| invalid("link enrollment missing"))?;
+        record.grants = Some(Grants { revision, entries });
+        self.replace(next)?;
+        Ok(Version {
+            revision,
+            ..expected
+        })
+    }
+
+    /// Revoke exactly the enrollment and revision reviewed by the owner.
+    pub fn revoke(&mut self, peer: &Authority, expected: Version) -> io::Result<()> {
+        if self.version(peer) != Some(expected) {
+            return Err(invalid("link enrollment or grant revision changed"));
+        }
+        let mut next = self.state.clone();
+        next.records
+            .retain(|record| record.enrollment != expected.enrollment);
         self.replace(next)
     }
 
@@ -269,6 +397,16 @@ impl Registry {
             || Binding::from(&attempt.route.to) != self.state.local
         {
             return Err(Denial::UnboundRoute);
+        }
+        let (version, grants) = self.grants(&session.peer).ok_or(Denial::UnboundRoute)?;
+        if version.revision != policy.revision
+            || attempt.revision != version.revision
+            || attempt.enrollment != version.enrollment
+        {
+            return Err(Denial::ChangedPolicy);
+        }
+        if !grants.iter().any(|grant| grant.permits(attempt)) {
+            return Err(Denial::LinkAccess);
         }
         policy.admit(attempt)
     }

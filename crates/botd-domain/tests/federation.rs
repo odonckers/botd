@@ -51,6 +51,7 @@ fn policy(route: &Route, scope: &Scope) -> Policy {
         route: route.clone(),
         enrollment: Uuid::from_u128(100),
         revision: NonZeroU64::MIN,
+        generation: Uuid::from_u128(500),
         max_hops: Hops::new(2),
         eligible: [&scope.person, &scope.recipient]
             .into_iter()
@@ -69,6 +70,7 @@ fn attempt<'a>(route: &'a Route, scope: &'a Scope) -> Attempt<'a> {
         command: CommandId::from_u128(7),
         enrollment: Uuid::from_u128(100),
         revision: NonZeroU64::MIN,
+        generation: Uuid::from_u128(500),
         now: Timestamp(99),
         hops: Hops::new(2),
     }
@@ -241,4 +243,23 @@ fn an_ambiguous_address_or_principal_never_resolves() {
             Err(Denial::UnresolvedActor)
         );
     }
+}
+
+#[test]
+fn restoring_live_permissions_does_not_revive_queued_work() {
+    let (route, scope) = setup();
+    let mut side = policy(&route, &scope);
+    let mut queued = attempt(&route, &scope);
+    assert!(side.admit(&queued).is_ok());
+    let grants = std::mem::take(&mut side.bot);
+    side.generation = Uuid::from_u128(501);
+    assert_eq!(side.admit(&queued), Err(Denial::ChangedPolicy));
+    side.bot = grants;
+    side.generation = Uuid::from_u128(502);
+    assert_eq!(side.admit(&queued), Err(Denial::ChangedPolicy));
+    queued.generation = side.generation;
+    assert!(side.admit(&queued).is_ok());
+    side.generation = Uuid::nil();
+    queued.generation = Uuid::nil();
+    assert_eq!(side.admit(&queued), Err(Denial::ChangedPolicy));
 }

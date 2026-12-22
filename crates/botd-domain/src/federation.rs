@@ -3,6 +3,7 @@
 
 use std::num::NonZeroU64;
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{Address, BotId, CommandId, DaemonName, Hops, MAX_CHAIN, Timestamp};
@@ -15,20 +16,23 @@ pub struct Authority {
     pub key_fingerprint: [u8; 32],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Subject {
     Person(Uuid),
     Bot(BotId),
 }
 
 /// A stable identity independent of the current address, host and model.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Principal {
     pub issuer: Uuid,
     pub subject: Subject,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Actor {
     pub principal: Principal,
     pub address: Address,
@@ -47,7 +51,8 @@ impl Actor {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Action {
     Message,
     HandOff,
@@ -55,7 +60,8 @@ pub enum Action {
 }
 
 /// Exact scope. The sender is the last bot in the ordered path.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Scope {
     pub person: Actor,
     pub bots: Vec<Actor>,
@@ -71,7 +77,8 @@ pub struct Route {
     pub to: Authority,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Grant {
     pub scope: Scope,
     pub expires: Timestamp,
@@ -84,6 +91,8 @@ pub struct Policy {
     pub route: Route,
     pub enrollment: Uuid,
     pub revision: NonZeroU64,
+    /// Fresh local generation on startup or any live access change.
+    pub generation: Uuid,
     pub max_hops: Hops,
     /// Current eligible actors on this route. Exclude internal recipients.
     pub eligible: Vec<Actor>,
@@ -100,6 +109,8 @@ pub struct Attempt<'a> {
     pub command: CommandId,
     pub enrollment: Uuid,
     pub revision: NonZeroU64,
+    /// Fresh local generation on startup or any live access change.
+    pub generation: Uuid,
     pub now: Timestamp,
     pub hops: Hops,
 }
@@ -125,11 +136,50 @@ pub enum Denial {
     BotAccess,
 }
 
+impl Scope {
+    /// Check an exact grant path before persisting it or using it.
+    /// This checks structure only. It confers no authority.
+    pub fn validate(&self, route: &Route) -> Result<(), Denial> {
+        let Route { from, to } = route;
+        if self.bots.len() > MAX_CHAIN - 2 {
+            return Err(Denial::HopLimit);
+        }
+        if self.bots.is_empty()
+            || !matches!(self.person.principal.subject, Subject::Person(_))
+            || !self.person.belongs_to(from)
+            || !matches!(self.recipient.principal.subject, Subject::Bot(_))
+            || !self.recipient.belongs_to(to)
+        {
+            return Err(Denial::InvalidOrigin);
+        }
+        for (index, bot) in self.bots.iter().enumerate() {
+            if !bot.belongs_to(from)
+                || !matches!(bot.principal.subject, Subject::Bot(_))
+                || bot.address == self.person.address
+                || self.bots[..index]
+                    .iter()
+                    .any(|prior| prior.principal == bot.principal || prior.address == bot.address)
+            {
+                return Err(Denial::InvalidOrigin);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Grant {
+    pub fn permits(&self, attempt: &Attempt<'_>) -> bool {
+        self.expires > attempt.now && self.scope == *attempt.scope
+    }
+}
+
 impl Policy {
     /// Evaluate this side only. Never forward an allow as proof to a peer.
     pub fn admit(&self, attempt: &Attempt<'_>) -> Result<Delivery, Denial> {
         if self.enrollment.is_nil()
             || attempt.enrollment != self.enrollment
+            || self.generation.is_nil()
+            || attempt.generation != self.generation
             || attempt.revision != self.revision
         {
             return Err(Denial::ChangedPolicy);
@@ -150,32 +200,13 @@ impl Policy {
             return Err(Denial::InvalidCommand);
         }
         let scope = attempt.scope;
-        if scope.bots.len() > MAX_CHAIN - 2
-            || attempt.hops > self.max_hops
+        if attempt.hops > self.max_hops
             || usize::try_from(attempt.hops.get()) != Ok(scope.bots.len())
         {
             return Err(Denial::HopLimit);
         }
-        if scope.bots.is_empty()
-            || !matches!(scope.person.principal.subject, Subject::Person(_))
-            || !scope.person.belongs_to(from)
-            || !matches!(scope.recipient.principal.subject, Subject::Bot(_))
-            || !scope.recipient.belongs_to(to)
-        {
-            return Err(Denial::InvalidOrigin);
-        }
-        for (index, bot) in scope.bots.iter().enumerate() {
-            if !bot.belongs_to(from)
-                || !matches!(bot.principal.subject, Subject::Bot(_))
-                || bot.address == scope.person.address
-                || scope.bots[..index]
-                    .iter()
-                    .any(|prior| prior.principal == bot.principal || prior.address == bot.address)
-            {
-                return Err(Denial::InvalidOrigin);
-            }
-        }
-        let permits = |grant: &Grant| grant.expires > attempt.now && grant.scope == *scope;
+        scope.validate(&self.route)?;
+        let permits = |grant: &Grant| grant.permits(attempt);
         if !self.link.iter().any(permits) {
             return Err(Denial::LinkAccess);
         }
