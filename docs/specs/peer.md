@@ -148,3 +148,9 @@ Use the following byte layout, with UUIDs in network byte order.
 | 36 | 32 | SHA-256 of the exact JSON request bytes, excluding the length prefix |
 
 Require an exact match, followed by TLS close notification. Authentication is supplied by the existing mutually authenticated TLS session. The digest correlates the payload. Enforce a ten-second deadline for the entire reply including close. An absent, truncated, trailing, malformed or mismatched reply leaves the sender uncertain. The sender must retain the original immutable request and command for reconciliation. Never infer execution or permission to retrieve results from acceptance.
+
+### Sender journal v1
+
+Before dispatch, persist the owner-approved command, both authority bindings, enrollment, policy revision and generation, exact scope, hops and work. Keep link credentials outside the journal. Lock a separate owner-only directory for the handle lifetime. Atomically replace outbox.json and sync file and directory. Reserve room for confirmations within 16 MiB and refuse new entries when full. Keep confirmed entries to prevent command reuse.
+
+Every reopen disables dispatch. An owner must review the original content and explicitly reauthorize pending work under a fresh local generation with the same enrollment, route and actors. Recheck current access and time at dispatch. No automatic retry. Persist the matching task ID before reporting acceptance. On uncertain storage failure or cancellation during replacement, refuse reads and writes until reopen and reconciliation. A cached confirmation is local history and confers no remote access.

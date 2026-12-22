@@ -36,7 +36,7 @@ fn valid(text: &str, limit: usize) -> bool {
         && text.chars().count() <= limit
 }
 impl Handoff {
-    fn validate(&self) -> io::Result<()> {
+    pub(in crate::links) fn validate(&self) -> io::Result<()> {
         if self.parent.is_some_and(|id| id.as_uuid().is_nil())
             || !valid(&self.title, TITLE_LIMIT)
             || !valid(&self.brief, TEXT_LIMIT)
@@ -235,7 +235,7 @@ impl Pending {
         Ok((delivery, scope, &self.frame.work))
     }
 }
-fn now() -> io::Result<Timestamp> {
+pub(in crate::links) fn now() -> io::Result<Timestamp> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?;

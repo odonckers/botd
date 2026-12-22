@@ -1,6 +1,7 @@
 //! Owner-controlled inbound link credentials. No network or device pairing
 //! code can create an enrollment. See docs/specs/peer.md.
 
+pub mod outbox;
 pub mod transport;
 
 use std::fs::File;
@@ -204,6 +205,26 @@ fn private(file: &File, directory: bool) -> io::Result<()> {
     Ok(())
 }
 
+fn replace_private(dir: &File, target: &str, bytes: &[u8]) -> io::Result<()> {
+    let name = format!(".links-{}", Uuid::now_v7());
+
+    let mut file = File::from(openat(
+        dir,
+        name.as_str(),
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    let written = private(&file, false)
+        .and_then(|()| file.write_all(bytes))
+        .and_then(|()| file.sync_all())
+        .and_then(|()| Ok(renameat(dir, name.as_str(), dir, target)?));
+    if let Err(error) = written {
+        let _ = unlinkat(dir, name.as_str(), rustix::fs::AtFlags::empty());
+        return Err(error);
+    }
+    dir.sync_all()
+}
+
 /// A single owner-only directory, locked for the lifetime of this handle.
 pub struct Registry {
     directory: File,
@@ -264,23 +285,7 @@ impl Registry {
             return Err(invalid("link registry too large"));
         }
         self.healthy = false;
-        let name = format!(".links-{}", Uuid::now_v7());
-        let dir = &self.directory;
-        let mut file = File::from(openat(
-            dir,
-            name.as_str(),
-            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR,
-        )?);
-        let written = private(&file, false)
-            .and_then(|()| file.write_all(&bytes))
-            .and_then(|()| file.sync_all())
-            .and_then(|()| Ok(renameat(dir, name.as_str(), dir, FILE)?));
-        if let Err(error) = written {
-            let _ = unlinkat(dir, name.as_str(), rustix::fs::AtFlags::empty());
-            return Err(error);
-        }
-        dir.sync_all()?;
+        replace_private(&self.directory, FILE, &bytes)?;
         self.state = state;
         self.healthy = true;
         Ok(())

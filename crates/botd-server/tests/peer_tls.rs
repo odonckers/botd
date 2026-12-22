@@ -729,6 +729,92 @@ async fn tls_acknowledgement_requires_a_current_link_even_on_replay() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_reopened_sender_reauthorizes_only_the_original_handoff_after_a_lost_reply() {
+    use botd_server::links::outbox::Outbox;
+
+    let db = botd_engine::testing::TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let spool = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(spool.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let reopen = || Outbox::open(spool.path(), &pair.mac.authority).unwrap();
+    let work = build_request();
+    let command = pair.attempt().command;
+    let (sender, receiver) = (pair.mac.endpoint(), pair.nas.endpoint());
+    let (from, to) = (pair.mac.remote(), pair.nas.remote());
+    let token = pair.token.expose();
+    let transmit = async |queue: &mut Outbox, policy: &Policy, reply: bool| {
+        let (client, server) = sockets().await;
+        let (result, ()) = tokio::join!(
+            queue.send(command, &sender, client, &to, token, policy),
+            async {
+                let incoming = receiver
+                    .receive_handoff(
+                        server,
+                        &from,
+                        Arc::clone(&pair.links),
+                        Arc::clone(&pair.policy),
+                    )
+                    .await
+                    .unwrap();
+                let prepared = incoming.commit(&engine).await.unwrap();
+                if reply {
+                    prepared.send().await.unwrap();
+                }
+            }
+        );
+        result
+    };
+
+    let mut queue = reopen();
+    queue
+        .enqueue(&pair.outbound, &pair.attempt(), &work)
+        .unwrap();
+    assert!(transmit(&mut queue, &pair.outbound, false).await.is_err());
+    let committed = db.session().scalar("SELECT task_id FROM peer_receipts");
+    drop(queue);
+
+    let mut queue = reopen();
+    assert_eq!(queue.pending().unwrap(), [command]);
+    assert_eq!(queue.confirmed(command).unwrap(), None);
+    let mut fresh = pair.outbound.clone();
+    fresh.generation = Uuid::now_v7();
+    let attempt = Attempt {
+        generation: fresh.generation,
+        ..pair.attempt()
+    };
+    // No bytes may leave the sender before explicit reauthorization.
+    let (client, server) = sockets().await;
+    let denied = tokio::time::timeout(
+        Duration::from_secs(5),
+        queue.send(command, &sender, client, &to, token, &fresh),
+    )
+    .await
+    .expect("a stale grant must fail before the TLS handshake");
+    assert!(denied.is_err(), "{denied:?}");
+    assert_eq!(server.peek(&mut [0]).await.unwrap(), 0);
+
+    let mut changed = work.clone();
+    changed.brief = "Different work".into();
+    assert!(queue.reauthorize(&fresh, &attempt, &changed).is_err());
+    assert_eq!(queue.pending().unwrap(), [command]);
+    queue.reauthorize(&fresh, &attempt, &work).unwrap();
+    let task = transmit(&mut queue, &fresh, true).await.unwrap();
+    assert_eq!(task.to_string(), committed);
+    assert_eq!(queue.pending().unwrap(), [] as [CommandId; 0]);
+    assert_eq!(queue.confirmed(command).unwrap(), Some(task));
+    drop(queue);
+
+    let queue = reopen();
+    assert_eq!(queue.pending().unwrap(), [] as [CommandId; 0]);
+    assert_eq!(queue.confirmed(command).unwrap(), Some(task));
+    assert_one_queued_task(&engine, &db, task).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn retry_after_lost_handoff_reply_and_engine_restart_keeps_one_queued_task() {
     use botd_engine::{PeerError, testing::TestDatabase};
 
@@ -1001,3 +1087,74 @@ async fn a_prepared_reply_expires_on_policy_directory_or_engine_change() {
         "1"
     );
 }
+
+#[test]
+fn outbox_requires_private_exclusive_storage_and_valid_receipts() {
+    use botd_server::links::outbox::Outbox;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let spool = tempfile::tempdir().unwrap();
+    let path = spool.path();
+    let open = || Outbox::open(path, &pair.mac.authority);
+    fs::set_permissions(path, fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(open().is_err());
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut queue = open().unwrap();
+    assert!(open().is_err());
+    let work = build_request();
+    let a = pair.attempt();
+    queue.enqueue(&pair.outbound, &a, &work).unwrap();
+    assert!(queue.enqueue(&pair.outbound, &a, &work).is_err());
+    drop(queue);
+    assert!(Outbox::open(path, &pair.nas.authority).is_err());
+    let mut queue = open().unwrap();
+    assert_eq!(
+        queue.review(a.command).unwrap(),
+        Some((a.route.clone(), a.scope, &work))
+    );
+    assert!(queue.reauthorize(&pair.outbound, &a, &work).is_err());
+    let mut replaced = pair.outbound.clone();
+    replaced.enrollment = Uuid::now_v7();
+    replaced.generation = Uuid::now_v7();
+    let replacement = Attempt {
+        enrollment: replaced.enrollment,
+        generation: replaced.generation,
+        ..a
+    };
+    assert!(queue.reauthorize(&replaced, &replacement, &work).is_err());
+    drop(queue);
+    let file = path.join("outbox.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    state["entries"][0]["confirmed"] = serde_json::json!(Uuid::now_v7());
+    fs::write(&file, serde_json::to_vec(&state).unwrap()).unwrap();
+    assert!(open().is_err());
+}
+
+#[test]
+fn failed_outbox_replacement_blocks_stale_reads_and_dispatch_approval() {
+    use botd_server::links::outbox::Outbox;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let spool = tempfile::tempdir().unwrap();
+    let path = spool.path();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut queue = Outbox::open(path, &pair.mac.authority).unwrap();
+    let a = pair.attempt();
+    let work = build_request();
+    fs::create_dir(path.join("outbox.json")).unwrap();
+    assert!(queue.enqueue(&pair.outbound, &a, &work).is_err());
+    fs::rename(path.join("outbox.json"), path.join("obstruction")).unwrap();
+    assert!(queue.pending().is_err());
+    assert!(queue.review(a.command).is_err());
+    assert!(queue.confirmed(a.command).is_err());
+    assert!(queue.enqueue(&pair.outbound, &a, &work).is_err());
+    drop(queue);
+    let mut queue = Outbox::open(path, &pair.mac.authority).unwrap();
+    queue.enqueue(&pair.outbound, &a, &work).unwrap();
+    assert_eq!(queue.pending().unwrap(), [a.command]);
+}
+
+#[path = "support/outbox_crash.rs"]
+mod outbox_crash;
