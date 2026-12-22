@@ -209,6 +209,16 @@ pub enum ModelPreviewChoice {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum RequestBody {
+    /// Local operator only. No side effects or remote lookup.
+    ReviewPeerTask {
+        task: TaskId,
+    },
+    /// Single-use review bound to this connection. Records intent only.
+    DecidePeerTask {
+        task: TaskId,
+        review: CommandId,
+        approve: bool,
+    },
     ReadBotSettings {
         bot: BotId,
     },
@@ -523,6 +533,19 @@ pub enum TurnInspection {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResponseBody {
+    PeerTaskReview {
+        task: TaskId,
+        review: CommandId,
+        from: Vec<Address>,
+        recipient: Address,
+        parent: Option<TaskId>,
+        title: String,
+        brief: String,
+    },
+    PeerTaskDecision {
+        task: TaskId,
+        approved: bool,
+    },
     BotSettings {
         settings: BotSettings,
     },

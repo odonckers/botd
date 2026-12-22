@@ -456,6 +456,7 @@ impl Server {
                     paths: paths.clone(),
                     flags: Vec::new(),
                     devices: booted.devices,
+                    reviews: None,
                 },
                 hub: booted.hub_task,
                 notify: booted.notify,
@@ -650,6 +651,20 @@ impl Server {
         ));
         self.context.flags = flags;
         self
+    }
+
+    /// Attach a dedicated operator decision journal before serving requests.
+    /// The caller supplies authenticated peer frames separately.
+    pub fn peer_reviews(
+        &mut self,
+        journal: links::decisions::Decisions,
+    ) -> std::io::Result<links::PeerReviews> {
+        if self.context.reviews.is_some() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        let reviews = links::PeerReviews::new(self.engine.clone(), journal);
+        self.context.reviews = Some(reviews.clone());
+        Ok(reviews)
     }
 
     pub fn socket(&self) -> &Path {

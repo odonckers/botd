@@ -16,7 +16,8 @@
 //!
 //! Commands are never resent on reconnect. A command whose connection
 //! dropped before its answer is [`CommandError::OutcomeUnknown`] and is
-//! retried with the same command id.
+//! retried with the same command id. A peer review decision is single-use
+//! and must instead be reconciled with the daemon.
 
 mod agent;
 mod autostart;
@@ -25,6 +26,7 @@ mod credentials;
 mod host;
 mod mirror;
 mod notify;
+mod peer;
 mod route;
 mod tasks;
 mod tcp;
@@ -56,6 +58,7 @@ pub use contacts::{Contact, ContactError, ContactKey};
 pub use credentials::{Credential, Credentials};
 pub use host::{Host, HostError, LOCAL};
 pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
+pub use peer::{PeerTaskDetails, PeerTaskReview};
 use route::Stream;
 pub use route::{Route, open_socket};
 pub use tasks::{NewCapture, NewTask};
@@ -559,6 +562,14 @@ impl Client {
         if !matches!(*connection.borrow_and_update(), Status::Connected { .. }) {
             return Err(CommandError::NotConnected);
         }
+        self.request_on(body, connection).await
+    }
+
+    async fn request_on(
+        &self,
+        body: RequestBody,
+        connection: watch::Receiver<Status>,
+    ) -> Result<ResponseBody, CommandError> {
         let (reply, rx) = oneshot::channel();
         self.commands
             .send(Cmd::Request {
@@ -581,7 +592,10 @@ fn outcome(body: ResponseBody) -> Result<CommandOutcome, CommandError> {
 fn unexpected(body: &ResponseBody) -> CommandError {
     CommandError::Server {
         code: ErrorCode::Internal,
-        message: format!("the server answered with an unexpected response: {body:?}"),
+        message: match body {
+            ResponseBody::PeerTaskReview { .. } => "unexpected private peer review".into(),
+            _ => format!("the server answered with an unexpected response: {body:?}"),
+        },
     }
 }
 

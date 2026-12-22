@@ -75,6 +75,12 @@ pub enum Command {
     Task(tasks::Task),
     /// List the decisions waiting on you, or answer one.
     Decide(decisions::Decide),
+    /// Review one queued peer task by full ID on a trusted terminal.
+    /// Recording approval or denial grants no execution rights.
+    PeerReview {
+        /// Full task UUID supplied by the receiving daemon.
+        task: botd_client::domain::TaskId,
+    },
     /// See and fix what a bot remembers.
     Memory(memory::MemoryArgs),
     /// Read what botd did, step by step: prompts, replies, tool calls,

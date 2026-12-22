@@ -306,3 +306,98 @@ async fn late_replies_cannot_set_the_replacement_subscriptions_state() {
         ));
     }
 }
+
+#[tokio::test]
+async fn peer_review_is_single_connection_even_with_an_identical_hello() {
+    use botd_client::{CommandError, Status};
+    use botd_domain::{CommandId, TaskId};
+    use botd_protocol::{ResponseBody, ResponseFrame};
+
+    for reconnect in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("socket");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (connected, mut socket) = tokio::join!(
+            Client::connect(ConnectOptions {
+                routes: vec![Route::Socket(path)],
+                name: "test".into(),
+                autostart: None,
+            }),
+            accept(&listener, hello(Role::Operator))
+        );
+        let client = connected.unwrap();
+        let task = TaskId::from_u128(42);
+        let review = CommandId::from_u128(43);
+        let (pending, ()) = tokio::join!(client.review_peer_task(task), async {
+            let req = request(&mut socket).await;
+            assert_eq!(req.body, RequestBody::ReviewPeerTask { task });
+            codec::write(
+                &mut socket,
+                &ServerFrame::Response(ResponseFrame {
+                    id: req.id,
+                    body: ResponseBody::PeerTaskReview {
+                        task,
+                        review,
+                        from: vec!["sam@home".parse().unwrap(), "lead@home".parse().unwrap()],
+                        recipient: "test@nas".parse().unwrap(),
+                        parent: None,
+                        title: "Review".into(),
+                        brief: "Check the tests".into(),
+                    },
+                }),
+            )
+            .await
+            .unwrap();
+        });
+        let pending = pending.unwrap();
+        assert_eq!(pending.details().brief, "Check the tests");
+        if reconnect {
+            let mut status = client.status();
+            drop(socket);
+            drop(
+                status
+                    .wait_for(|s| !matches!(s, Status::Connected { .. }))
+                    .await
+                    .unwrap(),
+            );
+            let _replacement = accept(&listener, hello(Role::Operator)).await;
+            drop(
+                status
+                    .wait_for(|s| matches!(s, Status::Connected { .. }))
+                    .await
+                    .unwrap(),
+            );
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(1), pending.decide(true))
+                    .await
+                    .unwrap(),
+                Err(CommandError::NotConnected)
+            ));
+        } else {
+            let (answer, ()) = tokio::join!(pending.decide(false), async {
+                let req = request(&mut socket).await;
+                assert_eq!(
+                    req.body,
+                    RequestBody::DecidePeerTask {
+                        task,
+                        review,
+                        approve: false
+                    }
+                );
+                codec::write(
+                    &mut socket,
+                    &ServerFrame::Response(ResponseFrame {
+                        id: req.id,
+                        body: ResponseBody::PeerTaskDecision {
+                            task,
+                            approved: false,
+                        },
+                    }),
+                )
+                .await
+                .unwrap();
+            });
+            answer.unwrap();
+        }
+    }
+}

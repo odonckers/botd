@@ -73,6 +73,7 @@ impl Caller {
 /// What every connection shares.
 pub(crate) struct Context {
     pub(crate) engine: Engine,
+    pub(crate) reviews: Option<crate::links::PeerReviews>,
     pub(crate) hub: mpsc::UnboundedSender<hub::Msg>,
     pub(crate) info: crate::info::Info,
     pub(crate) next: AtomicU64,
@@ -156,7 +157,9 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
         RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
         RequestBody::AgentCommand { .. } => role == Role::Agent,
-        RequestBody::SubscribeManagement { .. }
+        RequestBody::ReviewPeerTask { .. }
+        | RequestBody::DecidePeerTask { .. }
+        | RequestBody::SubscribeManagement { .. }
         | RequestBody::ThreadCommand { .. }
         | RequestBody::ProjectCommand { .. }
         | RequestBody::BotCommand { .. }
@@ -380,6 +383,7 @@ async fn refused(refusal: devices::Refusal) -> devices::Refusal {
 struct ConnectionState {
     log_turn: tokio::sync::Mutex<()>,
     form: configure::FormSlot,
+    review: tokio::sync::Mutex<Option<crate::links::Challenge>>,
 }
 
 async fn read(
@@ -428,6 +432,21 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
+                if paired
+                    && matches!(
+                        body,
+                        RequestBody::ReviewPeerTask { .. } | RequestBody::DecidePeerTask { .. }
+                    )
+                {
+                    outbox
+                        .send(error(
+                            id,
+                            ErrorCode::Forbidden,
+                            "peer review requires a local operator".into(),
+                        ))
+                        .await;
+                    continue;
+                }
                 if paired
                     && matches!(
                         body,
@@ -599,6 +618,34 @@ async fn local_thread(context: &Context, caller: Caller, body: &RequestBody) -> 
         && answer.await.unwrap_or(false)
 }
 
+async fn contacts(
+    context: &Context,
+    id: CallId,
+    address: Option<botd_domain::Address>,
+) -> ServerFrame {
+    let (reply, rx) = oneshot::channel();
+    ask(context, id, hub::Msg::Contacts { address, reply }, rx).await
+}
+
+async fn peer_review(
+    context: &Context,
+    state: &ConnectionState,
+    id: CallId,
+    by: Option<Origin>,
+    body: RequestBody,
+) -> ServerFrame {
+    let refused = || error(id, ErrorCode::Forbidden, "peer review unavailable".into());
+    let (Some(desk), Some(by)) = (&context.reviews, by) else {
+        return refused();
+    };
+    let mut challenge = state.review.lock().await;
+    desk.answer(&by, body, &mut challenge)
+        .await
+        .map_or_else(refused, |body| {
+            ServerFrame::Response(ResponseFrame { id, body })
+        })
+}
+
 /// Answers one request. Each runs on its own, so a slow one does not hold
 /// up the next.
 async fn request(
@@ -612,15 +659,11 @@ async fn request(
 ) -> ServerFrame {
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
     match body {
-        RequestBody::ListContacts | RequestBody::ResolveContact { .. } => {
-            let address = if let RequestBody::ResolveContact { address } = body {
-                Some(address)
-            } else {
-                None
-            };
-            let (reply, rx) = oneshot::channel();
-            ask(context, id, hub::Msg::Contacts { address, reply }, rx).await
+        body @ (RequestBody::ReviewPeerTask { .. } | RequestBody::DecidePeerTask { .. }) => {
+            peer_review(context, state, id, by, body).await
         }
+        RequestBody::ListContacts => contacts(context, id, None).await,
+        RequestBody::ResolveContact { address } => contacts(context, id, Some(address)).await,
         RequestBody::SubscribeManagement { subscription } => {
             let mut admin = outbox.clone();
             admin.management = true;

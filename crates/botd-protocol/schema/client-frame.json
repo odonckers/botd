@@ -1395,6 +1395,48 @@
       "description": "What a request asks for. Its `method` names it.\n\nA server answers a request whose method it does not know with an\n`unknown_method` error under the request's id, and one whose fields do\nnot fit its method with `malformed`, and keeps the connection open.",
       "oneOf": [
         {
+          "description": "Local operator only. No side effects or remote lookup.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "review_peer_task"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "method",
+            "task"
+          ]
+        },
+        {
+          "description": "Single-use review bound to this connection. Records intent only.",
+          "type": "object",
+          "properties": {
+            "approve": {
+              "type": "boolean"
+            },
+            "method": {
+              "type": "string",
+              "const": "decide_peer_task"
+            },
+            "review": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "method",
+            "task",
+            "review",
+            "approve"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "bot": {

@@ -593,3 +593,106 @@ async fn paired_operators_never_inherit_local_database_owner_access() {
     assert!(matches!(recv(&mut stream).await, ServerFrame::Response(_)));
     running.stop().await;
 }
+
+async fn refused_peer_review(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    expected: Option<&str>,
+) {
+    let task = botd_domain::TaskId::from_u128(101);
+    let review = support::command(102);
+    for (id, body) in [
+        (1, RequestBody::ReviewPeerTask { task }),
+        (
+            2,
+            RequestBody::DecidePeerTask {
+                task,
+                review,
+                approve: true,
+            },
+        ),
+        (
+            3,
+            RequestBody::DecidePeerTask {
+                task,
+                review,
+                approve: false,
+            },
+        ),
+    ] {
+        codec::write(stream, &request(id, body)).await.unwrap();
+        let frame = recv(stream).await;
+        let ServerFrame::Error(error) = frame else {
+            panic!("expected a refusal for request {id}, got {frame:?}");
+        };
+        assert_eq!(error.id, Some(botd_protocol::CallId(id)));
+        assert_eq!(error.code, ErrorCode::Forbidden);
+        if let Some(message) = expected {
+            assert_eq!(error.message, message);
+        } else {
+            assert_ne!(error.message, "peer review unavailable");
+        }
+    }
+}
+
+#[tokio::test]
+async fn peer_review_requires_a_local_operator_and_a_staged_task() {
+    let running = listening().await;
+    let mut local = running.connect().await;
+    refused_peer_review(&mut local, Some("peer review unavailable")).await;
+
+    for (device, role) in [
+        (DeviceRole::Operator, Role::Operator),
+        (DeviceRole::Observer, Role::Observer),
+    ] {
+        let code = code(&running, Some(device)).await;
+        let paired = pair(&running, &code.code).await.paired.unwrap();
+        let (mut stream, hello) = with_token(&running, &paired.token).await;
+        assert_eq!(hello.role, role);
+        refused_peer_review(&mut stream, Some("peer review requires a local operator")).await;
+    }
+    drop(local);
+    running.stop().await;
+}
+
+/// The held profile starts this test in the harness process group. Check
+/// its actual socket role before allowing the fake to start the turn.
+#[tokio::test]
+async fn fake_harness() {
+    use std::os::unix::ffi::OsStrExt;
+
+    if !botd_engine::fake::is_child() {
+        return;
+    }
+    let log = std::path::PathBuf::from(std::env::var_os(botd_engine::fake::LOG_ENV).unwrap());
+    let socket = std::fs::read(log.with_extension("socket")).unwrap();
+    let mut stream = tokio::net::UnixStream::connect(std::ffi::OsStr::from_bytes(&socket))
+        .await
+        .unwrap();
+    send(&mut stream, &support::hello(PROTOCOL_VERSION)).await;
+    assert!(
+        matches!(recv(&mut stream).await, ServerFrame::Hello(hello) if hello.role == Role::Agent)
+    );
+    refused_peer_review(&mut stream, None).await;
+    drop(stream);
+    std::fs::write(log.with_extension("checked"), b"agent").unwrap();
+    support::fake_harness();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_cannot_review_or_decide_peer_tasks_on_the_local_socket() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let running = Running::start_with_held_sessions().await;
+    let log = support::fake_log(&running.paths);
+    std::fs::write(
+        log.with_extension("socket"),
+        running.paths.path(Location::Socket).as_os_str().as_bytes(),
+    )
+    .unwrap();
+    let _ = support::held_task(&running).await;
+    assert_eq!(
+        std::fs::read(log.with_extension("checked")).unwrap(),
+        b"agent"
+    );
+    running.stop().await;
+}

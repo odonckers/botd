@@ -3978,6 +3978,75 @@
         {
           "type": "object",
           "properties": {
+            "brief": {
+              "type": "string"
+            },
+            "from": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Address"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_task_review"
+            },
+            "parent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TaskId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "recipient": {
+              "$ref": "#/$defs/Address"
+            },
+            "review": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "task",
+            "review",
+            "from",
+            "recipient",
+            "title",
+            "brief"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "approved": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_task_decision"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "kind",
+            "task",
+            "approved"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "kind": {
               "type": "string",
               "const": "bot_settings"

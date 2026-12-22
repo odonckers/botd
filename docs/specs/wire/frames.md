@@ -428,3 +428,12 @@ Something waits on the person, or another event they asked to hear about happene
 ### heartbeat
 
 See [Wire framing](./framing.md#heartbeats).
+
+### Local peer task review
+
+Only a local operator can request these methods. Paired connections, observers and harness agents are forbidden. A local socket bridge has the same trust as its local process. This identifies a local account and does not establish independent human presence. Neither method initiates a handoff or executes work.
+
+* `review_peer_task` takes the full `task` ID. For a staged, live, queued handoff, return `peer_task_review` with `task`, a single-use `review` UUID, `from` (the ordered addresses beginning with the sender's person), `recipient`, optional remote `parent`, `title` and `brief`. Display all content as untrusted text. Keep it out of shell snapshots and notifications.
+* `decide_peer_task` takes `task`, `review` and a required boolean `approve`. Use only the same connection after inspecting this exact request. Replace the challenge on another review and invalidate it after one decision attempt, expiry, access change or disconnect. Recheck live authority and durable task state. Return `peer_task_decision` with `task` and `approved` only once the local decision is recorded. Never retry a decision automatically. A lost answer requires reconciliation.
+
+These decisions record operator intent only. No tool, model, memory, result disclosure or execution permission is conveyed.

@@ -167,9 +167,40 @@ impl Engine {
         authority: A,
     ) -> Result<PeerReview<A>, PeerError> {
         let (directory, request, bot) = self.resolve_peer(&authority)?;
-        let engine = Arc::downgrade(&self.shared);
-        let review = self
-            .shared
+        self.check_queued(bot, request.clone()).await?;
+        let review = PeerReview {
+            engine: Arc::downgrade(&self.shared),
+            directory,
+            authority,
+            request,
+        };
+        review.request()?;
+        Ok(review)
+    }
+
+    /// Only the original engine and the server-authenticated local owner
+    /// may refresh a staged review. A paired device is not the local owner.
+    pub async fn refresh_peer_review<A: PeerAuthority>(
+        &self,
+        review: &PeerReview<A>,
+        by: &botd_domain::Origin,
+    ) -> Result<(), PeerError> {
+        if *by != self.identity().local_origin()
+            || !Weak::ptr_eq(&review.engine, &Arc::downgrade(&self.shared))
+        {
+            return Err(Denial::InvalidOrigin.into());
+        }
+        let request = review.request()?.clone();
+        let Subject::Bot(bot) = request.scope.recipient.principal.subject else {
+            return Err(Denial::InvalidOrigin.into());
+        };
+        self.check_queued(bot, request).await?;
+        review.request()?;
+        Ok(())
+    }
+
+    async fn check_queued(&self, bot: BotId, request: PeerTask) -> Result<(), PeerError> {
+        self.shared
             .store
             .run(move |store| {
                 let task_id = request.task_id();
@@ -200,19 +231,11 @@ impl Engine {
                 {
                     return Err(PeerError::Conflict);
                 }
-                Ok(PeerReview {
-                    engine,
-                    directory,
-                    authority,
-                    request,
-                })
+                Ok(())
             })
             .await
-            .map_err(|_| PeerError::Unavailable)??;
-        review.request()?;
-        Ok(review)
+            .map_err(|_| PeerError::Unavailable)?
     }
-
     /// Accept on the single writer. Losing the waiter must not lose publication.
     pub async fn accept_peer(
         &self,

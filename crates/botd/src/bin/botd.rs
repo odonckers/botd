@@ -48,6 +48,7 @@ fn main() -> ExitCode {
         Command::Tasks(args) => tasks::list(&args, &cli.config),
         Command::Task(args) => tasks::show(args, &cli.config),
         Command::Decide(args) => decisions::decide(args, &cli.config),
+        Command::PeerReview { task } => decisions::peer_review(task, &cli.config),
         Command::Memory(args) => memory::memory(args, &cli.config),
         Command::Log(args) => log::log(*args, &cli.config),
         Command::Backup(args) => backup::backup(&args, &cli.config),

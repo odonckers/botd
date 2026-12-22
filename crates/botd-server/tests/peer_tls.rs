@@ -1283,3 +1283,215 @@ fn failed_outbox_replacement_blocks_stale_reads_and_dispatch_approval() {
 
 #[path = "support/outbox_crash.rs"]
 mod outbox_crash;
+
+async fn approve_on_original_connection(
+    running: &support::Running,
+    task: TaskId,
+    scope: &Scope,
+    work: &Handoff,
+) {
+    use botd_protocol::{ErrorCode, RequestBody, ResponseBody, ServerFrame};
+    use support::{error_code, recv, request, send};
+
+    let mut owner = running.connect().await;
+    send(
+        &mut owner,
+        &request(1, RequestBody::ReviewPeerTask { task }),
+    )
+    .await;
+    let frame = recv(&mut owner).await;
+    let ServerFrame::Response(response) = frame else {
+        panic!("expected a peer review, got {frame:?}");
+    };
+    let ResponseBody::PeerTaskReview {
+        task: reviewed,
+        review,
+        from,
+        recipient,
+        parent,
+        title,
+        brief,
+    } = response.body
+    else {
+        panic!("expected the queued handoff");
+    };
+    assert_eq!(reviewed, task);
+    assert!(!review.as_uuid().is_nil());
+    assert_eq!(
+        from,
+        std::iter::once(&scope.person)
+            .chain(&scope.bots)
+            .map(|actor| actor.address.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(recipient, scope.recipient.address);
+    assert_eq!(parent, work.parent);
+    assert_eq!(title, work.title);
+    assert_eq!(brief, work.brief);
+
+    let approve = || RequestBody::DecidePeerTask {
+        task,
+        review,
+        approve: true,
+    };
+    // Even a second local operator must not spend or invalidate this review.
+    let stolen = support::ask(running, approve()).await;
+    assert_eq!(error_code(&stolen), ErrorCode::Forbidden);
+    send(&mut owner, &request(2, approve())).await;
+    match recv(&mut owner).await {
+        ServerFrame::Response(answer) => assert_eq!(
+            answer.body,
+            ResponseBody::PeerTaskDecision {
+                task,
+                approved: true
+            }
+        ),
+        other => panic!("expected an approval, got {other:?}"),
+    }
+    send(&mut owner, &request(3, approve())).await;
+    assert_eq!(error_code(&recv(&mut owner).await), ErrorCode::Forbidden);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() {
+    use botd_config::Location;
+    use botd_engine::testing::TestDatabase;
+    use botd_server::Server;
+    use botd_server::links::decisions::Decisions;
+    use std::fs;
+
+    let db = TestDatabase::new();
+    let sql = db.session();
+    let (root, paths, config) = support::setup(Some(&db), &["server.name=nas".into()]);
+    let bots = paths.path(Location::Bots);
+    fs::create_dir_all(&bots).unwrap();
+    fs::write(
+        bots.join("builder.toml"),
+        format!(
+            "id = '{}'\ninstructions = 'Run checks.'\n",
+            BotId::from_u128(5)
+        ),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let journal = tempfile::tempdir().unwrap();
+    fs::set_permissions(journal.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let decisions = || Decisions::open(journal.path(), &pair.nas.authority).unwrap();
+    let mut server = Server::start(&paths, &config, |ledger| {
+        vec![support::fake_driver(ledger, None)]
+    })
+    .await
+    .unwrap();
+    let desk = server.peer_reviews(decisions()).unwrap();
+    let work = build_request();
+    let accepted = desk
+        .commit(
+            pair.receive(&work).await,
+            Arc::clone(&pair.links),
+            Arc::clone(&pair.policy),
+        )
+        .await
+        .unwrap();
+    assert!(!accepted.duplicate);
+    desk.stage(
+        pair.receive(&work).await,
+        Arc::clone(&pair.links),
+        Arc::clone(&pair.policy),
+    )
+    .await
+    .unwrap();
+
+    let live = server.live_keys();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(server.run(async {
+        let _ = stopped.await;
+    }));
+    let running = support::Running {
+        _dir: root,
+        db: None,
+        paths,
+        stop: Some(stop),
+        task: Some(task),
+        live,
+    };
+    approve_on_original_connection(&running, accepted.task, pair.attempt().scope, &work).await;
+    running.stop().await;
+    drop(desk);
+    assert_eq!(decisions().decision(accepted.task).unwrap(), Some(true));
+    assert_eq!(sql.scalar("SELECT count(*) FROM peer_receipts"), "1");
+    assert_eq!(
+        sql.scalar("SELECT count(*) FROM events WHERE type = 'task_submitted'"),
+        "1"
+    );
+    assert_eq!(
+        sql.scalar(
+            "SELECT count(*) FROM events
+             WHERE type IN ('inbox_queued', 'turn_queued', 'task_started', 'worker_started')",
+        ),
+        "0"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denial_survives_reopen_and_cannot_be_replaced_or_disclose_the_prompt() {
+    use botd_server::links::decisions::Decisions;
+    use std::fs;
+    let db = botd_engine::testing::TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let mut work = build_request();
+    work.brief = "A private test prompt that must never appear in the journal".into();
+    let task = pair
+        .submit(&engine, pair.receive(&work).await)
+        .await
+        .unwrap()
+        .task;
+    let review = pair
+        .receive(&work)
+        .await
+        .review(&engine, Arc::clone(&pair.links), Arc::clone(&pair.policy))
+        .await
+        .unwrap();
+    let journal = tempfile::tempdir().unwrap();
+    let path = journal.path();
+    let open = || Decisions::open(path, &pair.nas.authority);
+    fs::set_permissions(path, fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(open().is_err());
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut decisions = open().unwrap();
+    assert!(open().is_err());
+    let owner = engine.identity().owner();
+    let reviewed = review.request().unwrap();
+    decisions
+        .record(
+            reviewed,
+            owner,
+            CommandId::from_u128(9),
+            false,
+            Timestamp(10),
+        )
+        .unwrap();
+    drop(decisions);
+    assert!(Decisions::open(path, &pair.mac.authority).is_err());
+    let mut decisions = open().unwrap();
+    assert_eq!(decisions.decision(task).unwrap(), Some(false));
+    assert!(
+        decisions
+            .record(
+                reviewed,
+                owner,
+                CommandId::from_u128(10),
+                true,
+                Timestamp(11)
+            )
+            .is_err()
+    );
+    assert_eq!(decisions.decision(task).unwrap(), Some(false));
+    let body = fs::read_to_string(path.join("decisions.json")).unwrap();
+    assert!(!body.contains(&work.brief));
+    assert_one_queued_task(&engine, &db, task).await;
+    engine.shutdown().await;
+}

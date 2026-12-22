@@ -1,0 +1,224 @@
+//! Final local owner decisions on verified peer submissions. This is a
+//! blocking, private journal. A recorded approval cannot dispatch work.
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{self, Read as _};
+use std::os::unix::fs::MetadataExt as _;
+use std::path::Path;
+
+use botd_domain::federation::{Action, Authority, Delivery, Scope};
+use botd_domain::{Address, CommandId, TaskId, Timestamp};
+use botd_engine::{PeerBinding, PeerTask};
+use rustix::fs::{Mode, OFlags, open, openat};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use uuid::Uuid;
+
+use super::transport::Handoff;
+use super::{Binding, invalid, private, replace_private};
+
+const FILE: &str = "decisions.json";
+const LIMIT: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    binding: PeerBinding,
+    task: TaskId,
+    issuer: Uuid,
+    command: CommandId,
+    scope: Scope,
+    parent: Option<TaskId>,
+    /// SHA-256 over the compact JSON array [title, brief], in UTF-8.
+    work_sha256: [u8; 32],
+    owner: Address,
+    at: Timestamp,
+    approved: bool,
+    review: CommandId,
+}
+
+impl Entry {
+    fn validate(&self, local: &Binding) -> io::Result<()> {
+        let delivery = Delivery {
+            issuer: self.issuer,
+            command: self.command,
+        };
+        if self.binding.receiver_key != local.key
+            || self.binding.sender_key == local.key
+            || self.binding.sender_key == [0; 32]
+            || self.binding.enrollment.is_nil()
+            || self.command.as_uuid().is_nil()
+            || self.task != PeerTask::task_id_for(delivery)
+            || self.scope.action != Action::HandOff
+            || self
+                .scope
+                .validate_path(
+                    self.issuer,
+                    self.scope.person.address.daemon_name(),
+                    local.issuer,
+                    &local.name,
+                )
+                .is_err()
+            || self.parent.is_some_and(|id| id.as_uuid().is_nil())
+            || self.owner.is_daemon()
+            || self.owner.daemon_name() != &local.name
+            || self.at.0 < 0
+            || self.review.as_uuid().is_nil()
+        {
+            return Err(invalid("invalid peer decision"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct State {
+    version: u8,
+    local: Binding,
+    entries: Vec<Entry>,
+}
+
+impl State {
+    fn validate(&self, local: &Binding) -> io::Result<()> {
+        if self.version != 1 || self.local != *local || !local.valid() {
+            return Err(invalid("wrong decision journal identity or format"));
+        }
+        let mut tasks = HashSet::new();
+        let mut reviews = HashSet::new();
+        for entry in &self.entries {
+            entry.validate(local)?;
+            if !tasks.insert(entry.task) || !reviews.insert(entry.review) {
+                return Err(invalid("duplicate peer decision"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One writer per dedicated directory. Reopen after an uncertain write.
+pub struct Decisions {
+    directory: File,
+    state: State,
+    healthy: bool,
+}
+
+impl Decisions {
+    pub(super) fn bound_to(&self, request: &PeerTask) -> bool {
+        let target = &request.scope.recipient;
+        let local = &self.state.local;
+        target.principal.issuer == local.issuer
+            && target.address.daemon_name() == &local.name
+            && request.binding.is_some_and(|b| b.receiver_key == local.key)
+    }
+
+    pub fn open(directory: &Path, local: &Authority) -> io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+        let directory = File::from(open(directory, flags | OFlags::DIRECTORY, Mode::empty())?);
+        private(&directory, true)?;
+        if directory.metadata()?.mode() & 0o7777 != 0o700 {
+            return Err(invalid("peer decision directory requires mode 0700"));
+        }
+        directory.try_lock()?;
+        let local = Binding::from(local);
+        let state = match openat(&directory, FILE, flags | OFlags::NONBLOCK, Mode::empty()) {
+            Ok(fd) => {
+                let file = File::from(fd);
+                private(&file, false)?;
+                let mut bytes = Vec::new();
+                file.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+                if bytes.len() > LIMIT {
+                    return Err(invalid("oversized peer decision journal"));
+                }
+                let state: State = serde_json::from_slice(&bytes)
+                    .map_err(|_| invalid("invalid peer decision journal"))?;
+                // Reject omitted optional fields and positional encodings.
+                if serde_json::to_vec(&state)? != bytes {
+                    return Err(invalid("noncanonical peer decision journal"));
+                }
+                state
+            }
+            Err(rustix::io::Errno::NOENT) => State {
+                version: 1,
+                local: local.clone(),
+                entries: Vec::new(),
+            },
+            Err(error) => return Err(error.into()),
+        };
+        state.validate(&local)?;
+        Ok(Self {
+            directory,
+            state,
+            healthy: true,
+        })
+    }
+
+    fn entries(&self) -> io::Result<&[Entry]> {
+        if !self.healthy {
+            return Err(invalid("reopen peer decisions after uncertain write"));
+        }
+        Ok(&self.state.entries)
+    }
+
+    /// The service must authenticate the owner and verify the reviewed work.
+    pub fn record(
+        &mut self,
+        request: &PeerTask,
+        owner: &Address,
+        review: CommandId,
+        approved: bool,
+        at: Timestamp,
+    ) -> io::Result<()> {
+        let task = request.task_id();
+        if self
+            .entries()?
+            .iter()
+            .any(|e| e.task == task || e.review == review)
+        {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let work = Handoff {
+            parent: request.parent,
+            title: request.title.clone(),
+            brief: request.brief.clone(),
+        };
+        work.validate()?;
+        let text = serde_json::to_vec(&(&work.title, &work.brief))?;
+        let entry = Entry {
+            binding: request
+                .binding
+                .ok_or_else(|| invalid("missing peer binding"))?,
+            task,
+            issuer: request.delivery.issuer,
+            command: request.delivery.command,
+            scope: request.scope.clone(),
+            parent: request.parent,
+            work_sha256: Sha256::digest(text).into(),
+            owner: owner.clone(),
+            at,
+            approved,
+            review,
+        };
+        entry.validate(&self.state.local)?;
+        let mut next = self.state.clone();
+        next.entries.push(entry);
+        let bytes = serde_json::to_vec(&next)?;
+        if bytes.len() > LIMIT {
+            return Err(invalid("peer decision journal full"));
+        }
+        self.healthy = false;
+        replace_private(&self.directory, FILE, &bytes)?;
+        self.state = next;
+        self.healthy = true;
+        Ok(())
+    }
+
+    /// Historical status only. Never treat this as permission to execute.
+    pub fn decision(&self, task: TaskId) -> io::Result<Option<bool>> {
+        Ok(self
+            .entries()?
+            .iter()
+            .find(|e| e.task == task)
+            .map(|e| e.approved))
+    }
+}

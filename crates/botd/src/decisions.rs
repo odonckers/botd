@@ -4,6 +4,10 @@
 //! raised with `raise_decision`, and the items botd raised to say something
 //! needs an action. Everything an agent wrote is printed through [`plain`].
 
+mod peer;
+
+pub use peer::peer_review;
+
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 

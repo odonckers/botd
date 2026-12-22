@@ -1,6 +1,10 @@
 //! Owner-controlled inbound link credentials. No network or device pairing
 //! code can create an enrollment. See docs/specs/peer.md.
 
+pub mod decisions;
+mod reviews;
+pub(crate) use reviews::Challenge;
+pub use reviews::PeerReviews;
 pub mod outbox;
 pub mod transport;
 
