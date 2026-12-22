@@ -49,4 +49,18 @@ Use the enrolled certificate as the sole trust anchor for the other side. Verify
 
 Before sending any credential, exchange fixed identity records inside TLS. Each endpoint writes its own issuer UUID as 16 bytes in network order, one unsigned byte for the daemon name length and 64 bytes for the ASCII name padded on the right with zeroes. Compare all 81 bytes against the expected peer. The receiver must be bound to the registry's local authority. The sender then writes its 32-byte inbound credential for this receiver. Only after the receiver verifies the credential against the authenticated peer does it send a single byte of value 1. Close on failure. Never echo a token or include it in an error. The acknowledgment reports authentication at the instant of credential verification. The receiver rechecks enrollment after flushing it. A concurrent revoke can close an acknowledged connection. Registry contention shares the handshake deadline. A successful handshake establishes a session, granting no access by itself. Check the current session and policy before accepting each operation. After a revoke, refuse new handshakes and reject old sessions at admission.
 
-No application frames, pairing exchange, service listener or command dispatch are specified here.
+No pairing exchange, service listener or command dispatch is specified here.
+
+## Handoff request v1
+
+After successful peer authentication, one connection carries at most one handoff request. Write an unsigned big-endian 32-bit length followed by exactly that many bytes of UTF-8 JSON. Reject zero or more than 131072 bytes before allocating the body. Allow ten seconds for the frame after authentication. Close the connection after reading one frame or on any error. There is no application acknowledgment in this first exchange. A completed local write does not prove acceptance. Never automatically generate a new command ID after an uncertain result.
+
+The object has exactly these fields. Reject unknown fields, duplicate fields and unsupported versions. UUIDs are strings. No ID may be nil.
+
+- `version` is the number 1 and `kind` is the string `handoff`.
+- `command` is the original command UUID. Namespace it under the authenticated sending authority.
+- `person`, each member of the ordered `bots` array and `recipient` each contain only `id` and `address`. The address has the existing name@daemon format. The sender vouches only for its own person and bots. The authenticated connection supplies the two issuing authorities. The recipient resolves the claims against its own eligible directory and exact grants. No wire field supplies an authenticated principal, enrollment, generation, grant, deadline or clock.
+- `hops` is the unsigned count after delivery and must equal the number of sending bots. Enforce the direct admission path and hop bounds above.
+- `work` contains `title`, `brief` and an optional `parent` task UUID on the sending daemon. Absent or null means no parent. The title and brief must contain non-whitespace text and no NUL. Limits are 120 and 20000 Unicode scalar values respectively. No other task fields are accepted.
+
+The sending service holds current policy through the write, checks the exact destination, and evaluates the original queue context again using local time after authentication. The receiving library snapshots its own enrollment and grant revision before reading the frame. Pending data is untrusted and opaque. Evaluate the receiver's current policy and local time immediately under the registry guard before exposing the brief. Never queue a pending frame across a policy reload. A successful check returns an operation key and the locally matched scope. Durable acceptance must still recheck authorization, compare the complete immutable request for duplicates and commit the task and deduplication record together.
