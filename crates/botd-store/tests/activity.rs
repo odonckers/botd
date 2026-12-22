@@ -46,6 +46,47 @@ fn recorder(db: &TestDatabase) -> Recorder {
 
 const FLUSH: Duration = Duration::from_secs(20);
 
+fn restore_schema_1(session: &Session) {
+    session.execute(support::UNDO_READERS);
+    session.execute(
+        "DROP VIEW spans, activity;
+         DROP FUNCTION botd_event_uuid, botd_event_sequence;
+         DROP INDEX events_thread, events_recorded_at;
+         DROP TABLE steps;
+         ALTER TABLE events DROP COLUMN origin;
+         UPDATE meta SET value = '1' WHERE key = 'schema_version'",
+    );
+}
+
+#[test]
+fn an_empty_schema_1_database_migrates_without_inventing_history() {
+    let db = TestDatabase::new();
+    drop(open(&db));
+    let session = db.session();
+    restore_schema_1(&session);
+    for _ in 0..2 {
+        drop(open(&db));
+        assert_eq!(
+            session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
+            "5"
+        );
+        for table in [
+            "events",
+            "command_receipts",
+            "steps",
+            "activity",
+            "spans",
+            "peer_receipts",
+        ] {
+            assert_eq!(
+                count(&session, &format!("SELECT count(*) FROM {table}")),
+                0,
+                "{table}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
     let db = TestDatabase::new();
@@ -63,15 +104,7 @@ fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
                  schema_version, type, payload)::text FROM events";
     let receipt = "SELECT row_to_json(r)::text FROM command_receipts r";
     let before = (session.scalar(event), session.scalar(receipt));
-    session.execute(support::UNDO_READERS);
-    session.execute(
-        "DROP VIEW spans, activity;
-         DROP FUNCTION botd_event_uuid, botd_event_sequence;
-         DROP INDEX events_thread, events_recorded_at;
-         DROP TABLE steps;
-         ALTER TABLE events DROP COLUMN origin;
-         UPDATE meta SET value = '1' WHERE key = 'schema_version'",
-    );
+    restore_schema_1(&session);
     drop(open(&db));
     assert_eq!(
         session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
