@@ -101,6 +101,7 @@ impl Runner {
         // once on an interrupt or the deadline, whether or not the pipe is
         // still open: a command can close its output and keep running.
         let mut drain_until = None;
+        let mut sending: Option<BoxFuture<'static, ()>> = None;
         while !(eof && status.is_some()) {
             let after_exit = async {
                 if let Some(end) = drain_until {
@@ -118,20 +119,19 @@ impl Runner {
                     status = Some(waited.ok().and_then(|s| s.code()));
                     drain_until = Some(tokio::time::Instant::now() + AFTER_EXIT);
                 }
-                read = stdout.read(&mut buf), if !eof => match read {
+                () = async {
+                    if let Some(send) = &mut sending {
+                        send.await;
+                    }
+                }, if sending.is_some() => sending = None,
+                read = stdout.read(&mut buf), if !eof && sending.is_none() => match read {
                     Ok(0) | Err(_) => eof = true,
                     Ok(n) => {
                         kept.extend_from_slice(&buf[..n]);
                         if kept.len() > KEPT {
                             kept.drain(..kept.len() - KEPT);
                         }
-                        let send = on_output(String::from_utf8_lossy(&buf[..n]).into_owned());
-                        tokio::select! {
-                            biased;
-                            () = cancel.cancelled() => { interrupted = true; break; }
-                            () = &mut sleep_until => { timed_out = timeout; break; }
-                            () = send => {}
-                        }
+                        sending = Some(on_output(String::from_utf8_lossy(&buf[..n]).into_owned()));
                     }
                 },
             }
@@ -254,6 +254,28 @@ mod tests {
         assert_eq!(ran.timed_out, None);
         assert_eq!(ran.exit_code, Some(4));
         assert!(ran.output.contains("tick"));
+    }
+
+    #[tokio::test]
+    async fn an_exited_command_with_a_stalled_sink_keeps_its_status_without_a_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stalled = |_: String| Box::pin(std::future::pending()) as BoxFuture<'static, ()>;
+        let ran = tokio::time::timeout(
+            Duration::from_secs(3),
+            runner(dir.path()).shell(
+                "printf ready; exit 4",
+                None,
+                &CancellationToken::new(),
+                &mut stalled,
+            ),
+        )
+        .await
+        .expect("draining output must end even if the consumer stops")
+        .unwrap();
+        assert_eq!(ran.output, "ready");
+        assert_eq!(ran.exit_code, Some(4));
+        assert_eq!(ran.timed_out, None);
+        assert!(!ran.interrupted);
     }
 
     #[tokio::test]
