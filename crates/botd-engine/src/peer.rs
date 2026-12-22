@@ -3,8 +3,8 @@ use std::sync::{Arc, Weak};
 
 use botd_domain::federation::{Denial, Subject};
 use botd_domain::{BotEngineCommand, BotStream, CommandId, TaskId};
-pub use botd_store::PeerTask;
 use botd_store::{Batch, Decision, Outcome, PeerCommitError};
+pub use botd_store::{PeerBinding, PeerTask};
 
 use crate::access::Directory;
 use crate::{Engine, Shared, now, stream};
@@ -87,7 +87,8 @@ impl From<PeerCommitError> for PeerError {
 }
 
 fn same_request(a: &PeerTask, b: &PeerTask) -> bool {
-    a.delivery == b.delivery
+    a.binding == b.binding
+        && a.delivery == b.delivery
         && a.scope == b.scope
         && a.parent == b.parent
         && a.title == b.title

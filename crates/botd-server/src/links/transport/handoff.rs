@@ -166,6 +166,12 @@ impl botd_engine::PeerAuthority for Receiver {
     fn resolve(&self, guard: &Self::Guard<'_>) -> Result<botd_engine::PeerTask, Denial> {
         let (delivery, scope, work) = self.frame.admit(&guard.0, &guard.1)?;
         Ok(botd_engine::PeerTask {
+            binding: Some(botd_engine::PeerBinding {
+                sender_key: guard.1.route.from.key_fingerprint,
+                receiver_key: guard.1.route.to.key_fingerprint,
+                enrollment: self.frame.version.enrollment,
+                revision: self.frame.version.revision,
+            }),
             delivery,
             scope: scope.clone(),
             parent: work.parent,

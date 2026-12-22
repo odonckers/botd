@@ -729,6 +729,67 @@ async fn tls_acknowledgement_requires_a_current_link_even_on_replay() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn restoring_receiver_grants_or_reenrolling_cannot_replay_an_old_receipt() {
+    let db = botd_engine::testing::TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut pair = LinkPair::new(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let work = build_request();
+    let task = pair
+        .request(&work, async |incoming| {
+            let reply = incoming.commit(&engine).await.unwrap();
+            reply.send().await.unwrap();
+        })
+        .await
+        .unwrap();
+    let original = pair.version;
+    let grant = &pair.outbound.link[0];
+    let route = &pair.outbound.route;
+    let expect_conflict = async |current: &LinkPair| {
+        let result = current
+            .request(&work, async |incoming| {
+                assert!(matches!(
+                    incoming.commit(&engine).await,
+                    Err(botd_engine::PeerError::Conflict)
+                ));
+            })
+            .await;
+        assert!(
+            result.is_err(),
+            "sender received an old receipt: {result:?}"
+        );
+    };
+
+    // The exact same grant is live again under a new revision.
+    pair.links
+        .lock()
+        .unwrap()
+        .replace_grants(&route.from, original, vec![])
+        .unwrap();
+    pair.version = install_grant(&pair.links, route, grant);
+    assert_eq!(pair.version.enrollment, original.enrollment);
+    assert_ne!(pair.version.revision, original.revision);
+    *pair.policy.lock().unwrap() = handoff_policy(route, grant.clone(), pair.version);
+    expect_conflict(&pair).await;
+
+    // Enroll the same issuer and keys again. Even the revision now matches
+    // the original, but this fresh authenticated link cannot claim its work.
+    {
+        let mut links = pair.links.lock().unwrap();
+        links.revoke(&route.from, pair.version).unwrap();
+        pair.token = links.enroll(&route.from).unwrap();
+    }
+    pair.version = install_grant(&pair.links, route, grant);
+    assert_ne!(pair.version.enrollment, original.enrollment);
+    assert_eq!(pair.version.revision, original.revision);
+    *pair.policy.lock().unwrap() = handoff_policy(route, grant.clone(), pair.version);
+    expect_conflict(&pair).await;
+    assert_one_queued_task(&engine, &db, task).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_reopened_sender_reauthorizes_only_the_original_handoff_after_a_lost_reply() {
     use botd_server::links::outbox::Outbox;
 

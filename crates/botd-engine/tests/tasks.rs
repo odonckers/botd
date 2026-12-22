@@ -1675,6 +1675,12 @@ fn seed_peer_submission(
     let origin =
         identity().daemon_origin(&[scope.person.address.clone(), scope.bots[0].address.clone()]);
     let request = PeerTask {
+        binding: Some(botd_store::PeerBinding {
+            sender_key: [1; 32],
+            receiver_key: [2; 32],
+            enrollment: Uuid::from_u128(401),
+            revision: std::num::NonZeroU64::MIN,
+        }),
         delivery: Delivery {
             issuer,
             command: command(71),

@@ -10,13 +10,44 @@ use botd_domain::{
 use uuid::Uuid;
 
 use super::{Store, commit_batch};
-use crate::codec::{from_json, json, params, parse};
+use crate::codec::{json, params, parse};
 use crate::{Batch, CommitError, Committed, Decision, Outcome, StoreError, read};
+
+/// Historical receiver-side evidence. Never sufficient to authorize work.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerBinding {
+    pub sender_key: [u8; 32],
+    pub receiver_key: [u8; 32],
+    pub enrollment: Uuid,
+    pub revision: std::num::NonZeroU64,
+}
+
+impl PeerBinding {
+    fn valid(self) -> bool {
+        !self.enrollment.is_nil()
+            && self.sender_key != [0; 32]
+            && self.receiver_key != [0; 32]
+            && self.sender_key != self.receiver_key
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Recorded(
+    u8,
+    Scope,
+    Option<TaskId>,
+    String,
+    String,
+    #[serde(default)] Option<PeerBinding>,
+);
 
 /// One admitted handoff. Reconstruct only from the resolved scope, never a
 /// claimed local command, task, stream or parent supplied by the remote host.
 #[derive(Clone)]
 pub struct PeerTask {
+    /// Absent only on historical version 1 records.
+    pub binding: Option<PeerBinding>,
     pub delivery: Delivery,
     pub scope: Scope,
     pub parent: Option<TaskId>,
@@ -51,13 +82,44 @@ impl PeerTask {
         ))
     }
 
+    fn decode(delivery: Delivery, body: &str) -> Result<Self, StoreError> {
+        let invalid = || StoreError::corrupt("inconsistent peer task source");
+        let Recorded(version, scope, parent, title, brief, binding) =
+            serde_json::from_str(body).map_err(|_| invalid())?;
+        let request = Self {
+            binding,
+            delivery,
+            scope,
+            parent,
+            title,
+            brief,
+        };
+        if !matches!((version, binding), (1, None) | (2, Some(_)))
+            || binding.is_some_and(|b| !b.valid())
+            || request.canonical()? != body
+        {
+            return Err(invalid());
+        }
+        Ok(request)
+    }
+
     fn canonical(&self) -> Result<String, StoreError> {
-        json(&(1_u8, &self.scope, self.parent, &self.title, &self.brief))
+        match self.binding {
+            Some(binding) => json(&(
+                2_u8,
+                &self.scope,
+                self.parent,
+                &self.title,
+                &self.brief,
+                binding,
+            )),
+            None => json(&(1_u8, &self.scope, self.parent, &self.title, &self.brief)),
+        }
     }
 
     fn check(&self, state: &BotStream, batch: &Batch<BotEvent>) -> Result<(), PeerCommitError> {
         self.check_origin(state.id(), &batch.origin)?;
-        if batch.command != self.local_command() {
+        if !self.binding.is_some_and(PeerBinding::valid) || batch.command != self.local_command() {
             return Err(PeerCommitError::Invalid);
         }
         Ok(())
@@ -258,6 +320,8 @@ impl Store {
 /// Historical attribution only. Reauthorize against the current route before use.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PeerSource {
+    /// Absent only on historical version 1 records.
+    pub binding: Option<PeerBinding>,
     pub delivery: Delivery,
     pub scope: Scope,
     /// Qualified by the sender in delivery. Never a local parent.
@@ -287,25 +351,10 @@ impl Store {
                 issuer: parse(&row, 0)?,
                 command: parse(&row, 1)?,
             };
-            let (version, scope, parent, title, brief): (
-                u8,
-                Scope,
-                Option<TaskId>,
-                String,
-                String,
-            ) = from_json(&row, 2).map_err(|_| invalid())?;
-            let request = PeerTask {
-                delivery,
-                scope,
-                parent,
-                title,
-                brief,
-            };
-            if version != 1
-                || request.local_command() != command
+            let request = PeerTask::decode(delivery, row.try_get(2)?)?;
+            if request.local_command() != command
                 || request.task_id() != task
                 || row.try_get::<_, &str>(3)? != task.to_string()
-                || request.canonical()? != row.try_get::<_, &str>(2)?
             {
                 return Err(invalid());
             }
@@ -345,11 +394,64 @@ impl Store {
             }
             let hops = Hops::new(u32::try_from(request.scope.bots.len()).map_err(|_| invalid())?);
             Ok(PeerSource {
+                binding: request.binding,
                 delivery,
                 scope: request.scope,
-                parent,
+                parent: request.parent,
                 hops,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use botd_domain::federation::{Actor, Principal};
+    use botd_domain::{Address, DaemonName};
+
+    #[test]
+    fn legacy_receipts_recover_without_inventing_an_enrollment() {
+        let delivery = Delivery {
+            issuer: Uuid::from_u128(1),
+            command: CommandId::from_u128(2),
+        };
+        let actor = |home: &str, name, issuer, subject| Actor {
+            principal: Principal { issuer, subject },
+            address: Address::new(name, &DaemonName::new(home).unwrap()).unwrap(),
+        };
+        let scope = Scope {
+            person: actor(
+                "mac",
+                "ana",
+                delivery.issuer,
+                Subject::Person(Uuid::from_u128(3)),
+            ),
+            bots: vec![actor(
+                "mac",
+                "chief",
+                delivery.issuer,
+                Subject::Bot(BotId::from_u128(4)),
+            )],
+            recipient: actor(
+                "nas",
+                "build",
+                Uuid::from_u128(5),
+                Subject::Bot(BotId::from_u128(6)),
+            ),
+            action: Action::HandOff,
+        };
+        let legacy = json(&(1_u8, &scope, None::<TaskId>, "Build", "Run checks")).unwrap();
+        let restored = PeerTask::decode(delivery, &legacy).unwrap();
+        assert_eq!(restored.binding, None);
+        assert_eq!(restored.scope, scope);
+        assert_eq!(restored.canonical().unwrap(), legacy);
+        for corrupt in [
+            legacy.replacen("[1,", "[2,", 1),
+            legacy.replacen("[1,", "[3,", 1),
+            format!("{},null]", legacy.trim_end_matches(']')),
+        ] {
+            assert!(PeerTask::decode(delivery, &corrupt).is_err());
+        }
     }
 }

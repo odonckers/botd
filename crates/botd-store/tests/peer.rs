@@ -41,6 +41,12 @@ fn request(issuer: u128) -> PeerTask {
         address: Address::new(name, &sender).unwrap(),
     };
     PeerTask {
+        binding: Some(botd_store::PeerBinding {
+            sender_key: [1; 32],
+            receiver_key: [2; 32],
+            enrollment: Uuid::from_u128(401),
+            revision: std::num::NonZeroU64::MIN,
+        }),
         delivery: Delivery {
             issuer,
             command: CommandId::from_u128(2),
@@ -128,7 +134,11 @@ fn lost_ack_after_reopen_replays_only_the_original_request() {
     changed.brief.push_str(" twice");
     let mut reparented = work.clone();
     reparented.parent = None;
-    for conflict in [changed, reparented] {
+    let mut new_sender = work.clone();
+    new_sender.binding.as_mut().unwrap().sender_key = [3; 32];
+    let mut new_receiver = work.clone();
+    new_receiver.binding.as_mut().unwrap().receiver_key = [3; 32];
+    for conflict in [changed, reparented, new_sender, new_receiver] {
         let state = load(&mut store);
         assert!(matches!(
             store.commit_peer_task(
@@ -196,6 +206,36 @@ fn concurrent_retries_commit_one_task_and_one_effect() {
         1
     );
     assert_log_intact(&db);
+}
+
+#[test]
+fn fresh_work_requires_a_valid_peer_binding() {
+    let db = declared();
+    let mut store = open(&db);
+    let before = high_water(&mut store);
+    let mut missing = request(11);
+    missing.binding = None;
+    let mut no_sender = request(11);
+    no_sender.binding.as_mut().unwrap().sender_key = [0; 32];
+    let mut no_receiver = request(11);
+    no_receiver.binding.as_mut().unwrap().receiver_key = [0; 32];
+    let mut same_key = request(11);
+    same_key.binding.as_mut().unwrap().receiver_key = [1; 32];
+    let mut no_enrollment = request(11);
+    no_enrollment.binding.as_mut().unwrap().enrollment = Uuid::nil();
+    for work in [missing, no_sender, no_receiver, same_key, no_enrollment] {
+        let state = load(&mut store);
+        assert!(matches!(
+            store.commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(())),
+            Err(PeerCommitError::Invalid)
+        ));
+    }
+    assert_eq!(high_water(&mut store), before);
+    assert_eq!(
+        db.session().scalar("SELECT count(*) FROM peer_receipts"),
+        "0"
+    );
+    assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), []);
 }
 
 #[test]
@@ -369,6 +409,7 @@ fn recovery_preserves_the_issuer_parent_and_full_hop_count() {
             .peer_source(work.local_command(), BUILDER, work.task_id())
             .unwrap();
         assert_eq!(source.delivery, work.delivery);
+        assert_eq!(source.binding, work.binding);
         assert_eq!(source.scope, work.scope);
         assert_eq!(source.parent, work.parent);
         assert_eq!(source.hops.get(), 2);
