@@ -351,6 +351,7 @@ async fn peer_review_is_single_connection_even_with_an_identical_hello() {
         });
         let pending = pending.unwrap();
         assert_eq!(pending.details().brief, "Check the tests");
+        assert_eq!(pending.review_id(), review);
         if reconnect {
             let mut status = client.status();
             drop(socket);
@@ -405,6 +406,79 @@ async fn peer_review_is_single_connection_even_with_an_identical_hello() {
                 assert!(matches!(answer, Err(CommandError::OutcomeUnknown)));
             } else {
                 answer.unwrap();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn peer_status_reads_only_the_requested_record_and_requires_an_operator() {
+    use botd_client::{CommandError, PeerDecisionStatus};
+    use botd_domain::{CommandId, TaskId, Timestamp};
+    use botd_protocol::{ResponseBody, ResponseFrame};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let listener = UnixListener::bind(&path).unwrap();
+    let task = TaskId::from_u128(42);
+    let review = CommandId::from_u128(43);
+    let at = Timestamp(1_700_000_000_000);
+    for role in [Role::Observer, Role::Agent, Role::Operator] {
+        let (connected, mut socket) = tokio::join!(
+            Client::connect(ConnectOptions {
+                routes: vec![Route::Socket(path.clone())],
+                name: "test".into(),
+                autostart: None,
+            }),
+            accept(&listener, hello(role))
+        );
+        let client = connected.unwrap();
+        if role != Role::Operator {
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(1), client.read_peer_decision(task))
+                    .await
+                    .unwrap(),
+                Err(CommandError::Server {
+                    code: ErrorCode::Forbidden,
+                    ..
+                })
+            ));
+            continue;
+        }
+        for returned in [Some(task), Some(TaskId::from_u128(44)), None] {
+            let (result, ()) = tokio::join!(client.read_peer_decision(task), async {
+                let req = request(&mut socket).await;
+                assert_eq!(req.body, RequestBody::ReadPeerDecision { task });
+                let response = match returned {
+                    Some(task) => ServerFrame::Response(ResponseFrame {
+                        id: req.id,
+                        body: ResponseBody::PeerDecisionStatus {
+                            task,
+                            review,
+                            approved: false,
+                            at,
+                        },
+                    }),
+                    None => ServerFrame::Error(ErrorFrame {
+                        id: Some(req.id),
+                        code: ErrorCode::Internal,
+                        message: "cannot read journal".into(),
+                    }),
+                };
+                codec::write(&mut socket, &response).await.unwrap();
+            });
+            if returned == Some(task) {
+                assert_eq!(
+                    result.unwrap(),
+                    PeerDecisionStatus {
+                        task,
+                        review,
+                        approved: false,
+                        at
+                    }
+                );
+            } else {
+                assert!(matches!(result, Err(CommandError::OutcomeUnknown)));
             }
         }
     }

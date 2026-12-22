@@ -400,8 +400,51 @@ fn secret_file(path: &Path) -> Result<String, String> {
     Ok(text.trim_end_matches(['\n', '\r']).to_owned())
 }
 
+#[derive(clap::Args)]
+pub struct Serve {
+    /// Attach an existing private peer decision directory for historical reads.
+    #[arg(long = "peer-history", value_name = "DIRECTORY", requires_all = ["issuer", "key"])]
+    directory: Option<PathBuf>,
+    /// Receiver issuer UUID from the trusted enrollment record.
+    #[arg(long = "peer-issuer", value_name = "UUID", requires = "directory")]
+    issuer: Option<uuid::Uuid>,
+    /// Pinned receiver public key fingerprint as 64 hexadecimal digits.
+    #[arg(long = "peer-key", value_name = "SHA256", requires = "directory", value_parser = parse_fingerprint)]
+    key: Option<[u8; 32]>,
+}
+
+fn parse_fingerprint(value: &str) -> Result<[u8; 32], String> {
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("expected 64 hexadecimal digits".into());
+    }
+    let mut key = [0; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte =
+            u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).map_err(|e| e.to_string())?;
+    }
+    Ok(key)
+}
+
+impl Serve {
+    fn history(
+        &self,
+        config: &Config,
+    ) -> std::io::Result<Option<botd_server::links::decisions::Decisions>> {
+        match (&self.directory, self.issuer, self.key) {
+            (None, None, None) => Ok(None),
+            (Some(directory), Some(issuer), Some(key)) => {
+                botd_server::links::decisions::Decisions::open_history(
+                    directory, config, issuer, key,
+                )
+                .map(Some)
+            }
+            _ => Err(std::io::ErrorKind::InvalidInput.into()),
+        }
+    }
+}
+
 /// Runs the server in the foreground until SIGINT or SIGTERM.
-pub fn serve(flags: &[String]) -> ExitCode {
+pub fn serve(args: &Serve, flags: &[String]) -> ExitCode {
     // Started in the background, as auto-start does with no standard
     // input, the server leaves the session of the terminal it came from,
     // so closing that terminal does not end it. Under a service manager it
@@ -423,6 +466,13 @@ pub fn serve(flags: &[String]) -> ExitCode {
     };
     let configured = configured_instances(&effective);
     let config = effective.config;
+    let history = match args.history(&config) {
+        Ok(history) => history,
+        Err(error) => {
+            eprintln!("botd: could not open peer decision history: {error}");
+            return ExitCode::from(exit::FAILURE);
+        }
+    };
     let data_dir = paths.dir(Dir::Data).to_owned();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -432,7 +482,7 @@ pub fn serve(flags: &[String]) -> ExitCode {
         }
     };
     runtime.block_on(async {
-        let server = match Server::start(&paths, &config, |ledger| {
+        let mut server = match Server::start(&paths, &config, |ledger| {
             register(&config, &configured, ledger, &data_dir)
         })
         .await
@@ -447,6 +497,13 @@ pub fn serve(flags: &[String]) -> ExitCode {
                 return ExitCode::from(exit::FAILURE);
             }
         };
+        if let Some(history) = history
+            && let Err(error) = server.peer_reviews(history)
+        {
+            eprintln!("botd: could not attach peer decision history: {error}");
+            server.run(async {}).await;
+            return ExitCode::from(exit::FAILURE);
+        }
         eprintln!("botd: serving on {}", server.socket().display());
         let live = server.live_keys();
         let watch = tokio::spawn(crate::reload::follow(
@@ -618,5 +675,39 @@ mod tests {
             "{secrets:?}"
         );
         assert!(secrets.contains(&"sk-in-the-config".to_owned()));
+    }
+}
+
+#[cfg(test)]
+mod peer_history_tests {
+    use crate::cli::Cli;
+    use clap::Parser;
+
+    #[test]
+    fn history_requires_complete_independent_authority_pins() {
+        let id = "00000000-0000-0000-0000-000000000002";
+        let key = "ab".repeat(32);
+        let complete = [
+            "botd",
+            "serve",
+            "--peer-history",
+            "/tmp/history",
+            "--peer-issuer",
+            id,
+            "--peer-key",
+            &key,
+        ];
+        assert!(Cli::try_parse_from(complete).is_ok());
+        assert!(Cli::try_parse_from(["botd", "serve"]).is_ok());
+        for offset in [2, 4, 6] {
+            let mut partial = complete.to_vec();
+            partial.drain(offset..offset + 2);
+            assert!(Cli::try_parse_from(partial).is_err());
+        }
+        for malformed in ["ab", "👋", &"z".repeat(64)] {
+            let mut args = complete;
+            args[7] = malformed;
+            assert!(Cli::try_parse_from(args).is_err());
+        }
     }
 }

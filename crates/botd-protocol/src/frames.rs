@@ -209,6 +209,10 @@ pub enum ModelPreviewChoice {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum RequestBody {
+    /// Local operator history, with no remote access or action.
+    ReadPeerDecision {
+        task: TaskId,
+    },
     /// Local operator only. No side effects or remote lookup.
     ReviewPeerTask {
         task: TaskId,
@@ -533,6 +537,13 @@ pub enum TurnInspection {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResponseBody {
+    /// Recorded intent only. The review identifies the decision attempt.
+    PeerDecisionStatus {
+        task: TaskId,
+        review: CommandId,
+        approved: bool,
+        at: Timestamp,
+    },
     PeerTaskReview {
         task: TaskId,
         review: CommandId,

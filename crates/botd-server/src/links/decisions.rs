@@ -101,9 +101,34 @@ pub struct Decisions {
     directory: File,
     state: State,
     healthy: bool,
+    pub(super) history_only: bool,
+}
+
+/// Historical intent. This contains neither the task content nor any capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Recorded {
+    pub review: CommandId,
+    pub approved: bool,
+    pub at: Timestamp,
 }
 
 impl Decisions {
+    pub(super) fn local_name(&self) -> &botd_domain::DaemonName {
+        &self.state.local.name
+    }
+
+    pub(super) fn recorded(&self, task: TaskId, owner: &Address) -> io::Result<Option<Recorded>> {
+        Ok(self
+            .entries()?
+            .iter()
+            .find(|e| e.task == task && e.owner == *owner)
+            .map(|e| Recorded {
+                review: e.review,
+                approved: e.approved,
+                at: e.at,
+            }))
+    }
+
     pub(super) fn bound_to(&self, request: &PeerTask) -> bool {
         let target = &request.scope.recipient;
         let local = &self.state.local;
@@ -113,6 +138,26 @@ impl Decisions {
     }
 
     pub fn open(directory: &Path, local: &Authority) -> io::Result<Self> {
+        Self::load(directory, local, false)
+    }
+
+    /// Recover an existing journal using the configured daemon name and
+    /// independently supplied receiver pins. Never initialize a missing file.
+    pub fn open_history(
+        directory: &Path,
+        config: &botd_config::Config,
+        issuer: Uuid,
+        key_fingerprint: [u8; 32],
+    ) -> io::Result<Self> {
+        let authority = Authority {
+            issuer,
+            key_fingerprint,
+            name: crate::info::identity(config).daemon().clone(),
+        };
+        Self::load(directory, &authority, true)
+    }
+
+    fn load(directory: &Path, local: &Authority, history_only: bool) -> io::Result<Self> {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         let directory = File::from(open(directory, flags | OFlags::DIRECTORY, Mode::empty())?);
         private(&directory, true)?;
@@ -138,7 +183,7 @@ impl Decisions {
                 }
                 state
             }
-            Err(rustix::io::Errno::NOENT) => State {
+            Err(rustix::io::Errno::NOENT) if !history_only => State {
                 version: 1,
                 local: local.clone(),
                 entries: Vec::new(),
@@ -150,6 +195,7 @@ impl Decisions {
             directory,
             state,
             healthy: true,
+            history_only,
         })
     }
 
@@ -170,6 +216,9 @@ impl Decisions {
         until: std::time::Instant,
     ) -> io::Result<()> {
         let refused = || io::Error::from(io::ErrorKind::PermissionDenied);
+        if self.history_only {
+            return Err(refused());
+        }
         let request = staged.request().map_err(|_| refused())?;
         let at = now()?;
         let task = request.task_id();

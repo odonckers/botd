@@ -39,13 +39,20 @@ impl State {
 /// Handle for the trusted receiving service. Drop it before reopening the server.
 #[derive(Clone)]
 pub struct PeerReviews {
+    history_only: bool,
     engine: Engine,
     state: Arc<Mutex<State>>,
 }
 
 impl PeerReviews {
     pub(crate) fn new(engine: Engine, journal: Decisions) -> std::io::Result<Self> {
+        if journal.local_name() != engine.identity().daemon() {
+            return Err(super::invalid(
+                "decision journal belongs to a different daemon",
+            ));
+        }
         let runtime = tokio::runtime::Handle::try_current().map_err(std::io::Error::other)?;
+        let history_only = journal.history_only;
         let state = Arc::new(Mutex::new(State {
             journal,
             pending: HashMap::new(),
@@ -61,7 +68,11 @@ impl PeerReviews {
                 }
             }
         });
-        Ok(Self { engine, state })
+        Ok(Self {
+            history_only,
+            engine,
+            state,
+        })
     }
 
     /// Stop old ingress and rotate its live generation before replacing the
@@ -82,6 +93,9 @@ impl PeerReviews {
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<PeerAccepted, PeerError> {
+        if self.history_only {
+            return Err(PeerError::Unavailable);
+        }
         frame.commit(&self.engine, links, policy).await
     }
 
@@ -92,6 +106,9 @@ impl PeerReviews {
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<TaskId, PeerError> {
+        if self.history_only {
+            return Err(PeerError::Unavailable);
+        }
         let review = frame.review(&self.engine, links, policy).await?;
         let task = review.request()?.task_id();
         let mut state = self.state.try_lock().map_err(|_| PeerError::Unavailable)?;
@@ -125,12 +142,35 @@ impl PeerReviews {
         Ok(task)
     }
 
+    fn history(&self, by: &Origin, task: TaskId) -> Option<Result<ResponseBody, ()>> {
+        if by != &self.engine.identity().local_origin() || task.as_uuid().is_nil() {
+            return None;
+        }
+        let Ok(state) = self.state.try_lock() else {
+            return Some(Err(()));
+        };
+        match state.journal.recorded(task, by.author()) {
+            Ok(Some(entry)) => Some(Ok(ResponseBody::PeerDecisionStatus {
+                task,
+                review: entry.review,
+                approved: entry.approved,
+                at: entry.at,
+            })),
+            Ok(None) => None,
+            Err(_) => Some(Err(())),
+        }
+    }
+
     pub(crate) async fn answer(
         &self,
         by: &Origin,
         body: RequestBody,
         slot: &mut Option<Challenge>,
     ) -> Option<Result<ResponseBody, ()>> {
+        // A history read cannot spend or replace an in-flight challenge.
+        if let RequestBody::ReadPeerDecision { task } = body {
+            return self.history(by, task);
+        }
         let previous = slot.take();
         let task = match &body {
             RequestBody::ReviewPeerTask { task } | RequestBody::DecidePeerTask { task, .. } => {

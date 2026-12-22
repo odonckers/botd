@@ -618,6 +618,7 @@ async fn refused_peer_review(
                 approve: false,
             },
         ),
+        (4, RequestBody::ReadPeerDecision { task }),
     ] {
         codec::write(stream, &request(id, body)).await.unwrap();
         let frame = recv(stream).await;

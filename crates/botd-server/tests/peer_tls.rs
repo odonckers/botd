@@ -1284,6 +1284,29 @@ fn failed_outbox_replacement_blocks_stale_reads_and_dispatch_approval() {
 #[path = "support/outbox_crash.rs"]
 mod outbox_crash;
 
+async fn recorded_approval(running: &support::Running, task: TaskId) -> (CommandId, Timestamp) {
+    use botd_protocol::{RequestBody, ResponseBody, ServerFrame};
+
+    let frame = support::ask(running, RequestBody::ReadPeerDecision { task }).await;
+    let ServerFrame::Response(response) = frame else {
+        panic!("expected a recorded decision, got {frame:?}");
+    };
+    let ResponseBody::PeerDecisionStatus {
+        task: recorded,
+        review,
+        approved,
+        at,
+    } = response.body
+    else {
+        panic!("expected peer decision status");
+    };
+    assert_eq!(recorded, task);
+    assert!(approved);
+    assert!(!review.as_uuid().is_nil());
+    assert!(at.0 > 0);
+    (review, at)
+}
+
 async fn approve_on_original_connection(
     running: &support::Running,
     task: TaskId,
@@ -1329,6 +1352,20 @@ async fn approve_on_original_connection(
     assert_eq!(title, work.title);
     assert_eq!(brief, work.brief);
 
+    // Reading before the first decision reveals nothing and leaves this
+    // connection's single-use review intact.
+    send(
+        &mut owner,
+        &request(2, RequestBody::ReadPeerDecision { task }),
+    )
+    .await;
+    let missing = recv(&mut owner).await;
+    assert!(matches!(
+        missing,
+        ServerFrame::Error(error) if error.code == ErrorCode::Forbidden
+            && error.message == "peer review unavailable"
+    ));
+
     let approve = || RequestBody::DecidePeerTask {
         task,
         review,
@@ -1337,7 +1374,7 @@ async fn approve_on_original_connection(
     // Even a second local operator must not spend or invalidate this review.
     let stolen = support::ask(running, approve()).await;
     assert_eq!(error_code(&stolen), ErrorCode::Forbidden);
-    send(&mut owner, &request(2, approve())).await;
+    send(&mut owner, &request(3, approve())).await;
     match recv(&mut owner).await {
         ServerFrame::Response(answer) => assert_eq!(
             answer.body,
@@ -1348,8 +1385,29 @@ async fn approve_on_original_connection(
         ),
         other => panic!("expected an approval, got {other:?}"),
     }
-    send(&mut owner, &request(3, approve())).await;
+    assert_eq!(recorded_approval(running, task).await.0, review);
+    send(&mut owner, &request(4, approve())).await;
     assert_eq!(error_code(&recv(&mut owner).await), ErrorCode::Forbidden);
+}
+
+fn run_peer_server(
+    server: botd_server::Server,
+    root: tempfile::TempDir,
+    paths: botd_config::XdgPaths,
+) -> support::Running {
+    let live = server.live_keys();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(server.run(async {
+        let _ = stopped.await;
+    }));
+    support::Running {
+        _dir: root,
+        db: None,
+        paths,
+        stop: Some(stop),
+        task: Some(task),
+        live,
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1377,7 +1435,10 @@ async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() 
     let pair = LinkPair::new(&dir);
     let journal = tempfile::tempdir().unwrap();
     fs::set_permissions(journal.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let decisions = || Decisions::open(journal.path(), &pair.nas.authority).unwrap();
+    let local = pair.nas.authority.clone();
+    let decisions = || Decisions::open(journal.path(), &local).unwrap();
+    let history = |issuer, key| Decisions::open_history(journal.path(), &config, issuer, key);
+    assert!(history(local.issuer, local.key_fingerprint).is_err());
     let mut server = Server::start(&paths, &config, |ledger| {
         vec![support::fake_driver(ledger, None)]
     })
@@ -1402,23 +1463,40 @@ async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() 
     .await
     .unwrap();
 
-    let live = server.live_keys();
-    let (stop, stopped) = tokio::sync::oneshot::channel();
-    let task = tokio::spawn(server.run(async {
-        let _ = stopped.await;
-    }));
-    let running = support::Running {
-        _dir: root,
-        db: None,
-        paths,
-        stop: Some(stop),
-        task: Some(task),
-        live,
-    };
+    let running = run_peer_server(server, root, paths);
     approve_on_original_connection(&running, accepted.task, pair.attempt().scope, &work).await;
-    running.stop().await;
+    let recorded = recorded_approval(&running, accepted.task).await;
+    let support::Running {
+        _dir: root,
+        paths,
+        stop,
+        task,
+        live,
+        ..
+    } = running;
+    stop.unwrap().send(()).unwrap();
+    task.unwrap().await.unwrap();
+    drop(live);
     drop(desk);
+    drop(pair);
     assert_eq!(decisions().decision(accepted.task).unwrap(), Some(true));
+
+    // Reopen only the journal. No link or staged handoff is available.
+    let mut server = Server::start(&paths, &config, |ledger| {
+        vec![support::fake_driver(ledger, None)]
+    })
+    .await
+    .unwrap();
+    assert!(history(Uuid::now_v7(), local.key_fingerprint).is_err());
+    assert!(history(local.issuer, [21; 32]).is_err());
+    drop(
+        server
+            .peer_reviews(history(local.issuer, local.key_fingerprint).unwrap())
+            .unwrap(),
+    );
+    let restarted = run_peer_server(server, root, paths);
+    assert_eq!(recorded_approval(&restarted, accepted.task).await, recorded);
+    restarted.stop().await;
     assert_eq!(sql.scalar("SELECT count(*) FROM peer_receipts"), "1");
     assert_eq!(
         sql.scalar("SELECT count(*) FROM events WHERE type = 'task_submitted'"),

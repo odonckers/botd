@@ -439,3 +439,9 @@ Only a local operator can request these methods. Paired connections, observers a
 These decisions record operator intent only. No tool, model, memory, result disclosure or execution permission is conveyed.
 
 A decision storage failure returns `internal` with no work content. Its outcome is unknown. Check the local journal before taking any further action. A refusal before recording returns `forbidden`.
+
+### Reconciling a peer decision
+
+Use `read_peer_decision` with a full task UUID on a new or existing local operator connection. It reads the authenticated operator's own final journal entry. The `peer_decision_status` response contains only `task`, `review`, `approved` and `at` (Unix milliseconds). Compare the review UUID with the one shown before deciding to identify the exact answer. A different UUID identifies a different review of this task. No caller can supply the operator address. A missing or inaccessible record returns the same generic refusal as unavailable review. If the journal cannot be read reliably, report an unknown outcome. Absence or an error never establishes denial or permits a retry.
+
+This read neither creates nor spends a challenge. It works after restart without a live link and reveals no task content or current access. It does not permit dispatch. As with review, refuse all paired TCP, observer and agent connections.

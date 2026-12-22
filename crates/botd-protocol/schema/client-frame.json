@@ -1395,6 +1395,23 @@
       "description": "What a request asks for. Its `method` names it.\n\nA server answers a request whose method it does not know with an\n`unknown_method` error under the request's id, and one whose fields do\nnot fit its method with `malformed`, and keeps the connection open.",
       "oneOf": [
         {
+          "description": "Local operator history, with no remote access or action.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "read_peer_decision"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "method",
+            "task"
+          ]
+        },
+        {
           "description": "Local operator only. No side effects or remote lookup.",
           "type": "object",
           "properties": {

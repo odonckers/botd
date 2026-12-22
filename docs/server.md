@@ -25,3 +25,16 @@ The standalone [memd](./architecture.md#memd) program is named `botd-mem`. Run `
 ## Inspect and recover
 
 Follow [one turn through the system](./turn-lifecycle.md) to distinguish an approval wait from a failed tool call. Before upgrading, [back up the database and attachments](./backup.md) and check [what the backup leaves out](./backup.md#what-a-backup-does-not-hold). Back up memories separately with `botd-mem backup` and protect copies as private data.
+
+## Recover a local peer decision
+
+After losing a decision reply, run `botd peer-review <task-uuid> --status` on the receiving host. Compare the returned review UUID with the one shown when you answered. An unavailable status is inconclusive. Do not resend the answer. The record describes operator intent only and cannot start work.
+
+If the receiving service is offline, an operator with the existing private journal can attach it for historical reads when starting the foreground server. Use the same account, profile and daemon name. Use the receiver issuer UUID and 64 hexadecimal digits of the receiver key fingerprint from the trusted enrollment record. Never take identity values from a remote request.
+
+```sh
+botd serve --peer-history "$JOURNAL_DIRECTORY" \
+  --peer-issuer "$RECEIVER_UUID" --peer-key "$RECEIVER_KEY_SHA256"
+```
+
+The directory must have mode 0700 with the original `decisions.json` and no other writer. All three flags are required together. The daemon refuses a missing journal or mismatched authority. This attaches only the decision history. Normal server settings, including any configured listeners and harnesses, still apply. It does not open a peer listener or accept new peer work. The default startup leaves the journal detached.

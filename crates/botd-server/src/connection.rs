@@ -157,7 +157,8 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
         RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
         RequestBody::AgentCommand { .. } => role == Role::Agent,
-        RequestBody::ReviewPeerTask { .. }
+        RequestBody::ReadPeerDecision { .. }
+        | RequestBody::ReviewPeerTask { .. }
         | RequestBody::DecidePeerTask { .. }
         | RequestBody::SubscribeManagement { .. }
         | RequestBody::ThreadCommand { .. }
@@ -435,7 +436,9 @@ async fn read(
                 if paired
                     && matches!(
                         body,
-                        RequestBody::ReviewPeerTask { .. } | RequestBody::DecidePeerTask { .. }
+                        RequestBody::ReadPeerDecision { .. }
+                            | RequestBody::ReviewPeerTask { .. }
+                            | RequestBody::DecidePeerTask { .. }
                     )
                 {
                     outbox
@@ -663,9 +666,9 @@ async fn request(
 ) -> ServerFrame {
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
     match body {
-        body @ (RequestBody::ReviewPeerTask { .. } | RequestBody::DecidePeerTask { .. }) => {
-            peer_review(context, state, id, by, body).await
-        }
+        body @ (RequestBody::ReadPeerDecision { .. }
+        | RequestBody::ReviewPeerTask { .. }
+        | RequestBody::DecidePeerTask { .. }) => peer_review(context, state, id, by, body).await,
         RequestBody::ListContacts => contacts(context, id, None).await,
         RequestBody::ResolveContact { address } => contacts(context, id, Some(address)).await,
         RequestBody::SubscribeManagement { subscription } => {

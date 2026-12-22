@@ -21,7 +21,7 @@ fn main() -> ExitCode {
         Command::Restore(_) => Some("restore"),
         Command::Bridge(_) => Some("bridge"),
         Command::Host(_) => Some("host add"),
-        Command::Serve => Some("serve"),
+        Command::Serve(_) => Some("serve"),
         Command::Service(_) => Some("service"),
         Command::Status => Some("status"),
         _ => None,
@@ -32,7 +32,7 @@ fn main() -> ExitCode {
         return code;
     }
     match cli.command {
-        Command::Serve => serve::serve(&cli.config),
+        Command::Serve(args) => serve::serve(&args, &cli.config),
         Command::Service(command) => service::service(&command, &cli.config),
         Command::Status => status::status(&cli.config),
         Command::Bridge(args) => bridge::bridge(&args, &cli.config),
@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         Command::Tasks(args) => tasks::list(&args, &cli.config),
         Command::Task(args) => tasks::show(args, &cli.config),
         Command::Decide(args) => decisions::decide(args, &cli.config),
-        Command::PeerReview { task } => decisions::peer_review(task, &cli.config),
+        Command::PeerReview { task, status } => decisions::peer_review(task, status, &cli.config),
         Command::Memory(args) => memory::memory(args, &cli.config),
         Command::Log(args) => log::log(*args, &cli.config),
         Command::Backup(args) => backup::backup(&args, &cli.config),

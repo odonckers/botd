@@ -42,7 +42,7 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     /// Run the server in the foreground.
-    Serve,
+    Serve(crate::serve::Serve),
     /// Install the server as a user service.
     #[command(subcommand)]
     Service(service::Service),
@@ -80,6 +80,10 @@ pub enum Command {
     PeerReview {
         /// Full task UUID supplied by the receiving daemon.
         task: botd_client::domain::TaskId,
+        /// Read your recorded decision without prompting. Compare the review UUID
+        /// with the one shown before deciding. An error leaves the outcome unknown.
+        #[arg(long)]
+        status: bool,
     },
     /// See and fix what a bot remembers.
     Memory(memory::MemoryArgs),

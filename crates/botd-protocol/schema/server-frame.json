@@ -3976,6 +3976,35 @@
       "description": "What a request got. Its `kind` matches the request's method.",
       "oneOf": [
         {
+          "description": "Recorded intent only. The review identifies the decision attempt.",
+          "type": "object",
+          "properties": {
+            "approved": {
+              "type": "boolean"
+            },
+            "at": {
+              "$ref": "#/$defs/Timestamp"
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_decision_status"
+            },
+            "review": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "kind",
+            "task",
+            "review",
+            "approved",
+            "at"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "brief": {

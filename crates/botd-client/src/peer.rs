@@ -1,10 +1,21 @@
 //! Local, connection-bound review of staged handoffs.
 
-use botd_domain::{Address, CommandId, TaskId};
+use botd_domain::{Address, CommandId, TaskId, Timestamp};
 use botd_protocol::{ErrorCode, RequestBody, ResponseBody, Role};
 use tokio::sync::watch;
 
 use crate::{Client, CommandError, Status};
+
+/// The local operator's recorded intent. This grants no execution rights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PeerDecisionStatus {
+    pub task: TaskId,
+    /// Compare with [`PeerTaskReview::review_id`] to identify the exact review.
+    pub review: CommandId,
+    pub approved: bool,
+    /// Unix milliseconds when the decision was recorded.
+    pub at: Timestamp,
+}
 
 /// Untrusted content. Show it only to the operator, with terminal escapes quoted.
 pub struct PeerTaskDetails {
@@ -27,8 +38,7 @@ pub struct PeerTaskReview<'a> {
 }
 
 impl Client {
-    /// Requests a private preview on a local operator connection.
-    pub async fn review_peer_task(&self, task: TaskId) -> Result<PeerTaskReview<'_>, CommandError> {
+    fn peer_connection(&self) -> Result<watch::Receiver<Status>, CommandError> {
         let mut connection = self.status();
         let Status::Connected { role, .. } = *connection.borrow_and_update() else {
             return Err(CommandError::NotConnected);
@@ -39,6 +49,48 @@ impl Client {
                 message: "peer review requires a local operator".into(),
             });
         }
+        Ok(connection)
+    }
+
+    /// Read this operator's final decision without creating or consuming a review.
+    /// An error never establishes denial or permits a retry of the decision.
+    pub async fn read_peer_decision(
+        &self,
+        task: TaskId,
+    ) -> Result<PeerDecisionStatus, CommandError> {
+        let connection = self.peer_connection()?;
+        let response = self
+            .request_on(RequestBody::ReadPeerDecision { task }, connection.clone())
+            .await;
+        if connection.has_changed().unwrap_or(true) {
+            return Err(CommandError::OutcomeUnknown);
+        }
+        match response {
+            Ok(ResponseBody::PeerDecisionStatus {
+                task: received,
+                review,
+                approved,
+                at,
+            }) if received == task && !review.as_uuid().is_nil() && at.0 >= 0 => {
+                Ok(PeerDecisionStatus {
+                    task,
+                    review,
+                    approved,
+                    at,
+                })
+            }
+            Err(CommandError::Server {
+                code: ErrorCode::Internal,
+                ..
+            })
+            | Ok(_) => Err(CommandError::OutcomeUnknown),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Requests a private preview on a local operator connection.
+    pub async fn review_peer_task(&self, task: TaskId) -> Result<PeerTaskReview<'_>, CommandError> {
+        let connection = self.peer_connection()?;
         let response = self
             .request_on(RequestBody::ReviewPeerTask { task }, connection.clone())
             .await?;
@@ -78,6 +130,11 @@ impl Client {
 }
 
 impl PeerTaskReview<'_> {
+    /// Show before deciding so a lost answer can be reconciled with [`Client::read_peer_decision`].
+    pub fn review_id(&self) -> CommandId {
+        self.review
+    }
+
     /// The exact request this decision will address.
     pub fn details(&self) -> &PeerTaskDetails {
         &self.details

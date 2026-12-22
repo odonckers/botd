@@ -4,7 +4,7 @@
 .SH NAME
 botd\-serve \- Run the server in the foreground
 .SH SYNOPSIS
-\fBbotd serve\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBbotd serve\fR [\fB\-c \fR] [\fB\-\-peer\-history\fR] [\fB\-\-host\fR] [\fB\-\-peer\-issuer\fR] [\fB\-\-peer\-key\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
 Run the server in the foreground
 .SH OPTIONS
@@ -12,8 +12,17 @@ Run the server in the foreground
 \fB\-c\fR \fI<KEY=VALUE>\fR
 Set a configuration key for this run, as `table.key=value`. Repeatable
 .TP
+\fB\-\-peer\-history\fR \fI<DIRECTORY>\fR
+Attach an existing private peer decision directory for historical reads
+.TP
 \fB\-\-host\fR \fI<NAME>\fR
 Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-peer\-issuer\fR \fI<UUID>\fR
+Receiver issuer UUID from the trusted enrollment record
+.TP
+\fB\-\-peer\-key\fR \fI<SHA256>\fR
+Pinned receiver public key fingerprint as 64 hexadecimal digits
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help
