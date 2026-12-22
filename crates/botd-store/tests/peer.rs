@@ -333,3 +333,65 @@ fn invalid_peer_text_never_reaches_the_task_log() {
     }
     assert!(load(&mut store).bot().unwrap().tasks().is_empty());
 }
+
+#[test]
+fn recovery_preserves_the_issuer_parent_and_full_hop_count() {
+    let db = declared();
+    let mut store = open(&db);
+    let first = request(11);
+    let other = request(12);
+    for work in [&first, &other] {
+        let state = load(&mut store);
+        store
+            .commit_peer_task(work, state, submission(work))
+            .unwrap();
+    }
+    drop(store);
+    let mut store = open(&db);
+    store.rebuild().unwrap();
+    for work in [&first, &other] {
+        let source = store
+            .peer_source(work.local_command(), BUILDER, work.task_id())
+            .unwrap();
+        assert_eq!(source.delivery, work.delivery);
+        assert_eq!(source.scope, work.scope);
+        assert_eq!(source.parent, work.parent);
+        assert_eq!(source.hops.get(), 2);
+    }
+    for (command, bot, task) in [
+        (first.local_command(), BUILDER, other.task_id()),
+        (other.local_command(), BUILDER, first.task_id()),
+        (first.local_command(), BotId::from_u128(4), first.task_id()),
+        (CommandId::from_u128(1), BUILDER, first.task_id()),
+        (first.delivery.command, BUILDER, first.task_id()),
+    ] {
+        assert!(store.peer_source(command, bot, task).is_err());
+    }
+}
+
+#[test]
+fn altered_mapping_rolls_back_instead_of_acknowledging_the_task() {
+    let db = declared();
+    let direct = db.session();
+    direct.execute(
+        "CREATE FUNCTION alter_peer_record() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN NEW.request = replace(NEW.request, 'Run checks', 'Changed'); RETURN NEW; END $$;
+         CREATE TRIGGER alter_peer_record BEFORE INSERT ON peer_receipts
+            FOR EACH ROW EXECUTE FUNCTION alter_peer_record()",
+    );
+    let work = request(11);
+    let mut store = open(&db);
+    let state = load(&mut store);
+    let before = high_water(&mut store);
+    assert!(
+        store
+            .commit_peer_task(&work, state, submission(&work))
+            .is_err()
+    );
+    assert_eq!(high_water(&mut store), before);
+    assert_eq!(
+        direct.scalar("SELECT count(*)::text FROM peer_receipts"),
+        "0"
+    );
+    assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), []);
+}

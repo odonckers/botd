@@ -3,11 +3,14 @@
 use std::fmt;
 
 use botd_domain::federation::{Action, Delivery, Scope, Subject};
-use botd_domain::{BotEngineCommand, BotEvent, BotStream, CommandId, StreamId, TaskId, Via};
+use botd_domain::{
+    BotEngineCommand, BotEvent, BotId, BotStream, CommandId, Event, Hops, Origin, Sequence,
+    StreamId, TaskId, Via,
+};
 use uuid::Uuid;
 
 use super::{Store, commit_batch};
-use crate::codec::{json, params};
+use crate::codec::{from_json, json, params, parse};
 use crate::{Batch, CommitError, Committed, Decision, Outcome, StoreError, read};
 
 /// One admitted handoff. Reconstruct only from the resolved scope, never a
@@ -42,6 +45,14 @@ impl PeerTask {
     }
 
     fn check(&self, state: &BotStream, batch: &Batch<BotEvent>) -> Result<(), PeerCommitError> {
+        self.check_origin(state.id(), &batch.origin)?;
+        if batch.command != self.local_command() {
+            return Err(PeerCommitError::Invalid);
+        }
+        Ok(())
+    }
+
+    fn check_origin(&self, bot: BotId, origin: &Origin) -> Result<(), PeerCommitError> {
         let scope = &self.scope;
         let target = scope.recipient.address.daemon_name();
         scope
@@ -65,12 +76,11 @@ impl PeerTask {
             || self.title.chars().count() > botd_domain::TITLE_LIMIT
             || self.brief.chars().count() > botd_domain::TEXT_LIMIT
             || self.parent.is_some_and(|id| id.as_uuid().is_nil())
-            || scope.recipient.principal.subject != Subject::Bot(state.id())
-            || batch.command != self.local_command()
-            || !batch.origin.author().is_daemon()
-            || batch.origin.author().daemon_name() != target
-            || !matches!(batch.origin.via(), Via::Daemon)
-            || batch.origin.on_behalf_of() != chain
+            || scope.recipient.principal.subject != Subject::Bot(bot)
+            || !origin.author().is_daemon()
+            || origin.author().daemon_name() != target
+            || !matches!(origin.via(), Via::Daemon)
+            || origin.on_behalf_of() != chain
         {
             return Err(PeerCommitError::Invalid);
         }
@@ -203,15 +213,116 @@ impl Store {
         }
         request.check_fresh(&state, &batch)?;
         let committed = commit_batch(&mut tx, &self.sink, state, batch)?;
-        let inserted = tx.execute(
+        let inserted = tx.query_one(
             "INSERT INTO peer_receipts (issuer,remote_command,local_command,task_id,request)
-             VALUES ($1,$2,$3,$4,$5)",
+             VALUES ($1,$2,$3,$4,$5)
+             RETURNING issuer = $1 AND remote_command = $2 AND local_command = $3
+                       AND task_id = $4 AND request = $5",
             params![issuer, remote, local, task, body],
         )?;
-        if inserted != 1 {
-            return Err(StoreError::corrupt("peer receipt insert did not persist one row").into());
+        if !inserted.try_get::<_, bool>(0)? {
+            return Err(StoreError::corrupt("peer receipt changed during insert").into());
         }
         tx.commit()?;
         Ok(committed)
+    }
+}
+
+/// Historical attribution only. Reauthorize against the current route before use.
+#[derive(Debug, Eq, PartialEq)]
+pub struct PeerSource {
+    pub delivery: Delivery,
+    pub scope: Scope,
+    /// Qualified by the sender in delivery. Never a local parent.
+    pub parent: Option<TaskId>,
+    pub hops: Hops,
+}
+
+impl Store {
+    /// Resolve known peer work. Missing evidence cannot turn it into local work.
+    pub fn peer_source(
+        &mut self,
+        command: CommandId,
+        bot: BotId,
+        task: TaskId,
+    ) -> Result<PeerSource, StoreError> {
+        let invalid = || StoreError::corrupt("inconsistent peer task source");
+        self.read(|reader| {
+            let row = reader
+                .tx
+                .query_opt(
+                    "SELECT issuer, remote_command, request, task_id FROM peer_receipts
+                 WHERE local_command = $1",
+                    params![command.to_string()],
+                )?
+                .ok_or_else(invalid)?;
+            let delivery = Delivery {
+                issuer: parse(&row, 0)?,
+                command: parse(&row, 1)?,
+            };
+            let (version, scope, parent, title, brief): (
+                u8,
+                Scope,
+                Option<TaskId>,
+                String,
+                String,
+            ) = from_json(&row, 2).map_err(|_| invalid())?;
+            let request = PeerTask {
+                delivery,
+                scope,
+                parent,
+                title,
+                brief,
+            };
+            if version != 1
+                || request.local_command() != command
+                || request.task_id() != task
+                || row.try_get::<_, &str>(3)? != task.to_string()
+                || request.canonical()? != row.try_get::<_, &str>(2)?
+            {
+                return Err(invalid());
+            }
+            let receipt = reader.receipt(command)?.ok_or_else(invalid)?;
+            let Outcome::Accepted { events } = receipt.outcome else {
+                return Err(invalid());
+            };
+            if receipt.stream != StreamId::Bot(bot)
+                || events.start.0.checked_add(1) != Some(events.end.0)
+            {
+                return Err(invalid());
+            }
+            let before = Sequence(events.start.0.checked_sub(1).ok_or_else(invalid)?);
+            let record = reader
+                .events_after(Some(before), 1)?
+                .pop()
+                .ok_or_else(invalid)?;
+            request
+                .check_origin(bot, record.origin.as_ref().ok_or_else(invalid)?)
+                .map_err(|_| invalid())?;
+            let expected = BotEvent::TaskSubmitted {
+                task,
+                title: request.title,
+                brief: request.brief,
+                project: None,
+            };
+            if record.sequence != events.start
+                || record.command != command
+                || record.recorded_at != receipt.recorded_at
+                || record.event
+                    != (Event::Bot {
+                        bot,
+                        event: expected,
+                    })
+            {
+                return Err(invalid());
+            }
+            let hops = Hops::new(u32::try_from(request.scope.bots.len()).map_err(|_| invalid())?);
+            Ok(PeerSource {
+                delivery,
+                scope: request.scope,
+                parent,
+                hops,
+            })
+        })
     }
 }

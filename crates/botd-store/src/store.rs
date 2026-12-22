@@ -1,6 +1,6 @@
 //! Opening the database, committing batches and rebuilding read models.
 mod peer;
-pub use peer::{PeerCommitError, PeerTask};
+pub use peer::{PeerCommitError, PeerSource, PeerTask};
 
 use std::path::Path;
 

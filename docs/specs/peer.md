@@ -74,3 +74,9 @@ The caller holds current authorization through commit and rechecks it before dis
 Serialize writers on the existing database write lock. Compare immutable content before taking the normal command receipt shortcut. A different request under the same key is a conflict even if the stream matches. A pre-existing unrelated local command cannot become a peer receipt. A fresh successful submission must commit the peer record, local receipt, task event, read model and supplied effects in one transaction. A retry returns the original outcome and queues no additional work. Failed admission and invalid batches create no peer receipt.
 
 This storage interface records a local receiver daemon acting for the verified remote person and ordered sender bots. The qualified remote origin is retained in the peer receipt. Full link attribution in the event vocabulary, carrying the hop count into subsequent work, policy enforcement at the engine boundary and outcome routing must be integrated before executing incoming tasks.
+
+### Recovering the source of a peer task
+
+An engine recovering peer work supplies the local submission command, bot and task from its durable records. Resolve all three in one store snapshot. Check the canonical request version, derived identifiers, receiving bot, command receipt, submitted task event and recorded acting chain before returning the source. A missing, malformed or contradictory mapping stops recovery. Never fall back to a local handoff.
+
+Recover the original delivery, resolved scope, remote parent and incoming hop count. The remote parent belongs to the sending issuer. The incoming count is the number of bots in the validated path. This evidence conveys no permission to execute or return results. Authenticate the route and apply current policy separately. Keep task content out of the returned routing information.
