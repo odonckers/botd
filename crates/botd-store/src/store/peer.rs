@@ -1,8 +1,8 @@
 //! A peer task's immutable identity and the local receipt it owns.
-//! The caller holds the authorization guards through commit and disclosure.
+//! Acquire authorization after the writer lock. Recheck before disclosure.
 use std::fmt;
 
-use botd_domain::federation::{Action, Delivery, Scope, Subject};
+use botd_domain::federation::{Action, Delivery, Denial, Scope, Subject};
 use botd_domain::{
     BotEngineCommand, BotEvent, BotId, BotStream, CommandId, Event, Hops, Origin, Sequence,
     StreamId, TaskId, Via,
@@ -123,6 +123,8 @@ impl PeerTask {
 
 #[derive(Debug)]
 pub enum PeerCommitError {
+    /// Local audit detail. Never report this reason to the remote caller.
+    Denied(Denial),
     /// A delivery key was reused with different content, or a local id is occupied.
     Conflict,
     /// Invalid path, local decision or recipient.
@@ -133,6 +135,7 @@ pub enum PeerCommitError {
 impl fmt::Display for PeerCommitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Denied(_) => f.write_str("peer task denied"),
             Self::Conflict => f.write_str("peer delivery conflicts with an existing receipt"),
             Self::Invalid => f.write_str("invalid peer task submission"),
             Self::Commit(error) => error.fmt(f),
@@ -158,13 +161,17 @@ impl From<postgres::Error> for PeerCommitError {
 
 impl Store {
     /// Commit an admitted peer task with its origin mapping and effects.
-    /// Hold the enrollment and policy guards through this call. A duplicate
+    /// Acquire current enrollment and policy guards without blocking after the
+    /// database writer lock. Check the authenticated frame, exact request and
+    /// current time under those guards at entry and before commit. A duplicate
     /// returns the supplied stream unchanged, as in [`Self::commit`].
-    pub fn commit_peer_task(
+    pub fn commit_peer_task<G>(
         &mut self,
         request: &PeerTask,
         state: BotStream,
         batch: Batch<BotEvent>,
+        acquire: impl FnOnce() -> Result<G, Denial>,
+        check: impl Fn(&G, &PeerTask) -> Result<(), Denial>,
     ) -> Result<Committed<BotStream>, PeerCommitError> {
         request.check(&state, &batch)?;
         let issuer = request.delivery.issuer.to_string();
@@ -175,6 +182,8 @@ impl Store {
         // Take the same writer lock as every ordinary commit before checking
         // either namespace. Never deduplicate on the recipient stream alone.
         let mut tx = self.conn.begin_write()?;
+        let guard = acquire().map_err(PeerCommitError::Denied)?;
+        check(&guard, request).map_err(PeerCommitError::Denied)?;
         if let Some(row) = tx.query_opt(
             "SELECT local_command, task_id, request FROM peer_receipts
              WHERE issuer = $1 AND remote_command = $2",
@@ -192,6 +201,7 @@ impl Store {
             {
                 return Err(StoreError::corrupt("inconsistent peer receipt").into());
             }
+            check(&guard, request).map_err(PeerCommitError::Denied)?;
             tx.commit()?;
             return Ok(Committed {
                 state,
@@ -223,6 +233,7 @@ impl Store {
         if !inserted.try_get::<_, bool>(0)? {
             return Err(StoreError::corrupt("peer receipt changed during insert").into());
         }
+        check(&guard, request).map_err(PeerCommitError::Denied)?;
         tx.commit()?;
         Ok(committed)
     }

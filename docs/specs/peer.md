@@ -80,3 +80,9 @@ This storage interface records a local receiver daemon acting for the verified r
 An engine recovering peer work supplies the local submission command, bot and task from its durable records. Resolve all three in one store snapshot. Check the canonical request version, derived identifiers, receiving bot, command receipt, submitted task event and recorded acting chain before returning the source. A missing, malformed or contradictory mapping stops recovery. Never fall back to a local handoff.
 
 Recover the original delivery, resolved scope, remote parent and incoming hop count. The remote parent belongs to the sending issuer. The incoming count is the number of bots in the validated path. This evidence conveys no permission to execute or return results. Authenticate the route and apply current policy separately. Keep task content out of the returned routing information.
+
+### Authorization while waiting for a write
+
+Release the initial admission guard before queueing a write. The store takes its PostgreSQL writer lock first. Only then may the writer acquire the current enrollment and policy guard. A busy or unavailable guard must deny the operation without waiting for another store job. Never hold a service guard while waiting for a store job or network I/O.
+
+Under that guard, check the original authenticated request against current grants, actor bindings, policy generation and time before consulting a receipt. Compare the resolved delivery, complete scope and work to the queued request. Repeat the check with fresh time immediately before committing a new task or returning a duplicate. Failure rolls back all staged writes. Keep the guard through transaction completion. Check current authorization again before any external disclosure. Local audit records may distinguish reasons for denial. A peer must not learn whether a refused command already exists.

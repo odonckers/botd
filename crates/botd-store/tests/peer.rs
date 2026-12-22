@@ -5,7 +5,7 @@ mod support;
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use botd_domain::federation::{Action, Actor, Delivery, Principal, Scope, Subject};
+use botd_domain::federation::{Action, Actor, Delivery, Denial, Principal, Scope, Subject};
 use botd_domain::{
     Address, BotEngineCommand, BotEvent, BotId, BotStream, CommandId, DaemonName, StreamId, TaskId,
     ThreadSpec,
@@ -102,7 +102,7 @@ fn lost_ack_after_reopen_replays_only_the_original_request() {
     let mut store = open(&db);
     let state = load(&mut store);
     let first = store
-        .commit_peer_task(&work, state, submission(&work))
+        .commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(()))
         .unwrap();
     assert!(!first.duplicate);
     let through = high_water(&mut store);
@@ -111,7 +111,7 @@ fn lost_ack_after_reopen_replays_only_the_original_request() {
     let mut store = open(&db);
     let state = load(&mut store);
     let again = store
-        .commit_peer_task(&work, state, submission(&work))
+        .commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(()))
         .unwrap();
     assert!(again.duplicate);
     assert_eq!(again.outcome, first.outcome);
@@ -122,7 +122,13 @@ fn lost_ack_after_reopen_replays_only_the_original_request() {
     for conflict in [changed, reparented] {
         let state = load(&mut store);
         assert!(matches!(
-            store.commit_peer_task(&conflict, state, submission(&conflict)),
+            store.commit_peer_task(
+                &conflict,
+                state,
+                submission(&conflict),
+                || Ok(()),
+                |(), _| Ok(())
+            ),
             Err(PeerCommitError::Conflict)
         ));
     }
@@ -138,7 +144,7 @@ fn lost_ack_after_reopen_replays_only_the_original_request() {
     let state = load(&mut store);
     assert!(
         !store
-            .commit_peer_task(&other, state, submission(&other))
+            .commit_peer_task(&other, state, submission(&other), || Ok(()), |(), _| Ok(()))
             .unwrap()
             .duplicate
     );
@@ -166,7 +172,7 @@ fn concurrent_retries_commit_one_task_and_one_effect() {
             let work = request(11);
             start.wait();
             let result = store
-                .commit_peer_task(&work, state, submission(&work))
+                .commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(()))
                 .unwrap();
             (result.duplicate, result.outcome)
         })
@@ -207,7 +213,7 @@ fn invalid_batches_leave_no_receipt_task_or_effect() {
     ] {
         let state = load(&mut store);
         assert!(matches!(
-            store.commit_peer_task(&work, state, invalid),
+            store.commit_peer_task(&work, state, invalid, || Ok(()), |(), _| Ok(())),
             Err(PeerCommitError::Invalid)
         ));
     }
@@ -223,7 +229,7 @@ fn invalid_batches_leave_no_receipt_task_or_effect() {
     assert!(state.bot().unwrap().tasks().is_empty());
     assert!(
         !store
-            .commit_peer_task(&other, state, submission(&other))
+            .commit_peer_task(&other, state, submission(&other), || Ok(()), |(), _| Ok(()))
             .unwrap()
             .duplicate
     );
@@ -246,7 +252,7 @@ fn losing_the_mapping_insert_rolls_back_the_whole_batch() {
     let state = load(&mut store);
     assert!(
         store
-            .commit_peer_task(&work, state, submission(&work))
+            .commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(()))
             .is_err()
     );
     drop(store);
@@ -268,7 +274,7 @@ fn losing_the_mapping_insert_rolls_back_the_whole_batch() {
     let state = load(&mut store);
     assert!(
         !store
-            .commit_peer_task(&work, state, submission(&work))
+            .commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(()))
             .unwrap()
             .duplicate
     );
@@ -284,7 +290,7 @@ fn an_existing_local_command_is_never_adopted_as_a_peer_delivery() {
     let (state, _) = commit(&mut store, state, submission(&work));
     let before = high_water(&mut store);
     assert!(matches!(
-        store.commit_peer_task(&work, state, submission(&work)),
+        store.commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(())),
         Err(PeerCommitError::Conflict)
     ));
     assert_eq!(high_water(&mut store), before);
@@ -310,7 +316,7 @@ fn an_unrelated_pending_effect_is_never_consumed_by_a_peer_delivery() {
     let before = store.read(|r| r.pending_effects(None, 10)).unwrap();
     assert_eq!(before.len(), 1);
     assert!(matches!(
-        store.commit_peer_task(&work, state, submission(&work)),
+        store.commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(())),
         Err(PeerCommitError::Conflict)
     ));
     assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), before);
@@ -327,7 +333,7 @@ fn invalid_peer_text_never_reaches_the_task_log() {
         work.brief = brief.into();
         let state = load(&mut store);
         assert!(matches!(
-            store.commit_peer_task(&work, state, submission(&work)),
+            store.commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(())),
             Err(PeerCommitError::Invalid)
         ));
     }
@@ -343,7 +349,7 @@ fn recovery_preserves_the_issuer_parent_and_full_hop_count() {
     for work in [&first, &other] {
         let state = load(&mut store);
         store
-            .commit_peer_task(work, state, submission(work))
+            .commit_peer_task(work, state, submission(work), || Ok(()), |(), _| Ok(()))
             .unwrap();
     }
     drop(store);
@@ -385,7 +391,7 @@ fn altered_mapping_rolls_back_instead_of_acknowledging_the_task() {
     let before = high_water(&mut store);
     assert!(
         store
-            .commit_peer_task(&work, state, submission(&work))
+            .commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(()))
             .is_err()
     );
     assert_eq!(high_water(&mut store), before);
@@ -394,4 +400,109 @@ fn altered_mapping_rolls_back_instead_of_acknowledging_the_task() {
         "0"
     );
     assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), []);
+}
+
+#[test]
+fn revocation_while_waiting_for_the_writer_blocks_fresh_work_and_replay() {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    let db = declared();
+    let direct = db.session();
+    for existing in [false, true] {
+        let mut store = open(&db);
+        let work = request(11);
+        if existing {
+            let state = load(&mut store);
+            store
+                .commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(()))
+                .unwrap();
+        }
+        let state = load(&mut store);
+        let before = high_water(&mut store);
+        let access = Arc::new(Mutex::new(true));
+        let current = Arc::clone(&access);
+        direct.execute("BEGIN; LOCK TABLE botd_write_lock IN EXCLUSIVE MODE");
+        let writer = thread::spawn(move || {
+            store.commit_peer_task(
+                &work,
+                state,
+                submission(&work),
+                || current.try_lock().map_err(|_| Denial::ChangedPolicy),
+                |guard, _| {
+                    if **guard {
+                        Ok(())
+                    } else {
+                        Err(Denial::LinkAccess)
+                    }
+                },
+            )
+        });
+        let start = Instant::now();
+        while direct.scalar("SELECT count(*) FROM pg_locks WHERE relation='botd_write_lock'::regclass AND NOT granted") == "0" {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            thread::sleep(Duration::from_millis(5));
+        }
+        *access.try_lock().unwrap() = false;
+        direct.execute("COMMIT");
+        assert!(matches!(
+            writer.join().unwrap(),
+            Err(PeerCommitError::Denied(Denial::LinkAccess))
+        ));
+        let mut store = open(&db);
+        assert_eq!(high_water(&mut store), before);
+        assert_eq!(
+            store.read(|r| r.pending_effects(None, 10)).unwrap().len(),
+            usize::from(existing)
+        );
+    }
+}
+
+#[test]
+fn expiry_at_the_last_check_rolls_back_or_withholds_the_receipt() {
+    use std::cell::Cell;
+    let db = declared();
+    let mut store = open(&db);
+    let work = request(11);
+    for existing in [false, true] {
+        if existing {
+            let state = load(&mut store);
+            store
+                .commit_peer_task(&work, state, submission(&work), || Ok(()), |(), _| Ok(()))
+                .unwrap();
+        }
+        let state = load(&mut store);
+        let before = high_water(&mut store);
+        let checked = Cell::new(false);
+        let result = store.commit_peer_task(
+            &work,
+            state,
+            submission(&work),
+            || Ok(()),
+            |(), queued| {
+                assert_eq!(queued.delivery, work.delivery);
+                if checked.replace(true) {
+                    Err(Denial::BotAccess)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(PeerCommitError::Denied(Denial::BotAccess))
+        ));
+        assert_eq!(high_water(&mut store), before);
+        assert_eq!(
+            store.read(|r| r.pending_effects(None, 10)).unwrap().len(),
+            usize::from(existing)
+        );
+        assert_eq!(
+            store
+                .read(|r| r.receipt(work.local_command()))
+                .unwrap()
+                .is_some(),
+            existing
+        );
+    }
 }
