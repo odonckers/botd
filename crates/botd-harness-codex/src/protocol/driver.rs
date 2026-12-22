@@ -1,0 +1,473 @@
+//! One restricted App Server per profile. The only launcher is the offline fixture.
+use super::{Connection, Environment, Resume, State, known};
+use crate::{account, transport::Transport};
+use botd_harness::{
+    HarnessError, HarnessEvent, SESSION_EVENT_BUFFER, ThreadDisposition,
+    domain::{
+        ClosedStatus, Delta, DeltaChannel, HarnessContent, ItemOutcome, ThreadId, TurnId,
+        TurnOutcome,
+    },
+    ids,
+};
+use restricted::Restricted;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::{
+    collections::{HashMap, VecDeque},
+    time::Duration,
+};
+use tokio::time::timeout;
+
+mod approval;
+#[cfg(all(feature = "offline-codex", target_os = "macos"))]
+pub(crate) mod offline;
+mod restricted;
+mod runtime;
+
+type Result<T> = std::result::Result<T, HarnessError>;
+
+fn invalid() -> HarnessError {
+    HarnessError::Failed("unexpected Codex App Server response".into())
+}
+
+fn identity(value: &Value) -> Result<&str> {
+    value.as_str().filter(|s| known(s)).ok_or_else(invalid)
+}
+
+fn check_account(frame: &str, id: i64) -> Result<()> {
+    match account::status(frame, id)? {
+        account::Status::NotRequired => Ok(()),
+        account::Status::SignedOut => Err(HarnessError::SignInRequired),
+        _ => Err(invalid()),
+    }
+}
+
+struct Thread {
+    id: ThreadId,
+    connection: Connection,
+    running: Option<TurnId>,
+}
+
+#[derive(Default)]
+struct Routes {
+    threads: HashMap<String, Thread>,
+    events: VecDeque<HarnessEvent>,
+    expected_read: Option<(String, bool, String)>,
+}
+
+impl Routes {
+    fn bind(&mut self, id: ThreadId, connection: Connection) -> Result<String> {
+        let native = connection.thread.clone();
+        if self.threads.contains_key(&native) || self.threads.values().any(|t| t.id == id) {
+            return Err(invalid());
+        }
+        self.threads.insert(
+            native.clone(),
+            Thread {
+                id,
+                connection,
+                running: None,
+            },
+        );
+        Ok(native)
+    }
+
+    fn start(&mut self, native: &str, turn: TurnId, reply: &Value) -> Result<()> {
+        let thread = self.threads.get_mut(native).ok_or_else(invalid)?;
+        if reply["status"] != "inProgress" || !thread.connection.start_turn(identity(&reply["id"])?)
+        {
+            return Err(invalid());
+        }
+        thread.running = Some(turn);
+        self.events.push_back(HarnessEvent::TurnStarted {
+            thread: thread.id,
+            turn,
+        });
+        Ok(())
+    }
+
+    fn finish_read(&mut self, thread: ThreadId, turn: TurnId, item: &Value) -> Result<()> {
+        let (id, success, text) = self.expected_read.take().ok_or_else(invalid)?;
+        if item["id"] != id
+            || item["tool"] != "botd_read"
+            || item["arguments"] != json!({"path":"sample"})
+            || item["success"] != success
+            || !item["namespace"].is_null()
+        {
+            return Err(invalid());
+        }
+        self.events.push_back(HarnessEvent::Item {
+            thread,
+            turn,
+            item: ids::item(thread, turn, &id),
+            content: HarnessContent::Tool {
+                name: "botd_read".into(),
+                input: item["arguments"].clone(),
+            },
+            outcome: Some(ItemOutcome {
+                status: if success {
+                    ClosedStatus::Completed
+                } else {
+                    ClosedStatus::Failed
+                },
+                result: Some(botd_harness::domain::ItemResult::Tool {
+                    output: json!([{"type":"inputText","text":text}]),
+                    is_error: !success,
+                }),
+            }),
+        });
+        Ok(())
+    }
+
+    fn notify(&mut self, frame: &Value) -> Result<()> {
+        let method = identity(&frame["method"])?;
+        if !matches!(
+            method,
+            "item/agentMessage/delta" | "item/completed" | "turn/completed"
+        ) {
+            return Ok(());
+        }
+        let p = &frame["params"];
+        let Some(route) = self.threads.get_mut(identity(&p["threadId"])?) else {
+            return Ok(());
+        };
+        let State::Active { turn: native, .. } = &route.connection.state else {
+            return Ok(());
+        };
+        let completed = method == "turn/completed";
+        if identity(if completed {
+            &p["turn"]["id"]
+        } else {
+            &p["turnId"]
+        })? != native
+        {
+            return Ok(());
+        }
+        let thread = route.id;
+        let turn = route.running.ok_or_else(invalid)?;
+        let event = match method {
+            "item/agentMessage/delta" => HarnessEvent::Delta(Delta {
+                thread,
+                turn,
+                item: ids::item(thread, turn, identity(&p["itemId"])?),
+                channel: DeltaChannel::AssistantText,
+                text: p["delta"].as_str().ok_or_else(invalid)?.into(),
+            }),
+            "item/completed" => {
+                let item = &p["item"];
+                match identity(&item["type"])? {
+                    "userMessage" | "reasoning" => return Ok(()),
+                    "dynamicToolCall" => return self.finish_read(thread, turn, item),
+                    "agentMessage" => {}
+                    _ => return Err(invalid()),
+                }
+                HarnessEvent::Item {
+                    thread,
+                    turn,
+                    item: ids::item(thread, turn, identity(&item["id"])?),
+                    content: HarnessContent::AssistantMessage {
+                        text: item["text"].as_str().ok_or_else(invalid)?.into(),
+                    },
+                    outcome: Some(ItemOutcome {
+                        status: ClosedStatus::Completed,
+                        result: None,
+                    }),
+                }
+            }
+            _ => {
+                if self.expected_read.is_some() {
+                    return Err(invalid());
+                }
+                let outcome = match identity(&p["turn"]["status"])? {
+                    "completed" => TurnOutcome::Completed,
+                    "interrupted" => TurnOutcome::Interrupted,
+                    "failed" => TurnOutcome::Failed {
+                        message: "Codex turn failed".into(),
+                    },
+                    _ => return Err(invalid()),
+                };
+                route.connection.end_turn();
+                route.running = None;
+                HarnessEvent::TurnEnded {
+                    thread,
+                    turn,
+                    outcome,
+                    disposition: ThreadDisposition::Reusable,
+                    prompt_dropped: false,
+                }
+            }
+        };
+        self.events.push_back(event);
+        Ok(())
+    }
+
+    fn retire(&mut self) {
+        for (_, thread) in self.threads.drain() {
+            if let Some(turn) = thread.running {
+                self.events.push_back(HarnessEvent::TurnEnded {
+                    thread: thread.id,
+                    turn,
+                    disposition: ThreadDisposition::Broken,
+                    prompt_dropped: false,
+                    outcome: TurnOutcome::Failed {
+                        message: "Codex App Server stopped. Retry the turn.".into(),
+                    },
+                });
+            }
+        }
+    }
+}
+
+struct Profile {
+    transport: Transport,
+    restriction: Arc<Restricted>,
+    id: i64,
+    routes: Routes,
+    pending: Option<approval::Pending>,
+}
+
+impl Profile {
+    async fn launch(restriction: Arc<Restricted>) -> Result<Self> {
+        let transport = restriction.spawn().await?;
+        let mut profile = Self {
+            transport,
+            restriction,
+            id: 0,
+            routes: Routes::default(),
+            pending: None,
+        };
+        profile
+            .call(
+                "initialize",
+                json!({
+                    "clientInfo":{"name":"botd","version":env!("CARGO_PKG_VERSION")},
+                    "capabilities":{"experimentalApi":true}
+                }),
+            )
+            .await?;
+        profile
+            .transport
+            .send(r#"{"method":"initialized"}"#)
+            .await?;
+        let id = profile.id + 1;
+        let raw = profile.exchange(account::request(id)).await?;
+        check_account(&raw, id)?;
+        Ok(profile)
+    }
+
+    async fn retire(&mut self) {
+        if let Some(p) = self.pending.take() {
+            self.routes.events.push_back(p.withdrawn());
+        }
+        self.routes.retire();
+        self.transport.shutdown().await;
+    }
+
+    async fn exchange(&mut self, frame: Value) -> Result<String> {
+        self.id += 1;
+        let rpc = async {
+            self.transport.send(&frame.to_string()).await?;
+            loop {
+                let raw = self.transport.receive().await?;
+                let msg: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+                if msg.get("id").is_some() {
+                    if msg["id"] != self.id
+                        || !msg["result"].is_object()
+                        || msg.get("error").is_some()
+                    {
+                        return Err(invalid());
+                    }
+                    return Ok(raw);
+                }
+                // Until turn/start confirms the native ID, an early item
+                // cannot be attributed. Never silently lose its completion.
+                if frame["method"] == "turn/start"
+                    && msg["params"]["threadId"] == frame["params"]["threadId"]
+                    && matches!(
+                        msg["method"].as_str(),
+                        Some("item/agentMessage/delta" | "item/completed" | "turn/completed")
+                    )
+                {
+                    return Err(invalid());
+                }
+                self.routes.notify(&msg)?;
+                if self.routes.events.len() >= SESSION_EVENT_BUFFER {
+                    return Err(invalid());
+                }
+            }
+        };
+        let result = timeout(Duration::from_secs(15), rpc)
+            .await
+            .unwrap_or(Err(HarnessError::SessionStopped));
+        if result.is_err() {
+            self.retire().await;
+        }
+        result
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let raw = self
+            .exchange(json!({"id":self.id+1,"method":method,"params":params}))
+            .await?;
+        serde_json::from_str(&raw).map_err(|_| invalid())
+    }
+
+    async fn create(&mut self, id: ThreadId, ephemeral: bool) -> Result<String> {
+        let mut params = self.settings(ephemeral);
+        if ephemeral {
+            params["isolatedDynamicTools"] = json!(true);
+            params["dynamicTools"] = json!([]);
+            params["selectedCapabilityRoots"] = json!([]);
+            params["baseInstructions"] = json!("Answer in text.");
+            params["developerInstructions"] = json!("No tools.");
+        }
+        if self.restriction.sample.is_some() {
+            params["dynamicTools"] = json!([{
+                "type":"function","name":"botd_read","description":"Read the test sample",
+                "inputSchema":{"type":"object","additionalProperties":false,
+                    "required":["path"],"properties":{"path":{"type":"string","enum":["sample"]}}}
+            }]);
+        }
+        self.bind_new(id, params).await
+    }
+
+    fn settings(&self, ephemeral: bool) -> Value {
+        json!({
+            "cwd":self.restriction.home(),"model":"gpt-5.4","ephemeral":ephemeral,
+            "approvalPolicy":"untrusted","approvalsReviewer":"user",
+            "sandbox":"read-only","environments":[]
+        })
+    }
+
+    async fn bind_new(&mut self, id: ThreadId, params: Value) -> Result<String> {
+        let request_id = self.id + 1;
+        let raw = self
+            .exchange(json!({"id":request_id,"method":"thread/start","params":params}))
+            .await?;
+        let reply: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let native = identity(&reply["result"]["thread"]["id"])?;
+        let guard = Resume {
+            id: request_id,
+            thread: native.into(),
+        };
+        self.routes
+            .bind(id, guard.finish(&raw).ok_or_else(invalid)?)
+    }
+
+    async fn resume(&mut self, id: ThreadId, native: &str) -> Result<String> {
+        if self.routes.threads.contains_key(native) {
+            return Err(invalid());
+        }
+        let (guard, frame) = Resume::request(self.id + 1, native).ok_or_else(invalid)?;
+        let raw = self.exchange(frame).await?;
+        let thread = guard.checked(&raw).ok_or_else(invalid)?;
+        let connection = match thread.environments.as_slice() {
+            [] => guard.finish(&raw),
+            [
+                Environment {
+                    id: environment_id,
+                    cwd,
+                    runtime_workspace_roots,
+                },
+            ] if environment_id == "local"
+                && cwd == self.restriction.home()
+                && runtime_workspace_roots.as_slice() == [self.restriction.home()] =>
+            {
+                // This home is OS-confined before the first RPC. Never bind the
+                // restored thread. Require a separate full, strict resume reply.
+                self.call(
+                    "thread/settings/update",
+                    json!({"threadId":native,"environments":[]}),
+                )
+                .await?;
+                let (second, frame) = Resume::request(self.id + 1, native).ok_or_else(invalid)?;
+                second.finish(&self.exchange(frame).await?)
+            }
+            _ => None,
+        };
+        self.routes.bind(id, connection.ok_or_else(invalid)?)
+    }
+
+    async fn start(&mut self, native: &str, turn: TurnId, text: &str) -> Result<()> {
+        if self
+            .routes
+            .threads
+            .get(native)
+            .is_none_or(|t| t.running.is_some())
+        {
+            return Err(invalid());
+        }
+        let reply = self
+            .call(
+                "turn/start",
+                json!({"threadId":native,"environments":[],"input":[{"type":"text","text":text}]}),
+            )
+            .await?;
+        if let Err(err) = self.routes.start(native, turn, &reply["result"]["turn"]) {
+            self.retire().await;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    async fn pump(&mut self) -> Result<()> {
+        if self.restriction.sample.is_some()
+            && self.routes.threads.values().any(|r| r.running.is_some())
+        {
+            return self.read_next().await;
+        }
+        let raw = self.transport.receive().await?;
+        let msg = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        self.routes.notify(&msg)
+    }
+
+    async fn next(&mut self) -> Result<HarnessEvent> {
+        loop {
+            if let Some(event) = self.routes.events.pop_front() {
+                return Ok(event);
+            }
+            if self.pump().await.is_err() {
+                self.retire().await;
+                return self
+                    .routes
+                    .events
+                    .pop_front()
+                    .ok_or(HarnessError::SessionStopped);
+            }
+        }
+    }
+
+    async fn interrupt(&mut self, native: &str, turn: TurnId, limit: Duration) -> Result<()> {
+        let route = self.routes.threads.get(native).ok_or_else(invalid)?;
+        let State::Active { turn: actual, .. } = &route.connection.state else {
+            return Err(invalid());
+        };
+        if route.running != Some(turn) {
+            return Err(invalid());
+        }
+        if self.pending.is_some() {
+            return self.cancel_read(route.id, turn).await;
+        }
+        let params = json!({"threadId":native,"turnId":actual});
+        let stop = async {
+            self.call("turn/interrupt", params).await?;
+            while self.routes.threads[native].running.is_some() {
+                self.pump().await?;
+                if self.routes.events.len() >= SESSION_EVENT_BUFFER {
+                    return Err(invalid());
+                }
+            }
+            Ok(())
+        };
+        let result = timeout(limit, stop)
+            .await
+            .unwrap_or(Err(HarnessError::InterruptTimeout));
+        if result.is_err() {
+            self.retire().await;
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -28,6 +28,9 @@ pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-arm64.tar.gz"
 [package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
 pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-x64.tar.gz"
 
+[features]
+offline-codex = ["botd-harness-codex/offline-codex"]
+
 [dependencies]
 # setsid for a server started in the background, opening and checking
 # credential files, and reading a token with echo off, without `unsafe`.

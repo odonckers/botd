@@ -1,0 +1,26 @@
+;; Local acceptance fixture only. dyld-support is private to macOS.
+(version 1)
+(deny default)
+(import "dyld-support.sb")
+(deny process-fork)
+(allow process-exec (literal (param "PROGRAM")))
+(allow file-map-executable
+    (literal (param "PROGRAM")) (subpath "/System") (subpath "/usr/lib"))
+(allow file-read*
+    (subpath "/System") (subpath "/usr/lib") (subpath "/private/var/db/dyld")
+    (literal "/dev/null") (literal "/dev/urandom")
+    (literal (param "PROGRAM")) (subpath (param "HOME")))
+(allow file-read-metadata
+    (path-ancestors (param "HOME")) (path-ancestors (param "PROGRAM"))
+    (subpath "/usr") (subpath "/bin") (subpath "/dev")
+    (literal "/") (literal "/tmp") (literal "/private/tmp") (literal "/private")
+    (literal "/etc") (literal "/private/etc"))
+(allow file-write* (subpath (param "HOME")) (literal "/dev/null"))
+(allow sysctl-read)
+(allow network-outbound (remote ip "localhost:PORT"))
+;; Managed preferences must load before the server can create a thread.
+(allow mach-lookup
+    (global-name "com.apple.cfprefsd.daemon")
+    (global-name "com.apple.cfprefsd.agent"))
+(allow mach-bootstrap)
+(allow ipc-posix-shm-read-data (ipc-posix-name-prefix "apple.cfprefs."))

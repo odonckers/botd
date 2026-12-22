@@ -1,0 +1,62 @@
+//! No constructor outside the pinned macOS fixture. Keep its disposable home
+//! alive through process termination and any explicit restart.
+use super::{Result, Transport};
+use botd_harness::{ProcessLedger, ProgramSpec};
+use std::sync::Arc;
+
+type Reader = dyn Fn(&str) -> std::io::Result<String> + Send + Sync;
+
+pub(super) struct Sample {
+    pub(super) read: Box<Reader>,
+    pub(super) limit: std::time::Duration,
+}
+
+pub(super) struct Restricted {
+    pub(super) sample: Option<Sample>,
+    ledger: Arc<ProcessLedger>,
+    spec: Box<dyn Fn() -> ProgramSpec + Send + Sync>,
+    home: String,
+}
+
+impl Restricted {
+    #[cfg(all(any(test, feature = "offline-codex"), target_os = "macos"))]
+    pub(super) fn offline(
+        ledger: Arc<ProcessLedger>,
+        isolation: crate::isolation::Isolation,
+    ) -> Self {
+        Self {
+            sample: None,
+            ledger,
+            home: isolation.home().to_str().unwrap().to_owned(),
+            spec: Box::new(move || isolation.spec()),
+        }
+    }
+
+    #[cfg(all(any(test, feature = "offline-codex"), target_os = "macos"))]
+    pub(super) fn offline_reads(
+        ledger: Arc<ProcessLedger>,
+        isolation: crate::isolation::Isolation,
+        scope: Arc<std::sync::Mutex<crate::isolation::Scope>>,
+        limit: std::time::Duration,
+    ) -> Self {
+        let mut restriction = Self::offline(ledger, isolation);
+        restriction.sample = Some(Sample {
+            limit,
+            read: Box::new(move |path| {
+                scope
+                    .lock()
+                    .map_err(|_| std::io::ErrorKind::PermissionDenied)?
+                    .read(path)
+            }),
+        });
+        restriction
+    }
+
+    pub(super) fn home(&self) -> &str {
+        &self.home
+    }
+
+    pub(super) async fn spawn(&self) -> Result<Transport> {
+        Transport::spawn(&self.ledger, (self.spec)()).await
+    }
+}
