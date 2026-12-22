@@ -1,6 +1,8 @@
 //! Owner-controlled inbound link credentials. No network or device pairing
 //! code can create an enrollment. See docs/specs/peer.md.
 
+pub mod transport;
+
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
 use std::num::NonZeroU64;
