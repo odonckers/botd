@@ -18,7 +18,7 @@ A **profile** is one setup of one harness, configured as a `[profiles.<profile>]
 
 Whichever harness runs the turn, it reaches botd's data and tools the same way: through MCP. botd serves its [agent tool endpoint](./specs/agent-tools.md) to each harness as an MCP server named `botd` (pi, which loads no MCP, gets the same tools through a small extension), so a bot on OpenCode or Vibe hands off tasks, reads its memory and reports to you exactly as a bot on the botd harness does.
 
-### Why botd keeps its own loop
+## Why botd keeps its own loop
 
 botd could leave every turn to an outside harness and only serve data to it. We keep a loop of our own because three things need botd to own the turn:
 
