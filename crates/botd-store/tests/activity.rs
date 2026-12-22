@@ -49,8 +49,20 @@ const FLUSH: Duration = Duration::from_secs(20);
 #[test]
 fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
     let db = TestDatabase::new();
-    drop(open(&db));
+    let mut store = open(&db);
+    let thread = thread_id(1);
+    let created = ThreadStream::new(thread).decide(&create_thread());
+    commit(
+        &mut store,
+        ThreadStream::new(thread),
+        batch(CommandId::from_u128(1), 1, created),
+    );
+    drop(store);
     let session = db.session();
+    let event = "SELECT json_build_array(sequence, stream, version, command_id, recorded_at,
+                 schema_version, type, payload)::text FROM events";
+    let receipt = "SELECT row_to_json(r)::text FROM command_receipts r";
+    let before = (session.scalar(event), session.scalar(receipt));
     session.execute(support::UNDO_READERS);
     session.execute(
         "DROP VIEW spans, activity;
@@ -63,10 +75,14 @@ fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
     drop(open(&db));
     assert_eq!(
         session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
-        botd_store::SCHEMA_VERSION.to_string()
+        "5"
     );
     assert_eq!(count(&session, "SELECT count(*) FROM steps"), 0);
-    assert_eq!(count(&session, "SELECT count(*) FROM activity"), 0);
+    assert_eq!(count(&session, "SELECT count(*) FROM activity"), 1);
+    assert_eq!(count(&session, "SELECT count(*) FROM spans"), 0);
+    assert_eq!(count(&session, "SELECT count(*) FROM peer_receipts"), 0);
+    assert_eq!((session.scalar(event), session.scalar(receipt)), before);
+    support::assert_log_intact(&db);
 }
 
 #[test]

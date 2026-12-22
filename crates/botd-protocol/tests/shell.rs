@@ -42,10 +42,13 @@ fn a_task_upserted_replaces_the_one_with_its_id_and_removed_drops_it() {
         "by id"
     );
     let mut working = task(1, "first", TaskPhase::Working);
+    working.journal_len = 2;
     working.doing = Some("Reading the code.".to_owned());
-    shell.apply(&ShellChange::TaskUpserted {
+    let change = ShellChange::TaskUpserted {
         task: working.clone(),
-    });
+    };
+    let encoded = serde_json::to_vec(&change).unwrap();
+    shell.apply(&serde_json::from_slice(&encoded).unwrap());
     assert_eq!(shell.tasks.len(), 2);
     assert_eq!(shell.task(TaskId::from_u128(1)), Some(&working));
     shell.apply(&ShellChange::TaskRemoved {

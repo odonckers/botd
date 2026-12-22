@@ -266,23 +266,42 @@ fn the_log_cannot_be_rewritten() {
         "INSERT INTO peer_receipts (issuer, remote_command, local_command, request, task_id)
          SELECT 'issuer', 'remote', command_id, '{}', 'task' FROM command_receipts",
     );
-    for sql in [
-        "UPDATE peer_receipts SET request = 'changed'",
-        "DELETE FROM peer_receipts",
-        "TRUNCATE peer_receipts",
-        "UPDATE events SET payload = '{}'",
-        "DELETE FROM events",
-        "TRUNCATE events",
-        "UPDATE command_receipts SET recorded_at = 0",
-        "DELETE FROM command_receipts",
-        "TRUNCATE command_receipts CASCADE",
+    let snapshot = || {
+        ["events", "command_receipts", "peer_receipts"]
+            .map(|table| session.scalar(&format!("SELECT row_to_json(r)::text FROM {table} r")))
+    };
+    let before = snapshot();
+    for (table, update, message) in [
+        (
+            "peer_receipts",
+            "request = 'changed'",
+            "peer receipts are permanent",
+        ),
+        ("events", "payload = '{}'", "the event log is append-only"),
+        (
+            "command_receipts",
+            "recorded_at = 0",
+            "command receipts are permanent",
+        ),
     ] {
-        let err = session.try_execute(sql).unwrap_err();
-        let err = err.as_db_error().unwrap().message().to_owned();
-        assert!(
-            err.contains("append-only") || err.contains("permanent"),
-            "{sql}: {err}"
-        );
+        // Reach the command trigger despite the foreign key. A refusal
+        // by the peer trigger alone would not prove command protection.
+        let cascade = if table == "command_receipts" {
+            " CASCADE"
+        } else {
+            ""
+        };
+        for sql in [
+            format!("UPDATE {table} SET {update}"),
+            format!("DELETE FROM {table}"),
+            format!("TRUNCATE {table}{cascade}"),
+        ] {
+            let err = session.try_execute(&sql).unwrap_err();
+            let db_error = err.as_db_error().unwrap();
+            assert_eq!(db_error.code().code(), "23001", "{sql}");
+            assert_eq!(db_error.message(), message, "{sql}");
+            assert_eq!(snapshot(), before, "{sql}");
+        }
     }
     assert_log_intact(&db);
 }

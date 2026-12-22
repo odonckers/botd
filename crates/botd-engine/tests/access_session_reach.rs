@@ -528,6 +528,14 @@ async fn a_refusal_of_a_session_nobody_has_is_logged_like_the_others() {
     // The effect queue and the activity writer drain independently.
     assert!(engine.flush_steps(std::time::Duration::from_secs(5)).await);
     assert_eq!(refusals(&env), before + 1);
+    let row = env.session().scalar(
+        "SELECT json_build_array(bot, thread, body->>'tool')::text
+         FROM steps WHERE kind = 'bot.access_refused' ORDER BY id DESC LIMIT 1",
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&row).unwrap(),
+        json!([BOB, bob, "read_session"])
+    );
     engine.shutdown().await;
 }
 
