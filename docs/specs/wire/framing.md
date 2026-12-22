@@ -48,6 +48,12 @@ The server answers an accepted client with its own `hello`:
 | `heartbeat_ms` | The heartbeat interval. |
 | `paired` | Only in answer to a hello with `pair`: the new device's name, its token and the server's proof. See [Pairing](./tcp.md#pairing). |
 
+## Reconnecting a client
+
+In protocol 1, a client can reuse a thread cursor only for the same authenticated server, log and role, and only through the new high water mark. Compare the server name as well as the transport binding. A name alone cannot authenticate a peer. Discard incompatible views and cursors before announcing the new connection. A reconnect that changes the server, log or role must not replay presence from the prior connection. A role is current only while connected.
+
+If the server refuses a subscription, remove its cached view and cursor together with marking it failed. If authentication fails or the pinned certificate changes, clear cached views before asking for pairing. A temporary transport outage may retain a visibly stale view. Reject a command queued for an earlier connection before writing it on a new one. An automatic retry must retain the original command id and stop when the route, server, log or role changes. Report an uncertain outcome with the original id so the caller can reconcile it on the original server. Neither the cursor nor a previous subscription authorizes a read or a command. The server checks each request again.
+
 ## Heartbeats
 
 Each side sends `{"type":"heartbeat"}` when it has sent nothing else for `heartbeat_ms`. A server that hears nothing from a client for three intervals closes the connection. A client that hears nothing for three intervals reconnects.

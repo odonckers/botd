@@ -10,8 +10,8 @@ use botd_protocol::{ShellEvent, ShellSnapshot, ThreadRecord, ThreadSnapshot};
 #[derive(Clone, Debug)]
 pub struct View<M> {
     pub sync: SyncState,
-    /// `None` until the first snapshot arrives, and after the server's log
-    /// changed under it.
+    /// `None` until the first snapshot arrives, after an authority change or
+    /// log reset, and when the server refuses the subscription.
     pub mirror: Option<M>,
 }
 
