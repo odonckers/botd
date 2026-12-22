@@ -652,6 +652,12 @@ impl Engine {
         Ok(all)
     }
 
+    fn owner_device(&self, origin: &botd_domain::Origin) -> bool {
+        matches!(origin.via(), botd_domain::Via::Device { .. })
+            && origin.author() == self.shared.identity.owner()
+            && origin.on_behalf_of().is_empty()
+    }
+
     /// Dispatches a client command to its thread. A command id seen before
     /// returns its first outcome and changes nothing. A command the
     /// thread's profile does not allow is rejected. While the
@@ -673,6 +679,13 @@ impl Engine {
                 &steps::Refusal::ReservedId,
             ));
             return Err(EngineError::ReservedCommandId(id));
+        }
+        if matches!(command, ThreadCommand::AnswerDecision { .. }) && !self.owner_device(&origin) {
+            let reason = "a decision requires the owner's device";
+            self.shared.steps.record(
+                steps::Whose::of_thread(thread, origin).point(StepKind::BotAccessRefused, reason),
+            );
+            return Err(EngineError::Refused(reason.into()));
         }
         let (reply, rx) = oneshot::channel();
         self.shared.send(

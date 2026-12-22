@@ -133,7 +133,17 @@ impl Actor {
                 question: decision.question().to_owned(),
                 raise: decision.as_raised(),
             };
-            let origin = self.shared.identity.daemon_origin(&self.chain);
+            let origin = if decision.gate().is_some() {
+                // The replacement thread inherits the request, not the
+                // outgoing thread's current turn. A legacy request without
+                // an attributable tool must still fail the release check.
+                self.shared
+                    .origin_of(self.id, botd_store::EventRef::DecisionRaised(decision.id()))
+                    .await?
+                    .unwrap_or_else(|| self.shared.identity.daemon_origin(&[]))
+            } else {
+                self.shared.identity.daemon_origin(&self.chain)
+            };
             if let Some(defer) = self.relay(to, id, command, origin).await {
                 return Ok(defer);
             }

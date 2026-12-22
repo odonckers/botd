@@ -567,3 +567,120 @@ async fn an_approved_call_is_refused_when_access_was_lowered_meanwhile() {
     assert!(state.thread().unwrap().in_flight_turn().is_some());
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_approval_cannot_release_a_local_tool_after_restart() {
+    use botd_domain::{Address, DaemonName, DecisionAnswer, ThreadCommand};
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let shop = project(dir.path());
+    let held = "[access]\nsessions = \"manage\"\nask_before = [\"message_session\"]\n";
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), [held, MANAGE, ""]).await;
+    let session = open(&engine, bob, &shop, "Look at the till.").await;
+    let waiting = call(
+        &engine,
+        alice,
+        AgentTool::MessageSession,
+        session,
+        json!({"text":"hold this message"}),
+    )
+    .await
+    .unwrap();
+    let decision = id_in(&waiting, "decision");
+    engine.shutdown().await;
+    drop(engine);
+    env.wait_ledger_free().await;
+    let (engine, _) = team(&env, dir.path(), [held, MANAGE, ""]).await;
+    let identity = botd_store::testing::identity();
+    let peer = Address::new("ana", &DaemonName::new("mac").unwrap()).unwrap();
+    let before = refusals(&env);
+    let answer = ThreadCommand::AnswerDecision {
+        decision,
+        answer: DecisionAnswer::Choose {
+            option: "approve".into(),
+        },
+    };
+    let foreign = identity.daemon_origin(&[peer]);
+    let bot = Address::new("alice", identity.daemon()).unwrap();
+    for (id, origin) in [
+        (
+            97,
+            identity.tool_origin(bot, std::slice::from_ref(identity.owner())),
+        ),
+        (
+            98,
+            identity.session_origin(std::slice::from_ref(identity.owner())),
+        ),
+        (99, foreign.clone()),
+    ] {
+        let outcome = engine
+            .dispatch(alice, support::command(id), origin, answer.clone())
+            .await;
+        assert!(matches!(outcome, Err(botd_engine::EngineError::Refused(_))));
+        assert_eq!(open_decisions(&engine, alice).await.len(), 1);
+    }
+
+    // Simulate an old writer recording a remote answer despite a local
+    // release effect. Leave the append-only history untouched.
+    let raw = serde_json::to_string(&foreign).unwrap();
+    env.session().execute(&format!(
+        "CREATE FUNCTION old_answer() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+            IF NEW.type = 'decision_answered' THEN NEW.origin := $json${raw}$json$::jsonb; END IF;
+            RETURN NEW;
+         END $$;
+         CREATE TRIGGER old_writer BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION old_answer()"
+    ));
+    let outcome = engine
+        .dispatch(
+            alice,
+            support::command(100),
+            identity.local_origin(),
+            answer,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(outcome, botd_store::Outcome::Accepted { .. }));
+    support::wait_no_pending_effects(&engine).await;
+    assert_eq!(inbox(&state_of(&engine, session).await).len(), 0);
+    assert!(engine.flush_steps(std::time::Duration::from_secs(5)).await);
+    assert_eq!(refusals(&env), before + 4);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_message_cannot_use_the_bots_old_access_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let shop = project(dir.path());
+    let held = "[access]\nsessions = \"manage\"\nask_before = [\"message_session\"]\n";
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), [held, MANAGE, ""]).await;
+    let session = open(&engine, bob, &shop, "Look at the till.").await;
+    let waiting = call(
+        &engine,
+        alice,
+        AgentTool::MessageSession,
+        session,
+        json!({"text": "Hold on."}),
+    )
+    .await
+    .unwrap();
+    let decision = id_in(&waiting, "decision");
+
+    engine.shutdown().await;
+    drop(engine);
+    env.wait_ledger_free().await;
+    let (engine, _) = team(&env, dir.path(), [START, MANAGE, ""]).await;
+    let before = refusals(&env);
+    answer(&engine, alice, 90, decision, "approve").await;
+    support::wait_no_pending_effects(&engine).await;
+    let entry = wait_entry(&engine, alice, "refusal after restart", |e| {
+        e.text().contains("could not be done")
+    })
+    .await;
+    assert!(entry.text().contains("manage"), "{}", entry.text());
+    assert_eq!(inbox(&state_of(&engine, session).await).len(), 0);
+    assert!(engine.flush_steps(std::time::Duration::from_secs(5)).await);
+    assert_eq!(refusals(&env), before + 1);
+    engine.shutdown().await;
+}

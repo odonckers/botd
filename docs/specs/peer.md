@@ -114,3 +114,11 @@ Only an absent database origin (SQL NULL) on a legacy row permits the legacy own
 An escaped NUL anywhere in a stored prompt must not hide the queued turn's identity. Match the event's UUID independently of this text and preserve the original event bytes.
 
 A missing source event does not establish legacy authority. Keep recovered memory writes pending if their original queued event is absent or unreadable. A route understood only by a newer daemon and a chain that violates the origin constructor rules are unreadable for execution, even if the event remains readable for inspection.
+
+### Held tool calls
+
+A local tool release must verify the original tool request, the human answer and the queued release before executing the call. The request must come from the current bot on this daemon and carry only local actors. The answer must be attributed to the local owner through a device. The queued effect must represent that owner through the local daemon. A remote daemon, another tool or the harness cannot supply a human approval. Deny an unverifiable approval without delivering its arguments. Record a refusal without including the request or answer text. Check again on recovery and apply the bot's current access and target visibility.
+
+Reject non-owner and non-device answers at command admission before recording a decision. Preserve the existing paired-device role checks at the server. The engine check establishes owner and device provenance only. It does not substitute for live device authorization or permit a peer to approve on behalf of a local user.
+
+When a bot's standing thread is replaced, carry the original tool request origin onto the replacement approval. Never substitute the active turn's actor chain. Only the same local bot with currently sufficient permissions can execute it.

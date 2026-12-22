@@ -120,6 +120,7 @@ impl Engine {
         thread: ThreadId,
         decision: DecisionId,
         gate: Gate,
+        origin: &botd_domain::Origin,
     ) -> Result<String, ToolError> {
         let seat = match self.seat(thread).await {
             Ok(seat) => seat,
@@ -131,7 +132,7 @@ impl Engine {
         if !seat.audience.allows(tool) {
             return Ok(not_done("this thread may no longer call that tool."));
         }
-        let caller = match seat.approved(self, decision, gate.hops).await {
+        let caller = match seat.approved(self, decision, gate.hops, origin).await {
             Ok(caller) => caller,
             Err(error) => return settled(error),
         };

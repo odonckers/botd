@@ -20,6 +20,8 @@ pub enum EventRef {
     InboxQueued(InboxId),
     /// `decision_raised` of this decision: whom the agent that asked acted for.
     DecisionRaised(DecisionId),
+    /// The device that answered the decision.
+    DecisionAnswered(DecisionId),
 }
 
 impl EventRef {
@@ -29,6 +31,9 @@ impl EventRef {
             Self::TurnQueued(turn) => ("turn_queued", "turn", turn.as_uuid()),
             Self::TurnStarting(turn) => ("turn_starting", "turn", turn.as_uuid()),
             Self::InboxQueued(item) => ("inbox_queued", "item", item.as_uuid()),
+            Self::DecisionAnswered(decision) => {
+                ("decision_answered", "decision", decision.as_uuid())
+            }
             Self::DecisionRaised(decision) => ("decision_raised", "decision", decision.as_uuid()),
         }
     }

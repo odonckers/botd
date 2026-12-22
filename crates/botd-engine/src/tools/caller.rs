@@ -100,12 +100,49 @@ impl Seat {
         engine: &Engine,
         decision: DecisionId,
         hops: Hops,
+        effect: &Origin,
     ) -> Result<Caller, ToolError> {
-        let chain = engine
-            .shared
-            .chain_of(self.thread, EventRef::DecisionRaised(decision))
-            .await?;
-        Ok(self.caller(CallKey::Approved(decision), hops, &chain, engine))
+        let identity = &engine.shared.identity;
+        let thread = self.thread;
+        // Inspect both sides in one snapshot. A missing or unreadable
+        // approval is not a transient transport failure.
+        let (request, answer) = match engine
+            .read(move |r| {
+                Ok((
+                    r.required_origin_of(thread, EventRef::DecisionRaised(decision))?,
+                    r.required_origin_of(thread, EventRef::DecisionAnswered(decision))?,
+                ))
+            })
+            .await
+        {
+            Ok(pair) => pair,
+            Err(EngineError::Store(error)) if error.kind() == botd_store::ErrorKind::Corrupt => {
+                (None, None)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let valid_request = request.as_ref().filter(|origin| {
+            matches!(origin.via(), botd_domain::Via::Tool)
+                && origin.author() == &self.author
+                && origin
+                    .on_behalf_of()
+                    .iter()
+                    .all(|actor| actor.daemon_name() == identity.daemon())
+        });
+        if let Some(request) = valid_request
+            && answer
+                .as_ref()
+                .is_some_and(|origin| engine.owner_device(origin))
+            && effect == &identity.daemon_origin(std::slice::from_ref(identity.owner()))
+        {
+            return Ok(self.caller(CallKey::Approved(decision), hops, &request.chain(), engine));
+        }
+        let reason = "the approval did not establish local authority";
+        engine.shared.steps.record(
+            Whose::of_thread(self.thread, effect.clone())
+                .point(botd_domain::StepKind::BotAccessRefused, reason),
+        );
+        refuse(reason)
     }
 
     fn caller(self, key: CallKey, hops: Hops, chain: &[Address], engine: &Engine) -> Caller {
