@@ -1397,6 +1397,68 @@
         {
           "type": "object",
           "properties": {
+            "enrollment": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string",
+              "const": "revoke_peer_link"
+            },
+            "receiver_issuer": {
+              "type": "string"
+            },
+            "receiver_key": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0
+              },
+              "maxItems": 32,
+              "minItems": 32
+            },
+            "receiver_name": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sender_issuer": {
+              "type": "string"
+            },
+            "sender_key": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0
+              },
+              "maxItems": 32,
+              "minItems": 32
+            },
+            "sender_name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "receiver_name",
+            "receiver_issuer",
+            "receiver_key",
+            "sender_name",
+            "sender_issuer",
+            "sender_key",
+            "enrollment",
+            "revision"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "command": {
               "$ref": "#/$defs/CommandId"
             },

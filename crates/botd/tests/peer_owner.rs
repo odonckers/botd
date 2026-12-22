@@ -4,6 +4,8 @@ use std::process::Command;
 #[test]
 fn agent_is_refused_before_profile_access() {
     let dir = tempfile::tempdir().unwrap();
+    let receiver_key = "ab".repeat(32);
+    let sender_key = "cd".repeat(32);
     for args in [
         &[
             "peer-admin",
@@ -15,6 +17,25 @@ fn agent_is_refused_before_profile_access() {
             "sender",
         ][..],
         &["peer-send", ".", "00000000-0000-0000-0000-000000000001"],
+        &[
+            "peer-revoke",
+            "--receiver-name",
+            "nas",
+            "--receiver-issuer",
+            "00000000-0000-0000-0000-000000000001",
+            "--receiver-key",
+            &receiver_key,
+            "--sender-name",
+            "mac",
+            "--sender-issuer",
+            "00000000-0000-0000-0000-000000000002",
+            "--sender-key",
+            &sender_key,
+            "--enrollment",
+            "00000000-0000-0000-0000-000000000003",
+            "--revision",
+            "7",
+        ],
         &["serve", "--peer-receiver", "."],
         &["serve", "--peer-sender", "."],
         &[

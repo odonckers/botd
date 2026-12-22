@@ -58,7 +58,9 @@ pub use contacts::{Contact, ContactError, ContactKey};
 pub use credentials::{Credential, Credentials};
 pub use host::{Host, HostError, LOCAL};
 pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
-pub use peer::{PeerDecisionStatus, PeerSend, PeerSendReview, PeerTaskDetails, PeerTaskReview};
+pub use peer::{
+    PeerDecisionStatus, PeerRevocation, PeerSend, PeerSendReview, PeerTaskDetails, PeerTaskReview,
+};
 use route::Stream;
 pub use route::{Route, open_socket};
 pub use tasks::{NewCapture, NewTask};

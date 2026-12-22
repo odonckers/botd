@@ -1,4 +1,4 @@
-//! Offline peer administration. All trust inputs come from the operator.
+//! Local peer administration. All trust inputs come from the operator.
 
 use std::fmt::Write as _;
 use std::io::{self, IsTerminal, Write as _};
@@ -6,7 +6,9 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use crate::session::{Failed, fail};
 use botd_client::domain::{DaemonName, federation::Authority};
+use botd_client::{Client, CommandError, ConnectOptions, Route};
 use botd_server::links::{Version, enrollment, profile::GrantChange};
 use clap::{Args, Subcommand, ValueEnum};
 use rustix::termios::{QueueSelector, tcflush};
@@ -49,6 +51,12 @@ pub enum Role {
 pub struct Pair {
     /// Private receiver directory on this machine.
     directory: PathBuf,
+    #[command(flatten)]
+    identities: Identities,
+}
+
+#[derive(Args)]
+struct Identities {
     /// Independently verified receiver name.
     #[arg(long)]
     receiver_name: DaemonName,
@@ -73,6 +81,21 @@ pub struct Pair {
 pub struct Current {
     #[command(flatten)]
     pair: Pair,
+    #[command(flatten)]
+    version: ReviewedVersion,
+}
+
+/// A live receiver enrollment identified without reading the offline files.
+#[derive(Args)]
+pub struct Live {
+    #[command(flatten)]
+    identities: Identities,
+    #[command(flatten)]
+    version: ReviewedVersion,
+}
+
+#[derive(Args)]
+struct ReviewedVersion {
     /// Exact current enrollment UUID.
     #[arg(long, value_name = "UUID", value_parser = identifier)]
     enrollment: Uuid,
@@ -114,7 +137,7 @@ fn identity(authority: &Authority) -> String {
     details
 }
 
-impl Pair {
+impl Identities {
     fn authorities(&self) -> (Authority, Authority) {
         (
             Authority {
@@ -129,7 +152,9 @@ impl Pair {
             },
         )
     }
+}
 
+impl Pair {
     fn details(&self, receiver: &Authority, sender: &Authority) -> String {
         format!(
             "Verify both identities against independent records.\nDirectory: {}\nReceiver: {}\nSender: {}",
@@ -208,7 +233,7 @@ fn execute(command: Command) -> io::Result<()> {
             );
         }
         Command::Enroll { pair, sender_cert } => {
-            let (receiver, sender) = pair.authorities();
+            let (receiver, sender) = pair.identities.authorities();
             let details = pair.details(&receiver, &sender);
             confirm(
                 "enroll",
@@ -233,10 +258,12 @@ fn execute(command: Command) -> io::Result<()> {
 fn change(current: Current, grants: bool) -> io::Result<()> {
     let Current {
         pair,
-        enrollment,
-        revision,
+        version: ReviewedVersion {
+            enrollment,
+            revision,
+        },
     } = current;
-    let (receiver, sender) = pair.authorities();
+    let (receiver, sender) = pair.identities.authorities();
     let version = Version {
         enrollment,
         revision,
@@ -272,6 +299,78 @@ fn change(current: Current, grants: bool) -> io::Result<()> {
         println!("Revoked enrollment {enrollment} at revision {revision}.");
     }
     Ok(())
+}
+
+/// Use only the current daemon socket, with no bridging, host selection or autostart.
+pub(crate) fn local_operator(
+    operation: impl AsyncFnOnce(Client) -> Result<(), Failed>,
+) -> ExitCode {
+    if let Err(code) = require_owner() {
+        return code;
+    }
+    let input = io::stdin();
+    let output = io::stdout();
+    if !input.is_terminal()
+        || !output.is_terminal()
+        || !matches!((rustix::fs::fstat(input), rustix::fs::fstat(output)), (Ok(a), Ok(b)) if a.st_rdev == b.st_rdev)
+    {
+        return fail("this operation requires input and output on the same trusted terminal").0;
+    }
+    let paths = match crate::serve::paths("botd") {
+        Ok(paths) => paths,
+        Err(code) => return code,
+    };
+    let options = ConnectOptions {
+        routes: vec![Route::Socket(paths.path(botd_config::Location::Socket))],
+        name: format!("botd {}", env!("CARGO_PKG_VERSION")),
+        autostart: None,
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return fail("cannot start the local client").0;
+    };
+    match runtime.block_on(async {
+        let client = Client::connect(options)
+            .await
+            .map_err(|_| fail("cannot connect to the running local daemon"))?;
+        operation(client).await
+    }) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => error.0,
+    }
+}
+
+/// Remove the exact live enrollment after local confirmation.
+pub fn revoke_live(args: &Live) -> ExitCode {
+    local_operator(async move |client| {
+        let (receiver, sender) = args.identities.authorities();
+        let ReviewedVersion {
+            enrollment,
+            revision,
+        } = args.version;
+        let pending = client
+            .prepare_peer_revocation(&receiver, &sender, enrollment, revision)
+            .map_err(|_| fail("cannot prepare this revocation on the local receiver"))?;
+        let details = format!(
+            "Verify both identities against independent records.\nReceiver: {}\nSender: {}\nEnrollment: {enrollment}\nRevision: {revision}\nRevoke this live enrollment and all its link grants. Committed history remains.",
+            identity(&receiver),
+            identity(&sender)
+        );
+        tokio::task::spawn_blocking(move || confirm("revoke", &details))
+            .await
+            .map_err(|_| fail("confirmation interrupted. Nothing sent."))?
+            .map_err(fail)?;
+        pending.revoke().await.map_err(|error| match error {
+            CommandError::NotConnected => fail("connection changed. Nothing sent."),
+            CommandError::Server {code: botd_client::protocol::ErrorCode::Forbidden, ..} =>
+                fail("revocation refused. Verify the live receiver and exact enrollment."),
+            _ => fail("revocation unconfirmed. Keep the receiver isolated until its enrollment is verified."),
+        })?;
+        println!("Revoked enrollment {enrollment} at revision {revision}.");
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -317,6 +416,17 @@ mod tests {
             let mut bad = args;
             bad[19] = "0";
             assert!(Cli::try_parse_from(bad).is_err());
+        }
+        let live = ["botd", "peer-revoke"]
+            .into_iter()
+            .chain(args[4..].iter().copied())
+            .collect::<Vec<_>>();
+        assert!(Cli::try_parse_from(&live).is_ok());
+        for i in (2..live.len()).step_by(2) {
+            assert!(Cli::try_parse_from(live[..i].iter().chain(&live[i + 2..]).copied()).is_err());
+        }
+        for forbidden in ["receiver", "--yes", "revoke"] {
+            assert!(Cli::try_parse_from(live.iter().copied().chain([forbidden])).is_err());
         }
         args[2] = "enroll";
         assert!(Cli::try_parse_from(&args[..16]).is_err());

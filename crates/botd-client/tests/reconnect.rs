@@ -681,4 +681,112 @@ mod peer_dispatch {
             ));
         }
     }
+
+    fn revocation(client: &Client) -> Result<botd_client::PeerRevocation<'_>, CommandError> {
+        use botd_domain::federation::Authority;
+        use uuid::Uuid;
+        let authority = |name: &str, issuer, pin| Authority {
+            name: name.parse().unwrap(),
+            issuer: Uuid::from_u128(issuer),
+            key_fingerprint: [pin; 32],
+        };
+        client.prepare_peer_revocation(
+            &authority("nas", 1, 11),
+            &authority("mac", 2, 22),
+            Uuid::from_u128(3),
+            std::num::NonZeroU64::new(7).unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn revocation_requires_the_exact_receipt_and_never_retries_an_uncertain_write() {
+        use uuid::Uuid;
+        let dir = tempfile::tempdir().unwrap();
+        let (client, _listener, mut socket) = connect(&dir, Role::Operator).await;
+        let expected = RequestBody::RevokePeerLink {
+            receiver_name: "nas".into(),
+            receiver_issuer: Uuid::from_u128(1).to_string(),
+            receiver_key: [11; 32],
+            sender_name: "mac".into(),
+            sender_issuer: Uuid::from_u128(2).to_string(),
+            sender_key: [22; 32],
+            enrollment: Uuid::from_u128(3).to_string(),
+            revision: 7,
+        };
+        for (id, revision) in [(3, 7), (4, 7), (3, 8)] {
+            let target = revocation(&client).unwrap();
+            let body = ResponseBody::PeerLinkRevoked {
+                enrollment: Uuid::from_u128(id).to_string(),
+                revision,
+            };
+            let (answer, ()) =
+                tokio::join!(target.revoke(), reply(&mut socket, expected.clone(), body));
+            if id == 3 && revision == 7 {
+                answer.unwrap();
+            } else {
+                assert!(matches!(answer, Err(CommandError::OutcomeUnknown)));
+            }
+        }
+        let target = revocation(&client).unwrap();
+        let (answer, ()) = tokio::join!(target.revoke(), async {
+            let req = request(&mut socket).await;
+            assert_eq!(req.body, expected);
+            codec::write(
+                &mut socket,
+                &ServerFrame::Error(ErrorFrame {
+                    id: Some(req.id),
+                    code: ErrorCode::Internal,
+                    message: "storage".into(),
+                }),
+            )
+            .await
+            .unwrap();
+        });
+        assert!(matches!(answer, Err(CommandError::OutcomeUnknown)));
+        let target = revocation(&client).unwrap();
+        let (answer, ()) = tokio::join!(target.revoke(), async {
+            assert_eq!(request(&mut socket).await.body, expected);
+            drop(socket);
+        });
+        assert!(matches!(answer, Err(CommandError::OutcomeUnknown)));
+    }
+
+    #[tokio::test]
+    async fn revocation_is_bound_to_the_original_operator_connection() {
+        for role in [Role::Agent, Role::Observer] {
+            let dir = tempfile::tempdir().unwrap();
+            let (client, _listener, _socket) = connect(&dir, role).await;
+            assert!(matches!(
+                revocation(&client),
+                Err(CommandError::Server {
+                    code: ErrorCode::Forbidden,
+                    ..
+                })
+            ));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (client, listener, socket) = connect(&dir, Role::Operator).await;
+        let pending = revocation(&client).unwrap();
+        let mut status = client.status();
+        drop(socket);
+        drop(
+            status
+                .wait_for(|s| !matches!(s, Status::Connected { .. }))
+                .await
+                .unwrap(),
+        );
+        let _replacement = accept(&listener, hello(Role::Operator)).await;
+        drop(
+            status
+                .wait_for(|s| matches!(s, Status::Connected { .. }))
+                .await
+                .unwrap(),
+        );
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(1), pending.revoke())
+                .await
+                .unwrap(),
+            Err(CommandError::NotConnected)
+        ));
+    }
 }

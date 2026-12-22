@@ -105,3 +105,15 @@ botd peer-dispatch "$PARENT" "$COMMAND"
 Check the parent, recipient, identifiers and exact work before typing `send`. Each prompt expires after 60 seconds and works once on its original connection. If the terminal disconnects, the prompt expires or another operator finishes first, run the same command again. Review pending work carefully. The saved request takes precedence over edits to work.json. A confirmed command returns the saved task ID while the original parent is still eligible.
 
 If the parent closes during delivery, a refusal does not establish whether the receiver queued the task. Preserve the outbox and reconcile with the receiver owner before taking further action. Never resubmit under a new command or switch to standalone sending to bypass a refusal. Use the receiver review procedure above. This lab stops at recording a decision.
+
+## Revoke a running receiver enrollment
+
+For an attached receiver, run the following in a trusted terminal in its local profile. Use the Bash array from enrollment. The slice omits the directory because the daemon owns the active registry.
+
+```bash
+botd peer-revoke "${pair[@]:1}" --enrollment "$ENROLLMENT" --revision "$REVISION"
+```
+
+Compare both names, issuer UUIDs and key fingerprints with your independent records. Check the current enrollment and revision. Type `revoke` to withdraw this enrollment and all its grants. The listener stays up. The old sender cannot submit further work and open review prompts become unusable. Previously recorded decisions remain available through `peer-review --status`. A receipt authorized before revocation may still arrive afterward.
+
+If confirmation is lost, stop the receiver and verify the private registry offline before restoring service. Preserve the outbox and decision history. A revoked profile cannot start again with the old enrollment. Use fresh pairing material and new explicit grants for any later enrollment.

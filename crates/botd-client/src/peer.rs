@@ -1,8 +1,12 @@
 //! Local, connection-bound review of staged handoffs.
 
+use std::num::NonZeroU64;
+
+use botd_domain::federation::Authority;
 use botd_domain::{Address, CommandId, TaskId, Timestamp};
 use botd_protocol::{ErrorCode, RequestBody, ResponseBody, Role};
 use tokio::sync::watch;
+use uuid::Uuid;
 
 use crate::{Client, CommandError, Status};
 
@@ -183,6 +187,17 @@ pub struct PeerSendReview<'a> {
 }
 
 impl Client {
+    fn owner_socket(&self) -> Result<watch::Receiver<Status>, CommandError> {
+        let connection = self.peer_connection()?;
+        if !self.single_socket {
+            return Err(CommandError::Server {
+                code: ErrorCode::Forbidden,
+                message: "operation requires one local socket".into(),
+            });
+        }
+        Ok(connection)
+    }
+
     /// Check the local sender's outbox or review a proposed dispatch. Use
     /// the same parent and command when reconciling an uncertain receipt.
     pub async fn review_peer_send(
@@ -190,13 +205,7 @@ impl Client {
         parent: TaskId,
         command: CommandId,
     ) -> Result<PeerSend<'_>, CommandError> {
-        let connection = self.peer_connection()?;
-        if !self.single_socket {
-            return Err(CommandError::Server {
-                code: ErrorCode::Forbidden,
-                message: "peer dispatch requires one local socket".into(),
-            });
-        }
+        let connection = self.owner_socket()?;
         let malformed = || CommandError::Server {
             code: ErrorCode::Malformed,
             message: "invalid peer dispatch review".into(),
@@ -272,6 +281,85 @@ impl PeerSendReview<'_> {
                 task,
             }) if parent == self.parent && command == self.command && !task.as_uuid().is_nil() => {
                 Ok(task)
+            }
+            Err(
+                error @ (CommandError::NotConnected
+                | CommandError::Server {
+                    code: ErrorCode::Forbidden,
+                    ..
+                }),
+            ) => Err(error),
+            _ => Err(CommandError::OutcomeUnknown),
+        }
+    }
+}
+
+/// An exact local receiver enrollment pinned to the operator's connection.
+/// Drop to cancel. Preparation sends nothing.
+pub struct PeerRevocation<'a> {
+    client: &'a Client,
+    connection: watch::Receiver<Status>,
+    receiver: Authority,
+    sender: Authority,
+    enrollment: Uuid,
+    revision: NonZeroU64,
+}
+
+impl Client {
+    /// Pin the connection and independently verified identities before
+    /// prompting the owner. The live receiver checks its registry on commit.
+    pub fn prepare_peer_revocation(
+        &self,
+        receiver: &Authority,
+        sender: &Authority,
+        enrollment: Uuid,
+        revision: NonZeroU64,
+    ) -> Result<PeerRevocation<'_>, CommandError> {
+        let connection = self.owner_socket()?;
+        if enrollment.is_nil()
+            || [receiver, sender]
+                .iter()
+                .any(|a| a.issuer.is_nil() || a.key_fingerprint == [0; 32])
+            || receiver.name == sender.name
+            || receiver.issuer == sender.issuer
+            || receiver.key_fingerprint == sender.key_fingerprint
+        {
+            return Err(CommandError::Server {
+                code: ErrorCode::Malformed,
+                message: "invalid peer revocation target".into(),
+            });
+        }
+        Ok(PeerRevocation {
+            client: self,
+            connection,
+            receiver: receiver.clone(),
+            sender: sender.clone(),
+            enrollment,
+            revision,
+        })
+    }
+}
+
+impl PeerRevocation<'_> {
+    /// Submit once after confirmation. If the outcome is unknown, isolate
+    /// the receiver until its enrollment state has been verified.
+    pub async fn revoke(self) -> Result<(), CommandError> {
+        let body = RequestBody::RevokePeerLink {
+            receiver_name: self.receiver.name.to_string(),
+            receiver_issuer: self.receiver.issuer.to_string(),
+            receiver_key: self.receiver.key_fingerprint,
+            sender_name: self.sender.name.to_string(),
+            sender_issuer: self.sender.issuer.to_string(),
+            sender_key: self.sender.key_fingerprint,
+            enrollment: self.enrollment.to_string(),
+            revision: self.revision.get(),
+        };
+        match self.client.request_on(body, self.connection).await {
+            Ok(ResponseBody::PeerLinkRevoked {
+                enrollment,
+                revision,
+            }) if enrollment == self.enrollment.to_string() && revision == self.revision.get() => {
+                Ok(())
             }
             Err(
                 error @ (CommandError::NotConnected

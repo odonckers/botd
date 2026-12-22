@@ -160,6 +160,7 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::AgentCommand { .. } => role == Role::Agent,
         RequestBody::ReviewPeerSend { .. }
         | RequestBody::SendPeerTask { .. }
+        | RequestBody::RevokePeerLink { .. }
         | RequestBody::ReadPeerDecision { .. }
         | RequestBody::ReviewPeerTask { .. }
         | RequestBody::DecidePeerTask { .. }
@@ -396,6 +397,7 @@ fn local_peer_operation(body: &RequestBody) -> bool {
         body,
         RequestBody::ReviewPeerSend { .. }
             | RequestBody::SendPeerTask { .. }
+            | RequestBody::RevokePeerLink { .. }
             | RequestBody::ReadPeerDecision { .. }
             | RequestBody::ReviewPeerTask { .. }
             | RequestBody::DecidePeerTask { .. }
@@ -687,7 +689,7 @@ async fn peer_review(
         Some(Err(())) => error(
             id,
             ErrorCode::Internal,
-            "peer decision outcome unknown".into(),
+            "peer operation outcome unknown".into(),
         ),
         None => refused(),
     }
@@ -709,7 +711,8 @@ async fn request(
         body @ (RequestBody::ReviewPeerSend { .. } | RequestBody::SendPeerTask { .. }) => {
             dispatch(context, state, id, by, body).await
         }
-        body @ (RequestBody::ReadPeerDecision { .. }
+        body @ (RequestBody::RevokePeerLink { .. }
+        | RequestBody::ReadPeerDecision { .. }
         | RequestBody::ReviewPeerTask { .. }
         | RequestBody::DecidePeerTask { .. }) => peer_review(context, state, id, by, body).await,
         RequestBody::ListContacts => contacts(context, id, None).await,

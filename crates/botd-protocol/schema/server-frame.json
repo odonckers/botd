@@ -3978,6 +3978,28 @@
         {
           "type": "object",
           "properties": {
+            "enrollment": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_link_revoked"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "enrollment",
+            "revision"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "command": {
               "$ref": "#/$defs/CommandId"
             },

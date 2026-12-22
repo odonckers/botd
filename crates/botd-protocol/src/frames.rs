@@ -209,6 +209,16 @@ pub enum ModelPreviewChoice {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum RequestBody {
+    RevokePeerLink {
+        receiver_name: String,
+        receiver_issuer: String,
+        receiver_key: [u8; 32],
+        sender_name: String,
+        sender_issuer: String,
+        sender_key: [u8; 32],
+        enrollment: String,
+        revision: u64,
+    },
     ReviewPeerSend {
         parent: TaskId,
         command: CommandId,
@@ -546,6 +556,10 @@ pub enum TurnInspection {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResponseBody {
+    PeerLinkRevoked {
+        enrollment: String,
+        revision: u64,
+    },
     PeerSendReview {
         parent: TaskId,
         command: CommandId,

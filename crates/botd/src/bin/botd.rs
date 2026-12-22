@@ -12,8 +12,15 @@ use clap::{CommandFactory, Parser};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if matches!(&cli.command, Command::PeerDispatch(_)) && cli.host.is_some() {
-        eprintln!("botd: peer-dispatch uses the local daemon and cannot take --host");
+    let socket_only = match &cli.command {
+        Command::PeerDispatch(_) => Some("peer-dispatch"),
+        Command::PeerRevoke(_) => Some("peer-revoke"),
+        _ => None,
+    };
+    if let Some(name) = socket_only
+        && cli.host.is_some()
+    {
+        eprintln!("botd: {name} uses the local daemon and cannot take --host");
         return ExitCode::from(botd::exit::USAGE);
     }
     session::choose_host(cli.host, &cli.config);
@@ -55,6 +62,7 @@ fn main() -> ExitCode {
         Command::Task(args) => tasks::show(args, &cli.config),
         Command::Decide(args) => decisions::decide(args, &cli.config),
         Command::PeerAdmin(command) => botd::peer_admin::run(*command),
+        Command::PeerRevoke(args) => botd::peer_admin::revoke_live(&args),
         Command::PeerSend(args) => botd::peer_send::run(&args, &cli.config),
         Command::PeerDispatch(args) => botd::peer_send::dispatch(&args),
         Command::PeerReview { task, status } => decisions::peer_review(task, status, &cli.config),

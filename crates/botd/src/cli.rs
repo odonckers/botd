@@ -78,6 +78,9 @@ pub enum Command {
     /// Manage local peer identities and inbound access while the receiver is offline.
     #[command(subcommand)]
     PeerAdmin(Box<crate::peer_admin::Command>),
+    /// Revoke an exact enrollment and its grants on the running local receiver.
+    /// Confirm on a trusted terminal. Keep the receiver isolated after an uncertain result.
+    PeerRevoke(Box<crate::peer_admin::Live>),
     /// Review one local handoff and deliver it or recover its saved receipt.
     PeerSend(crate::peer_send::Send),
     /// Review a child handoff through the running local daemon on a trusted terminal.

@@ -620,6 +620,19 @@ async fn refused_peer_review(
         ),
         (4, RequestBody::ReadPeerDecision { task }),
         (
+            7,
+            RequestBody::RevokePeerLink {
+                receiver_name: "nas".into(),
+                receiver_issuer: review.to_string(),
+                receiver_key: [1; 32],
+                sender_name: "mac".into(),
+                sender_issuer: task.to_string(),
+                sender_key: [2; 32],
+                enrollment: support::command(104).to_string(),
+                revision: 1,
+            },
+        ),
+        (
             5,
             RequestBody::ReviewPeerSend {
                 parent: task,
@@ -642,7 +655,7 @@ async fn refused_peer_review(
         };
         assert_eq!(error.id, Some(botd_protocol::CallId(id)));
         assert_eq!(error.code, ErrorCode::Forbidden);
-        if id >= 5 && expected == Some("peer review unavailable") {
+        if matches!(id, 5 | 6) && expected == Some("peer review unavailable") {
             assert_eq!(error.message, "peer dispatch unavailable");
         } else if let Some(message) = expected {
             assert_eq!(error.message, message);

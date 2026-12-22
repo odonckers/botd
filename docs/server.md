@@ -45,7 +45,7 @@ Use `botd serve --peer-receiver "$PROFILE"` only with a private [receiver profil
 
 Before sending, check `botd bots --json` on the receiver. Verify that the recipient name and UUID match the profile and that the bot has an available harness. A bot file alone may not produce a usable bot. Keep the profile and decisions directories at mode 0700 and the JSON, certificate and key files at mode 0600.
 
-The listener accepts one pinned sender. It queues eligible work for local review. It never executes that work. Use the returned task UUID with `botd peer-review` on the receiving host. Stop the process and wait for exit before replacing grants or certificates. Editing the files while running does not revoke access. Do not expose this lab listener through a proxy or use a production profile. See [offline enrollment and sending](./peer-lab.md). Live policy reload remains outstanding.
+The listener accepts one pinned sender. It queues eligible work for local review. It never executes that work. Use the returned task UUID with `botd peer-review` on the receiving host. Stop the process and wait for exit before replacing grants or certificates. To withdraw the entire enrollment while running, follow [live revocation](./peer-lab.md#revoke-a-running-receiver-enrollment). Editing the files while running does not revoke access. Do not expose this lab listener through a proxy or use a production profile. See [offline enrollment and sending](./peer-lab.md). Live policy reload remains outstanding.
 
 ## Send from a local task
 

@@ -187,11 +187,13 @@ impl ReceiverProfile {
     /// Attach before serving. Discard the server if listener startup fails.
     pub async fn attach(self, server: &mut crate::Server) -> io::Result<Ingress> {
         let desk = server.peer_reviews(self.journal)?;
+        let links = Arc::new(Mutex::new(self.links));
+        desk.attach_receiver(&links, &self.policy)?;
         Ingress::bind(
             self.listen,
             self.endpoint,
             self.sender,
-            Arc::new(Mutex::new(self.links)),
+            links,
             Arc::new(Mutex::new(self.policy)),
             desk,
         )

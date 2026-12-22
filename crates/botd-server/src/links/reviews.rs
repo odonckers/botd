@@ -23,7 +23,14 @@ pub(crate) struct Challenge {
     staged: Weak<Staged>,
 }
 
+struct Receiver {
+    links: Weak<Mutex<Registry>>,
+    sender: Binding,
+    version: super::Version,
+}
+
 struct State {
+    receiver: Option<Receiver>,
     journal: Decisions,
     pending: HashMap<TaskId, Arc<Staged>>,
 }
@@ -68,6 +75,7 @@ impl PeerReviews {
         let history_only = journal.history_only;
         let state = Arc::new(Mutex::new(State {
             journal,
+            receiver: None,
             pending: HashMap::new(),
         }));
         let weak = Arc::downgrade(&state);
@@ -207,12 +215,98 @@ impl PeerReviews {
         }
     }
 
+    pub(super) fn attach_receiver(
+        &self,
+        links: &Arc<Mutex<Registry>>,
+        policy: &Policy,
+    ) -> std::io::Result<()> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| super::invalid("receiver unavailable"))?;
+        if state.receiver.is_some() || !self.accepts(&Binding::from(&policy.route.to)) {
+            return Err(super::invalid("receiver already attached or mismatched"));
+        }
+        state.receiver = Some(Receiver {
+            links: Arc::downgrade(links),
+            sender: Binding::from(&policy.route.from),
+            version: super::Version {
+                enrollment: policy.enrollment,
+                revision: policy.revision,
+            },
+        });
+        Ok(())
+    }
+
+    // Called on a blocking worker. Take the same lock order as decision
+    // publication so no outstanding prompt survives a successful revoke.
+    fn revoke(&self, body: RequestBody) -> Option<Result<ResponseBody, ()>> {
+        let RequestBody::RevokePeerLink {
+            receiver_name,
+            receiver_issuer,
+            receiver_key,
+            sender_name,
+            sender_issuer,
+            sender_key,
+            enrollment,
+            revision,
+        } = body
+        else {
+            return None;
+        };
+        let mut state = self.state.lock().ok()?;
+        let target = state.receiver.as_ref()?;
+        if self.local.name.to_string() != receiver_name
+            || self.local.issuer.to_string() != receiver_issuer
+            || self.local.key != receiver_key
+            || target.sender.name.to_string() != sender_name
+            || target.sender.issuer.to_string() != sender_issuer
+            || target.sender.key != sender_key
+            || target.version.enrollment.to_string() != enrollment
+            || target.version.revision.get() != revision
+        {
+            return None;
+        }
+        let links = target.links.upgrade()?;
+        let mut registry = links.lock().ok()?;
+        let sender = target.sender.authority();
+        if registry.state.local != self.local || registry.version(&sender) != Some(target.version) {
+            return None;
+        }
+        let result = registry.revoke(&sender, target.version);
+        drop(registry);
+        state.pending.clear();
+        state.receiver = None;
+        if result.is_err() {
+            tracing::warn!(%enrollment, revision, "peer revocation unconfirmed");
+            return Some(Err(()));
+        }
+        tracing::info!(%enrollment, revision, "peer enrollment revoked");
+        Some(Ok(ResponseBody::PeerLinkRevoked {
+            enrollment,
+            revision,
+        }))
+    }
+
     pub(crate) async fn answer(
         &self,
         by: &Origin,
         body: RequestBody,
         slot: &mut Option<Challenge>,
     ) -> Option<Result<ResponseBody, ()>> {
+        if matches!(body, RequestBody::RevokePeerLink { .. }) {
+            if by != &self.engine.identity().local_origin() || self.history_only {
+                return None;
+            }
+            let desk = self.clone();
+            let result = tokio::task::spawn_blocking(move || desk.revoke(body))
+                .await
+                .unwrap_or(Some(Err(())));
+            if result.is_none() {
+                tracing::warn!("peer revocation refused");
+            }
+            return result;
+        }
         // A history read cannot spend or replace an in-flight challenge.
         if let RequestBody::ReadPeerDecision { task } = body {
             return self.history(by, task);
