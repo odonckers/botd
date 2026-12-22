@@ -525,6 +525,8 @@ async fn a_refusal_of_a_session_nobody_has_is_logged_like_the_others() {
     let missing = call(&engine, bob, AgentTool::ReadSession, nowhere, json!({})).await;
     assert!(refused(&missing, "No plain session"), "{missing:?}");
     support::wait_no_pending_effects(&engine).await;
+    // The effect queue and the activity writer drain independently.
+    assert!(engine.flush_steps(std::time::Duration::from_secs(5)).await);
     assert_eq!(refusals(&env), before + 1);
     engine.shutdown().await;
 }
