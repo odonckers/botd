@@ -2,6 +2,8 @@
 //! code can create an enrollment. See docs/specs/peer.md.
 
 pub mod decisions;
+pub mod profile;
+pub use transport::{Ingress, ReceiptEvent};
 mod reviews;
 pub(crate) use reviews::Challenge;
 pub use reviews::{Admission, PeerReviews};

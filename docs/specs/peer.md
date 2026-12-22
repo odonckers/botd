@@ -180,3 +180,27 @@ When a trusted receiver explicitly asks to stage an incoming handoff, authentica
 Limit the post-commit wait for queue verification to two seconds. Treat a timeout as locally unavailable. A late read cannot stage work. Log early admission refusals locally without task content.
 
 A staging failure cannot undo the committed submission. The local service receives two distinct results. The sender can receive only the ordinary acceptance after the live disclosure check, even if a prior decision prevents staging again. Never transmit the local decision, whether the operator has reviewed the work, or any staging error. A history-only service refuses admission before the writer. No automatic execution or prompting follows staging.
+
+### Opt-in receiver lifecycle
+
+A trusted host may attach one loopback-only listener to one pre-enrolled sender and a live receiver policy. The service starts without a listener. Do not discover or enroll a sender from an incoming request. Require the sender and local authority to match the route, the registry and the journal before binding. Refuse history-only journals. Bind to a specific loopback IP, never a wildcard. This interface must not change ordinary device pairing or give a peer operator privileges.
+
+Limit the listener to 16 concurrent handlers. Report staging locally before attempting a reply. Local diagnostics for connection refusals, admission outcomes, staged task IDs and interrupted replies must exclude peer content. Use a bounded reporting queue. Diagnostics may be dropped under pressure and cannot replace the durable receipt or decision journal. Keep handshakes independent. Accept one authenticated handoff per connection. Revalidate the live authority at receipt and at disclosure, and keep staging failures local. Stop accepting and retire the listener generation on shutdown. A disconnected sender may need to reconcile a committed receipt. Neither shutdown nor a replay authorizes execution.
+
+### Local receiver profile version 1
+
+The operator may start the foreground daemon with `botd serve --peer-receiver DIRECTORY`. This option excludes historical attachment. The receiver profile is an owner-authored startup snapshot. Stop and join the daemon before replacing the profile, enrollment or policy. A file edit alone is not revocation. Do not infer a route, actor or grant from the network.
+
+In a private owner directory, use an existing registry `links.json`, a private `decisions/` directory, a DER receiver leaf `receiver.der`, its PKCS#8 DER key `receiver.pk8`, a DER sender leaf `sender.der` and `receiver.json`. The JSON object has the following required fields.
+
+| Field | Value |
+| --- | --- |
+| version | Integer 1 |
+| listen | Loopback IP and TCP port, with zero selecting an available port |
+| local, sender | Each contains issuer UUID, daemon name as name, and key as 32 public key fingerprint bytes |
+| enrollment, revision | Exact receiver registry enrollment UUID and positive grant revision for this sender |
+| max_hops | Local hop limit |
+| eligible | Array of explicitly eligible actors |
+| bot | Array of exact bot grants with expiry |
+
+Use the registry's actor and grant encoding. The registry supplies independent link grants. Generate a fresh policy generation at startup. Do not write tokens or keys into the profile JSON. Reject invalid profiles before serving. The listener must stop before engine shutdown. A listener failure must also stop the service.

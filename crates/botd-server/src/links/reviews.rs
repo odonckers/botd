@@ -53,6 +53,10 @@ pub struct PeerReviews {
 }
 
 impl PeerReviews {
+    pub(super) fn accepts(&self, local: &Binding) -> bool {
+        !self.history_only && self.local == *local
+    }
+
     pub(crate) fn new(engine: Engine, journal: Decisions) -> std::io::Result<Self> {
         if &journal.local().name != engine.identity().daemon() {
             return Err(super::invalid(

@@ -57,6 +57,18 @@ async fn bounded_review<T>(
 }
 
 impl Incoming {
+    pub(in crate::links::transport) fn bind_listener(
+        &mut self,
+        generation: uuid::Uuid,
+        live: std::sync::Weak<()>,
+    ) -> io::Result<()> {
+        if self.receiver.frame.generation != generation {
+            return Err(refused());
+        }
+        self.receiver.listener = Some(live);
+        Ok(())
+    }
+
     /// Only the authenticated frame is shared with the local queue verifier.
     /// The connection and response remain owned by a single prepared reply.
     pub(in crate::links) async fn commit_for_review(
@@ -130,6 +142,7 @@ impl Endpoint {
             stream,
             digest,
             receiver: Receiver {
+                listener: None,
                 frame: Arc::new(frame),
                 links,
                 policy,

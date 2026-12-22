@@ -149,6 +149,7 @@ pub struct Pending {
 }
 #[derive(Clone)]
 struct Receiver {
+    listener: Option<std::sync::Weak<()>>,
     frame: Arc<Pending>,
     links: Arc<Mutex<Registry>>,
     policy: Arc<Mutex<Policy>>,
@@ -165,6 +166,13 @@ impl botd_engine::PeerAuthority for Receiver {
     }
 
     fn resolve(&self, guard: &Self::Guard<'_>) -> Result<botd_engine::PeerTask, Denial> {
+        if self
+            .listener
+            .as_ref()
+            .is_some_and(|live| live.upgrade().is_none())
+        {
+            return Err(Denial::ChangedPolicy);
+        }
         let (delivery, scope, work) = self.frame.admit(&guard.0, &guard.1)?;
         Ok(botd_engine::PeerTask {
             binding: Some(botd_engine::PeerBinding {
@@ -219,6 +227,7 @@ impl Pending {
         let command = self.frame.command;
         engine
             .review_peer(Receiver {
+                listener: None,
                 frame: Arc::new(self),
                 links,
                 policy,
@@ -239,6 +248,7 @@ impl Pending {
     ) -> Result<botd_engine::PeerAccepted, botd_engine::PeerError> {
         let result = engine
             .accept_peer(Receiver {
+                listener: None,
                 frame: Arc::new(self),
                 links,
                 policy,

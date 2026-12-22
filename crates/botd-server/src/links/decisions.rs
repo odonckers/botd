@@ -160,6 +160,17 @@ impl Decisions {
     fn load(directory: &Path, local: &Authority, history_only: bool) -> io::Result<Self> {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         let directory = File::from(open(directory, flags | OFlags::DIRECTORY, Mode::empty())?);
+        Self::from_directory(directory, local, history_only)
+    }
+
+    pub(super) fn open_child(root: &File, local: &Authority) -> io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY;
+        let child = File::from(openat(root, "decisions", flags, Mode::empty())?);
+        Self::from_directory(child, local, false)
+    }
+
+    fn from_directory(directory: File, local: &Authority, history_only: bool) -> io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         private(&directory, true)?;
         if directory.metadata()?.mode() & 0o7777 != 0o700 {
             return Err(invalid("peer decision directory requires mode 0700"));

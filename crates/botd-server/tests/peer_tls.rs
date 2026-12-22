@@ -1069,6 +1069,10 @@ async fn assert_one_queued_task(
     let task = bot.task(expected).unwrap();
     assert_eq!(task.phase(), TaskPhase::Queued);
     assert!(task.peer_command().is_some() && task.workers().is_empty());
+    assert_single_submission(&sql);
+}
+
+fn assert_single_submission(sql: &botd_engine::testing::Session) {
     assert_eq!(sql.scalar("SELECT count(*) FROM peer_receipts"), "1");
     assert_eq!(
         sql.scalar("SELECT count(*) FROM events WHERE type = 'task_submitted'"),
@@ -1077,7 +1081,8 @@ async fn assert_one_queued_task(
     assert_eq!(
         sql.scalar(
             "SELECT count(*) FROM events
-             WHERE type IN ('inbox_queued', 'turn_queued', 'task_started', 'worker_started')",
+             WHERE type IN ('inbox_queued', 'turn_queued', 'task_started', 'worker_started',
+                            'task_finished', 'task_cancelled')",
         ),
         "0"
     );
@@ -1441,18 +1446,10 @@ async fn assert_refused_admission(
     assert!(result.is_err());
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() {
-    use botd_config::Location;
-    use botd_engine::testing::TestDatabase;
-    use botd_server::Server;
-    use botd_server::links::decisions::Decisions;
+fn write_builder(paths: &botd_config::XdgPaths) {
     use std::fs;
 
-    let db = TestDatabase::new();
-    let sql = db.session();
-    let (root, paths, config) = support::setup(Some(&db), &["server.name=nas".into()]);
-    let bots = paths.path(Location::Bots);
+    let bots = paths.path(botd_config::Location::Bots);
     fs::create_dir_all(&bots).unwrap();
     fs::write(
         bots.join("builder.toml"),
@@ -1462,6 +1459,118 @@ async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() 
         ),
     )
     .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ingress_accepts_retries_and_stops_while_another_handshake_stalls() {
+    use botd_protocol::{RequestBody, ResponseBody, ServerFrame};
+    use botd_server::links::{Ingress, decisions::Decisions};
+    use tokio::time::timeout;
+
+    let db = botd_engine::testing::TestDatabase::new();
+    let (root, paths, config) = support::setup(Some(&db), &["server.name=nas".into()]);
+    write_builder(&paths);
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let journal = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(journal.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut server = botd_server::Server::start(&paths, &config, |ledger| {
+        vec![support::fake_driver(ledger, None)]
+    })
+    .await
+    .unwrap();
+    let desk = server
+        .peer_reviews(Decisions::open(journal.path(), &pair.nas.authority).unwrap())
+        .unwrap();
+    let ingress = Ingress::bind(
+        ([127, 0, 0, 1], 0).into(),
+        pair.nas.endpoint(),
+        pair.mac.remote(),
+        Arc::clone(&pair.links),
+        Arc::clone(&pair.policy),
+        desk,
+    )
+    .await
+    .unwrap();
+    let addr = ingress.local_addr().unwrap();
+    assert!(addr.ip().is_loopback());
+    let running = run_peer_server(server, root, paths);
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let listener = tokio::spawn(ingress.run(stopped));
+
+    // This first client sends no TLS bytes. The valid sender must still
+    // finish before the stalled connection's handshake deadline.
+    let stalled = TcpStream::connect(addr).await.unwrap();
+    let sender = pair.mac.endpoint();
+    let receiver = pair.nas.remote();
+    let work = build_request();
+    let attempt = pair.attempt();
+    let deliver = async || {
+        let socket = TcpStream::connect(addr).await.unwrap();
+        sender
+            .request_handoff(
+                socket,
+                &receiver,
+                pair.token.expose(),
+                &pair.outbound,
+                &attempt,
+                &work,
+            )
+            .await
+    };
+    let task = timeout(Duration::from_secs(5), deliver())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(deliver().await.unwrap(), task);
+    let frame = support::ask(&running, RequestBody::ReviewPeerTask { task }).await;
+    assert!(matches!(frame, ServerFrame::Response(response)
+        if matches!(response.body, ResponseBody::PeerTaskReview { task: staged, .. } if staged == task)));
+
+    pair.links
+        .lock()
+        .unwrap()
+        .revoke(&pair.mac.authority, pair.version)
+        .unwrap();
+    assert!(deliver().await.is_err());
+    assert_eq!(
+        stalled.try_read(&mut [0]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    stop.send(()).unwrap();
+    timeout(Duration::from_secs(3), listener)
+        .await
+        .expect("shutdown must cancel the outstanding handshake")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        timeout(Duration::from_secs(1), stalled.peek(&mut [0]))
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
+    assert!(TcpStream::connect(addr).await.is_err());
+    running.stop().await;
+    let sql = db.session();
+    assert_eq!(
+        sql.scalar("SELECT task_id FROM peer_receipts"),
+        task.to_string()
+    );
+    assert_single_submission(&sql);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() {
+    use botd_engine::testing::TestDatabase;
+    use botd_server::Server;
+    use botd_server::links::decisions::Decisions;
+    use std::fs;
+
+    let db = TestDatabase::new();
+    let sql = db.session();
+    let (root, paths, config) = support::setup(Some(&db), &["server.name=nas".into()]);
+    write_builder(&paths);
     let dir = tempfile::tempdir().unwrap();
     let pair = LinkPair::new(&dir);
     let journal = tempfile::tempdir().unwrap();
@@ -1528,18 +1637,7 @@ async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() 
     let restarted = run_peer_server(server, root, paths);
     assert_eq!(recorded_approval(&restarted, accepted).await, recorded);
     restarted.stop().await;
-    assert_eq!(sql.scalar("SELECT count(*) FROM peer_receipts"), "1");
-    assert_eq!(
-        sql.scalar("SELECT count(*) FROM events WHERE type = 'task_submitted'"),
-        "1"
-    );
-    assert_eq!(
-        sql.scalar(
-            "SELECT count(*) FROM events
-             WHERE type IN ('inbox_queued', 'turn_queued', 'task_started', 'worker_started')",
-        ),
-        "0"
-    );
+    assert_single_submission(&sql);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1603,4 +1701,241 @@ async fn a_denial_survives_reopen_and_cannot_be_replaced_or_disclose_the_prompt(
     assert!(!body.contains(&work.brief));
     assert_one_queued_task(&engine, &db, task).await;
     engine.shutdown().await;
+}
+
+async fn guarded_receiver(
+    db: &botd_engine::testing::TestDatabase,
+    local: &Authority,
+) -> (support::Running, botd_server::links::PeerReviews) {
+    use botd_server::links::decisions::Decisions;
+
+    let (root, paths, config) = support::setup(Some(db), &["server.name=nas".into()]);
+    write_builder(&paths);
+    let journal = root.path().join("journal");
+    std::fs::create_dir(&journal).unwrap();
+    std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut server = botd_server::Server::start(&paths, &config, |ledger| {
+        vec![support::fake_driver(ledger, None)]
+    })
+    .await
+    .unwrap();
+    let desk = server
+        .peer_reviews(Decisions::open(&journal, local).unwrap())
+        .unwrap();
+    (run_peer_server(server, root, paths), desk)
+}
+
+async fn guarded_bind(
+    addr: std::net::SocketAddr,
+    pair: &LinkPair,
+    desk: &botd_server::links::PeerReviews,
+) -> std::io::Result<botd_server::links::Ingress> {
+    botd_server::links::Ingress::bind(
+        addr,
+        pair.nas.endpoint(),
+        pair.mac.remote(),
+        Arc::clone(&pair.links),
+        Arc::clone(&pair.policy),
+        desk.clone(),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guarded_ingress_rejects_wildcards_and_a_different_receiver_with_the_same_name() {
+    let db = botd_engine::testing::TestDatabase::new();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let (running, desk) = guarded_receiver(&db, &pair.nas.authority).await;
+    for addr in ["0.0.0.0:0", "[::]:0"] {
+        assert!(
+            guarded_bind(addr.parse().unwrap(), &pair, &desk)
+                .await
+                .is_err()
+        );
+    }
+    let other_dir = tempfile::tempdir().unwrap();
+    let other = LinkPair::new(&other_dir);
+    // The second link agrees on the daemon name and issuer but has a different key.
+    assert_ne!(
+        pair.nas.authority.key_fingerprint,
+        other.nas.authority.key_fingerprint
+    );
+    assert!(
+        guarded_bind(([127, 0, 0, 1], 0).into(), &other, &desk)
+            .await
+            .is_err()
+    );
+    drop(desk);
+    running.stop().await;
+}
+
+async fn guarded_delayed_write(stop_while_waiting: bool) {
+    use tokio::time::timeout;
+
+    let db = botd_engine::testing::TestDatabase::new();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let (running, desk) = guarded_receiver(&db, &pair.nas.authority).await;
+    let ingress = guarded_bind(([127, 0, 0, 1], 0).into(), &pair, &desk)
+        .await
+        .unwrap();
+    let addr = ingress.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let listener = tokio::spawn(ingress.run(stopped));
+    let sql = db.session();
+    sql.execute("BEGIN; LOCK TABLE botd_write_lock IN EXCLUSIVE MODE");
+    let socket = TcpStream::connect(addr).await.unwrap();
+    let generation = pair.policy.lock().unwrap().generation;
+    let sender = pair.mac.endpoint();
+    let receiver = pair.nas.remote();
+    let work = build_request();
+    let attempt = pair.attempt();
+    let deliver = sender.request_handoff(
+        socket,
+        &receiver,
+        pair.token.expose(),
+        &pair.outbound,
+        &attempt,
+        &work,
+    );
+    let retire = async {
+        // The request has authenticated and is waiting inside the store.
+        wait_for_writer(&sql).await;
+        if stop_while_waiting {
+            stop.send(()).unwrap();
+            timeout(Duration::from_secs(3), async {
+                while pair.policy.lock().unwrap().generation == generation {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("stop must retire the generation before draining the writer");
+            sql.execute("COMMIT");
+            None
+        } else {
+            pair.policy.lock().unwrap().generation = Uuid::now_v7();
+            sql.execute("COMMIT");
+            Some(stop)
+        }
+    };
+    let (reply, stop) = tokio::join!(deliver, retire);
+    assert!(reply.is_err());
+    if let Some(stop) = stop {
+        stop.send(()).unwrap();
+    }
+    timeout(Duration::from_secs(3), listener)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    drop(desk);
+    running.stop().await;
+    assert_eq!(sql.scalar("SELECT count(*) FROM peer_receipts"), "0");
+    assert_eq!(
+        sql.scalar("SELECT count(*) FROM events WHERE type = 'task_submitted'"),
+        "0"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guarded_live_handoff_cannot_commit_under_a_new_generation() {
+    guarded_delayed_write(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guarded_stop_retires_a_handoff_waiting_for_the_store() {
+    guarded_delayed_write(true).await;
+}
+
+fn write_profile(dir: &tempfile::TempDir, pair: &LinkPair) {
+    use std::fs::{DirBuilder, OpenOptions};
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+
+    let write = |name: &str, bytes: &[u8]| {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.path().join(name))
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    };
+    let binding = |a: &Authority| {
+        serde_json::json!({
+            "issuer": a.issuer,
+            "name": a.name,
+            "key": a.key_fingerprint,
+        })
+    };
+    let policy = pair.policy.lock().unwrap().clone();
+    let profile = serde_json::json!({
+        "version": 1,
+        "listen": "127.0.0.1:0",
+        "local": binding(&pair.nas.authority),
+        "sender": binding(&pair.mac.authority),
+        "enrollment": policy.enrollment,
+        "revision": policy.revision,
+        "max_hops": policy.max_hops.get(),
+        "eligible": policy.eligible,
+        "bot": policy.bot,
+    });
+    write("receiver.json", &serde_json::to_vec(&profile).unwrap());
+    write("receiver.der", pair.nas.cert.as_ref());
+    write("receiver.pk8", pair.nas.key.secret_der());
+    write("sender.der", pair.mac.cert.as_ref());
+    DirBuilder::new()
+        .mode(0o700)
+        .create(dir.path().join("decisions"))
+        .unwrap();
+}
+
+#[test]
+fn receiver_profile_requires_private_files_current_grants_and_matching_identity() {
+    use botd_server::links::profile::ReceiverProfile;
+    use std::fs;
+
+    let (_root, paths, config) = support::setup(None, &["server.name=nas".into()]);
+    write_builder(&paths);
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    write_profile(&dir, &pair);
+    drop(pair.links);
+    let open = || ReceiverProfile::open(dir.path(), &config);
+    drop(open().unwrap());
+
+    let path = dir.path().join("receiver.json");
+    let bytes = fs::read(&path).unwrap();
+    let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let stale = pair.version.revision.get() - 1;
+    assert_ne!(stale, 0);
+    for (field, value) in [
+        ("listen", serde_json::json!("0.0.0.0:0")),
+        ("revision", serde_json::json!(stale)),
+        ("unexpected", serde_json::json!(true)),
+    ] {
+        let mut changed = original.clone();
+        changed[field] = value;
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(open().is_err(), "accepted invalid {field}");
+    }
+    let mut wrong_pin = original;
+    wrong_pin["local"]["key"][0] = serde_json::json!(pair.nas.authority.key_fingerprint[0] ^ 1);
+    fs::write(&path, serde_json::to_vec(&wrong_pin).unwrap()).unwrap();
+    assert!(open().is_err(), "accepted the wrong local key fingerprint");
+    fs::write(&path, &bytes).unwrap();
+    drop(open().unwrap());
+
+    // Keep both pinned certificates intact and substitute a valid but unrelated key.
+    let key = dir.path().join("receiver.pk8");
+    fs::write(&key, pair.mac.key.secret_der()).unwrap();
+    assert!(open().is_err(), "accepted a mismatched private key");
+    fs::write(&key, pair.nas.key.secret_der()).unwrap();
+    drop(open().unwrap());
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(open().is_err(), "accepted a group-readable private key");
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    drop(open().unwrap());
 }

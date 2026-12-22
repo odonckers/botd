@@ -402,6 +402,13 @@ fn secret_file(path: &Path) -> Result<String, String> {
 
 #[derive(clap::Args)]
 pub struct Serve {
+    /// Receive queued handoffs on loopback using an enrolled private profile.
+    #[arg(
+        long = "peer-receiver",
+        value_name = "DIRECTORY",
+        conflicts_with = "directory"
+    )]
+    receiver: Option<PathBuf>,
     /// Attach an existing private peer decision directory for historical reads.
     #[arg(long = "peer-history", value_name = "DIRECTORY", requires_all = ["issuer", "key"])]
     directory: Option<PathBuf>,
@@ -426,6 +433,16 @@ fn parse_fingerprint(value: &str) -> Result<[u8; 32], String> {
 }
 
 impl Serve {
+    fn receiver_profile(
+        &self,
+        config: &Config,
+    ) -> std::io::Result<Option<botd_server::links::profile::ReceiverProfile>> {
+        self.receiver
+            .as_ref()
+            .map(|path| botd_server::links::profile::ReceiverProfile::open(path, config))
+            .transpose()
+    }
+
     fn history(
         &self,
         config: &Config,
@@ -466,6 +483,13 @@ pub fn serve(args: &Serve, flags: &[String]) -> ExitCode {
     };
     let configured = configured_instances(&effective);
     let config = effective.config;
+    let receiver = match args.receiver_profile(&config) {
+        Ok(profile) => profile,
+        Err(error) => {
+            eprintln!("botd: could not open peer receiver: {error}");
+            return ExitCode::from(exit::FAILURE);
+        }
+    };
     let history = match args.history(&config) {
         Ok(history) => history,
         Err(error) => {
@@ -504,6 +528,18 @@ pub fn serve(args: &Serve, flags: &[String]) -> ExitCode {
             server.run(async {}).await;
             return ExitCode::from(exit::FAILURE);
         }
+        let ingress = if let Some(profile) = receiver {
+            match profile.attach(&mut server).await {
+                Ok(listener) => Some(listener),
+                Err(error) => {
+                    eprintln!("botd: could not start peer receiver: {error}");
+                    server.run(async {}).await;
+                    return ExitCode::from(exit::FAILURE);
+                }
+            }
+        } else {
+            None
+        };
         eprintln!("botd: serving on {}", server.socket().display());
         let live = server.live_keys();
         let watch = tokio::spawn(crate::reload::follow(
@@ -516,10 +552,70 @@ pub fn serve(args: &Serve, flags: &[String]) -> ExitCode {
                 async move { live.apply(&config).await }
             },
         ));
-        server.run(shutdown()).await;
+        let mut result = Ok(());
+        server
+            .run(async {
+                result = receive_until_shutdown(ingress).await;
+            })
+            .await;
         watch.abort();
-        ExitCode::SUCCESS
+        match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("botd: peer receiver stopped: {error}");
+                ExitCode::from(exit::FAILURE)
+            }
+        }
     })
+}
+
+async fn receive_until_shutdown(
+    ingress: Option<botd_server::links::Ingress>,
+) -> std::io::Result<()> {
+    let Some(listener) = ingress else {
+        shutdown().await;
+        return Ok(());
+    };
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let addr = listener.local_addr()?;
+    let (send, events) = std::sync::mpsc::sync_channel(128);
+    // A stopped log reader must not stall admission or signal handling.
+    std::thread::Builder::new()
+        .name("peer-diagnostics".into())
+        .spawn(move || {
+            for event in events {
+                report_peer(event);
+            }
+        })?;
+    let running = listener.run_with_audit(stopped, move |event| {
+        let _ = send.try_send(event);
+    });
+    tokio::pin!(running);
+    eprintln!("botd: peer receiver on {addr}");
+    tokio::select! {
+        result = &mut running => result,
+        () = shutdown() => {
+            let _ = stop.send(());
+            running.await
+        }
+    }
+}
+
+fn report_peer(event: botd_server::links::ReceiptEvent) {
+    use botd_server::links::ReceiptEvent;
+    match event {
+        ReceiptEvent::Staged(task) => {
+            eprintln!("botd: peer task ready for local review: {task}");
+        }
+        ReceiptEvent::Withheld(reason) => {
+            eprintln!("botd: peer task accepted without new review: {reason:?}");
+        }
+        ReceiptEvent::AdmissionRefused(reason) => {
+            eprintln!("botd: peer admission refused: {reason:?}");
+        }
+        ReceiptEvent::ConnectionRefused => eprintln!("botd: peer connection refused"),
+        ReceiptEvent::ReplyInterrupted => eprintln!("botd: peer receipt interrupted"),
+    }
 }
 
 /// Completes on SIGINT or SIGTERM.
@@ -698,6 +794,9 @@ mod peer_history_tests {
             &key,
         ];
         assert!(Cli::try_parse_from(complete).is_ok());
+        let receiver = ["--peer-receiver", "/tmp/receiver"];
+        assert!(Cli::try_parse_from(["botd", "serve"].into_iter().chain(receiver)).is_ok());
+        assert!(Cli::try_parse_from(complete.into_iter().chain(receiver)).is_err());
         assert!(Cli::try_parse_from(["botd", "serve"]).is_ok());
         for offset in [2, 4, 6] {
             let mut partial = complete.to_vec();
