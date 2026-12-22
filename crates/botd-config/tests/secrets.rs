@@ -140,12 +140,29 @@ proptest! {
         prop_assert!(loaded.is_err());
         assert_hidden(&marker, "BOTD_*", &printed(&loaded))?;
 
+        // A raw suffix can complete the string and the table. Check
+        // secrecy for both valid and invalid inputs through every route.
+        let raw = format!("{{ NAME = \"{value}");
+        let text = format!("{driver}env = {raw}\n");
+        write(&paths, &text);
+        assert_hidden(&marker, "raw file", &printed(&load(&paths, &[], &[])))?;
+        assert_hidden(&marker, "raw check", &printed_check(&file, &text))?;
+        write(&paths, driver);
+        let flags = [format!("profiles.work.env={raw}")];
+        assert_hidden(&marker, "raw flag", &printed(&load(&paths, &[], &flags)))?;
+        match common::set(&file, "profiles.work.env", &raw, || {}) {
+            Ok(_) => assert_hidden(&marker, "raw set", &printed(&load(&paths, &[], &[])))?,
+            Err(error) => assert_hidden(&marker, "raw set", &[error.to_string(), format!("{error:?}")])?,
+        }
+
+        // Escape embedded quotes before dropping the closing delimiter.
+        let unfinished = quoted.strip_suffix('"').unwrap();
         // Invalid values, in the file and on the command line.
         let invalid_files = [
             format!("{driver}env = {{ NAME = [{quoted}] }}\n"),
             format!("{driver}env = {{ NAME = {{ inner = {quoted} }} }}\n"),
             format!("{driver}env = {quoted}\n"),
-            format!("{driver}env = {{ NAME = \"{value}\n"),
+            format!("{driver}env = {{ NAME = {unfinished}\n"),
             format!("{driver}env_files = {{ NAME = {quoted} }}\n"),
             format!("{driver}inherit_env = [{}]\n", toml_string(&format!("{value}-"))),
         ];
@@ -160,7 +177,7 @@ proptest! {
         let invalid_text = [
             ("profiles.work.env", value.clone()),
             ("profiles.work.env", format!("{{ NAME = [{quoted}] }}")),
-            ("profiles.work.env", format!("{{ NAME = \"{value}")),
+            ("profiles.work.env", format!("{{ NAME = {unfinished}")),
             ("profiles.work.env_files", format!("{{ NAME = {quoted} }}")),
             ("profiles.work.inherit_env", format!("{value}-")),
         ];
