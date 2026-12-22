@@ -230,6 +230,39 @@ impl Store {
         Ok(changed == 1)
     }
 
+    /// Start an attempt unless an earlier one still has an unknown outcome.
+    /// Check even when this attempt would not need its own marker.
+    pub fn claim_effect_attempt(
+        &mut self,
+        command: CommandId,
+        at: Timestamp,
+        marker: &str,
+        mark: bool,
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.client()?.execute(
+            "UPDATE pending_effects
+             SET attempts = attempts + 1, last_attempt_at = $2, last_error = $4
+             WHERE command_id = $1 AND last_error IS DISTINCT FROM $3",
+            params![command.to_string(), at.0, marker, mark.then_some(marker)],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Clears a matching attempt error without counting another attempt.
+    /// A missing effect or a different error leaves the row untouched.
+    pub fn clear_effect_error(
+        &mut self,
+        command: CommandId,
+        expected: &str,
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.client()?.execute(
+            "UPDATE pending_effects SET last_error = NULL
+             WHERE command_id = $1 AND last_error = $2",
+            params![command.to_string(), expected],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// Drops every read-model table and replays the whole log into new ones
     /// with the domain reducers, in one transaction: a crash leaves the old
     /// read models. Holds one stream's state in memory at a time.

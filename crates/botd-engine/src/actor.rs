@@ -781,11 +781,7 @@ impl Actor {
         };
         if matches!(
             handout,
-            Handout::Job(_)
-                | Handout::Interrupt(_)
-                | Handout::Settle(_)
-                | Handout::Remember(_)
-                | Handout::Release(_)
+            Handout::Job(_) | Handout::Interrupt(_) | Handout::Settle(_) | Handout::Release(_)
         ) {
             self.count_attempt(&effect).await;
         }
@@ -793,7 +789,7 @@ impl Actor {
             Handout::Job(job) => self.runner.job(job),
             Handout::Interrupt(interrupt) => self.runner.interrupt(interrupt),
             Handout::Settle(turn) => self.settle(effect, turn),
-            Handout::Remember(job) => self.remember(effect, job),
+            Handout::Remember(job) => self.remember(effect, job).await?,
             Handout::Release(job) => self.release(effect, job),
             Handout::Facts(commands) => {
                 self.running.remove(&effect.id);

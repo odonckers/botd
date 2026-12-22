@@ -14,6 +14,9 @@ use super::{Actor, Fatal, Msg};
 use crate::bots::{self, MemoryFault, REMEMBER_RETRY, RememberJob};
 use crate::effects::{self, Effect};
 
+/// A crash can hide a refusal. Never resend under a later grant.
+const UNCERTAIN: &str = "scoped memory write outcome unknown";
+
 /// How a call to the memory server for a turn ended.
 pub(crate) enum Remembered {
     Stored,
@@ -96,23 +99,51 @@ impl Actor {
     /// Records the turn in the bot's memory on a task of its own, so a slow
     /// memory server holds up neither the actor nor the runner. Only retryable
     /// failures leave the effect pending.
-    pub(super) fn remember(&mut self, effect: Effect, job: RememberJob) {
+    pub(super) async fn remember(&mut self, effect: Effect, job: RememberJob) -> Result<(), Fatal> {
         self.settling.retain(|task| !task.is_finished());
         let Ok(memory) = self.shared.memory.clone() else {
-            return;
+            return Err(Fatal::Storage);
         };
+        let id = effect.id;
+        let shared = self.shared.clone();
+        let scoped = memory.scoped_socket();
+        match shared
+            .store
+            .run(move |s| s.claim_effect_attempt(id, crate::now(), UNCERTAIN, scoped))
+            .await
+        {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => {
+                self.running.remove(&id);
+                self.record_dropped(&effect, UNCERTAIN);
+                return self.record_done(&effect, &[]).await;
+            }
+            _ => return Err(Fatal::Storage),
+        }
         let me = self.me.clone();
         let memory = memory.acting(effect.origin.clone());
         let task = tokio::spawn(async move {
             let answer = memory.remember(&job.bot, &job.memory).await;
             let outcome = Remembered::for_write(&answer, memory.scoped_socket());
             if let (Remembered::Retry(_), Err(e)) = (&outcome, &answer) {
+                if memory.scoped_socket() {
+                    let cleared = shared
+                        .store
+                        .run(move |s| s.clear_effect_error(id, UNCERTAIN))
+                        .await;
+                    if !matches!(cleared, Ok(Ok(true))) {
+                        let outcome = Remembered::Dropped(UNCERTAIN.to_owned());
+                        let _ = me.send(Msg::Remembered { effect, outcome });
+                        return;
+                    }
+                }
                 tracing::warn!(bot = %job.bot, error = %e, "a turn was not remembered; trying again later");
                 tokio::time::sleep(REMEMBER_RETRY).await;
             }
             let _ = me.send(Msg::Remembered { effect, outcome });
         });
         self.settling.push(task.abort_handle());
+        Ok(())
     }
 
     /// Takes in what the memory server did with a turn. Any answer, a
