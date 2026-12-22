@@ -178,6 +178,8 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::GrantProposal { .. }
         | RequestBody::ReadProposal { .. }
         | RequestBody::RevokeProposal { .. }
+        | RequestBody::ReviewPeerRestage { .. }
+        | RequestBody::RestagePeerTask { .. }
         | RequestBody::ReviewPeerSend { .. }
         | RequestBody::SendPeerTask { .. }
         | RequestBody::RevokePeerLink { .. }
@@ -432,7 +434,9 @@ fn paired_refusal(context: &Context, body: &RequestBody) -> Option<&'static str>
         RequestBody::CurateMemory { .. } if context.engine.scoped_memory() => {
             Some("memory access denied")
         }
-        RequestBody::ReviewPeerSend { .. }
+        RequestBody::ReviewPeerRestage { .. }
+        | RequestBody::RestagePeerTask { .. }
+        | RequestBody::ReviewPeerSend { .. }
         | RequestBody::SendPeerTask { .. }
         | RequestBody::RevokePeerLink { .. }
         | RequestBody::ReadPeerDecision { .. }
@@ -738,9 +742,10 @@ async fn request(
     }
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
     match body {
-        body @ (RequestBody::ReviewPeerSend { .. } | RequestBody::SendPeerTask { .. }) => {
-            dispatch(context, state, id, by, body).await
-        }
+        body @ (RequestBody::ReviewPeerRestage { .. }
+        | RequestBody::RestagePeerTask { .. }
+        | RequestBody::ReviewPeerSend { .. }
+        | RequestBody::SendPeerTask { .. }) => dispatch(context, state, id, by, body).await,
         body @ (RequestBody::RevokePeerLink { .. }
         | RequestBody::ReadPeerDecision { .. }
         | RequestBody::ReviewPeerTask { .. }

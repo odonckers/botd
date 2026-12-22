@@ -105,6 +105,20 @@ Check the parent, recipient, identifiers and exact work before typing `send`. Ea
 
 If the parent closes during delivery, a refusal does not establish whether the receiver queued the task. Preserve the outbox and reconcile with the receiver owner before taking further action. Never resubmit under a new command or switch to standalone sending to bypass a refusal. Use the receiver review procedure above. This lab stops at recording a decision.
 
+## Recover a pending review after a restart
+
+The receiver keeps a pending review for up to five minutes. A restart clears it. The task and receipt remain durable. If the receiver already answered, use `botd peer-review "$TASK" --status` to reconcile the recorded review UUID. An unavailable status does not prove denial or even that an answer exists.
+
+For a confirmed, parent-bound dispatch, the sender owner can request a new review while the original parent is open. Check the original parent, sender command and receiver task IDs with the receiving owner. Keep the same sender outbox and enrollment. Run this once on the sending host.
+
+```sh
+botd peer-dispatch "$PARENT" "$COMMAND" --restage "$TASK"
+```
+
+Check the displayed destination and saved work. Type `restage` only to send that exact request again for review. A successful write tells you nothing about the receiver's decision. On the receiver, look for the local review-ready message and run `botd peer-review "$TASK"`. An existing live review retains its expiry. An answered task cannot be reopened. The command cannot create missing work or grant execution.
+
+Without `--restage`, the sender still returns a confirmed receipt locally. Refresh requires both endpoints to support review frames. For standalone sends, closed parents, revoked grants, unavailable storage or older endpoints, keep the IDs and reconcile with the owners. Never mint a new command to recover a review.
+
 ## Revoke a running receiver enrollment
 
 For an attached receiver, run the following in a trusted terminal in its local profile. Use the Bash array from enrollment. The slice omits the directory because the daemon owns the active registry.

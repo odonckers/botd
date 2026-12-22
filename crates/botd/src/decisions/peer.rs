@@ -23,7 +23,7 @@ pub fn peer_review(task: TaskId, status: bool, flags: &[String]) -> ExitCode {
             return Ok(());
         }
         let review = client.review_peer_task(task).await.map_err(|_| {
-            fail("cannot review this handoff. Check the full task ID, local operator access and pending state.")
+            fail("Cannot review this handoff. Check the full task ID, local operator access and recorded decision. Pending reviews expire after five minutes or a receiver restart. See the peer guide before requesting another review.")
         })?;
         let id = review.review_id();
         let prompt = render(id, review.details());

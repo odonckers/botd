@@ -1469,6 +1469,58 @@
             },
             "method": {
               "type": "string",
+              "const": "review_peer_restage"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "method",
+            "parent",
+            "command",
+            "task"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "method": {
+              "type": "string",
+              "const": "restage_peer_task"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "review": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "method",
+            "parent",
+            "command",
+            "task",
+            "review"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "method": {
+              "type": "string",
               "const": "review_peer_send"
             },
             "parent": {

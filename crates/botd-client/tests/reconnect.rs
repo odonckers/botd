@@ -549,6 +549,86 @@ mod peer_dispatch {
     }
 
     #[tokio::test]
+    async fn a_review_refresh_cannot_be_confirmed_with_a_cached_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let (client, _listener, mut socket) = connect(&dir, Role::Operator).await;
+        let prompt = RequestBody::ReviewPeerRestage {
+            parent: PARENT,
+            command: COMMAND,
+            task: TASK,
+        };
+        let delivery = ResponseBody::PeerSent {
+            parent: PARENT,
+            command: COMMAND,
+            task: TASK,
+        };
+        let attempt = ResponseBody::PeerRestageAttempted {
+            parent: PARENT,
+            command: COMMAND,
+            task: TASK,
+        };
+        let (result, ()) = tokio::join!(
+            client.review_peer_restage(PARENT, COMMAND, TASK),
+            reply(&mut socket, prompt.clone(), delivery.clone())
+        );
+        assert!(result.is_err());
+        for (response, ok) in [
+            (delivery, false),
+            (
+                ResponseBody::PeerRestageAttempted {
+                    parent: PARENT,
+                    command: COMMAND,
+                    task: PARENT,
+                },
+                false,
+            ),
+            (attempt.clone(), true),
+        ] {
+            let (review, ()) = tokio::join!(
+                client.review_peer_restage(PARENT, COMMAND, TASK),
+                reply(&mut socket, prompt.clone(), preview("Review existing task"))
+            );
+            let (result, ()) = tokio::join!(
+                review.unwrap().send(),
+                reply(
+                    &mut socket,
+                    RequestBody::RestagePeerTask {
+                        parent: PARENT,
+                        command: COMMAND,
+                        task: TASK,
+                        review: REVIEW
+                    },
+                    response
+                )
+            );
+            if ok {
+                assert_eq!(result.unwrap(), TASK);
+            } else {
+                assert!(matches!(result, Err(CommandError::OutcomeUnknown)));
+            }
+        }
+        let PeerSend::Review(proposal) = review(&client, &mut socket, preview("handoff"))
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        let (result, ()) = tokio::join!(
+            proposal.send(),
+            reply(
+                &mut socket,
+                RequestBody::SendPeerTask {
+                    parent: PARENT,
+                    command: COMMAND,
+                    review: REVIEW
+                },
+                attempt
+            )
+        );
+        assert!(matches!(result, Err(CommandError::OutcomeUnknown)));
+    }
+
+    #[tokio::test]
     async fn only_matching_reviews_and_receipts_are_accepted() {
         let dir = tempfile::tempdir().unwrap();
         let (client, _listener, mut socket) = connect(&dir, Role::Operator).await;

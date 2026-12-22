@@ -69,6 +69,32 @@ impl Incoming {
         Ok(())
     }
 
+    pub(in crate::links) fn review_only(&self) -> bool {
+        matches!(self.receiver.frame.frame.kind, super::Kind::Review)
+    }
+
+    pub(in crate::links) async fn existing(
+        self,
+        engine: &Engine,
+        local: &Binding,
+    ) -> Result<super::Review, PeerError> {
+        if !self.review_only()
+            || self
+                .receiver
+                .links
+                .try_lock()
+                .map_err(|_| PeerError::Unavailable)?
+                .state
+                .local
+                != *local
+        {
+            return Err(PeerError::Conflict);
+        }
+        bounded_review(engine.review_peer(self.receiver))
+            .await
+            .map(super::Review)
+    }
+
     /// Only the authenticated frame is shared with the local queue verifier.
     /// The connection and response remain owned by a single prepared reply.
     pub(in crate::links) async fn commit_for_review(
@@ -95,6 +121,9 @@ impl Incoming {
     }
 
     pub async fn commit(self, engine: &Engine) -> Result<PreparedReply, PeerError> {
+        if self.review_only() {
+            return Err(PeerError::Conflict);
+        }
         let receipt = engine
             .accept_peer_for_reply(self.receiver)
             .await
@@ -162,7 +191,14 @@ impl Endpoint {
         work: &Handoff,
     ) -> io::Result<TaskId> {
         let (mut stream, digest) = self
-            .write_handoff(socket, receiver, token, policy, attempt, work)
+            .write_handoff(
+                socket,
+                receiver,
+                token,
+                policy,
+                attempt,
+                (super::Kind::Handoff, work),
+            )
             .await?;
         let task = PeerTask::task_id_for(Delivery {
             issuer: self.local.authority.issuer,

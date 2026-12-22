@@ -222,6 +222,17 @@ pub enum RequestBody {
         enrollment: String,
         revision: u64,
     },
+    ReviewPeerRestage {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+    },
+    RestagePeerTask {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+        review: CommandId,
+    },
     ReviewPeerSend {
         parent: TaskId,
         command: CommandId,
@@ -688,6 +699,11 @@ pub enum ResponseBody {
         command: CommandId,
         review: CommandId,
         summary: String,
+    },
+    PeerRestageAttempted {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
     },
     PeerSent {
         parent: TaskId,

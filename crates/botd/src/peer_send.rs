@@ -49,6 +49,9 @@ pub struct Dispatch {
     parent: TaskId,
     /// Stable command UUID for this handoff.
     command: CommandId,
+    /// Request another review of an already confirmed receiver task. Never enqueue work.
+    #[arg(long, value_name = "TASK")]
+    restage: Option<TaskId>,
 }
 
 /// Use only the already running local daemon. Ignore default hosts, custom
@@ -58,8 +61,17 @@ pub fn dispatch(args: &Dispatch) -> ExitCode {
 }
 
 async fn dispatch_once(args: &Dispatch, client: Client) -> Result<(), crate::session::Failed> {
-    let Dispatch { parent, command } = *args;
-    let review = match client.review_peer_send(parent, command).await.map_err(|_| {
+    let Dispatch {
+        parent,
+        command,
+        restage,
+    } = *args;
+    let review = if let Some(task) = restage {
+        client.review_peer_restage(parent,command,task).await.map_err(|_| {
+            fail("Review refresh unavailable. Check the open parent, confirmed task, original command and current grants.")
+        })?
+    } else {
+        match client.review_peer_send(parent, command).await.map_err(|_| {
         fail("cannot verify the dispatch. Check the sender, open parent and original command ID.")
     })? {
         PeerSend::Confirmed(task) => {
@@ -67,6 +79,7 @@ async fn dispatch_once(args: &Dispatch, client: Client) -> Result<(), crate::ses
             return Ok(());
         }
         PeerSend::Review(review) => review,
+    }
     };
     // Keep each line of the untrusted summary visibly separate from our prompt.
     let summary = review
@@ -75,19 +88,35 @@ async fn dispatch_once(args: &Dispatch, client: Client) -> Result<(), crate::ses
         .map(|line| format!("  | {line:?}"))
         .collect::<Vec<_>>()
         .join("\n");
+    let (verb, notice) = if restage.is_some() {
+        (
+            "restage",
+            "Request review of existing work only. No task will be created. Verify availability on the receiver.",
+        )
+    } else {
+        (
+            "send",
+            "Sending queues work only. It grants no execution rights.",
+        )
+    };
     let details = format!(
-        "Parent: {parent}\nCommand: {command}\nReview: {}\nProposed handoff (quoted):\n{summary}\nSending queues work only. It grants no execution rights.",
+        "Parent: {parent}\nCommand: {command}\nReview: {}\nProposed handoff (quoted):\n{summary}\n{notice}",
         review.review_id()
     );
-    tokio::task::spawn_blocking(move || peer_admin::confirm("send", &details))
+    tokio::task::spawn_blocking(move || peer_admin::confirm(verb, &details))
         .await
         .map_err(|_| fail("review interrupted. Nothing sent."))?
         .map_err(fail)?;
     let task = review.send().await.map_err(|error| match error {
         CommandError::NotConnected => fail("connection changed. Nothing sent."),
+        _ if restage.is_some() => fail("Review request unconfirmed. Check the receiver. Do not submit a new command."),
         _ => fail(format!("Receipt unconfirmed. Reconcile with `botd peer-dispatch {parent} {command}` while the parent is open. Do not use new IDs.")),
     })?;
-    println!("Task: {task}");
+    if restage.is_some() {
+        println!("Review request sent for {task}. Check availability on the receiver.");
+    } else {
+        println!("Task: {task}");
+    }
     Ok(())
 }
 
@@ -101,6 +130,34 @@ mod tests {
         let parent = "00000000-0000-0000-0000-000000000001";
         let command = "00000000-0000-0000-0000-000000000002";
         assert!(Cli::try_parse_from(["botd", "peer-dispatch", parent, command]).is_ok());
+        let task = "00000000-0000-0000-0000-000000000003";
+        assert!(
+            Cli::try_parse_from(["botd", "peer-dispatch", parent, command, "--restage", task])
+                .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "botd",
+                "peer-dispatch",
+                parent,
+                command,
+                "--restage",
+                &task[..8]
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "botd",
+                "peer-dispatch",
+                parent,
+                command,
+                "--restage",
+                task,
+                "restage"
+            ])
+            .is_err()
+        );
         assert!(Cli::try_parse_from(["botd", "peer-dispatch", &parent[..8], command]).is_err());
         assert!(Cli::try_parse_from(["botd", "peer-dispatch", parent, &command[..8]]).is_err());
         assert!(Cli::try_parse_from(["botd", "peer-dispatch", parent, command, "send"]).is_err());

@@ -24,6 +24,7 @@ pub(crate) struct Challenge {
     review: CommandId,
     parent: TaskId,
     command: CommandId,
+    restage: Option<TaskId>,
     digest: [u8; 32],
     until: Instant,
 }
@@ -73,6 +74,61 @@ fn digest(sender: &Sender) -> io::Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 
+struct Dispatch {
+    parent: TaskId,
+    command: CommandId,
+    restage: Option<TaskId>,
+    approval: Option<Challenge>,
+}
+
+impl Dispatch {
+    fn parse(body: &RequestBody, prior: Option<Challenge>) -> Option<Self> {
+        let (parent, command, restage, answer) = match *body {
+            RequestBody::ReviewPeerSend { parent, command } => (parent, command, None, None),
+            RequestBody::SendPeerTask {
+                parent,
+                command,
+                review,
+            } => (parent, command, None, Some(review)),
+            RequestBody::ReviewPeerRestage {
+                parent,
+                command,
+                task,
+            } => (parent, command, Some(task), None),
+            RequestBody::RestagePeerTask {
+                parent,
+                command,
+                task,
+                review,
+            } => (parent, command, Some(task), Some(review)),
+            _ => return None,
+        };
+        let approval = if let Some(review) = answer {
+            let old = prior?;
+            if old.parent != parent
+                || old.command != command
+                || old.restage != restage
+                || old.review != review
+                || Instant::now() >= old.until
+            {
+                return None;
+            }
+            Some(old)
+        } else {
+            None
+        };
+        if parent.as_uuid().is_nil() || command.as_uuid().is_nil() {
+            return None;
+        }
+        Some(Self {
+            parent,
+            command,
+            restage,
+            approval,
+        })
+    }
+}
+
 impl Dispatcher {
     pub(crate) fn open(path: &Path, config: &Config) -> io::Result<Self> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
@@ -115,28 +171,12 @@ impl Dispatcher {
         if by != &engine.identity().local_origin() {
             return None;
         }
-        let (parent, command, approval) = match body {
-            RequestBody::ReviewPeerSend { parent, command } => (parent, command, None),
-            RequestBody::SendPeerTask {
-                parent,
-                command,
-                review,
-            } => {
-                let old = prior?;
-                if old.parent != parent
-                    || old.command != command
-                    || old.review != review
-                    || Instant::now() >= old.until
-                {
-                    return None;
-                }
-                (parent, command, Some(old))
-            }
-            _ => return None,
-        };
-        if parent.as_uuid().is_nil() || command.as_uuid().is_nil() {
-            return None;
-        }
+        let Dispatch {
+            parent,
+            command,
+            restage,
+            approval,
+        } = Dispatch::parse(&body, prior)?;
         let path = self.path.clone();
         let config = self.config.clone();
         let local_paths = paths.clone();
@@ -156,7 +196,9 @@ impl Dispatcher {
             command,
             task,
         };
-        if let Some(task) = sender.confirmed().ok()? {
+        if let Some(task) = restage {
+            sender.check_restage(task).ok()?;
+        } else if let Some(task) = sender.confirmed().ok()? {
             // A different operator may have completed this command while our
             // prompt was open. Its receipt cannot validate an older challenge.
             return approval.is_none().then(|| Ok(receipt(task)));
@@ -168,10 +210,17 @@ impl Dispatcher {
                 review,
                 parent,
                 command,
+                restage,
                 digest: hash,
                 until: Instant::now() + Duration::from_secs(60),
             });
-            let summary = format!("Parent: {parent}\n{}", sender.review());
+            let summary = match restage {
+                Some(task) => format!(
+                    "Parent: {parent}\nConfirmed task: {task}\n{}",
+                    sender.review()
+                ),
+                None => format!("Parent: {parent}\n{}", sender.review()),
+            };
             return Some(Ok(ResponseBody::PeerSendReview {
                 parent,
                 command,
@@ -195,12 +244,23 @@ impl Dispatcher {
             until: approval.until,
         });
         let scope = scope.clone();
-        let Ok(task) = sender.deliver(paths, &self.config, Some(guard)).await else {
+        let Ok(task) = sender
+            .deliver(paths, &self.config, Some(guard), restage)
+            .await
+        else {
             return Some(Err(()));
         };
         if engine.check_peer_parent(by, parent, &scope).await.is_err() {
             return Some(Err(()));
         }
-        Some(Ok(receipt(task)))
+        Some(Ok(if restage.is_some() {
+            ResponseBody::PeerRestageAttempted {
+                parent,
+                command,
+                task,
+            }
+        } else {
+            receipt(task)
+        }))
     }
 }

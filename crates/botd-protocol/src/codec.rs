@@ -44,6 +44,8 @@ pub const METHODS: &[&str] = &[
     "read_bot_settings",
     "preview_bot_model",
     "save_bot_settings",
+    "review_peer_restage",
+    "restage_peer_task",
     "review_peer_send",
     "send_peer_task",
     "revoke_peer_link",

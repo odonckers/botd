@@ -76,6 +76,7 @@ impl Claim {
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Handoff,
+    Review,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -124,7 +125,7 @@ impl Frame {
         // Serde also accepts positional arrays for structs. The wire format
         // requires named objects. Parse typed fields first to reject duplicates.
         let shape: serde_json::Value = serde_json::from_slice(&body).map_err(|_| malformed())?;
-        if shape["kind"] != "handoff"
+        if !shape["kind"].is_string()
             || !shape["work"].is_object()
             || !shape["person"].is_object()
             || !shape["recipient"].is_object()
@@ -246,6 +247,9 @@ impl Pending {
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<botd_engine::PeerAccepted, botd_engine::PeerError> {
+        if matches!(self.frame.kind, Kind::Review) {
+            return Err(botd_engine::PeerError::Conflict);
+        }
         let result = engine
             .accept_peer(Receiver {
                 listener: None,
@@ -319,7 +323,40 @@ impl Endpoint {
         work: &Handoff,
     ) -> io::Result<()> {
         let (mut stream, _) = self
-            .write_handoff(socket, receiver, token, policy, attempt, work)
+            .write_handoff(
+                socket,
+                receiver,
+                token,
+                policy,
+                attempt,
+                (Kind::Handoff, work),
+            )
+            .await?;
+        timeout(DEADLINE, stream.shutdown())
+            .await
+            .map_err(|_| io::ErrorKind::TimedOut)?
+    }
+
+    /// A new authenticated comparison against a prior receipt. The receiver
+    /// never sends a decision, receipt or even a staging result on this path.
+    pub(in crate::links) async fn request_review(
+        &self,
+        socket: TcpStream,
+        receiver: &Remote,
+        token: &[u8; 32],
+        policy: &Policy,
+        attempt: &Attempt<'_>,
+        work: &Handoff,
+    ) -> io::Result<()> {
+        let (mut stream, _) = self
+            .write_handoff(
+                socket,
+                receiver,
+                token,
+                policy,
+                attempt,
+                (Kind::Review, work),
+            )
             .await?;
         timeout(DEADLINE, stream.shutdown())
             .await
@@ -333,7 +370,7 @@ impl Endpoint {
         token: &[u8; 32],
         policy: &Policy,
         attempt: &Attempt<'_>,
-        work: &Handoff,
+        (kind, work): (Kind, &Handoff),
     ) -> io::Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32])> {
         if attempt.route.from != self.local.authority
             || attempt.route.to != receiver.authority
@@ -359,7 +396,7 @@ impl Endpoint {
         let scope = attempt.scope;
         let frame = Frame {
             version: 1,
-            kind: Kind::Handoff,
+            kind,
             command: attempt.command,
             person: Claim::of(&scope.person),
             bots: scope.bots.iter().map(Claim::of).collect(),
@@ -400,6 +437,9 @@ impl Endpoint {
         let (pending, _, _) = self
             .read_frame(socket, sender, registry, generation)
             .await?;
+        if matches!(pending.frame.kind, Kind::Review) {
+            return Err(refused());
+        }
         Ok(pending)
     }
 
@@ -475,6 +515,16 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[tokio::test]
+    async fn review_frames_are_distinct_from_handoffs() {
+        let mut body = sample();
+        body["kind"] = json!("review");
+        let (frame, _) = parse(body.to_string().as_bytes()).await.unwrap();
+        assert!(matches!(frame.kind, super::Kind::Review));
+        body["unexpected"] = json!(true);
+        assert!(parse(body.to_string().as_bytes()).await.is_err());
     }
 
     #[tokio::test]

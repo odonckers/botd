@@ -473,3 +473,9 @@ When botd uses a scoped memory socket, only its local operator can curate throug
 ### Directory guest invitation
 
 The local operator may request `create_guest_code` with `person` (canonical lowercase UUID string), `bots` (array of bot UUIDs), `expires_at` (exclusive access deadline, Unix milliseconds) and optional `label`. Return the usual pairing code with role `guest`. The shorter normal one-time code lifetime also applies. Reject guest in `create_pairing_code`. The device member address uses `guest-` followed by the person UUID at the issuing daemon. This address is administrative metadata only. See [directory guests](./tcp.md#directory-guests).
+
+### Refresh a confirmed peer handoff for review
+
+On one local owner connection, `review_peer_restage` supplies the original `parent`, `command` and confirmed receiver `task`. Return a `peer_send_review` challenge describing the exact saved content and confirmed task. The challenge belongs only to this operation. After explicit review, `restage_peer_task` takes those same three IDs plus the single-use `review` ID. Never substitute a send for a review refresh or accept a challenge across operations. Both operations share the one pending challenge per connection and the 60-second deadline.
+
+A `peer_restage_attempted` response echoes `parent`, `command` and `task` after a local write. It says nothing about remote state. When either endpoint lacks support, leave the receipt unchanged and check with the receiving owner. Never fall back to a new submission.

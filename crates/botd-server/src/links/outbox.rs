@@ -172,6 +172,35 @@ impl Outbox {
             .and_then(|e| e.confirmed))
     }
 
+    /// A receipt can identify existing work, never authorize a fresh submission.
+    /// Keep the confirmed record immutable even if the write is interrupted.
+    pub(super) fn check_restage(
+        &self,
+        task: TaskId,
+        policy: &Policy,
+        attempt: &Attempt<'_>,
+        work: &Handoff,
+    ) -> io::Result<()> {
+        let matches = self.entries()?.iter().any(|e| {
+            e.command == attempt.command
+                && e.confirmed == Some(task)
+                && self.state.local == Binding::from(&attempt.route.from)
+                && e.to == Binding::from(&attempt.route.to)
+                && e.enrollment == attempt.enrollment
+                && e.revision <= attempt.revision
+                && e.hops == attempt.hops
+                && e.scope == *attempt.scope
+                && e.work == *work
+        });
+        if !matches {
+            return Err(invalid("no matching confirmed handoff"));
+        }
+        policy
+            .admit(attempt)
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        Ok(())
+    }
+
     /// For local owner review only.
     pub fn review(&self, command: CommandId) -> io::Result<Option<(Route, &Scope, &Handoff)>> {
         Ok(self

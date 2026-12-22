@@ -655,6 +655,9 @@ fn report_peer(event: botd_server::links::ReceiptEvent) {
         ReceiptEvent::Staged(task) => {
             eprintln!("botd: peer task ready for local review: {task}");
         }
+        ReceiptEvent::ReviewRefused(reason) => {
+            eprintln!("botd: peer review unavailable: {reason:?}");
+        }
         ReceiptEvent::Withheld(reason) => {
             eprintln!("botd: peer task accepted without new review: {reason:?}");
         }

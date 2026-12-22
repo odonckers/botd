@@ -17,6 +17,7 @@ pub enum ReceiptEvent {
     AdmissionRefused(botd_engine::PeerError),
     Staged(botd_domain::TaskId),
     Withheld(botd_engine::PeerError),
+    ReviewRefused(botd_engine::PeerError),
     ReplyInterrupted,
 }
 
@@ -51,6 +52,13 @@ impl Route {
         incoming
             .bind_listener(self.generation, live)
             .map_err(|_| ReceiptEvent::ConnectionRefused)?;
+        if incoming.review_only() {
+            audit(match self.desk.restage(incoming).await {
+                Ok(task) => ReceiptEvent::Staged(task),
+                Err(error) => ReceiptEvent::ReviewRefused(error),
+            });
+            return Ok(());
+        }
         let admission = self
             .desk
             .admit(incoming)

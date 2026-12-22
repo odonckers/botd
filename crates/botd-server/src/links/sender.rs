@@ -188,7 +188,9 @@ impl Sender {
     }
 
     pub fn review(&self) -> String {
-        let kind = if self.retry {
+        let kind = if let Ok(Some(_)) = self.confirmed() {
+            "Request local review of the original confirmed handoff"
+        } else if self.retry {
             "Reauthorize original pending handoff"
         } else {
             "New handoff"
@@ -232,6 +234,15 @@ impl Sender {
         text
     }
 
+    fn check_restage(&self, task: TaskId) -> io::Result<()> {
+        self.outbox.check_restage(
+            task,
+            &self.policy,
+            &Self::attempt(&self.policy, self.command)?,
+            &self.work,
+        )
+    }
+
     fn recheck(&self, paths: &XdgPaths, config: &Config) -> io::Result<()> {
         if read(&self.root, "sender.json")? != self.snapshot
             || strict::<Binding>(&self.root, "identity.json")?
@@ -250,7 +261,7 @@ impl Sender {
 
     /// Call only after explicit approval of this snapshot on the local terminal.
     pub async fn send(self, paths: &XdgPaths, config: &Config) -> io::Result<TaskId> {
-        self.deliver(paths, config, None).await
+        self.deliver(paths, config, None, None).await
     }
 
     async fn deliver(
@@ -258,8 +269,14 @@ impl Sender {
         paths: &XdgPaths,
         config: &Config,
         guard: Option<Box<dispatch::Guard>>,
+        restage: Option<TaskId>,
     ) -> io::Result<TaskId> {
-        if let Some(task) = self.confirmed()? {
+        if let Some(task) = restage {
+            if guard.is_none() {
+                return Err(invalid("review requires a local parent"));
+            }
+            self.check_restage(task)?;
+        } else if let Some(task) = self.confirmed()? {
             return Ok(task);
         }
         self.recheck(paths, config)?;
@@ -275,15 +292,24 @@ impl Sender {
             .map_err(|_| invalid("invalid transfer credential"))?;
         let policy = &self.policy;
         let attempt = Self::attempt(policy, self.command)?;
-        if self.retry {
-            self.outbox.reauthorize(policy, &attempt, &self.work)?;
-        } else {
-            self.outbox.enqueue(policy, &attempt, &self.work)?;
+        if restage.is_none() {
+            if self.retry {
+                self.outbox.reauthorize(policy, &attempt, &self.work)?;
+            } else {
+                self.outbox.enqueue(policy, &attempt, &self.work)?;
+            }
         }
         let socket = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(self.addr))
             .await
             .map_err(|_| io::ErrorKind::TimedOut)??;
         self.recheck(paths, config)?;
+        if let Some(task) = restage {
+            self.check_restage(task)?;
+            endpoint
+                .request_review(socket, &receiver, &token, policy, &attempt, &self.work)
+                .await?;
+            return Ok(task);
+        }
         self.outbox
             .send(self.command, &endpoint, socket, &receiver, &token, policy)
             .await

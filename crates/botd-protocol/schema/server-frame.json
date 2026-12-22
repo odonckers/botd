@@ -4094,6 +4094,30 @@
             },
             "kind": {
               "type": "string",
+              "const": "peer_restage_attempted"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "kind",
+            "parent",
+            "command",
+            "task"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "kind": {
+              "type": "string",
               "const": "peer_sent"
             },
             "parent": {

@@ -127,6 +127,14 @@ impl PeerReviews {
         Ok(Admission { reply, staged })
     }
 
+    pub(super) async fn restage(&self, incoming: Incoming) -> Result<TaskId, PeerError> {
+        if self.history_only {
+            return Err(PeerError::Unavailable);
+        }
+        let review = incoming.existing(&self.engine, &self.local).await?;
+        self.stage_verified(review)
+    }
+
     /// Accept into this server's queue without asking for or granting execution.
     pub async fn commit(
         &self,

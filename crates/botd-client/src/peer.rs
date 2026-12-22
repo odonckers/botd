@@ -183,6 +183,7 @@ pub struct PeerSendReview<'a> {
     parent: TaskId,
     command: CommandId,
     review: CommandId,
+    restage: Option<TaskId>,
     summary: String,
 }
 
@@ -205,6 +206,29 @@ impl Client {
         parent: TaskId,
         command: CommandId,
     ) -> Result<PeerSend<'_>, CommandError> {
+        self.peer_prompt(parent, command, None).await
+    }
+
+    /// Request a fresh owner prompt for an existing, confirmed task. This
+    /// never reopens delivery or sends anything over the peer connection.
+    pub async fn review_peer_restage(
+        &self,
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+    ) -> Result<PeerSendReview<'_>, CommandError> {
+        match self.peer_prompt(parent, command, Some(task)).await? {
+            PeerSend::Review(review) => Ok(review),
+            PeerSend::Confirmed(_) => Err(CommandError::OutcomeUnknown),
+        }
+    }
+
+    async fn peer_prompt(
+        &self,
+        parent: TaskId,
+        command: CommandId,
+        restage: Option<TaskId>,
+    ) -> Result<PeerSend<'_>, CommandError> {
         let connection = self.owner_socket()?;
         let malformed = || CommandError::Server {
             code: ErrorCode::Malformed,
@@ -215,7 +239,15 @@ impl Client {
         }
         let response = self
             .request_on(
-                RequestBody::ReviewPeerSend { parent, command },
+                match restage {
+                    Some(task) if task.as_uuid().is_nil() => return Err(malformed()),
+                    Some(task) => RequestBody::ReviewPeerRestage {
+                        parent,
+                        command,
+                        task,
+                    },
+                    None => RequestBody::ReviewPeerSend { parent, command },
+                },
                 connection.clone(),
             )
             .await?;
@@ -227,7 +259,11 @@ impl Client {
                 parent: source,
                 command: id,
                 task,
-            } if source == parent && id == command && !task.as_uuid().is_nil() => {
+            } if restage.is_none()
+                && source == parent
+                && id == command
+                && !task.as_uuid().is_nil() =>
+            {
                 Ok(PeerSend::Confirmed(task))
             }
             ResponseBody::PeerSendReview {
@@ -247,6 +283,7 @@ impl Client {
                     parent,
                     command,
                     review,
+                    restage,
                     summary,
                 }))
             }
@@ -266,20 +303,43 @@ impl PeerSendReview<'_> {
         self.review
     }
 
-    /// Submit once after explicit consent. On uncertainty request a fresh
-    /// review of the same parent and command. Never replay the challenge.
+    /// Submit once after explicit consent. For a review refresh the returned
+    /// ID identifies only the local attempt. Check availability at the receiver.
+    /// Never replay the challenge.
     pub async fn send(self) -> Result<TaskId, CommandError> {
-        let body = RequestBody::SendPeerTask {
-            parent: self.parent,
-            command: self.command,
-            review: self.review,
+        let body = match self.restage {
+            Some(task) => RequestBody::RestagePeerTask {
+                parent: self.parent,
+                command: self.command,
+                review: self.review,
+                task,
+            },
+            None => RequestBody::SendPeerTask {
+                parent: self.parent,
+                command: self.command,
+                review: self.review,
+            },
         };
         match self.client.request_on(body, self.connection).await {
+            Ok(ResponseBody::PeerRestageAttempted {
+                parent,
+                command,
+                task,
+            }) if self.restage == Some(task)
+                && parent == self.parent
+                && command == self.command =>
+            {
+                Ok(task)
+            }
             Ok(ResponseBody::PeerSent {
                 parent,
                 command,
                 task,
-            }) if parent == self.parent && command == self.command && !task.as_uuid().is_nil() => {
+            }) if self.restage.is_none()
+                && parent == self.parent
+                && command == self.command
+                && !task.as_uuid().is_nil() =>
+            {
                 Ok(task)
             }
             Err(
