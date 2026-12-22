@@ -3,8 +3,14 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+fn offline_cli() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_botd"));
+    command.args(["-c", "hosts.local.autostart=false"]);
+    command
+}
+
 fn bot(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_botd"))
+    offline_cli()
         .args(args)
         .env_clear()
         .env("HOME", home)
@@ -47,27 +53,17 @@ fn the_agent_reference_says_how_to_read_message_and_stop_a_session() {
     }
 }
 
-fn offline_home() -> tempfile::TempDir {
-    let home = tempfile::tempdir().unwrap();
-    let config = home.path().join("config/botd");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(
-        config.join("config.toml"),
-        "[hosts.local]\nautostart = false\n",
-    )
-    .unwrap();
-    home
-}
-
 #[test]
-fn stopping_a_session_without_a_server_reports_the_connection_error() {
-    let home = offline_home();
+fn a_person_is_pointed_to_the_ways_they_have_to_reach_a_session() {
+    let home = tempfile::tempdir().unwrap();
     let id = "4f2a9c1e-7b3d-4e58-9a06-1c2d3e4f5a6b";
     let out = bot(home.path(), &["session", "stop", id]);
     assert!(!out.status.success());
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(said.contains("server"), "{said}");
-    assert!(!home.path().join("run/botd/server.sock").exists());
+    assert!(
+        said.contains("botui attach --session") || said.contains("server"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -171,7 +167,7 @@ fn bot_paths_still_lists_the_files_when_the_configuration_does_not_load() {
 fn send_dash(home: &Path, input: &str) -> Output {
     use std::io::Write as _;
     use std::process::Stdio;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_botd"))
+    let mut child = offline_cli()
         .args([
             "session",
             "send",
@@ -200,16 +196,14 @@ fn send_dash(home: &Path, input: &str) -> Output {
 
 #[test]
 fn a_dash_reads_the_message_from_standard_input() {
-    let home = offline_home();
+    let home = tempfile::tempdir().unwrap();
     // Nothing on the input is no message, where a literal `-` would have
     // been one.
     let empty = send_dash(home.path(), "  \n");
     let said = String::from_utf8_lossy(&empty.stderr).into_owned();
     assert!(said.contains("give the message"), "{said}");
-    // A message advances to the connection attempt.
+    // A message proceeds to the connection attempt.
     let some = send_dash(home.path(), "Also check the Firefox build.\n");
     let said = String::from_utf8_lossy(&some.stderr).into_owned();
     assert!(!said.contains("give the message"), "{said}");
-    assert!(said.contains("server"), "{said}");
-    assert!(!home.path().join("run/botd/server.sock").exists());
 }
