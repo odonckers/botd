@@ -378,6 +378,19 @@ pub fn revoke_live(args: &Live) -> ExitCode {
     })
 }
 
+/// Match the offline configuration boundary even when no daemon answers.
+pub(crate) fn require_owner() -> Result<(), ExitCode> {
+    if std::env::var_os(botd_engine::AGENT_MARKER).is_some()
+        || botd_engine::runs_under_agent(std::process::id().cast_signed())
+    {
+        return Err(crate::session::fail(
+            "Peer administration and dispatch require a local owner outside an agent process.",
+        )
+        .0);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,17 +494,4 @@ mod tests {
         assert!(printed.contains(&issuer.to_string()));
         assert!(printed.contains(&"ab".repeat(32)));
     }
-}
-
-/// Match the offline configuration boundary even when no daemon answers.
-pub(crate) fn require_owner() -> Result<(), ExitCode> {
-    if std::env::var_os(botd_engine::AGENT_MARKER).is_some()
-        || botd_engine::runs_under_agent(std::process::id().cast_signed())
-    {
-        return Err(crate::session::fail(
-            "Peer administration and dispatch require a local owner outside an agent process.",
-        )
-        .0);
-    }
-    Ok(())
 }
