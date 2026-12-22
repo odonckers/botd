@@ -1,6 +1,8 @@
 //! Mutual peer authentication over loopback with disposable keys.
+mod support;
+
 use std::os::unix::fs::PermissionsExt;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use botd_domain::federation::{
@@ -420,4 +422,429 @@ async fn handoffs_require_both_local_grants_and_fresh_receiver_authority() {
     assert_eq!(pending.admit(&state, &inbound), Err(Denial::ChangedPolicy));
     let fresh = handoff_policy(&route, grant, revoked);
     assert_eq!(pending.admit(&state, &fresh), Err(Denial::ChangedPolicy));
+}
+
+fn builder_decl(root: &std::path::Path) -> botd_engine::BotDecl {
+    use botd_domain::{BotName, ModelId, ModelSelection, PermissionMode, ProfileId};
+    botd_engine::BotDecl {
+        id: BotId::from_u128(5),
+        name: BotName::new("builder").unwrap(),
+        avatar: None,
+        contact: botd_config::value::ContactMode::Private,
+        internal_senders: vec![],
+        description: "Builds projects".into(),
+        instructions: "Check builds".into(),
+        profile: ProfileId("fake".into()),
+        model: ModelSelection {
+            model: ModelId("fake-model".into()),
+            options: std::collections::BTreeMap::new(),
+        },
+        permission_mode: PermissionMode::Auto,
+        follows_defaults: false,
+        soul: botd_config::bots::SoulSource::none(),
+        home: root.join("builder"),
+        access: botd_config::schema::Access::none(),
+    }
+}
+
+async fn boot_receiver(
+    root: &std::path::Path,
+    db: &botd_engine::testing::TestDatabase,
+    receiver: &Authority,
+) -> botd_engine::Engine {
+    use botd_engine::{
+        ActivityConfig, BotsConfig, Durability, Engine, EngineConfig, Identity, NoCheckpoints,
+        ProcessLedger, ServerInstanceId,
+    };
+
+    let ledger = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(ledger) =
+                ProcessLedger::open(&root.join("processes"), ServerInstanceId::random())
+            {
+                break ledger;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the first engine released its process ledger");
+    let builder = builder_decl(root);
+    let (engine, boot) = Engine::start(EngineConfig {
+        identity: Identity::new(receiver.name.clone(), "owen"),
+        database: db.target().clone(),
+        legacy_database: None,
+        durability: Durability::Normal,
+        drivers: vec![support::fake_driver(&ledger, None)],
+        ledger,
+        checkpoints: Arc::new(NoCheckpoints),
+        workdir: root.to_owned(),
+        asks: root.join("asks"),
+        interrupt_timeout: Duration::from_secs(5),
+        call_timeout: Duration::from_secs(5),
+        session_idle_timeout: Duration::from_secs(10),
+        max_sessions: std::collections::BTreeMap::new(),
+        memory: Err("no memory server".into()),
+        bots: Some(BotsConfig {
+            declared: vec![builder],
+            max_hops: Hops::new(1),
+            ..BotsConfig::default()
+        }),
+        activity: ActivityConfig::new(root.join("attachments")),
+        tool_endpoint: None,
+    })
+    .await
+    .unwrap();
+    assert!(
+        boot.bots.is_empty() && boot.unrecovered.is_empty(),
+        "{boot:?}"
+    );
+    engine
+}
+
+async fn wait_for_writer(sql: &botd_engine::testing::Session) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+            while sql.scalar("SELECT count(*) FROM pg_locks WHERE relation='botd_write_lock'::regclass AND NOT granted") == "0" {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("the database writer is waiting");
+}
+
+async fn revoke_while_blocked(
+    db: &botd_engine::testing::TestDatabase,
+    submit: impl Future<Output = Result<botd_engine::PeerAccepted, botd_engine::PeerError>>,
+    revoke: impl FnOnce(),
+    expected: Denial,
+) {
+    let sql = db.session();
+    sql.execute("BEGIN; LOCK TABLE botd_write_lock IN EXCLUSIVE MODE");
+    let change = async {
+        wait_for_writer(&sql).await;
+        revoke();
+        sql.execute("COMMIT");
+    };
+    let (result, ()) = tokio::join!(submit, change);
+    assert_eq!(result, Err(botd_engine::PeerError::Denied(expected)));
+}
+
+struct LinkPair {
+    links: Arc<Mutex<Registry>>,
+    token: botd_server::links::Token,
+    policy: Arc<Mutex<Policy>>,
+    outbound: Policy,
+    version: Version,
+    mac: Peer,
+    nas: Peer,
+}
+
+impl LinkPair {
+    fn new(dir: &tempfile::TempDir) -> Self {
+        let mac = Peer::new("mac", 1);
+        let nas = Peer::new("nas", 2);
+        let links = Arc::new(registry(dir, &nas));
+        let token = links.lock().unwrap().enroll(&mac.authority).unwrap();
+        let route = Route {
+            from: mac.authority.clone(),
+            to: nas.authority.clone(),
+        };
+        let grant = Grant {
+            scope: handoff_scope(&route),
+            expires: Timestamp(i64::MAX),
+        };
+        let version = install_grant(&links, &route, &grant);
+        let policy = Arc::new(Mutex::new(handoff_policy(&route, grant.clone(), version)));
+        let outbound = handoff_policy(
+            &route,
+            grant.clone(),
+            Version {
+                enrollment: Uuid::now_v7(),
+                revision: std::num::NonZeroU64::MIN,
+            },
+        );
+
+        Self {
+            links,
+            token,
+            policy,
+            outbound,
+            version,
+            mac,
+            nas,
+        }
+    }
+
+    fn reopen(self, dir: &tempfile::TempDir) -> Self {
+        drop(self.links);
+        let links = Arc::new(registry(dir, &self.nas));
+        self.policy.lock().unwrap().generation = Uuid::now_v7();
+        Self { links, ..self }
+    }
+
+    async fn submit(
+        &self,
+        engine: &botd_engine::Engine,
+        pending: botd_server::links::transport::Pending,
+    ) -> Result<botd_engine::PeerAccepted, botd_engine::PeerError> {
+        pending
+            .commit(engine, Arc::clone(&self.links), Arc::clone(&self.policy))
+            .await
+    }
+
+    async fn receive(&self, work: &Handoff) -> botd_server::links::transport::Pending {
+        let Self {
+            links,
+            token,
+            policy,
+            outbound,
+            mac,
+            nas,
+            ..
+        } = self;
+        let attempt = Attempt {
+            route: &outbound.route,
+            scope: &outbound.link[0].scope,
+            command: CommandId::from_u128(6),
+            enrollment: outbound.enrollment,
+            revision: outbound.revision,
+            generation: outbound.generation,
+            now: Timestamp(10),
+            hops: Hops::new(1),
+        };
+        let (sender, receiver) = (mac.endpoint(), nas.endpoint());
+        let (from, to) = (mac.remote(), nas.remote());
+
+        let generation = policy.lock().unwrap().generation;
+        let (client, server) = sockets().await;
+        let ((), pending) = tokio::try_join!(
+            sender.send_handoff(client, &to, token.expose(), outbound, &attempt, work),
+            receiver.read_handoff(server, &from, links, generation)
+        )
+        .unwrap();
+        pending
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retry_after_lost_handoff_reply_and_engine_restart_keeps_one_queued_task() {
+    use botd_engine::{PeerError, testing::TestDatabase};
+
+    let db = TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let work = build_request();
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let mut events = engine.subscribe();
+    revoke_while_blocked(
+        &db,
+        pair.submit(&engine, pair.receive(&work).await),
+        || pair.policy.try_lock().unwrap().generation = Uuid::now_v7(),
+        Denial::ChangedPolicy,
+    )
+    .await;
+    assert_eq!(
+        db.session().scalar("SELECT count(*) FROM peer_receipts"),
+        "0"
+    );
+    let first = pair
+        .submit(&engine, pair.receive(&work).await)
+        .await
+        .unwrap();
+    assert!(!first.duplicate);
+    let batch = events.try_recv().unwrap();
+    assert_eq!(batch.len(), 1);
+    assert!(
+        batch[0]
+            .origin
+            .as_ref()
+            .is_some_and(botd_domain::Origin::carries_foreign_work)
+    );
+    assert!(matches!(
+        &batch[0].event,
+        botd_domain::Event::Bot {
+            event: botd_domain::BotEvent::TaskSubmitted { .. },
+            ..
+        }
+    ));
+    assert!(matches!(
+        events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    drop(events);
+    // The sender received no acceptance and retains only its original command.
+    engine.shutdown().await;
+    drop(engine);
+    let pair = pair.reopen(&dir);
+
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let mut replay_events = engine.subscribe();
+    let retry = pair
+        .submit(&engine, pair.receive(&work).await)
+        .await
+        .unwrap();
+    assert!(retry.duplicate);
+    assert_eq!(retry.task, first.task);
+    let mut changed = work.clone();
+    changed.brief = "Different work".into();
+    assert!(matches!(
+        pair.submit(&engine, pair.receive(&changed).await).await,
+        Err(PeerError::Conflict)
+    ));
+    let stale = pair.receive(&work).await;
+    {
+        let mut current = pair.policy.lock().unwrap();
+        current.generation = Uuid::now_v7();
+        current.bot.clear();
+    }
+    assert!(matches!(
+        pair.submit(&engine, stale).await,
+        Err(PeerError::Denied(Denial::ChangedPolicy))
+    ));
+    assert!(matches!(
+        pair.submit(&engine, pair.receive(&work).await).await,
+        Err(PeerError::Denied(Denial::BotAccess))
+    ));
+    {
+        let mut current = pair.policy.lock().unwrap();
+        current.generation = Uuid::now_v7();
+        current.bot.push(pair.outbound.link[0].clone());
+    }
+    revoke_while_blocked(
+        &db,
+        pair.submit(&engine, pair.receive(&work).await),
+        || {
+            pair.links
+                .try_lock()
+                .unwrap()
+                .revoke(&pair.mac.authority, pair.version)
+                .unwrap();
+        },
+        Denial::UnboundRoute,
+    )
+    .await;
+    assert!(matches!(
+        replay_events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    assert_one_queued_task(&engine, &db, first.task).await;
+    engine.shutdown().await;
+}
+
+async fn assert_one_queued_task(
+    engine: &botd_engine::Engine,
+    db: &botd_engine::testing::TestDatabase,
+    expected: TaskId,
+) {
+    use botd_domain::{BotStream, TaskPhase};
+
+    let sql = db.session();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while sql.scalar("SELECT count(*) FROM pending_effects") != "0" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the receiver drained its local effects");
+    let state = engine
+        .read(|r| r.load::<BotStream>(BotId::from_u128(5)))
+        .await
+        .unwrap();
+    let bot = state.bot().unwrap();
+    assert_eq!(bot.tasks().len(), 1);
+    let task = bot.task(expected).unwrap();
+    assert_eq!(task.phase(), TaskPhase::Queued);
+    assert!(task.peer_command().is_some() && task.workers().is_empty());
+    assert_eq!(sql.scalar("SELECT count(*) FROM peer_receipts"), "1");
+    assert_eq!(
+        sql.scalar("SELECT count(*) FROM events WHERE type = 'task_submitted'"),
+        "1"
+    );
+    assert_eq!(
+        sql.scalar(
+            "SELECT count(*) FROM events
+             WHERE type IN ('inbox_queued', 'turn_queued', 'task_started', 'worker_started')",
+        ),
+        "0"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_valid_link_cannot_override_the_receivers_bot_directory() {
+    use botd_engine::{BotsConfig, PeerError, testing::TestDatabase};
+    let db = TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let builder = builder_decl(root.path());
+    let mut internal = builder.clone();
+    internal.contact = botd_config::value::ContactMode::Internal;
+    let mut other = builder.clone();
+    other.id = BotId::from_u128(99);
+    let mut alias = builder.clone();
+    alias.name = botd_domain::BotName::new("alias").unwrap();
+
+    for (declared, broken, max_hops, expected) in [
+        (vec![builder.clone()], vec![], 0, Denial::HopLimit),
+        (vec![], vec![builder.name.clone()], 1, Denial::BotAccess),
+        (vec![internal], vec![], 1, Denial::BotAccess),
+        (vec![builder.clone(), alias], vec![], 1, Denial::BotAccess),
+        (vec![builder, other], vec![], 1, Denial::BotAccess),
+    ] {
+        let _ = engine
+            .set_bots(BotsConfig {
+                declared,
+                broken,
+                max_hops: Hops::new(max_hops),
+                ..BotsConfig::default()
+            })
+            .await;
+        let pending = pair.receive(&build_request()).await;
+        assert_eq!(
+            pair.submit(&engine, pending).await,
+            Err(PeerError::Denied(expected))
+        );
+    }
+    let sql = db.session();
+    assert_eq!(sql.scalar("SELECT count(*) FROM peer_receipts"), "0");
+    assert_eq!(
+        sql.scalar("SELECT count(*) FROM events WHERE type = 'task_submitted'"),
+        "0"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dropping_the_waiter_during_a_write_cannot_strand_the_publication() {
+    let db = botd_engine::testing::TestDatabase::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pair = LinkPair::new(&dir);
+    let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
+    let mut events = engine.subscribe();
+    let work = build_request();
+    let pending = pair.receive(&work).await;
+    let sql = db.session();
+    sql.execute("BEGIN; LOCK TABLE botd_write_lock IN EXCLUSIVE MODE");
+    tokio::select! {
+        result = pair.submit(&engine, pending) => panic!("commit returned before unlock: {result:?}"),
+        () = wait_for_writer(&sql) => {}
+    }
+    sql.execute("COMMIT");
+    let batch = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(batch.len(), 1);
+    let retry = pair
+        .submit(&engine, pair.receive(&work).await)
+        .await
+        .unwrap();
+    assert!(retry.duplicate);
+    assert_one_queued_task(&engine, &db, retry.task).await;
+    assert!(matches!(
+        events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    engine.shutdown().await;
 }

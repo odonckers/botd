@@ -226,6 +226,11 @@ impl Registry {
         Arc::clone(&self.current.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// Never wait on a configuration update while holding a writer lock.
+    pub(crate) fn try_directory(&self) -> Option<std::sync::MutexGuard<'_, Arc<Directory>>> {
+        self.current.try_lock().ok()
+    }
+
     pub(crate) fn decl(&self, bot: BotId) -> Option<BotDecl> {
         self.directory().decl(bot).cloned()
     }

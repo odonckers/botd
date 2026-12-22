@@ -7,7 +7,7 @@ use botd_domain::{
 };
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -144,6 +144,60 @@ pub struct Pending {
     version: Version,
     generation: Uuid,
 }
+struct Receiver {
+    frame: Pending,
+    links: Arc<Mutex<Registry>>,
+    policy: Arc<Mutex<Policy>>,
+}
+
+impl botd_engine::PeerAuthority for Receiver {
+    type Guard<'a> = (MutexGuard<'a, Registry>, MutexGuard<'a, Policy>);
+
+    fn acquire(&self) -> Result<Self::Guard<'_>, Denial> {
+        Ok((
+            self.links.try_lock().map_err(|_| Denial::ChangedPolicy)?,
+            self.policy.try_lock().map_err(|_| Denial::ChangedPolicy)?,
+        ))
+    }
+
+    fn resolve(&self, guard: &Self::Guard<'_>) -> Result<botd_engine::PeerTask, Denial> {
+        let (delivery, scope, work) = self.frame.admit(&guard.0, &guard.1)?;
+        Ok(botd_engine::PeerTask {
+            delivery,
+            scope: scope.clone(),
+            parent: work.parent,
+            title: work.title.clone(),
+            brief: work.brief.clone(),
+        })
+    }
+}
+
+impl Pending {
+    /// Consumes this authenticated frame. A local acceptance is not permission
+    /// to execute the work or disclose the result over the link.
+    pub async fn commit(
+        self,
+        engine: &botd_engine::Engine,
+        links: Arc<Mutex<Registry>>,
+        policy: Arc<Mutex<Policy>>,
+    ) -> Result<botd_engine::PeerAccepted, botd_engine::PeerError> {
+        let result = engine
+            .accept_peer(Receiver {
+                frame: self,
+                links,
+                policy,
+            })
+            .await;
+        match &result {
+            Ok(accepted) => {
+                tracing::info!(task = %accepted.task, duplicate = accepted.duplicate, "peer handoff accepted");
+            }
+            Err(reason) => tracing::warn!(?reason, "peer handoff not accepted"),
+        }
+        result
+    }
+}
+
 impl Pending {
     pub fn admit<'a>(
         &'a self,

@@ -122,3 +122,13 @@ A local tool release must verify the original tool request, the human answer and
 Reject non-owner and non-device answers at command admission before recording a decision. Preserve the existing paired-device role checks at the server. The engine check establishes owner and device provenance only. It does not substitute for live device authorization or permit a peer to approve on behalf of a local user.
 
 When a bot's standing thread is replaced, carry the original tool request origin onto the replacement approval. Never substitute the active turn's actor chain. Only the same local bot with currently sufficient permissions can execute it.
+
+### Authenticated handoff to durable queue
+
+A receiver can submit a single authenticated pending frame to the engine. The caller supplies the live link registry and receiving policy. No public listener, remote acknowledgement or execution authority is implied. The local result is a stable task ID and a duplicate flag. Keep errors local.
+
+Resolve the frame under nonblocking guards, drop them and enqueue the owned request on the engine's database writer. Acquire live guards again after the database writer lock. Hold the directory, registry and policy through commit, rejecting contention or any change to the bot directory snapshot. Confirm a non-internal recipient on this daemon with the configured ID and name. Resolve the original frame under current policy and time at both storage checks. Require the exact delivery, scope, parent, title and brief.
+
+Record a fresh task without local delivery effects. Publish its committed batch once to trusted engine readers from the writer, retaining the original qualified acting chain. The shell and local runner continue to withhold it. Replays return the prior result without a second publication. A cancelled waiter cannot undo a committed submission.
+
+Apply both the live directory's hop limit and the link's limit. Deny ambiguous IDs, ambiguous names and recipients retained only because a configuration file could not be read. A previous private declaration cannot replace current evidence of permission.

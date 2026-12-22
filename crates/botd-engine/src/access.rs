@@ -28,6 +28,7 @@ use crate::{ActivityViewer, Engine};
 /// on what they do together.
 pub(crate) struct Directory {
     bots: Vec<BotDecl>,
+    broken: Vec<botd_domain::BotName>,
     tree: Tree,
     max_hops: Hops,
     held: Vec<AskStep>,
@@ -104,6 +105,7 @@ impl Directory {
             }
         }
         Self {
+            broken: config.broken.clone(),
             tree: tree_of(&bots),
             bots,
             max_hops: config.max_hops,
@@ -245,6 +247,13 @@ impl Directory {
             .count()
             == 1)
             .then_some(bot)
+    }
+
+    /// A fallback declaration from a broken file is not a live peer grant.
+    pub(crate) fn peer_target(&self, id: BotId, name: &str) -> bool {
+        self.unique(id).is_some_and(|bot| {
+            !bot.internal() && bot.name.as_str() == name && !self.broken.contains(&bot.name)
+        })
     }
 
     pub(crate) fn human_target(&self, id: BotId) -> bool {
