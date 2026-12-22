@@ -1410,6 +1410,37 @@ fn run_peer_server(
     }
 }
 
+async fn assert_acknowledged_retry(
+    desk: &botd_server::links::PeerReviews,
+    pair: &LinkPair,
+    work: &Handoff,
+    accepted: TaskId,
+) {
+    assert_eq!(
+        pair.request(work, async |incoming| {
+            let admission = desk.admit(incoming).await.unwrap();
+            assert_eq!(admission.staged, Err(botd_engine::PeerError::Conflict));
+            admission.reply.send().await.unwrap();
+        })
+        .await
+        .unwrap(),
+        accepted
+    );
+}
+
+async fn assert_refused_admission(
+    desk: &botd_server::links::PeerReviews,
+    pair: &LinkPair,
+    reason: botd_engine::PeerError,
+) {
+    let result = pair
+        .request(&build_request(), async |incoming| {
+            assert_eq!(desk.admit(incoming).await.err(), Some(reason));
+        })
+        .await;
+    assert!(result.is_err());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() {
     use botd_config::Location;
@@ -1445,27 +1476,28 @@ async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() 
     .await
     .unwrap();
     let desk = server.peer_reviews(decisions()).unwrap();
+    let other_dir = tempfile::tempdir().unwrap();
+    let other = LinkPair::new(&other_dir);
+    assert_refused_admission(&desk, &other, botd_engine::PeerError::Conflict).await;
+    assert_eq!(sql.scalar("SELECT count(*) FROM peer_receipts"), "0");
     let work = build_request();
-    let accepted = desk
-        .commit(
-            pair.receive(&work).await,
-            Arc::clone(&pair.links),
-            Arc::clone(&pair.policy),
-        )
+    let accepted = pair
+        .request(&work, async |incoming| {
+            let admission = desk.admit(incoming).await.unwrap();
+            let task = admission.staged.unwrap();
+            assert_eq!(
+                task.to_string(),
+                sql.scalar("SELECT task_id FROM peer_receipts")
+            );
+            admission.reply.send().await.unwrap();
+        })
         .await
         .unwrap();
-    assert!(!accepted.duplicate);
-    desk.stage(
-        pair.receive(&work).await,
-        Arc::clone(&pair.links),
-        Arc::clone(&pair.policy),
-    )
-    .await
-    .unwrap();
 
     let running = run_peer_server(server, root, paths);
-    approve_on_original_connection(&running, accepted.task, pair.attempt().scope, &work).await;
-    let recorded = recorded_approval(&running, accepted.task).await;
+    approve_on_original_connection(&running, accepted, pair.attempt().scope, &work).await;
+    let recorded = recorded_approval(&running, accepted).await;
+    assert_acknowledged_retry(&desk, &pair, &work, accepted).await;
     let support::Running {
         _dir: root,
         paths,
@@ -1479,7 +1511,7 @@ async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() 
     drop(live);
     drop(desk);
     drop(pair);
-    assert_eq!(decisions().decision(accepted.task).unwrap(), Some(true));
+    assert_eq!(decisions().decision(accepted).unwrap(), Some(true));
 
     // Reopen only the journal. No link or staged handoff is available.
     let mut server = Server::start(&paths, &config, |ledger| {
@@ -1489,13 +1521,12 @@ async fn local_peer_approval_is_connection_bound_durable_and_does_not_execute() 
     .unwrap();
     assert!(history(Uuid::now_v7(), local.key_fingerprint).is_err());
     assert!(history(local.issuer, [21; 32]).is_err());
-    drop(
-        server
-            .peer_reviews(history(local.issuer, local.key_fingerprint).unwrap())
-            .unwrap(),
-    );
+    let reader = server
+        .peer_reviews(history(local.issuer, local.key_fingerprint).unwrap())
+        .unwrap();
+    assert_refused_admission(&reader, &other, botd_engine::PeerError::Unavailable).await;
     let restarted = run_peer_server(server, root, paths);
-    assert_eq!(recorded_approval(&restarted, accepted.task).await, recorded);
+    assert_eq!(recorded_approval(&restarted, accepted).await, recorded);
     restarted.stop().await;
     assert_eq!(sql.scalar("SELECT count(*) FROM peer_receipts"), "1");
     assert_eq!(

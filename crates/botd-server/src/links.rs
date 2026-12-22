@@ -4,7 +4,7 @@
 pub mod decisions;
 mod reviews;
 pub(crate) use reviews::Challenge;
-pub use reviews::PeerReviews;
+pub use reviews::{Admission, PeerReviews};
 pub mod outbox;
 pub mod transport;
 

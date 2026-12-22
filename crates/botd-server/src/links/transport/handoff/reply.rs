@@ -1,6 +1,6 @@
 //! One success-only receipt on the request's authenticated TLS connection.
 use super::{DEADLINE, Endpoint, Handoff, Receiver, Remote, malformed, refused};
-use crate::links::Registry;
+use crate::links::{Binding, Registry};
 use botd_domain::federation::{Attempt, Delivery, Policy};
 use botd_domain::{CommandId, TaskId};
 use botd_engine::{Engine, PeerError, PeerReceipt, PeerTask};
@@ -46,7 +46,42 @@ pub struct PreparedReply {
     receipt: PeerReceipt<Receiver>,
 }
 
+// A stalled queue read must not consume the full receipt deadline.
+// Only the caller can stage the result. A late database read has no effect.
+async fn bounded_review<T>(
+    read: impl Future<Output = Result<T, PeerError>>,
+) -> Result<T, PeerError> {
+    timeout(std::time::Duration::from_secs(2), read)
+        .await
+        .map_err(|_| PeerError::Unavailable)?
+}
+
 impl Incoming {
+    /// Only the authenticated frame is shared with the local queue verifier.
+    /// The connection and response remain owned by a single prepared reply.
+    pub(in crate::links) async fn commit_for_review(
+        self,
+        engine: &Engine,
+        local: &Binding,
+    ) -> Result<(PreparedReply, Result<super::Review, PeerError>), PeerError> {
+        let receiver = self.receiver.clone();
+        if receiver
+            .links
+            .try_lock()
+            .map_err(|_| PeerError::Unavailable)?
+            .state
+            .local
+            != *local
+        {
+            return Err(PeerError::Conflict);
+        }
+        let reply = self.commit(engine).await?;
+        let review = bounded_review(engine.review_peer(receiver))
+            .await
+            .map(super::Review);
+        Ok((reply, review))
+    }
+
     pub async fn commit(self, engine: &Engine) -> Result<PreparedReply, PeerError> {
         let receipt = engine
             .accept_peer_for_reply(self.receiver)
@@ -95,7 +130,7 @@ impl Endpoint {
             stream,
             digest,
             receiver: Receiver {
-                frame,
+                frame: Arc::new(frame),
                 links,
                 policy,
             },
@@ -131,6 +166,12 @@ impl Endpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stalled_queue_read_is_unavailable_before_the_receipt_deadline() {
+        let outcome = timeout(DEADLINE, bounded_review::<()>(std::future::pending())).await;
+        assert_eq!(outcome.unwrap(), Err(PeerError::Unavailable));
+    }
 
     #[tokio::test]
     async fn only_one_exact_acceptance_matches_the_sent_request() {

@@ -113,8 +113,8 @@ pub(super) struct Recorded {
 }
 
 impl Decisions {
-    pub(super) fn local_name(&self) -> &botd_domain::DaemonName {
-        &self.state.local.name
+    pub(super) fn local(&self) -> &Binding {
+        &self.state.local
     }
 
     pub(super) fn recorded(&self, task: TaskId, owner: &Address) -> io::Result<Option<Recorded>> {

@@ -147,8 +147,9 @@ pub struct Pending {
     version: Version,
     generation: Uuid,
 }
+#[derive(Clone)]
 struct Receiver {
-    frame: Pending,
+    frame: Arc<Pending>,
     links: Arc<Mutex<Registry>>,
     policy: Arc<Mutex<Policy>>,
 }
@@ -218,7 +219,7 @@ impl Pending {
         let command = self.frame.command;
         engine
             .review_peer(Receiver {
-                frame: self,
+                frame: Arc::new(self),
                 links,
                 policy,
             })
@@ -238,7 +239,7 @@ impl Pending {
     ) -> Result<botd_engine::PeerAccepted, botd_engine::PeerError> {
         let result = engine
             .accept_peer(Receiver {
-                frame: self,
+                frame: Arc::new(self),
                 links,
                 policy,
             })

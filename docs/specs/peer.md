@@ -172,3 +172,11 @@ Prepare and sync journal bytes before taking the final approval guards. Revalida
 ### Historical decision lookup
 
 Retain the original operator's access to their recorded local decision by full task ID. Verify the server-derived local origin and match the recorded owner. Do not consult a live peer, require a staged task, or use the answer as execution authority. A missing, inaccessible or uncertain record must never be translated into a negative decision. Never automatically resend a decision after losing the original reply.
+
+### Staging an acknowledged delivery
+
+When a trusted receiver explicitly asks to stage an incoming handoff, authenticate the registry against the journal's local authority before committing. Use the same authenticated frame to perform a fresh read of the durable queue after the writer completes. Revalidate both the frame and current permissions. The resulting local review does not own a socket and cannot reply. Keep the authenticated reply single-use on the original stream.
+
+Limit the post-commit wait for queue verification to two seconds. Treat a timeout as locally unavailable. A late read cannot stage work. Log early admission refusals locally without task content.
+
+A staging failure cannot undo the committed submission. The local service receives two distinct results. The sender can receive only the ordinary acceptance after the live disclosure check, even if a prior decision prevents staging again. Never transmit the local decision, whether the operator has reviewed the work, or any staging error. A history-only service refuses admission before the writer. No automatic execution or prompting follows staging.

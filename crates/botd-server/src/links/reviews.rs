@@ -1,7 +1,7 @@
 //! Staged local operator review. Decisions never start a runner.
-use super::Registry;
 use super::decisions::Decisions;
-use super::transport::{Pending, Review};
+use super::transport::{Incoming, Pending, PreparedReply, Review};
+use super::{Binding, Registry};
 use botd_domain::{CommandId, Origin, TaskId, federation::Policy};
 use botd_engine::{Engine, PeerAccepted, PeerError};
 use botd_protocol::{RequestBody, ResponseBody};
@@ -36,9 +36,17 @@ impl State {
     }
 }
 
+/// Durable acceptance with a separate local-only staging outcome.
+pub struct Admission {
+    pub reply: PreparedReply,
+    /// Never forward this result to the sender.
+    pub staged: Result<TaskId, PeerError>,
+}
+
 /// Handle for the trusted receiving service. Drop it before reopening the server.
 #[derive(Clone)]
 pub struct PeerReviews {
+    local: Binding,
     history_only: bool,
     engine: Engine,
     state: Arc<Mutex<State>>,
@@ -46,12 +54,13 @@ pub struct PeerReviews {
 
 impl PeerReviews {
     pub(crate) fn new(engine: Engine, journal: Decisions) -> std::io::Result<Self> {
-        if journal.local_name() != engine.identity().daemon() {
+        if &journal.local().name != engine.identity().daemon() {
             return Err(super::invalid(
                 "decision journal belongs to a different daemon",
             ));
         }
         let runtime = tokio::runtime::Handle::try_current().map_err(std::io::Error::other)?;
+        let local = journal.local().clone();
         let history_only = journal.history_only;
         let state = Arc::new(Mutex::new(State {
             journal,
@@ -69,6 +78,7 @@ impl PeerReviews {
             }
         });
         Ok(Self {
+            local,
             history_only,
             engine,
             state,
@@ -86,6 +96,25 @@ impl PeerReviews {
         Ok(())
     }
 
+    /// Commit one authenticated handoff and check its durable queue entry
+    /// before staging it. Send the reply independently of the staging outcome.
+    pub async fn admit(&self, incoming: Incoming) -> Result<Admission, PeerError> {
+        if self.history_only {
+            tracing::warn!("peer admission refused on history-only service");
+            return Err(PeerError::Unavailable);
+        }
+        let (reply, review) = incoming
+            .commit_for_review(&self.engine, &self.local)
+            .await
+            .inspect_err(|reason| tracing::warn!(?reason, "peer admission refused"))?;
+        let staged = review.and_then(|review| self.stage_verified(review));
+        match &staged {
+            Ok(task) => tracing::info!(%task,"peer task staged for local review"),
+            Err(reason) => tracing::warn!(?reason, "accepted peer task not staged"),
+        }
+        Ok(Admission { reply, staged })
+    }
+
     /// Accept into this server's queue without asking for or granting execution.
     pub async fn commit(
         &self,
@@ -95,6 +124,15 @@ impl PeerReviews {
     ) -> Result<PeerAccepted, PeerError> {
         if self.history_only {
             return Err(PeerError::Unavailable);
+        }
+        if links
+            .try_lock()
+            .map_err(|_| PeerError::Unavailable)?
+            .state
+            .local
+            != self.local
+        {
+            return Err(PeerError::Conflict);
         }
         frame.commit(&self.engine, links, policy).await
     }
@@ -110,6 +148,10 @@ impl PeerReviews {
             return Err(PeerError::Unavailable);
         }
         let review = frame.review(&self.engine, links, policy).await?;
+        self.stage_verified(review)
+    }
+
+    fn stage_verified(&self, review: Review) -> Result<TaskId, PeerError> {
         let task = review.request()?.task_id();
         let mut state = self.state.try_lock().map_err(|_| PeerError::Unavailable)?;
         if !state.journal.bound_to(review.request()?) {
