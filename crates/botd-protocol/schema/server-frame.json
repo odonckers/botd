@@ -5367,6 +5367,13 @@
         "id": {
           "$ref": "#/$defs/TaskId"
         },
+        "journal_len": {
+          "description": "Journal entries, including repeated lines with the same timestamp.\nZero is also the fallback for older senders.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
         "needs_user": {
           "description": "Whether anything of the task waits on the user.",
           "type": "boolean"

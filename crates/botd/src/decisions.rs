@@ -426,6 +426,7 @@ mod tests {
 
     fn shell() -> ShellSnapshot {
         let task = TaskSummary {
+            journal_len: 0,
             after: Vec::new(),
             waiting_on: Vec::new(),
             id: TASK,

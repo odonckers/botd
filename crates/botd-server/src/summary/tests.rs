@@ -668,3 +668,24 @@ fn a_foreign_submission_is_not_a_local_summary_or_task_detail() {
     assert!(log.shell.task_detail(&log.model, TASK).is_some());
     assert!(log.shell.task_detail(&log.model, peer_task).is_none());
 }
+
+#[test]
+fn identical_status_reports_in_the_same_millisecond_both_reach_the_shell() {
+    let mut log = started_task();
+    log.bot(&BotEngineCommand::StartTask { task: TASK });
+    let report = BotEngineCommand::ReportTask {
+        task: TASK,
+        report: TaskReport::Status {
+            line: "Reading.".to_owned(),
+        },
+    };
+    log.bot(&report);
+    let first = log.tasks().pop().unwrap();
+    // Log::fold normally advances the test clock by 400 ms.
+    log.at -= 400;
+    log.bot(&report);
+    let second = log.tasks();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].updated_at, first.updated_at);
+    assert_ne!(second[0], first);
+}

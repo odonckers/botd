@@ -191,8 +191,8 @@ async fn follow(client: &Client, task: TaskId) -> Result<(), Failed> {
                 _ => (None, Vec::new()),
             }
         };
-        // Any change to the summary may be a line to print, and a bot that
-        // says the same thing twice moves `updated_at` each time.
+        // The journal length distinguishes identical reports even when
+        // the clock did not advance between them.
         if now.is_some() && now != seen {
             let detail = client.read_task(task).await.map_err(fail)?;
             for entry in detail.journal.iter().skip(printed) {
@@ -631,6 +631,7 @@ mod tests {
 
     fn summary(id: u128, title: &str) -> TaskSummary {
         TaskSummary {
+            journal_len: 0,
             after: Vec::new(),
             waiting_on: Vec::new(),
             id: TaskId::from_u128(id),

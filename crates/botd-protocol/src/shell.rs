@@ -60,6 +60,10 @@ pub struct BotSummary {
 /// events and the events of the task's threads; no command writes it.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct TaskSummary {
+    /// Journal entries, including repeated lines with the same timestamp.
+    /// Zero is also the fallback for older senders.
+    #[serde(default)]
+    pub journal_len: usize,
     pub id: TaskId,
     /// The bot that owns the task.
     pub bot: BotId,

@@ -356,6 +356,7 @@ impl Shell {
             .map(|t| t.last_activity_at())
             .fold(task.updated_at(), Timestamp::max);
         TaskSummary {
+            journal_len: task.journal().len(),
             id: task.id(),
             bot: bot.id(),
             title: task.title().to_owned(),
