@@ -16,7 +16,7 @@ use botd_domain::{
 use botd_engine::{AgentTool, BotDecl, BotsConfig, Engine, TaskRequest, ToolError};
 use serde_json::{Value, json};
 
-use super::standing::{HANGS, bot_state, declared, standing_of, tool};
+use super::standing::{HANGS_THREE_TIMES, bot_state, declared, standing_of, tool};
 use super::{Env, PATIENCE, Setup, command, wait_until_on};
 
 pub const ALICE: BotId = BotId::from_u128(0xa1);
@@ -41,7 +41,7 @@ pub fn member(root: &Path, name: &str, id: BotId, table: &str) -> BotDecl {
 }
 
 /// An engine with the bots `alice`, `bob` and `carol`, each with the access
-/// table given, every turn hanging, and the standing thread of each.
+/// table given, the first three turns hanging, and the standing thread of each.
 pub async fn team(env: &Env, root: &Path, tables: [&str; 3]) -> (Engine, [ThreadId; 3]) {
     team_with(env, root, tables, |_| {}).await
 }
@@ -54,11 +54,11 @@ pub async fn team_with(
     tables: [&str; 3],
     adjust: impl FnOnce(&mut BotsConfig),
 ) -> (Engine, [ThreadId; 3]) {
-    team_scripted(env, root, tables, HANGS, adjust).await
+    team_scripted(env, root, tables, HANGS_THREE_TIMES, adjust).await
 }
 
 /// [`team_with`] for a team whose agents follow `script` instead of hanging
-/// in their first turn alone.
+/// in their first three turns.
 pub async fn team_scripted(
     env: &Env,
     root: &Path,
