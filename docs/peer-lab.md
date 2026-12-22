@@ -1,8 +1,7 @@
 ---
 title: Test a local peer handoff
+description: "Queue one task for owner review between two isolated botd profiles on Linux, then verify the handoff over loopback."
 ---
-
-# Test a local peer handoff
 
 This Linux lab queues one task for review between two isolated botd profiles on the same host. Neither profile needs access to the other's sessions, provider account or private key. Use only disposable profiles and loopback. Do not use this procedure to expose a listener to a LAN, NAS, tailnet or the internet. The receiver does not execute the task.
 

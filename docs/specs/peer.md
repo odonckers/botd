@@ -1,8 +1,9 @@
 ---
 title: Admission for work between two daemons
+description: "How two botd daemons authenticate a direct connection, authorize a task handoff, record a receipt and recover interrupted work."
 ---
 
-This draft specifies the first admission check for a person asking bots to work across a direct link. There is no peer listener yet. [Client wire version 1](./wire/index.md) does not carry these requests. An operator device token, an address in a command and a directory listing grant no peer authority.
+This draft specifies how two daemons admit work across a direct link. See the [local handoff guide](../peer-lab.md) for a loopback example. [Client wire version 1](./wire/index.md) does not carry these requests. An operator device token, an address in a command and a directory listing grant no peer authority.
 
 ## Identity
 
