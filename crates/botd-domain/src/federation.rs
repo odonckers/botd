@@ -126,6 +126,7 @@ pub struct Delivery {
 /// Detailed reasons stay in the local audit log.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Denial {
+    ClockUnavailable,
     ChangedPolicy,
     UnboundRoute,
     InvalidOrigin,
