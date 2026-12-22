@@ -9,7 +9,7 @@ use botd_protocol::{Notification, Presence, RequestBody};
 use tokio::sync::broadcast;
 use tokio::time::Instant;
 
-use crate::{Client, Cmd};
+use crate::{Client, Cmd, Status};
 
 /// The least time between two reports of the same focus. The server holds a
 /// focus for `notify.idle_after`, at least a second, so this loses none.
@@ -93,6 +93,16 @@ impl Told {
 }
 
 impl Client {
+    fn tell(&self, tell: Tell) {
+        let mut connection = self.status.clone();
+        if !matches!(*connection.borrow_and_update(), Status::Connected { .. })
+            && !matches!(tell, Tell::Unregister)
+        {
+            return;
+        }
+        let _ = self.commands.send(Cmd::Tell(tell, connection));
+    }
+
     /// Tells the server whether this front end is in use. Call it when the
     /// window gains or loses focus, and again on input while focused, since
     /// the server takes a focus that sends nothing for `notify.idle_after`
@@ -105,21 +115,19 @@ impl Client {
     /// Only the user's own connection may report; the server refuses it
     /// from an agent or an observer.
     pub fn report_presence(&self, presence: Presence, viewing: Option<ThreadId>) {
-        let _ = self
-            .commands
-            .send(Cmd::Tell(Tell::Presence { presence, viewing }));
+        self.tell(Tell::Presence { presence, viewing });
     }
 
     /// Asks to receive notifications as a notifier, for `events`, whenever
     /// no front end is in use. Read them from [`Client::notifications`].
-    /// Kept across reconnects.
+    /// Kept across reconnects to the same authority. Register while connected.
     pub fn register_notifier(&self, events: EventFilter) {
-        let _ = self.commands.send(Cmd::Tell(Tell::Register(events)));
+        self.tell(Tell::Register(events));
     }
 
     /// Stops receiving notifications as a notifier.
     pub fn unregister_notifier(&self) {
-        let _ = self.commands.send(Cmd::Tell(Tell::Unregister));
+        self.tell(Tell::Unregister);
     }
 
     /// The notifications the server pushes to this connection: those for a

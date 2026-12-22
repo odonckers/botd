@@ -602,7 +602,7 @@ enum Cmd {
     },
     Unsubscribe(u64),
     /// Something the front end says about itself.
-    Tell(notify::Tell),
+    Tell(notify::Tell, watch::Receiver<Status>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -790,7 +790,7 @@ struct Conn {
 
 enum Pending {
     Request(oneshot::Sender<Result<ResponseBody, CommandError>>),
-    Subscribe(u64),
+    Subscribe(u64, SubscriptionId),
     Ignore,
 }
 
@@ -912,6 +912,9 @@ impl Conn {
                 let _ = reply.send(Err(CommandError::NotConnected));
             }
             Cmd::Subscribe { key, kind, views } => {
+                if views.is_closed() {
+                    return;
+                }
                 views.set_sync(SyncState::Stale);
                 self.subs.insert(
                     key,
@@ -926,9 +929,10 @@ impl Conn {
             Cmd::Unsubscribe(key) => {
                 self.subs.remove(&key);
             }
-            Cmd::Tell(tell) => {
-                self.told.note(tell, Instant::now());
+            Cmd::Tell(notify::Tell::Unregister, _) => {
+                self.told.note(notify::Tell::Unregister, Instant::now());
             }
+            Cmd::Tell(_, _) => {}
         }
     }
 
@@ -991,6 +995,7 @@ impl Conn {
             }
         });
         let mut out = Vec::new();
+        self.subs.retain(|_, sub| !sub.views.is_closed());
         let keys: Vec<u64> = self.subs.keys().copied().collect();
         for key in keys {
             self.send_subscribe(key, &mut out);
@@ -1044,6 +1049,9 @@ impl Conn {
                 out.push(ClientFrame::Request(RequestFrame { id, body }));
             }
             Cmd::Subscribe { key, kind, views } => {
+                if views.is_closed() {
+                    return;
+                }
                 self.subs.insert(
                     key,
                     Sub {
@@ -1069,7 +1077,10 @@ impl Conn {
                     }));
                 }
             }
-            Cmd::Tell(tell) => {
+            Cmd::Tell(tell, connection) => {
+                if connection.has_changed().unwrap_or(true) {
+                    return;
+                }
                 if let Some(body) = self.told.note(tell, Instant::now()) {
                     self.say(body, out);
                 }
@@ -1106,7 +1117,7 @@ impl Conn {
                     .flatten(),
             ),
         };
-        self.pending.insert(id, Pending::Subscribe(key));
+        self.pending.insert(id, Pending::Subscribe(key, wire));
         out.push(ClientFrame::Request(RequestFrame {
             id,
             body: if sub.kind == Kind::Management {
@@ -1249,10 +1260,11 @@ impl Conn {
                 Some(Pending::Request(reply)) => {
                     let _ = reply.send(Ok(response.body));
                 }
-                Some(Pending::Subscribe(key)) => {
-                    if let (Some(sub), ResponseBody::Subscribed { resumed: true }) =
-                        (self.subs.get(&key), &response.body)
-                    {
+                Some(Pending::Subscribe(key, wire)) => {
+                    if let (Some(sub), ResponseBody::Subscribed { resumed: true }) = (
+                        self.subs.get(&key).filter(|sub| sub.wire == Some(wire)),
+                        &response.body,
+                    ) {
                         sub.views.set_sync(SyncState::Live);
                     }
                 }
@@ -1263,8 +1275,10 @@ impl Conn {
                     Some(Pending::Request(reply)) => {
                         let _ = reply.send(Err(CommandError::Server { code, message }));
                     }
-                    Some(Pending::Subscribe(key)) => {
-                        if let Some(sub) = self.subs.get_mut(&key) {
+                    Some(Pending::Subscribe(key, wire)) => {
+                        if let Some(sub) =
+                            self.subs.get_mut(&key).filter(|sub| sub.wire == Some(wire))
+                        {
                             sub.wire = None;
                             sub.views.fail(message);
                         }
@@ -1340,15 +1354,19 @@ mod tests {
         );
         assert_eq!(heard.try_recv().unwrap(), notification);
 
+        let (_tx, status) = watch::channel(Status::Connecting);
         conn.command(
-            Cmd::Tell(notify::Tell::Presence {
-                presence: Presence::Focused,
-                viewing: None,
-            }),
+            Cmd::Tell(
+                notify::Tell::Presence {
+                    presence: Presence::Focused,
+                    viewing: None,
+                },
+                status.clone(),
+            ),
             &mut out,
         );
         conn.command(
-            Cmd::Tell(notify::Tell::Register(EventFilter::All)),
+            Cmd::Tell(notify::Tell::Register(EventFilter::All), status),
             &mut out,
         );
         assert_eq!(out.len(), 2);

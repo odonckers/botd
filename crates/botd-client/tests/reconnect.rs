@@ -186,11 +186,17 @@ async fn a_command_issued_during_a_new_handshake_is_never_queued_for_that_peer()
         name: "test".into(),
         autostart: None,
     };
-    let (connected, first) = tokio::join!(
+    let (connected, mut first) = tokio::join!(
         Client::connect(options),
         accept(&listener, hello(Role::Operator))
     );
     let client = connected.unwrap();
+    let old = client.subscribe_thread(ThreadId::from_u128(5));
+    request(&mut first).await;
+    codec::read::<ClientFrame>(&mut first)
+        .await
+        .unwrap()
+        .unwrap();
     drop(first);
     let (mut second, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
         .await
@@ -200,6 +206,13 @@ async fn a_command_issued_during_a_new_handshake_is_never_queued_for_that_peer()
         codec::read::<ClientFrame>(&mut second).await.unwrap(),
         Some(Decoded::Frame(ClientFrame::Hello(_)))
     ));
+    drop(old);
+    drop(client.subscribe_thread(ThreadId::from_u128(6)));
+    client.report_presence(
+        botd_protocol::Presence::Focused,
+        Some(ThreadId::from_u128(5)),
+    );
+    client.register_notifier(botd_domain::EventFilter::All);
     let result = tokio::time::timeout(
         Duration::from_millis(500),
         client.revoke_device(DeviceName::new("desk").unwrap()),
@@ -212,6 +225,84 @@ async fn a_command_issued_during_a_new_handshake_is_never_queued_for_that_peer()
     let _sub = client.subscribe_shell();
     assert!(matches!(
         request(&mut second).await.body,
-        RequestBody::Subscribe { .. }
+        RequestBody::Subscribe {
+            target: botd_protocol::Target::Shell,
+            ..
+        }
     ));
+}
+
+#[tokio::test]
+async fn late_replies_cannot_set_the_replacement_subscriptions_state() {
+    use botd_protocol::{ResponseBody, ResponseFrame, ResyncFrame, ResyncReason};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let listener = UnixListener::bind(&path).unwrap();
+    let options = ConnectOptions {
+        routes: vec![Route::Socket(path)],
+        name: "test".into(),
+        autostart: None,
+    };
+    let (connected, mut stream) = tokio::join!(
+        Client::connect(options),
+        accept(&listener, hello(Role::Operator))
+    );
+    let client = connected.unwrap();
+    for failed in [true, false] {
+        let sub = client.subscribe_shell();
+        let old = request(&mut stream).await;
+        let RequestBody::Subscribe { subscription, .. } = old.body else {
+            panic!()
+        };
+        codec::write(
+            &mut stream,
+            &ServerFrame::Resync(ResyncFrame {
+                subscription,
+                reason: ResyncReason::Behind,
+            }),
+        )
+        .await
+        .unwrap();
+        let replacement = request(&mut stream).await;
+        let late = if failed {
+            ServerFrame::Error(ErrorFrame {
+                id: Some(old.id),
+                code: ErrorCode::Forbidden,
+                message: "old".into(),
+            })
+        } else {
+            ServerFrame::Response(ResponseFrame {
+                id: old.id,
+                body: ResponseBody::Subscribed { resumed: true },
+            })
+        };
+        codec::write(&mut stream, &late).await.unwrap();
+        let mut barrier = client.subscribe_shell();
+        let barrier_id = request(&mut stream).await.id;
+        codec::write(
+            &mut stream,
+            &ServerFrame::Error(ErrorFrame {
+                id: Some(barrier_id),
+                code: ErrorCode::Forbidden,
+                message: "barrier".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            barrier.wait_for(|v| matches!(v.sync, SyncState::Failed(_))),
+        )
+        .await
+        .unwrap()
+        .map(drop)
+        .unwrap();
+        assert_eq!(sub.view().sync, SyncState::Syncing);
+        assert_ne!(old.id, replacement.id);
+        drop(sub);
+        assert!(matches!(
+            request(&mut stream).await.body,
+            RequestBody::Unsubscribe { .. }
+        ));
+    }
 }
