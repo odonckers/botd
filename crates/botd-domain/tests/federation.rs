@@ -49,6 +49,7 @@ fn policy(route: &Route, scope: &Scope) -> Policy {
     };
     Policy {
         route: route.clone(),
+        enrollment: Uuid::from_u128(100),
         revision: NonZeroU64::MIN,
         max_hops: Hops::new(2),
         eligible: [&scope.person, &scope.recipient]
@@ -66,6 +67,7 @@ fn attempt<'a>(route: &'a Route, scope: &'a Scope) -> Attempt<'a> {
         route,
         scope,
         command: CommandId::from_u128(7),
+        enrollment: Uuid::from_u128(100),
         revision: NonZeroU64::MIN,
         now: Timestamp(99),
         hops: Hops::new(2),

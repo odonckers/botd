@@ -82,6 +82,7 @@ pub struct Grant {
 #[derive(Clone, Debug)]
 pub struct Policy {
     pub route: Route,
+    pub enrollment: Uuid,
     pub revision: NonZeroU64,
     pub max_hops: Hops,
     /// Current eligible actors on this route. Exclude internal recipients.
@@ -97,6 +98,7 @@ pub struct Attempt<'a> {
     pub route: &'a Route,
     pub scope: &'a Scope,
     pub command: CommandId,
+    pub enrollment: Uuid,
     pub revision: NonZeroU64,
     pub now: Timestamp,
     pub hops: Hops,
@@ -126,7 +128,10 @@ pub enum Denial {
 impl Policy {
     /// Evaluate this side only. Never forward an allow as proof to a peer.
     pub fn admit(&self, attempt: &Attempt<'_>) -> Result<Delivery, Denial> {
-        if attempt.revision != self.revision {
+        if self.enrollment.is_nil()
+            || attempt.enrollment != self.enrollment
+            || attempt.revision != self.revision
+        {
             return Err(Denial::ChangedPolicy);
         }
         let Route { from, to } = &self.route;
