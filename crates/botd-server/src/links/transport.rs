@@ -99,6 +99,7 @@ fn identity(authority: &Authority) -> [u8; ID_SIZE] {
 
 /// Local peer identity. Keep its key separate from the device listener's.
 pub struct Endpoint {
+    pub(super) guard: Option<Box<super::sender::dispatch::Guard>>,
     local: Remote,
     key: PrivateKeyDer<'static>,
 }
@@ -110,6 +111,7 @@ impl Endpoint {
         key: PrivateKeyDer<'static>,
     ) -> io::Result<Self> {
         Ok(Self {
+            guard: None,
             local: Remote::new(authority, cert)?,
             key,
         })

@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-peer-dispatch 1 "" botd "botd manual"
+.SH NAME
+botd\-peer\-dispatch \- Review a child handoff through the running local daemon on a trusted terminal. Reuse the same two IDs to reconcile an uncertain delivery
+.SH SYNOPSIS
+\fBbotd peer\-dispatch\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIPARENT\fR> <\fICOMMAND\fR> 
+.SH DESCRIPTION
+Review a child handoff through the running local daemon on a trusted terminal. Reuse the same two IDs to reconcile an uncertain delivery
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIPARENT\fR>
+Full UUID of an open local task
+.TP
+<\fICOMMAND\fR>
+Stable command UUID for this handoff
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

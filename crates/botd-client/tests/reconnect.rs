@@ -483,3 +483,202 @@ async fn peer_status_reads_only_the_requested_record_and_requires_an_operator() 
         }
     }
 }
+
+mod peer_dispatch {
+    use super::*;
+    use botd_client::{CommandError, PeerSend, Status};
+    use botd_domain::{CommandId, TaskId};
+    use botd_protocol::{ResponseBody, ResponseFrame};
+
+    const PARENT: TaskId = TaskId::from_u128(41);
+    const COMMAND: CommandId = CommandId::from_u128(42);
+    const REVIEW: CommandId = CommandId::from_u128(43);
+    const TASK: TaskId = TaskId::from_u128(44);
+
+    async fn connect(dir: &tempfile::TempDir, role: Role) -> (Client, UnixListener, UnixStream) {
+        let path = dir.path().join("socket");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (connected, socket) = tokio::join!(
+            Client::connect(ConnectOptions {
+                routes: vec![Route::Socket(path)],
+                name: "test".into(),
+                autostart: None,
+            }),
+            accept(&listener, hello(role))
+        );
+        (connected.unwrap(), listener, socket)
+    }
+
+    fn preview(summary: &str) -> ResponseBody {
+        ResponseBody::PeerSendReview {
+            parent: PARENT,
+            command: COMMAND,
+            review: REVIEW,
+            summary: summary.into(),
+        }
+    }
+
+    async fn reply(socket: &mut UnixStream, expected: RequestBody, body: ResponseBody) {
+        let req = request(socket).await;
+        assert_eq!(req.body, expected);
+        codec::write(
+            socket,
+            &ServerFrame::Response(ResponseFrame { id: req.id, body }),
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn review<'a>(
+        client: &'a Client,
+        socket: &mut UnixStream,
+        body: ResponseBody,
+    ) -> Result<PeerSend<'a>, CommandError> {
+        let (result, ()) = tokio::join!(
+            client.review_peer_send(PARENT, COMMAND),
+            reply(
+                socket,
+                RequestBody::ReviewPeerSend {
+                    parent: PARENT,
+                    command: COMMAND
+                },
+                body
+            )
+        );
+        result
+    }
+
+    #[tokio::test]
+    async fn only_matching_reviews_and_receipts_are_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (client, _listener, mut socket) = connect(&dir, Role::Operator).await;
+        for malformed in [
+            preview(""),
+            preview("a\rb"),
+            preview("\u{1b}[2J"),
+            preview("x\u{9b}m"),
+            ResponseBody::PeerSendReview {
+                parent: TASK,
+                command: COMMAND,
+                review: REVIEW,
+                summary: "wrong parent".into(),
+            },
+            ResponseBody::PeerSendReview {
+                parent: PARENT,
+                command: COMMAND,
+                review: CommandId::from_u128(0),
+                summary: "nil challenge".into(),
+            },
+            ResponseBody::PeerSent {
+                parent: PARENT,
+                command: REVIEW,
+                task: TASK,
+            },
+            ResponseBody::PeerSent {
+                parent: PARENT,
+                command: COMMAND,
+                task: TaskId::from_u128(0),
+            },
+        ] {
+            assert!(review(&client, &mut socket, malformed).await.is_err());
+        }
+        let receipt = ResponseBody::PeerSent {
+            parent: PARENT,
+            command: COMMAND,
+            task: TASK,
+        };
+        for mismatch in [true, false] {
+            let PeerSend::Review(pending) = review(&client, &mut socket, preview("line\ntwo"))
+                .await
+                .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(pending.summary(), "line\ntwo");
+            assert_eq!(pending.review_id(), REVIEW);
+            let answer = if mismatch {
+                ResponseBody::PeerSent {
+                    parent: TASK,
+                    command: COMMAND,
+                    task: TASK,
+                }
+            } else {
+                receipt.clone()
+            };
+            let (result, ()) = tokio::join!(
+                pending.send(),
+                reply(
+                    &mut socket,
+                    RequestBody::SendPeerTask {
+                        parent: PARENT,
+                        command: COMMAND,
+                        review: REVIEW
+                    },
+                    answer
+                )
+            );
+            if mismatch {
+                assert!(matches!(result, Err(CommandError::OutcomeUnknown)));
+            } else {
+                assert_eq!(result.unwrap(), TASK);
+            }
+        }
+        assert!(matches!(
+            review(&client, &mut socket, receipt).await.unwrap(),
+            PeerSend::Confirmed(TASK)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_reconnected_operator_cannot_send_an_old_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let (client, listener, mut socket) = connect(&dir, Role::Operator).await;
+        let PeerSend::Review(pending) = review(&client, &mut socket, preview("handoff"))
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut status = client.status();
+        drop(socket);
+        drop(
+            status
+                .wait_for(|s| !matches!(s, Status::Connected { .. }))
+                .await
+                .unwrap(),
+        );
+        let _replacement = accept(&listener, hello(Role::Operator)).await;
+        drop(
+            status
+                .wait_for(|s| matches!(s, Status::Connected { .. }))
+                .await
+                .unwrap(),
+        );
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(1), pending.send())
+                .await
+                .unwrap(),
+            Err(CommandError::NotConnected)
+        ));
+    }
+
+    #[tokio::test]
+    async fn observers_and_agents_cannot_request_a_send_review() {
+        for role in [Role::Observer, Role::Agent] {
+            let dir = tempfile::tempdir().unwrap();
+            let (client, _listener, _socket) = connect(&dir, role).await;
+            assert!(matches!(
+                tokio::time::timeout(
+                    Duration::from_secs(1),
+                    client.review_peer_send(PARENT, COMMAND)
+                )
+                .await
+                .unwrap(),
+                Err(CommandError::Server {
+                    code: ErrorCode::Forbidden,
+                    ..
+                })
+            ));
+        }
+    }
+}

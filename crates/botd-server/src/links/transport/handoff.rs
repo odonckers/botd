@@ -373,6 +373,11 @@ impl Endpoint {
         }
         let size = u32::try_from(bytes.len()).map_err(|_| malformed())?;
         let mut stream = self.connect(socket, receiver, token).await?;
+        if let Some(guard) = &self.guard {
+            timeout(DEADLINE, guard.verify(attempt.scope, work.parent))
+                .await
+                .map_err(|_| refused())??;
+        }
         authorize()?;
         timeout(DEADLINE, async {
             stream.write_u32(size).await?;

@@ -58,7 +58,7 @@ pub use contacts::{Contact, ContactError, ContactKey};
 pub use credentials::{Credential, Credentials};
 pub use host::{Host, HostError, LOCAL};
 pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
-pub use peer::{PeerDecisionStatus, PeerTaskDetails, PeerTaskReview};
+pub use peer::{PeerDecisionStatus, PeerSend, PeerSendReview, PeerTaskDetails, PeerTaskReview};
 use route::Stream;
 pub use route::{Route, open_socket};
 pub use tasks::{NewCapture, NewTask};
@@ -182,6 +182,7 @@ pub enum Status {
 #[derive(Clone)]
 pub struct Client {
     local_routes_only: bool,
+    single_socket: bool,
     contact_pin: Option<botd_protocol::pairing::Fingerprint>,
     commands: mpsc::UnboundedSender<Cmd>,
     status: watch::Receiver<Status>,
@@ -256,6 +257,7 @@ impl Client {
             log_id: hello.log_id,
             role: hello.role,
         });
+        let single_socket = matches!(options.routes.as_slice(), [Route::Socket(_)]);
         let local_routes_only = options.routes.iter().all(|r| !matches!(r, Route::Tcp(_)));
         let (commands, inbox) = mpsc::unbounded_channel();
         let contact_pin = contacts::binding(&options.routes);
@@ -263,6 +265,7 @@ impl Client {
         tokio::spawn(run(options, opened, status_tx, inbox, notices.clone()));
         Ok(Self {
             local_routes_only,
+            single_socket,
             contact_pin,
             commands,
             status,
@@ -593,7 +596,9 @@ fn unexpected(body: &ResponseBody) -> CommandError {
     CommandError::Server {
         code: ErrorCode::Internal,
         message: match body {
-            ResponseBody::PeerTaskReview { .. } => "unexpected private peer review".into(),
+            ResponseBody::PeerTaskReview { .. } | ResponseBody::PeerSendReview { .. } => {
+                "unexpected private peer review".into()
+            }
             _ => format!("the server answered with an unexpected response: {body:?}"),
         },
     }

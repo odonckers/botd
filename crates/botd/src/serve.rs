@@ -402,6 +402,9 @@ fn secret_file(path: &Path) -> Result<String, String> {
 
 #[derive(clap::Args)]
 pub struct Serve {
+    /// Attach one local sender profile for operator dispatch from active tasks.
+    #[arg(long = "peer-sender", value_name = "DIRECTORY")]
+    sender: Option<PathBuf>,
     /// Receive queued handoffs on loopback using an enrolled private profile.
     #[arg(
         long = "peer-receiver",
@@ -462,7 +465,7 @@ impl Serve {
 
 /// Runs the server in the foreground until SIGINT or SIGTERM.
 pub fn serve(args: &Serve, flags: &[String]) -> ExitCode {
-    if (args.receiver.is_some() || args.directory.is_some())
+    if (args.sender.is_some() || args.receiver.is_some() || args.directory.is_some())
         && let Err(code) = crate::peer_admin::require_owner()
     {
         return code;
@@ -470,7 +473,7 @@ pub fn serve(args: &Serve, flags: &[String]) -> ExitCode {
     run_server(args, flags)
 }
 
-fn run_server(args: &Serve, flags: &[String]) -> ExitCode {
+fn detach_if_background() {
     // Started in the background, as auto-start does with no standard
     // input, the server leaves the session of the terminal it came from,
     // so closing that terminal does not end it. Under a service manager it
@@ -478,6 +481,10 @@ fn run_server(args: &Serve, flags: &[String]) -> ExitCode {
     if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         let _ = rustix::process::setsid();
     }
+}
+
+fn run_server(args: &Serve, flags: &[String]) -> ExitCode {
+    detach_if_background();
     let paths = match paths("botd") {
         Ok(paths) => paths,
         Err(code) => return code,
@@ -530,24 +537,13 @@ fn run_server(args: &Serve, flags: &[String]) -> ExitCode {
                 return ExitCode::from(exit::FAILURE);
             }
         };
-        if let Some(history) = history
-            && let Err(error) = server.peer_reviews(history)
-        {
-            eprintln!("botd: could not attach peer decision history: {error}");
-            server.run(async {}).await;
-            return ExitCode::from(exit::FAILURE);
-        }
-        let ingress = if let Some(profile) = receiver {
-            match profile.attach(&mut server).await {
-                Ok(listener) => Some(listener),
-                Err(error) => {
-                    eprintln!("botd: could not start peer receiver: {error}");
-                    server.run(async {}).await;
-                    return ExitCode::from(exit::FAILURE);
-                }
+        let ingress = match attach_peers(&mut server, args, &config, history, receiver).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!("botd: could not attach local peer profile: {error}");
+                server.run(async {}).await;
+                return ExitCode::from(exit::FAILURE);
             }
-        } else {
-            None
         };
         eprintln!("botd: serving on {}", server.socket().display());
         let live = server.live_keys();
@@ -576,6 +572,25 @@ fn run_server(args: &Serve, flags: &[String]) -> ExitCode {
             }
         }
     })
+}
+
+async fn attach_peers(
+    server: &mut Server,
+    args: &Serve,
+    config: &Config,
+    history: Option<botd_server::links::decisions::Decisions>,
+    receiver: Option<botd_server::links::profile::ReceiverProfile>,
+) -> std::io::Result<Option<botd_server::links::Ingress>> {
+    if let Some(path) = &args.sender {
+        server.peer_sender(path, config)?;
+    }
+    if let Some(history) = history {
+        server.peer_reviews(history)?;
+    }
+    match receiver {
+        Some(profile) => profile.attach(server).await.map(Some),
+        None => Ok(None),
+    }
 }
 
 async fn receive_until_shutdown(

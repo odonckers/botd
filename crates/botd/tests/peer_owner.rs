@@ -16,6 +16,12 @@ fn agent_is_refused_before_profile_access() {
         ][..],
         &["peer-send", ".", "00000000-0000-0000-0000-000000000001"],
         &["serve", "--peer-receiver", "."],
+        &["serve", "--peer-sender", "."],
+        &[
+            "peer-dispatch",
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+        ],
     ] {
         let result = Command::new(env!("CARGO_BIN_EXE_botd"))
             .current_dir(dir.path())

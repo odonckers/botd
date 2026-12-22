@@ -85,3 +85,23 @@ botd peer-admin revoke "${pair[@]}" --enrollment "$ENROLLMENT" --revision "$REVI
 ```
 
 The old receiver profile must now fail before listening. Revocation retains historical decisions and receipts. Do not restore old registry backups or reuse transfer files.
+
+## Dispatch from an active task
+
+Use this path when a handoff belongs to an existing owner task. Prepare the same grant and work.json as above. Start the sender in its own local profile with the configured bot ID. Keep the receiver in its separate profile.
+
+```sh
+botd serve --peer-sender "$SENDER"
+```
+
+From another terminal in that sender profile, start the parent with the bot named in your grant. For example, use `botd run --bot chief --project "$PROJECT" "Inspect the build"`. Save the returned task UUID as PARENT. Only an open root task created directly by the local owner qualifies. A paired client, a harness or a delegated task cannot initiate this operation.
+
+Save a fresh command UUID as COMMAND. Use a trusted local terminal connected to the existing sender over its Unix socket.
+
+```sh
+botd peer-dispatch "$PARENT" "$COMMAND"
+```
+
+Check the parent, recipient, identifiers and exact work before typing `send`. Each prompt expires after 60 seconds and works once on its original connection. If the terminal disconnects, the prompt expires or another operator finishes first, run the same command again. Review pending work carefully. The saved request takes precedence over edits to work.json. A confirmed command returns the saved task ID while the original parent is still eligible.
+
+If the parent closes during delivery, a refusal does not establish whether the receiver queued the task. Preserve the outbox and reconcile with the receiver owner before taking further action. Never resubmit under a new command or switch to standalone sending to bypass a refusal. Use the receiver review procedure above. This lab stops at recording a decision.

@@ -619,6 +619,21 @@ async fn refused_peer_review(
             },
         ),
         (4, RequestBody::ReadPeerDecision { task }),
+        (
+            5,
+            RequestBody::ReviewPeerSend {
+                parent: task,
+                command: support::command(103),
+            },
+        ),
+        (
+            6,
+            RequestBody::SendPeerTask {
+                parent: task,
+                command: support::command(103),
+                review,
+            },
+        ),
     ] {
         codec::write(stream, &request(id, body)).await.unwrap();
         let frame = recv(stream).await;
@@ -627,10 +642,13 @@ async fn refused_peer_review(
         };
         assert_eq!(error.id, Some(botd_protocol::CallId(id)));
         assert_eq!(error.code, ErrorCode::Forbidden);
-        if let Some(message) = expected {
+        if id >= 5 && expected == Some("peer review unavailable") {
+            assert_eq!(error.message, "peer dispatch unavailable");
+        } else if let Some(message) = expected {
             assert_eq!(error.message, message);
         } else {
             assert_ne!(error.message, "peer review unavailable");
+            assert_ne!(error.message, "peer dispatch unavailable");
         }
     }
 }

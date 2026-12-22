@@ -73,6 +73,7 @@ impl Caller {
 /// What every connection shares.
 pub(crate) struct Context {
     pub(crate) engine: Engine,
+    pub(crate) dispatcher: Option<crate::links::sender::dispatch::Dispatcher>,
     pub(crate) reviews: Option<crate::links::PeerReviews>,
     pub(crate) hub: mpsc::UnboundedSender<hub::Msg>,
     pub(crate) info: crate::info::Info,
@@ -157,7 +158,9 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
         RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
         RequestBody::AgentCommand { .. } => role == Role::Agent,
-        RequestBody::ReadPeerDecision { .. }
+        RequestBody::ReviewPeerSend { .. }
+        | RequestBody::SendPeerTask { .. }
+        | RequestBody::ReadPeerDecision { .. }
         | RequestBody::ReviewPeerTask { .. }
         | RequestBody::DecidePeerTask { .. }
         | RequestBody::SubscribeManagement { .. }
@@ -384,7 +387,19 @@ async fn refused(refusal: devices::Refusal) -> devices::Refusal {
 struct ConnectionState {
     log_turn: tokio::sync::Mutex<()>,
     form: configure::FormSlot,
+    dispatch: tokio::sync::Mutex<Option<crate::links::sender::dispatch::Challenge>>,
     review: tokio::sync::Mutex<Option<crate::links::Challenge>>,
+}
+
+fn local_peer_operation(body: &RequestBody) -> bool {
+    matches!(
+        body,
+        RequestBody::ReviewPeerSend { .. }
+            | RequestBody::SendPeerTask { .. }
+            | RequestBody::ReadPeerDecision { .. }
+            | RequestBody::ReviewPeerTask { .. }
+            | RequestBody::DecidePeerTask { .. }
+    )
 }
 
 async fn read(
@@ -433,14 +448,7 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
-                if paired
-                    && matches!(
-                        body,
-                        RequestBody::ReadPeerDecision { .. }
-                            | RequestBody::ReviewPeerTask { .. }
-                            | RequestBody::DecidePeerTask { .. }
-                    )
-                {
+                if paired && local_peer_operation(&body) {
                     outbox
                         .send(error(
                             id,
@@ -630,6 +638,38 @@ async fn contacts(
     ask(context, id, hub::Msg::Contacts { address, reply }, rx).await
 }
 
+async fn dispatch(
+    context: &Context,
+    state: &ConnectionState,
+    id: CallId,
+    by: Option<Origin>,
+    body: RequestBody,
+) -> ServerFrame {
+    let refused = || error(id, ErrorCode::Forbidden, "peer dispatch unavailable".into());
+    let (Some(sender), Some(by)) = (&context.dispatcher, by) else {
+        return refused();
+    };
+    let mut slot = state.dispatch.lock().await;
+    match sender
+        .answer(&context.engine, &context.paths, &by, body, &mut slot)
+        .await
+    {
+        Some(Ok(body)) => ServerFrame::Response(ResponseFrame { id, body }),
+        Some(Err(())) => {
+            tracing::warn!("peer dispatch outcome unknown");
+            error(
+                id,
+                ErrorCode::Internal,
+                "peer dispatch outcome unknown".into(),
+            )
+        }
+        None => {
+            tracing::warn!("peer dispatch refused");
+            refused()
+        }
+    }
+}
+
 async fn peer_review(
     context: &Context,
     state: &ConnectionState,
@@ -666,6 +706,9 @@ async fn request(
 ) -> ServerFrame {
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
     match body {
+        body @ (RequestBody::ReviewPeerSend { .. } | RequestBody::SendPeerTask { .. }) => {
+            dispatch(context, state, id, by, body).await
+        }
         body @ (RequestBody::ReadPeerDecision { .. }
         | RequestBody::ReviewPeerTask { .. }
         | RequestBody::DecidePeerTask { .. }) => peer_review(context, state, id, by, body).await,

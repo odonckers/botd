@@ -3976,6 +3976,58 @@
       "description": "What a request got. Its `kind` matches the request's method.",
       "oneOf": [
         {
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_send_review"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "review": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "parent",
+            "command",
+            "review",
+            "summary"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_sent"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "kind",
+            "parent",
+            "command",
+            "task"
+          ]
+        },
+        {
           "description": "Recorded intent only. The review identifies the decision attempt.",
           "type": "object",
           "properties": {

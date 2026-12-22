@@ -1,4 +1,5 @@
 //! One explicit local owner handoff. No agent API or automatic retries.
+pub(crate) mod dispatch;
 use super::outbox::Outbox;
 use super::profile::{key_pair, read, strict};
 use super::transport::{Endpoint, Handoff, Remote, now};
@@ -88,6 +89,16 @@ impl Sender {
         paths: &XdgPaths,
         config: &Config,
     ) -> io::Result<Self> {
+        Self::open_for(directory, command, paths, config, None)
+    }
+
+    fn open_for(
+        directory: &Path,
+        command: CommandId,
+        paths: &XdgPaths,
+        config: &Config,
+        parent: Option<TaskId>,
+    ) -> io::Result<Self> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         let root = File::from(open(directory, flags, Mode::empty())?);
         private(&root, true)?;
@@ -124,7 +135,7 @@ impl Sender {
         check_sender(paths, config, &policy.route, scope)?;
         let outbox = Outbox::open_child(&root, &policy.route.from)?;
         let (work, retry) = if let Some((route, original, work)) = outbox.review(command)? {
-            if route != policy.route || original != scope || work.parent.is_some() {
+            if route != policy.route || original != scope || work.parent != parent {
                 return Err(invalid("outbox route or origin changed"));
             }
             (work.clone(), true)
@@ -132,7 +143,7 @@ impl Sender {
             let Work { title, brief } = strict(&root, "work.json")?;
             (
                 Handoff {
-                    parent: None,
+                    parent,
                     title,
                     brief,
                 },
@@ -238,13 +249,23 @@ impl Sender {
     }
 
     /// Call only after explicit approval of this snapshot on the local terminal.
-    pub async fn send(mut self, paths: &XdgPaths, config: &Config) -> io::Result<TaskId> {
+    pub async fn send(self, paths: &XdgPaths, config: &Config) -> io::Result<TaskId> {
+        self.deliver(paths, config, None).await
+    }
+
+    async fn deliver(
+        mut self,
+        paths: &XdgPaths,
+        config: &Config,
+        guard: Option<Box<dispatch::Guard>>,
+    ) -> io::Result<TaskId> {
         if let Some(task) = self.confirmed()? {
             return Ok(task);
         }
         self.recheck(paths, config)?;
         let local = Binding::from(&self.policy.route.from);
-        let endpoint: Endpoint = key_pair(&self.root, &local, "sender.der", "sender.pk8")?;
+        let mut endpoint: Endpoint = key_pair(&self.root, &local, "sender.der", "sender.pk8")?;
+        endpoint.guard = guard;
         let receiver = Remote::new(
             self.policy.route.to.clone(),
             read(&self.root, "receiver.der")?.into(),

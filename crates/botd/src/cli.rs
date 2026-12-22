@@ -80,6 +80,9 @@ pub enum Command {
     PeerAdmin(Box<crate::peer_admin::Command>),
     /// Review one local handoff and deliver it or recover its saved receipt.
     PeerSend(crate::peer_send::Send),
+    /// Review a child handoff through the running local daemon on a trusted terminal.
+    /// Reuse the same two IDs to reconcile an uncertain delivery.
+    PeerDispatch(crate::peer_send::Dispatch),
     /// Review one queued peer task by full ID on a trusted terminal.
     /// Recording approval or denial grants no execution rights.
     PeerReview {

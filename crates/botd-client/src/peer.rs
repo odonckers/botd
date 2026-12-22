@@ -164,3 +164,123 @@ impl PeerTaskReview<'_> {
         }
     }
 }
+
+/// A previously confirmed receipt or one new opportunity to approve a handoff.
+pub enum PeerSend<'a> {
+    Confirmed(TaskId),
+    Review(PeerSendReview<'a>),
+}
+
+/// A dispatch challenge bound to the original local operator connection.
+/// Dropping the review sends nothing.
+pub struct PeerSendReview<'a> {
+    client: &'a Client,
+    connection: watch::Receiver<Status>,
+    parent: TaskId,
+    command: CommandId,
+    review: CommandId,
+    summary: String,
+}
+
+impl Client {
+    /// Check the local sender's outbox or review a proposed dispatch. Use
+    /// the same parent and command when reconciling an uncertain receipt.
+    pub async fn review_peer_send(
+        &self,
+        parent: TaskId,
+        command: CommandId,
+    ) -> Result<PeerSend<'_>, CommandError> {
+        let connection = self.peer_connection()?;
+        if !self.single_socket {
+            return Err(CommandError::Server {
+                code: ErrorCode::Forbidden,
+                message: "peer dispatch requires one local socket".into(),
+            });
+        }
+        let malformed = || CommandError::Server {
+            code: ErrorCode::Malformed,
+            message: "invalid peer dispatch review".into(),
+        };
+        if parent.as_uuid().is_nil() || command.as_uuid().is_nil() {
+            return Err(malformed());
+        }
+        let response = self
+            .request_on(
+                RequestBody::ReviewPeerSend { parent, command },
+                connection.clone(),
+            )
+            .await?;
+        if connection.has_changed().unwrap_or(true) {
+            return Err(CommandError::NotConnected);
+        }
+        match response {
+            ResponseBody::PeerSent {
+                parent: source,
+                command: id,
+                task,
+            } if source == parent && id == command && !task.as_uuid().is_nil() => {
+                Ok(PeerSend::Confirmed(task))
+            }
+            ResponseBody::PeerSendReview {
+                parent: source,
+                command: id,
+                review,
+                summary,
+            } if source == parent
+                && id == command
+                && !review.as_uuid().is_nil()
+                && !summary.trim().is_empty()
+                && !summary.chars().any(|c| c != '\n' && c.is_control()) =>
+            {
+                Ok(PeerSend::Review(PeerSendReview {
+                    client: self,
+                    connection,
+                    parent,
+                    command,
+                    review,
+                    summary,
+                }))
+            }
+            _ => Err(malformed()),
+        }
+    }
+}
+
+impl PeerSendReview<'_> {
+    /// The server's private handoff summary. Show only to the operator.
+    pub fn summary(&self) -> &str {
+        &self.summary
+    }
+
+    /// This attempt's single-use challenge.
+    pub fn review_id(&self) -> CommandId {
+        self.review
+    }
+
+    /// Submit once after explicit consent. On uncertainty request a fresh
+    /// review of the same parent and command. Never replay the challenge.
+    pub async fn send(self) -> Result<TaskId, CommandError> {
+        let body = RequestBody::SendPeerTask {
+            parent: self.parent,
+            command: self.command,
+            review: self.review,
+        };
+        match self.client.request_on(body, self.connection).await {
+            Ok(ResponseBody::PeerSent {
+                parent,
+                command,
+                task,
+            }) if parent == self.parent && command == self.command && !task.as_uuid().is_nil() => {
+                Ok(task)
+            }
+            Err(
+                error @ (CommandError::NotConnected
+                | CommandError::Server {
+                    code: ErrorCode::Forbidden,
+                    ..
+                }),
+            ) => Err(error),
+            _ => Err(CommandError::OutcomeUnknown),
+        }
+    }
+}

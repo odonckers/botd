@@ -457,6 +457,7 @@ impl Server {
                     flags: Vec::new(),
                     devices: booted.devices,
                     reviews: None,
+                    dispatcher: None,
                 },
                 hub: booted.hub_task,
                 notify: booted.notify,
@@ -651,6 +652,15 @@ impl Server {
         ));
         self.context.flags = flags;
         self
+    }
+
+    /// Attach a single local operator sender. No client supplies a path.
+    pub fn peer_sender(&mut self, path: &std::path::Path, config: &Config) -> std::io::Result<()> {
+        if self.context.dispatcher.is_some() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        self.context.dispatcher = Some(links::sender::dispatch::Dispatcher::open(path, config)?);
+        Ok(())
     }
 
     /// Attach a dedicated operator decision journal before serving requests.

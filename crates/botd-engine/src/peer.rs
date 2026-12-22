@@ -1,4 +1,6 @@
 //! Durable acceptance only. No local inbox or runner is authorized by a peer receipt.
+mod parent;
+
 use std::sync::{Arc, Weak};
 
 use botd_domain::federation::{Denial, Subject};
