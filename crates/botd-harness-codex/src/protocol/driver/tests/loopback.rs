@@ -129,3 +129,5 @@ async fn seed(restriction: &Arc<Restricted>) -> String {
 mod approval;
 
 mod sessions;
+
+mod native_command;

@@ -30,6 +30,8 @@ struct Reply {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Resumed {
+    runtime_workspace_roots: Option<Vec<String>>,
+    cwd: Option<String>,
     thread: Thread,
     approval_policy: String,
     approvals_reviewer: String,
@@ -38,6 +40,7 @@ struct Resumed {
 
 #[derive(Deserialize)]
 struct Thread {
+    cwd: Option<String>,
     id: String,
     environments: Vec<Environment>,
 }
@@ -77,7 +80,7 @@ impl Resume {
         ))
     }
 
-    fn checked(&self, frame: &str) -> Option<Thread> {
+    fn checked(&self, frame: &str) -> Option<Resumed> {
         // Serde also accepts positional arrays for structs. Require JSON objects,
         // then decode the original bytes so duplicate fields are still rejected.
         let wire: Value = serde_json::from_str(frame).ok()?;
@@ -101,14 +104,32 @@ impl Resume {
         {
             return None;
         }
-        Some(result.thread)
+        Some(result)
     }
 
     fn finish(self, frame: &str) -> Option<Connection> {
-        if !self.checked(frame)?.environments.is_empty() {
-            return None;
+        self.finish_at(frame, None)
+    }
+
+    // Only the confined command fixture may opt in to a local workspace.
+    // Validate the reply before the first turn, including on resume.
+    fn finish_at(self, frame: &str, root: Option<&str>) -> Option<Connection> {
+        let reply = self.checked(frame)?;
+        match (root, reply.thread.environments.as_slice()) {
+            (None, []) => {}
+            (Some(path), [env])
+                if path.starts_with('/')
+                    && known(path)
+                    && reply.cwd.as_deref() == Some(path)
+                    && reply.runtime_workspace_roots.as_deref()? == [path]
+                    && reply.thread.cwd.as_deref() == Some(path)
+                    && env.id == "local"
+                    && env.cwd == path
+                    && env.runtime_workspace_roots.as_slice() == [path] => {}
+            _ => return None,
         }
         Some(Connection {
+            command_root: root.map(str::to_owned),
             thread: self.thread,
             requests: HashSet::new(),
             callbacks: HashSet::new(),
@@ -235,6 +256,7 @@ enum State {
 }
 
 struct Connection {
+    command_root: Option<String>,
     thread: String,
     requests: HashSet<RpcId>,
     callbacks: HashSet<(String, String, Option<String>)>,
@@ -300,6 +322,9 @@ impl Connection {
             || p.approval_id.as_deref().is_some_and(|id| !known(id))
             || !known(&p.command)
             || p.command.trim().eq_ignore_ascii_case("unknown")
+            || self.command_root.as_deref().is_some_and(|root| {
+                p.environment_id.as_deref() != Some("local") || p.cwd.as_deref() != Some(root)
+            })
             || !p.supported()
             || p.kind != "command"
             || p.started_at_ms < 0

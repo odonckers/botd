@@ -87,3 +87,28 @@ impl Restricted {
         }
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+impl Restricted {
+    /// Test only. Keep the OS-level ban on child processes and the isolated
+    /// home. Let the pinned server *request* a command so we can cancel it.
+    pub(super) fn review_fixture(
+        ledger: Arc<ProcessLedger>,
+        isolation: crate::isolation::Isolation,
+    ) -> Self {
+        let mut fixture = Self::offline(ledger, isolation);
+        let build = fixture.spec;
+        fixture.spec = Box::new(move || {
+            let mut spec = build();
+            let index = spec
+                .args
+                .windows(2)
+                .position(|args| args[0] == "--disable" && args[1] == "shell_tool")
+                .unwrap();
+            spec.args.drain(index..index + 2);
+            spec
+        });
+        fixture.command_limit = Some(std::time::Duration::from_secs(30));
+        fixture
+    }
+}
