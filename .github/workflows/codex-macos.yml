@@ -91,8 +91,23 @@ jobs:
             fi
           done
           if ! command -v initdb || ! command -v postgres; then
-            brew install postgresql@17
-            export PATH="$prefix/opt/postgresql@17/bin:$PATH"
+            # Intel runners can lack Homebrew bottles. Build only PostgreSQL
+            # in a disposable prefix, without a package manager or service.
+            pg="$(mktemp -d "$RUNNER_TEMP/pg.XXXXXX")"
+            (
+              cd "$pg"
+              archive=postgresql-16.16.tar.bz2
+              digest=9d5cd8633043b75740d5d59749c6b7365e6aeb53c47098b1a5e80bb18f87881a
+              curl --proto '=https' --tlsv1.2 -fsSL --retry 3 \
+                "https://ftp.postgresql.org/pub/source/v16.16/$archive" -o "$archive"
+              echo "$digest  $archive" | shasum -a 256 -c -
+              tar -xjf "$archive"
+              cd postgresql-16.16
+              ./configure --quiet --prefix="$pg/install" --without-icu --without-readline --without-zlib
+              make -s -j4
+              make -s install
+            )
+            export PATH="$pg/install/bin:$PATH"
           fi
           postgres --version
           cargo test --locked -p botd --features offline-codex --test codex_offline -- \
