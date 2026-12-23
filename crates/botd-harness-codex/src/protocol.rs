@@ -146,6 +146,55 @@ struct Params {
     started_at_ms: i64,
     cwd: Option<String>,
     reason: Option<String>,
+    environment_id: Option<String>,
+    available_decisions: Option<Vec<Value>>,
+    command_actions: Option<Vec<Value>>,
+    proposed_execpolicy_amendment: Option<Vec<String>>,
+}
+
+impl Params {
+    fn offers(&self, name: &str) -> bool {
+        self.available_decisions
+            .as_ref()
+            .is_none_or(|choices| choices.iter().any(|choice| choice == name))
+    }
+
+    fn supported(&self) -> bool {
+        // Older prompts omit the decision list. Do not infer a layout for
+        // newer metadata without an explicit local environment and choices.
+        let Some(choices) = &self.available_decisions else {
+            return self.environment_id.is_none()
+                && self.command_actions.is_none()
+                && self.proposed_execpolicy_amendment.is_none();
+        };
+        if self.environment_id.as_deref() != Some("local") || !self.offers("cancel") {
+            return false;
+        }
+        // commandActions is a display hint. Only the original command and
+        // working directory appear in the prompt. Never echo an amendment.
+        let mut offered = HashSet::new();
+        let mut amendment = None;
+        for choice in choices {
+            match choice.as_str() {
+                Some(name @ ("accept" | "decline" | "cancel" | "acceptForSession"))
+                    if offered.insert(name) => {}
+                None if amendment.is_none() => {
+                    let Some(prefix) = &self.proposed_execpolicy_amendment else {
+                        return false;
+                    };
+                    if prefix.is_empty()
+                        || *choice
+                            != json!({"acceptWithExecpolicyAmendment":{"execpolicy_amendment":prefix}})
+                    {
+                        return false;
+                    }
+                    amendment = Some(prefix);
+                }
+                _ => return false,
+            }
+        }
+        amendment == self.proposed_execpolicy_amendment.as_ref()
+    }
 }
 
 fn command_kind() -> String {
@@ -165,6 +214,8 @@ enum Decision {
 struct Resolution {
     method: String,
     params: Resolved,
+    #[serde(default, rename = "emittedAtMs")]
+    _timestamp: i64,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +300,7 @@ impl Connection {
             || p.approval_id.as_deref().is_some_and(|id| !known(id))
             || !known(&p.command)
             || p.command.trim().eq_ignore_ascii_case("unknown")
+            || !p.supported()
             || p.kind != "command"
             || p.started_at_ms < 0
             || p.cwd.as_deref().is_some_and(|cwd| !known(cwd))
@@ -274,7 +326,13 @@ impl Connection {
         let State::Active { pending, .. } = &mut self.state else {
             return None;
         };
-        if !Arc::ptr_eq(pending.as_ref()?, displayed) {
+        if !Arc::ptr_eq(pending.as_ref()?, displayed)
+            || !displayed.params.offers(match decision {
+                Decision::Accept => "accept",
+                Decision::Decline => "decline",
+                Decision::Cancel => "cancel",
+            })
+        {
             return None;
         }
         *pending = None;

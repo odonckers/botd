@@ -88,3 +88,5 @@ echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"stal
         .await
         .unwrap();
 }
+
+mod commands;

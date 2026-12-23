@@ -12,6 +12,8 @@ pub(super) struct Sample {
 }
 
 pub(super) struct Restricted {
+    // The offline fixture must never accept native command callbacks.
+    pub(super) command_limit: Option<std::time::Duration>,
     pub(super) sample: Option<Sample>,
     ledger: Arc<ProcessLedger>,
     spec: Box<dyn Fn() -> ProgramSpec + Send + Sync>,
@@ -25,6 +27,7 @@ impl Restricted {
         isolation: crate::isolation::Isolation,
     ) -> Self {
         Self {
+            command_limit: None,
             sample: None,
             ledger,
             home: isolation.home().to_str().unwrap().to_owned(),
@@ -69,6 +72,7 @@ impl Restricted {
         script: &'static str,
     ) -> Self {
         Self {
+            command_limit: Some(std::time::Duration::from_secs(60)),
             sample: None,
             ledger,
             home: cwd.to_str().unwrap().into(),

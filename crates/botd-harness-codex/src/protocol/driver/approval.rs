@@ -115,6 +115,9 @@ impl Profile {
         id: RequestId,
         answer: RequestAnswer,
     ) -> Result<()> {
+        if self.restriction.command_limit.is_some() {
+            return self.answer_command(thread, id, answer).await;
+        }
         let pending = self.pending.as_ref().ok_or_else(invalid)?;
         if pending.thread != thread || pending.request != id || pending.expires <= Instant::now() {
             return Err(invalid());

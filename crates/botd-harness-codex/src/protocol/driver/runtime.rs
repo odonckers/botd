@@ -322,7 +322,7 @@ async fn run(mut profile: Profile, mut commands: mpsc::UnboundedReceiver<Command
                 // A queued cancellation or conflicting answer must never turn
                 // an earlier refusal into a grant.
                 if tx.is_closed() || !commands.is_empty() {
-                    if profile.pending.is_some() {
+                    if profile.pending.is_some() || profile.routes.commands.awaiting(thread, id) {
                         profile.retire().await;
                     }
                     let _ = tx.send(Err(invalid()));
