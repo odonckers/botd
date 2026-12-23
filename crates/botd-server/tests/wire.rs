@@ -1807,3 +1807,56 @@ async fn model_preview_without_a_profile_or_revision_is_unavailable() {
     );
     running.stop().await;
 }
+
+/// The hub can enqueue the snapshot and live changes before the connection
+/// sends the reply. The test reader must keep the resulting shell state.
+#[tokio::test]
+async fn shell_updates_before_the_subscribe_reply_are_applied_in_order() {
+    use botd_domain::{Sequence, Timestamp};
+    use botd_protocol::{
+        EventBody, EventFrame, ProjectSummary, ResponseFrame, ShellEvent, ShellSnapshot,
+        SnapshotFrame,
+    };
+
+    let (mut client, mut peer) = UnixStream::pair().unwrap();
+    let subscription = SubscriptionId(7);
+    let snapshot = ServerFrame::Snapshot(SnapshotFrame {
+        subscription,
+        sequence: Some(Sequence(12)),
+        body: SnapshotBody::Shell(ShellSnapshot::default()),
+    });
+    let update = |previous, sequence, title: &str| {
+        ServerFrame::Event(EventFrame {
+            subscription,
+            sequence: Sequence(sequence),
+            previous: Some(Sequence(previous)),
+            body: EventBody::Shell(ShellEvent {
+                changes: vec![ShellChange::ProjectUpserted {
+                    project: ProjectSummary {
+                        id: PROJECT,
+                        title: title.into(),
+                        root: "/srv/demo".into(),
+                        created_at: Timestamp(1),
+                    },
+                }],
+            }),
+        })
+    };
+    let reply = ServerFrame::Response(ResponseFrame {
+        id: CallId(7),
+        body: ResponseBody::Subscribed { resumed: false },
+    });
+    for frame in [
+        snapshot,
+        update(12, 13, "first"),
+        update(13, 15, "second"),
+        reply,
+        update(15, 16, "later"),
+    ] {
+        codec::write(&mut peer, &frame).await.unwrap();
+    }
+    let shell = shell_snapshot(&mut client, 7).await;
+    assert_eq!(shell.projects.len(), 1);
+    assert_eq!(shell.projects[0].title, "second");
+    assert!(matches!(recv(&mut client).await, ServerFrame::Event(e) if e.sequence == Sequence(16)));
+}
