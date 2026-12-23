@@ -1,5 +1,8 @@
 //! One receiver-local start. The reservation survives a crash, the right to
 //! invoke the adapter does not. Never retry an uncertain invocation.
+mod release;
+pub use release::{ResultOffer, WorkerRelease, WorkerSummary};
+
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -13,6 +16,15 @@ use uuid::Uuid;
 pub(super) struct Reservation {
     pub id: CommandId,
     pub at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<ReleaseRecord>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReleaseRecord {
+    pub id: CommandId,
+    pub at: Timestamp,
 }
 
 /// Show this exact request to the local owner before requesting a separate
@@ -20,6 +32,7 @@ pub(super) struct Reservation {
 pub struct WorkerOffer {
     journal: Weak<()>,
     review: Review,
+    can_return: bool,
     owner: Origin,
     decision: CommandId,
     id: CommandId,
@@ -33,7 +46,16 @@ impl WorkerOffer {
     }
 
     pub fn request(&self) -> Result<&PeerTask, PeerError> {
-        if Instant::now() >= self.until || self.journal.upgrade().is_none() {
+        if Instant::now() >= self.until {
+            return Err(PeerError::Unavailable);
+        }
+        self.current()
+    }
+
+    // The start deadline applies to dispatch. A completed job has a new,
+    // independent deadline for its owner's result review.
+    fn current(&self) -> Result<&PeerTask, PeerError> {
+        if self.journal.upgrade().is_none() {
             return Err(PeerError::Unavailable);
         }
         self.review.request()
@@ -53,10 +75,7 @@ impl WorkerJob<'_> {
     }
 
     pub fn request(&self) -> Result<&PeerTask, PeerError> {
-        if self.0.journal.upgrade().is_none() {
-            return Err(PeerError::Unavailable);
-        }
-        self.0.review.request()
+        self.0.current()
     }
 }
 
@@ -70,7 +89,7 @@ impl Decisions {
         decision: CommandId,
         worker: WorkerReview,
     ) -> Result<WorkerOffer, PeerError> {
-        let review = worker.into_review();
+        let (review, can_return) = worker.into_parts();
         let task = review.request()?.task_id();
         self.match_approval(engine, by, task, decision, &review)
             .await?;
@@ -80,6 +99,7 @@ impl Decisions {
         Ok(WorkerOffer {
             journal: Arc::downgrade(&self.instance),
             review,
+            can_return,
             owner: by.clone(),
             decision,
             id: CommandId::from_uuid(Uuid::now_v7()),
@@ -127,6 +147,7 @@ impl Decisions {
                 .ok_or(PeerError::Conflict)?;
             entry.start = Some(Reservation {
                 id: confirmation,
+                release: None,
                 at: now().map_err(|_| Denial::ClockUnavailable)?,
             });
             next.validate(&self.state.local)
@@ -150,6 +171,17 @@ impl WorkerStart {
         by: &Origin,
         adapter: impl AsyncFnOnce(WorkerJob<'_>) -> T,
     ) -> Result<T, PeerError> {
+        self.execute(engine, by, adapter)
+            .await
+            .map(|(_, result)| result)
+    }
+
+    async fn execute<T>(
+        self,
+        engine: &Engine,
+        by: &Origin,
+        adapter: impl AsyncFnOnce(WorkerJob<'_>) -> T,
+    ) -> Result<(WorkerOffer, T), PeerError> {
         let offer = self.0;
         let id = offer.id;
         let task = offer.task;
@@ -169,6 +201,6 @@ impl WorkerStart {
         WorkerJob(&offer).request().inspect_err(
             |reason| tracing::warn!(%task, %id, ?reason, "peer worker result withheld"),
         )?;
-        Ok(result)
+        Ok((offer, result))
     }
 }

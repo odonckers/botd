@@ -59,6 +59,8 @@ pub enum Action {
     Escalate,
     /// Receiver-local permission, never an inbound wire operation.
     StartWorker,
+    /// Release only a reviewed summary to the original remote parent.
+    ReturnResult,
 }
 
 /// Exact scope. The sender is the last bot in the ordered path.

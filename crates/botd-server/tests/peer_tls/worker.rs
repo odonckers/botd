@@ -4,12 +4,18 @@ use botd_engine::{Engine, PeerError, testing::TestDatabase};
 use botd_server::links::decisions::{Decisions, WorkerOffer};
 use tempfile::TempDir;
 
-fn configure(pair: &mut LinkPair, grant_in_registry: bool) {
+fn configure(pair: &mut LinkPair, grant_in_registry: bool, returning: bool) {
     let mut policy = pair.policy.lock().unwrap();
     let mut grant = policy.link[0].clone();
     grant.scope.action = Action::StartWorker;
     policy.link.push(grant.clone());
     policy.bot.push(grant);
+    if returning {
+        let mut grant = policy.link[0].clone();
+        grant.scope.action = Action::ReturnResult;
+        policy.link.push(grant.clone());
+        policy.bot.push(grant);
+    }
     if grant_in_registry {
         pair.version = pair
             .links
@@ -35,9 +41,13 @@ struct Trial {
 
 impl Trial {
     async fn new(approved: bool, grant: bool) -> Self {
+        Self::setup(approved, grant, false).await
+    }
+
+    async fn setup(approved: bool, grant: bool, returning: bool) -> Self {
         let registry = tempfile::tempdir().unwrap();
         let mut pair = LinkPair::new(&registry);
-        configure(&mut pair, grant);
+        configure(&mut pair, grant, returning);
         let root = tempfile::tempdir().unwrap();
         let path = tempfile::tempdir().unwrap();
         std::fs::set_permissions(path.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -284,3 +294,6 @@ async fn revocation_during_work_withholds_output_and_keeps_the_start_consumed() 
     assert_eq!(t.journal.reservation(t.task).unwrap(), Some(id));
     t.engine.shutdown().await;
 }
+
+#[path = "worker/release.rs"]
+mod release;

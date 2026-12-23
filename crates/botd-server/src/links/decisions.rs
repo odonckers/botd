@@ -1,7 +1,7 @@
 //! Final local owner decisions on verified peer submissions. This is a
 //! blocking, private journal. A recorded approval cannot dispatch work.
 mod worker;
-pub use worker::{WorkerJob, WorkerOffer, WorkerStart};
+pub use worker::{ResultOffer, WorkerJob, WorkerOffer, WorkerRelease, WorkerStart, WorkerSummary};
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -79,6 +79,9 @@ impl Entry {
                     || self.parent.is_none()
                     || r.id.as_uuid().is_nil()
                     || r.at.0 < self.at.0
+                    || r.release.as_ref().is_some_and(|release| {
+                        release.id.as_uuid().is_nil() || release.at.0 < r.at.0
+                    })
             })
         {
             return Err(invalid("invalid peer decision"));
@@ -106,10 +109,13 @@ impl State {
             entry.validate(local)?;
             if !tasks.insert(entry.task)
                 || !reviews.insert(entry.review)
-                || entry
-                    .start
-                    .as_ref()
-                    .is_some_and(|start| !reviews.insert(start.id))
+                || entry.start.as_ref().is_some_and(|start| {
+                    !reviews.insert(start.id)
+                        || start
+                            .release
+                            .as_ref()
+                            .is_some_and(|release| !reviews.insert(release.id))
+                })
             {
                 return Err(invalid("duplicate peer decision"));
             }
@@ -258,7 +264,11 @@ impl Decisions {
         let at = now()?;
         let task = request.task_id();
         if self.entries()?.iter().any(|e| {
-            e.task == task || e.review == review || e.start.as_ref().is_some_and(|s| s.id == review)
+            e.task == task
+                || e.review == review
+                || e.start.as_ref().is_some_and(|s| {
+                    s.id == review || s.release.as_ref().is_some_and(|r| r.id == review)
+                })
         }) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
