@@ -1,0 +1,116 @@
+name: Offline Codex on macOS
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/codex-macos.yml
+      - crates/botd-harness-codex/**
+      - crates/botd/tests/codex_offline.rs
+      - crates/botd-harness/**
+      - rust-toolchain.toml
+      - Cargo.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native:
+    name: Native Codex (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            digest: f5fc19594f8154963cb3f38eb9fd1f98c2f5288a6c7f2b3a6ae5b76aab0011ff
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            digest: 284f2bc9c57035c21502ccbec64ffee0f3b10f869f84c639b2cfaf636c9bfb60
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify and install the pinned fixture on this disposable runner
+        env:
+          TARGET: ${{ matrix.target }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          test -x /usr/bin/sandbox-exec
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 \
+            "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-$TARGET.tar.gz" \
+            -o codex.tar.gz
+          echo "$DIGEST  codex.tar.gz" | shasum -a 256 -c -
+          tar -xzf codex.tar.gz "codex-$TARGET"
+          codesign --verify --strict "codex-$TARGET"
+          # Match the fixed path in isolation.rs. Never replace an installation.
+          root=/opt/homebrew/Caskroom/codex/0.179.0
+          sudo -n mkdir -p "$root"
+          sudo -n mkdir "$root/bin"
+          sudo -n install -m 755 "codex-$TARGET" "$root/bin/codex"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Check the adapter including concurrent command reviews
+        run: cargo test --locked -p botd-harness-codex --lib
+      - name: Verify sandbox confinement before exercising the adapter
+        run: |
+          cargo test --locked -p botd-harness-codex --lib -- --ignored --exact \
+            isolation::tests::app_server_cannot_spawn_or_edit_the_project \
+            | tee "$RUNNER_TEMP/confinement.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/confinement.log"
+      - name: Check local streaming, approvals, interruption and resume
+        run: |
+          cargo test --locked -p botd-harness-codex --lib -- --ignored \
+            protocol::driver::tests::loopback --test-threads=1 \
+            | tee "$RUNNER_TEMP/loopback.log"
+          grep -E 'test result: ok\. (9|[1-9][0-9]+) passed; 0 failed;' "$RUNNER_TEMP/loopback.log"
+      - name: Verify a second client can deny and approve through the daemon
+        run: |
+          # Use a fresh managed cluster with a short Unix socket path.
+          test -z "${BOTD_TEST_DATABASE_URL+x}"
+          TMPDIR="$(mktemp -d /private/tmp/botd.XXXXXX)"
+          export TMPDIR
+          prefix="$(brew --prefix)"
+          for version in 17 16 18; do
+            bin="$prefix/opt/postgresql@$version/bin"
+            if [[ -x "$bin/initdb" && -x "$bin/postgres" ]]; then
+              export PATH="$bin:$PATH"
+              break
+            fi
+          done
+          if ! command -v initdb || ! command -v postgres; then
+            # Intel runners can lack Homebrew bottles. Build only PostgreSQL
+            # in a disposable prefix, without a package manager or service.
+            pg="$(mktemp -d "$RUNNER_TEMP/pg.XXXXXX")"
+            (
+              cd "$pg"
+              archive=postgresql-16.16.tar.bz2
+              digest=9d5cd8633043b75740d5d59749c6b7365e6aeb53c47098b1a5e80bb18f87881a
+              curl --proto '=https' --tlsv1.2 -fsSL --retry 3 \
+                "https://ftp.postgresql.org/pub/source/v16.16/$archive" -o "$archive"
+              echo "$digest  $archive" | shasum -a 256 -c -
+              tar -xjf "$archive"
+              cd postgresql-16.16
+              ./configure --quiet --prefix="$pg/install" --without-icu --without-readline --without-zlib
+              make -s -j4
+              make -s install
+            )
+            export PATH="$pg/install/bin:$PATH"
+          fi
+          postgres --version
+          cargo test --locked -p botd --features offline-codex --test codex_offline -- \
+            --ignored --exact second_client_answers_the_two_requests \
+            | tee "$RUNNER_TEMP/daemon.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/daemon.log"

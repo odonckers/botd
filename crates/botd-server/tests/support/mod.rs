@@ -316,14 +316,37 @@ pub async fn shell_snapshot(
         ),
     )
     .await;
-    let (mut subscribed, mut snapshot) = (false, None);
+    // The hub queues a snapshot and starts live delivery before the
+    // connection sends its response. Fold updates that win that race.
+    let (mut subscribed, mut snapshot, mut through) = (false, None, None);
     while !subscribed || snapshot.is_none() {
         match recv(client).await {
-            ServerFrame::Response(_) => subscribed = true,
-            ServerFrame::Snapshot(s) => match s.body {
-                SnapshotBody::Shell(shell) => snapshot = Some(shell),
-                other @ SnapshotBody::Thread(_) => panic!("{other:?}"),
-            },
+            ServerFrame::Response(r) if !subscribed => {
+                assert_eq!(r.id, CallId(subscription));
+                assert_eq!(r.body, ResponseBody::Subscribed { resumed: false });
+                subscribed = true;
+            }
+            ServerFrame::Snapshot(s) if snapshot.is_none() => {
+                assert_eq!(s.subscription, SubscriptionId(subscription));
+                let SnapshotBody::Shell(shell) = s.body else {
+                    panic!("expected a shell snapshot")
+                };
+                through = s.sequence;
+                snapshot = Some(shell);
+            }
+            ServerFrame::Event(e) => {
+                assert_eq!(e.subscription, SubscriptionId(subscription));
+                assert_eq!(e.previous, through);
+                assert!(through.is_none_or(|last| e.sequence > last));
+                let botd_protocol::EventBody::Shell(event) = e.body else {
+                    panic!("expected a shell event")
+                };
+                let shell = snapshot.as_mut().expect("snapshot before shell changes");
+                for change in &event.changes {
+                    shell.apply(change);
+                }
+                through = Some(e.sequence);
+            }
             other => panic!("{other:?}"),
         }
     }
