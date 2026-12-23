@@ -16,7 +16,8 @@
 //!
 //! Commands are never resent on reconnect. A command whose connection
 //! dropped before its answer is [`CommandError::OutcomeUnknown`] and is
-//! retried with the same command id.
+//! retried with the same command id. A peer review decision is single-use
+//! and must instead be reconciled with the daemon.
 
 mod agent;
 mod autostart;
@@ -25,6 +26,8 @@ mod credentials;
 mod host;
 mod mirror;
 mod notify;
+mod peer;
+mod proposals;
 mod route;
 mod tasks;
 mod tcp;
@@ -35,9 +38,9 @@ use std::fmt;
 use std::time::Duration;
 
 use botd_domain::{
-    BotName, CommandId, ConfigChange, ConfigOutcome, ItemId, ItemResult, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, ProjectSelector, Sequence, ThreadCommand,
-    ThreadId,
+    BotId, BotName, CommandId, ConfigChange, ConfigOutcome, ItemId, ItemResult, LogId,
+    MemoryAnswer, MemoryCall, Mind, ProjectCommand, ProjectId, ProjectSelector, Sequence,
+    ThreadCommand, ThreadId, Timestamp,
 };
 use botd_protocol::Notification;
 use botd_protocol::codec::{self, Decoded};
@@ -56,6 +59,10 @@ pub use contacts::{Contact, ContactError, ContactKey};
 pub use credentials::{Credential, Credentials};
 pub use host::{Host, HostError, LOCAL};
 pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
+pub use peer::{
+    PeerDecisionStatus, PeerRevocation, PeerSend, PeerSendReview, PeerTaskDetails, PeerTaskReview,
+};
+pub use proposals::ProposalReview;
 use route::Stream;
 pub use route::{Route, open_socket};
 pub use tasks::{NewCapture, NewTask};
@@ -179,10 +186,10 @@ pub enum Status {
 #[derive(Clone)]
 pub struct Client {
     local_routes_only: bool,
+    single_socket: bool,
     contact_pin: Option<botd_protocol::pairing::Fingerprint>,
     commands: mpsc::UnboundedSender<Cmd>,
     status: watch::Receiver<Status>,
-    role: Role,
     notices: broadcast::Sender<Notification>,
 }
 
@@ -247,39 +254,35 @@ impl Client {
     /// Connects, starting a local server if none answers and auto-start is
     /// on, and keeps the connection up in the background from then on.
     pub async fn connect(options: ConnectOptions) -> Result<Self, ConnectError> {
-        let (stream, hello) = open(&options, true).await?;
+        let opened = open(&options, true).await?;
+        let hello = &opened.1;
         let (status_tx, status) = watch::channel(Status::Connected {
             server: hello.server.clone(),
             log_id: hello.log_id,
             role: hello.role,
         });
+        let single_socket = matches!(options.routes.as_slice(), [Route::Socket(_)]);
         let local_routes_only = options.routes.iter().all(|r| !matches!(r, Route::Tcp(_)));
         let (commands, inbox) = mpsc::unbounded_channel();
-        let role = hello.role;
         let contact_pin = contacts::binding(&options.routes);
         let (notices, _) = broadcast::channel(notify::BACKLOG);
-        tokio::spawn(run(
-            options,
-            stream,
-            hello,
-            status_tx,
-            inbox,
-            notices.clone(),
-        ));
+        tokio::spawn(run(options, opened, status_tx, inbox, notices.clone()));
         Ok(Self {
             local_routes_only,
+            single_socket,
             contact_pin,
             commands,
             status,
-            role,
             notices,
         })
     }
 
-    /// Who the server took this connection for when it connected: the user, an
-    /// agent botd runs, or a peer it could not identify.
-    pub const fn role(&self) -> Role {
-        self.role
+    /// The current authenticated role. A disconnected client has no authority.
+    pub fn role(&self) -> Role {
+        match *self.status.borrow() {
+            Status::Connected { role, .. } => role,
+            Status::Connecting | Status::Disconnected { .. } => Role::Unknown,
+        }
     }
 
     /// What the connection's state is, as it changes.
@@ -535,12 +538,65 @@ impl Client {
         role: Option<DeviceRole>,
         label: Option<String>,
     ) -> Result<PairingCode, CommandError> {
+        if role == Some(DeviceRole::Guest) {
+            return Err(invalid_invitation());
+        }
         match self
             .request(RequestBody::CreatePairingCode { role, label })
             .await?
         {
-            ResponseBody::PairingCode(code) => Ok(code),
-            other => Err(unexpected(&other)),
+            ResponseBody::PairingCode(code)
+                if code.role != DeviceRole::Guest
+                    && role.is_none_or(|requested| requested == code.role) =>
+            {
+                Ok(code)
+            }
+            _ => Err(invalid_invitation()),
+        }
+    }
+
+    /// Issue a directory-only invitation for an independently verified person.
+    /// The access deadline is exclusive and separate from the code lifetime.
+    pub async fn create_guest_code(
+        &self,
+        person: uuid::Uuid,
+        bots: Vec<BotId>,
+        expires_at: Timestamp,
+        label: Option<String>,
+    ) -> Result<PairingCode, CommandError> {
+        let connection = self.owner_socket()?;
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .ok_or_else(invalid_invitation)?;
+        if !proposals::stable(person)
+            || !(1..=64).contains(&bots.len())
+            || expires_at.0 <= now
+            || bots.iter().enumerate().any(|(i, bot)| {
+                !proposals::stable(bot.as_uuid())
+                    || bot.as_uuid() == person
+                    || bots[..i].contains(bot)
+            })
+        {
+            return Err(invalid_invitation());
+        }
+        let body = RequestBody::CreateGuestCode {
+            person: person.to_string(),
+            bots,
+            expires_at,
+            label,
+        };
+        match self.request_on(body, connection).await? {
+            ResponseBody::PairingCode(code)
+                if code.role == DeviceRole::Guest
+                    && code.expires_at <= expires_at
+                    && code.expires_at.0 > now =>
+            {
+                Ok(code)
+            }
+            _ => Err(invalid_invitation()),
         }
     }
 
@@ -562,9 +618,25 @@ impl Client {
     }
 
     pub(crate) async fn request(&self, body: RequestBody) -> Result<ResponseBody, CommandError> {
+        let mut connection = self.status.clone();
+        if !matches!(*connection.borrow_and_update(), Status::Connected { .. }) {
+            return Err(CommandError::NotConnected);
+        }
+        self.request_on(body, connection).await
+    }
+
+    async fn request_on(
+        &self,
+        body: RequestBody,
+        connection: watch::Receiver<Status>,
+    ) -> Result<ResponseBody, CommandError> {
         let (reply, rx) = oneshot::channel();
         self.commands
-            .send(Cmd::Request { body, reply })
+            .send(Cmd::Request {
+                body,
+                reply,
+                connection,
+            })
             .map_err(|_| CommandError::NotConnected)?;
         rx.await.map_err(|_| CommandError::OutcomeUnknown)?
     }
@@ -577,10 +649,26 @@ fn outcome(body: ResponseBody) -> Result<CommandOutcome, CommandError> {
     }
 }
 
+fn invalid_invitation() -> CommandError {
+    CommandError::Server {
+        code: ErrorCode::Malformed,
+        message: "invalid invitation. Guests require a distinct person, 1 to 64 unique bot UUIDs (version 4 or 7) and a future expiry.".into(),
+    }
+}
+
 fn unexpected(body: &ResponseBody) -> CommandError {
     CommandError::Server {
         code: ErrorCode::Internal,
-        message: format!("the server answered with an unexpected response: {body:?}"),
+        message: match body {
+            ResponseBody::PairingCode(_) => "unexpected pairing response".into(),
+            ResponseBody::Proposal { .. } | ResponseBody::ProposalAnswer { .. } => {
+                "unexpected private proposal".into()
+            }
+            ResponseBody::PeerTaskReview { .. } | ResponseBody::PeerSendReview { .. } => {
+                "unexpected private peer review".into()
+            }
+            _ => format!("the server answered with an unexpected response: {body:?}"),
+        },
     }
 }
 
@@ -590,6 +678,7 @@ static KEYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1)
 
 enum Cmd {
     Request {
+        connection: watch::Receiver<Status>,
         body: RequestBody,
         reply: oneshot::Sender<Result<ResponseBody, CommandError>>,
     },
@@ -600,7 +689,7 @@ enum Cmd {
     },
     Unsubscribe(u64),
     /// Something the front end says about itself.
-    Tell(notify::Tell),
+    Tell(notify::Tell, watch::Receiver<Status>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -620,6 +709,14 @@ impl Views {
         match self {
             Self::Shell(tx) => tx.send_modify(|v| v.sync = sync),
             Self::Thread(tx) => tx.send_modify(|v| v.sync = sync),
+        }
+    }
+
+    fn fail(&self, message: String) {
+        let sync = SyncState::Failed(message);
+        match self {
+            Self::Shell(tx) => tx.send_modify(|v| *v = View { sync, mirror: None }),
+            Self::Thread(tx) => tx.send_modify(|v| *v = View { sync, mirror: None }),
         }
     }
 
@@ -662,17 +759,16 @@ struct Sub {
     spent: u32,
 }
 
+type Opened = (Box<dyn Stream>, ServerHello, usize);
+
 /// Opens the first route whose server says hello, starting a local server
 /// when allowed.
-async fn open(
-    options: &ConnectOptions,
-    may_start: bool,
-) -> Result<(Box<dyn Stream>, ServerHello), ConnectError> {
+async fn open(options: &ConnectOptions, may_start: bool) -> Result<Opened, ConnectError> {
     let autostart = options.autostart.as_ref().filter(|_| may_start);
     let mut reasons = Vec::new();
-    for route in &options.routes {
+    for (index, route) in options.routes.iter().enumerate() {
         match hello(route, autostart, &options.name).await {
-            Ok(opened) => return Ok(opened),
+            Ok((stream, hello)) => return Ok((stream, hello, index)),
             Err(Failed::Refused(e)) => return Err(e),
             Err(Failed::Unreachable(reason)) => reasons.push(format!("{route}: {reason}")),
         }
@@ -772,7 +868,7 @@ struct Conn {
     pending: HashMap<CallId, Pending>,
     next_call: u64,
     next_wire: u64,
-    log_id: Option<LogId>,
+    scope: Option<(usize, String, LogId, Role)>,
     /// What the front end last said about itself, said again on a new
     /// connection.
     told: notify::Told,
@@ -781,14 +877,13 @@ struct Conn {
 
 enum Pending {
     Request(oneshot::Sender<Result<ResponseBody, CommandError>>),
-    Subscribe(u64),
+    Subscribe(u64, SubscriptionId),
     Ignore,
 }
 
 async fn run(
     options: ConnectOptions,
-    stream: Box<dyn Stream>,
-    hello: ServerHello,
+    opened: Opened,
     status: watch::Sender<Status>,
     mut inbox: mpsc::UnboundedReceiver<Cmd>,
     notices: broadcast::Sender<Notification>,
@@ -798,18 +893,24 @@ async fn run(
         pending: HashMap::new(),
         next_call: 0,
         next_wire: 0,
-        log_id: None,
+        scope: None,
         told: notify::Told::default(),
         notices,
     };
-    let mut next = Some((stream, hello));
+    let mut next = Some(opened);
     let mut failures: u32 = 0;
     loop {
-        let reason = if let Some((stream, hello)) = next.take() {
-            let _ = status.send(Status::Connected {
-                server: hello.server.clone(),
-                log_id: hello.log_id,
-                role: hello.role,
+        let reason = if let Some((stream, hello, route)) = next.take() {
+            conn.prepare(route, &hello);
+            status.send_if_modified(|current| {
+                let next = Status::Connected {
+                    server: hello.server.clone(),
+                    log_id: hello.log_id,
+                    role: hello.role,
+                };
+                let changed = *current != next;
+                *current = next;
+                changed
             });
             let since = Instant::now();
             let ended = conn.serve(stream, &hello, &mut inbox).await;
@@ -832,7 +933,7 @@ async fn run(
                 // Trying again cannot help: say so, and answer every
                 // command as offline until the front end goes.
                 Err(e) if e.needs_pairing() => {
-                    conn.disconnected();
+                    conn.invalidate();
                     let _ = status.send(Status::Disconnected {
                         reason: e.to_string(),
                     });
@@ -840,6 +941,10 @@ async fn run(
                         conn.offline(cmd);
                     }
                     return;
+                }
+                Err(e @ ConnectError::Refused { .. }) => {
+                    conn.invalidate();
+                    e.to_string()
                 }
                 Err(e) => e.to_string(),
             }
@@ -894,6 +999,9 @@ impl Conn {
                 let _ = reply.send(Err(CommandError::NotConnected));
             }
             Cmd::Subscribe { key, kind, views } => {
+                if views.is_closed() {
+                    return;
+                }
                 views.set_sync(SyncState::Stale);
                 self.subs.insert(
                     key,
@@ -908,9 +1016,10 @@ impl Conn {
             Cmd::Unsubscribe(key) => {
                 self.subs.remove(&key);
             }
-            Cmd::Tell(tell) => {
-                self.told.note(tell, Instant::now());
+            Cmd::Tell(notify::Tell::Unregister, _) => {
+                self.told.note(notify::Tell::Unregister, Instant::now());
             }
+            Cmd::Tell(_, _) => {}
         }
     }
 
@@ -926,25 +1035,41 @@ impl Conn {
         }
     }
 
+    fn invalidate(&mut self) {
+        self.told = notify::Told::default();
+        for sub in self.subs.values() {
+            sub.views.clear();
+        }
+    }
+
+    fn guest(&self) -> bool {
+        matches!(self.scope, Some((_, _, _, Role::Guest)))
+    }
+
+    fn prepare(&mut self, route: usize, hello: &ServerHello) {
+        let scope = (route, hello.server.clone(), hello.log_id, hello.role);
+        if self.scope.as_ref() != Some(&scope) || hello.role == Role::Unknown {
+            self.invalidate();
+        }
+        self.scope = Some(scope);
+        if self.guest() {
+            for (_, sub) in self.subs.drain() {
+                sub.views.fail("directory guests cannot subscribe".into());
+            }
+        }
+        for sub in self.subs.values() {
+            if sub.views.sequence() > hello.high_water {
+                sub.views.clear();
+            }
+        }
+    }
+
     async fn serve(
         &mut self,
         stream: Box<dyn Stream>,
         hello: &ServerHello,
         inbox: &mut mpsc::UnboundedReceiver<Cmd>,
     ) -> Ended {
-        // A mirror from another log, or from past this log's end, is not
-        // this server's state.
-        if self.log_id.is_some_and(|id| id != hello.log_id) {
-            for sub in self.subs.values() {
-                sub.views.clear();
-            }
-        }
-        self.log_id = Some(hello.log_id);
-        for sub in self.subs.values() {
-            if sub.views.sequence() > hello.high_water {
-                sub.views.clear();
-            }
-        }
         let heartbeat = heartbeat(hello);
         let silence = heartbeat * 3;
         let (mut reader, mut writer) = tokio::io::split(stream);
@@ -966,6 +1091,7 @@ impl Conn {
             }
         });
         let mut out = Vec::new();
+        self.subs.retain(|_, sub| !sub.views.is_closed());
         let keys: Vec<u64> = self.subs.keys().copied().collect();
         for key in keys {
             self.send_subscribe(key, &mut out);
@@ -1005,12 +1131,42 @@ impl Conn {
 
     fn command(&mut self, cmd: Cmd, out: &mut Vec<ClientFrame>) {
         match cmd {
-            Cmd::Request { body, reply } => {
+            Cmd::Request {
+                body,
+                reply,
+                connection,
+            } => {
+                if connection.has_changed().unwrap_or(true) {
+                    let _ = reply.send(Err(CommandError::NotConnected));
+                    return;
+                }
+                if self.guest()
+                    && !matches!(
+                        body,
+                        RequestBody::ListContacts
+                            | RequestBody::ResolveContact { .. }
+                            | RequestBody::ProposeTask { .. }
+                            | RequestBody::ReadProposalAnswer { .. }
+                    )
+                {
+                    let _ = reply.send(Err(CommandError::Server {
+                        code: ErrorCode::Forbidden,
+                        message: "operation unavailable to directory guests".into(),
+                    }));
+                    return;
+                }
                 let id = self.call();
                 self.pending.insert(id, Pending::Request(reply));
                 out.push(ClientFrame::Request(RequestFrame { id, body }));
             }
             Cmd::Subscribe { key, kind, views } => {
+                if views.is_closed() {
+                    return;
+                }
+                if self.guest() {
+                    views.fail("directory guests cannot subscribe".into());
+                    return;
+                }
                 self.subs.insert(
                     key,
                     Sub {
@@ -1036,7 +1192,10 @@ impl Conn {
                     }));
                 }
             }
-            Cmd::Tell(tell) => {
+            Cmd::Tell(tell, connection) => {
+                if self.guest() || connection.has_changed().unwrap_or(true) {
+                    return;
+                }
                 if let Some(body) = self.told.note(tell, Instant::now()) {
                     self.say(body, out);
                 }
@@ -1073,7 +1232,7 @@ impl Conn {
                     .flatten(),
             ),
         };
-        self.pending.insert(id, Pending::Subscribe(key));
+        self.pending.insert(id, Pending::Subscribe(key, wire));
         out.push(ClientFrame::Request(RequestFrame {
             id,
             body: if sub.kind == Kind::Management {
@@ -1216,10 +1375,11 @@ impl Conn {
                 Some(Pending::Request(reply)) => {
                     let _ = reply.send(Ok(response.body));
                 }
-                Some(Pending::Subscribe(key)) => {
-                    if let (Some(sub), ResponseBody::Subscribed { resumed: true }) =
-                        (self.subs.get(&key), &response.body)
-                    {
+                Some(Pending::Subscribe(key, wire)) => {
+                    if let (Some(sub), ResponseBody::Subscribed { resumed: true }) = (
+                        self.subs.get(&key).filter(|sub| sub.wire == Some(wire)),
+                        &response.body,
+                    ) {
                         sub.views.set_sync(SyncState::Live);
                     }
                 }
@@ -1230,10 +1390,12 @@ impl Conn {
                     Some(Pending::Request(reply)) => {
                         let _ = reply.send(Err(CommandError::Server { code, message }));
                     }
-                    Some(Pending::Subscribe(key)) => {
-                        if let Some(sub) = self.subs.get_mut(&key) {
+                    Some(Pending::Subscribe(key, wire)) => {
+                        if let Some(sub) =
+                            self.subs.get_mut(&key).filter(|sub| sub.wire == Some(wire))
+                        {
                             sub.wire = None;
-                            sub.views.set_sync(SyncState::Failed(message));
+                            sub.views.fail(message);
                         }
                     }
                     Some(Pending::Ignore) | None => {}
@@ -1244,7 +1406,9 @@ impl Conn {
             ServerFrame::Delta(delta) => self.delta(&delta, out),
             ServerFrame::Notification(frame) => {
                 // Nobody listening is not an error.
-                let _ = self.notices.send(frame.notification);
+                if !self.guest() {
+                    let _ = self.notices.send(frame.notification);
+                }
             }
             ServerFrame::Resync(resync) => {
                 if let Some(key) = self.key_of(resync.subscription) {
@@ -1284,7 +1448,7 @@ mod tests {
             pending: HashMap::new(),
             next_call: 0,
             next_wire: 0,
-            log_id: None,
+            scope: None,
             told: notify::Told::default(),
             notices,
         };
@@ -1307,15 +1471,19 @@ mod tests {
         );
         assert_eq!(heard.try_recv().unwrap(), notification);
 
+        let (_tx, status) = watch::channel(Status::Connecting);
         conn.command(
-            Cmd::Tell(notify::Tell::Presence {
-                presence: Presence::Focused,
-                viewing: None,
-            }),
+            Cmd::Tell(
+                notify::Tell::Presence {
+                    presence: Presence::Focused,
+                    viewing: None,
+                },
+                status.clone(),
+            ),
             &mut out,
         );
         conn.command(
-            Cmd::Tell(notify::Tell::Register(EventFilter::All)),
+            Cmd::Tell(notify::Tell::Register(EventFilter::All), status),
             &mut out,
         );
         assert_eq!(out.len(), 2);

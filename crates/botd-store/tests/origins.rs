@@ -183,3 +183,64 @@ fn the_author_filter_and_the_origin_lookup_use_their_indexes() {
     );
     assert!(lookup.contains("events_origin_roots"), "{lookup}");
 }
+
+#[test]
+fn unreadable_event_origin_cannot_be_used_as_legacy_owner_authority() {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    // Simulate a future writer during insert. Never edit a committed event.
+    db.session().execute(
+        "CREATE FUNCTION future_origin() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF NEW.type = 'turn_queued' THEN
+                 NEW.origin := CASE WHEN NEW.stream = 'thread:' || TG_ARGV[0]
+                                    THEN 'null'::jsonb
+                                    WHEN NEW.stream = 'thread:' || TG_ARGV[1]
+                                    THEN jsonb_set(NEW.origin, '{via,type}', to_jsonb('future'::text))
+                                    WHEN NEW.stream = 'thread:' || TG_ARGV[2]
+                                    THEN jsonb_set(NEW.origin, '{on_behalf_of}', jsonb_build_array(NEW.origin->'author'))
+                                    ELSE NULL END;
+             END IF;
+             RETURN NEW;
+         END $$;",
+    );
+    db.session().execute(&format!(
+        "CREATE TRIGGER future_writer BEFORE INSERT ON events FOR EACH ROW
+         EXECUTE FUNCTION future_origin('{}','{}','{}')",
+        thread_id(1),
+        thread_id(3),
+        thread_id(4)
+    ));
+    let (_, unknown) = thread_with_message(&mut store, 1, by_alice());
+    let (_, old) = thread_with_message(&mut store, 2, by_alice());
+    store
+        .read(|r| r.load::<ThreadStream>(thread_id(1)))
+        .unwrap();
+    assert_eq!(
+        store
+            .read(|r| r.required_origin_of(thread_id(2), EventRef::TurnQueued(old)))
+            .unwrap(),
+        None
+    );
+    assert!(
+        store
+            .read(|r| r.origin_of(thread_id(1), EventRef::TurnQueued(unknown)))
+            .is_err()
+    );
+    assert!(
+        store
+            .read(|r| r.required_origin_of(thread_id(1), EventRef::TurnQueued(old)))
+            .is_err()
+    );
+    for n in [3, 4] {
+        let (_, turn) = thread_with_message(&mut store, n, by_alice());
+        store
+            .read(|r| r.load::<ThreadStream>(thread_id(n)))
+            .unwrap();
+        assert!(
+            store
+                .read(|r| r.origin_of(thread_id(n), EventRef::TurnQueued(turn)))
+                .is_err()
+        );
+    }
+}

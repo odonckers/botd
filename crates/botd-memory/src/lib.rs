@@ -14,6 +14,7 @@ pub mod check;
 pub mod fake;
 mod observe;
 mod priming;
+mod socket_credentials;
 #[cfg(test)]
 mod tests;
 mod tokens;
@@ -47,7 +48,9 @@ use crate::transport::{Call, Caller, Route};
 /// Where the memory server is.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Target {
-    /// A Unix socket, owner-only.
+    /// An owner-only Unix socket. When `BOTD_MEM_SOCKET_CREDENTIALS`
+    /// is set, each agent call requires a token bound to this exact path
+    /// and a server with the same kernel user ID.
     Socket(PathBuf),
     /// An `http://` URL on a loopback host, with the file that holds each
     /// bot's bearer token.
@@ -67,6 +70,15 @@ pub enum Error {
         code: MemoryRefusal,
         message: String,
     },
+}
+
+impl Error {
+    fn denied(code: MemoryRefusal) -> Self {
+        Self::Refused {
+            code,
+            message: "scoped memory access denied".to_owned(),
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -119,6 +131,12 @@ impl Client {
             observer: None,
             acting: None,
         })
+    }
+
+    /// Whether this target requires per-agent Unix credentials. The engine
+    /// addresses such a mind by stable bot ID instead of display name.
+    pub fn scoped_socket(&self) -> bool {
+        matches!(self.route, Route::Socket(_)) && socket_credentials::configured()
     }
 
     /// The same client reporting every prime, remember and curation call to
@@ -340,6 +358,15 @@ impl Client {
         }
         let refusal = serde_json::from_slice::<Body>(&reply.body).ok();
         match refusal {
+            Some(Body { error })
+                if self.scoped_socket()
+                    && matches!(
+                        error.code,
+                        MemoryRefusal::Unauthorized | MemoryRefusal::Forbidden
+                    ) =>
+            {
+                Err(Error::denied(error.code))
+            }
             Some(Body { error }) if reply.status.is_client_error() => Err(Error::Refused {
                 code: error.code,
                 message: error.message,

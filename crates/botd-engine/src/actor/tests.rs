@@ -1015,3 +1015,28 @@ async fn observations_are_transient_and_bound_to_a_confirmed_live_turn() {
     actor.wind_down(&mut reports).await;
     harness.engine.shutdown().await;
 }
+
+#[test]
+fn scoped_memory_denial_ends_the_write_without_changing_transport_recovery() {
+    use botd_domain::MemoryRefusal;
+    use botd_memory::Error;
+
+    for code in [MemoryRefusal::Unauthorized, MemoryRefusal::Forbidden] {
+        let answer = Err::<(), _>(Error::Refused {
+            code,
+            message: "private server detail".to_owned(),
+        });
+        assert!(matches!(
+            Remembered::for_write(&answer, true),
+            Remembered::Denied
+        ));
+        assert!(matches!(
+            Remembered::for_write(&answer, false),
+            Remembered::Retry(MemoryFault::Credentials(_))
+        ));
+    }
+    assert!(matches!(
+        Remembered::for_write::<()>(&Err(Error::Unavailable("offline".to_owned())), true),
+        Remembered::Retry(MemoryFault::Unreachable)
+    ));
+}

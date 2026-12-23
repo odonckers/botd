@@ -3,8 +3,14 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+fn offline_cli() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_botd"));
+    command.args(["-c", "hosts.local.autostart=false"]);
+    command
+}
+
 fn bot(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_botd"))
+    offline_cli()
         .args(args)
         .env_clear()
         .env("HOME", home)
@@ -161,7 +167,7 @@ fn bot_paths_still_lists_the_files_when_the_configuration_does_not_load() {
 fn send_dash(home: &Path, input: &str) -> Output {
     use std::io::Write as _;
     use std::process::Stdio;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_botd"))
+    let mut child = offline_cli()
         .args([
             "session",
             "send",
@@ -196,8 +202,7 @@ fn a_dash_reads_the_message_from_standard_input() {
     let empty = send_dash(home.path(), "  \n");
     let said = String::from_utf8_lossy(&empty.stderr).into_owned();
     assert!(said.contains("give the message"), "{said}");
-    // A message on the input goes on to reach the server, which a person
-    // is told is no place for the command.
+    // A message proceeds to the connection attempt.
     let some = send_dash(home.path(), "Also check the Firefox build.\n");
     let said = String::from_utf8_lossy(&some.stderr).into_owned();
     assert!(!said.contains("give the message"), "{said}");

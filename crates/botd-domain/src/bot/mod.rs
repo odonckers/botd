@@ -341,19 +341,29 @@ impl Bot {
         self.tasks.get(&id)
     }
 
-    /// The tasks that are queued or being worked on.
+    /// A task available to ordinary local operations.
+    pub fn local_task(&self, id: TaskId) -> Option<&Task> {
+        self.task(id).filter(|task| task.peer_command.is_none())
+    }
+
+    /// Open tasks available to the ordinary local execution path.
     pub fn open_tasks(&self) -> impl Iterator<Item = &Task> {
-        self.tasks.values().filter(|t| t.phase.is_open())
+        self.tasks
+            .values()
+            .filter(|t| t.phase.is_open() && t.peer_command.is_none())
     }
 
     /// The task a worker thread was started for, and the worker.
     pub fn worker(&self, thread: ThreadId) -> Option<(&Task, &Worker)> {
-        self.tasks.values().find_map(|task| {
-            task.workers
-                .iter()
-                .find(|w| w.thread == thread)
-                .map(|w| (task, w))
-        })
+        self.tasks
+            .values()
+            .filter(|task| task.peer_command.is_none())
+            .find_map(|task| {
+                task.workers
+                    .iter()
+                    .find(|w| w.thread == thread)
+                    .map(|w| (task, w))
+            })
     }
 }
 
@@ -422,6 +432,34 @@ impl BotStream {
         self.bot.as_ref()
     }
 
+    /// Bind a private receipt after folding its task submission. The command
+    /// identifies the source record and conveys no permission to run the task.
+    pub fn bind_peer_task(
+        &mut self,
+        task: TaskId,
+        command: crate::CommandId,
+        hops: Hops,
+    ) -> Result<(), Ignored> {
+        let found = self
+            .bot
+            .as_mut()
+            .and_then(|b| b.tasks.get_mut(&task))
+            .ok_or(Ignored::TaskNotFound(task))?;
+        if found.peer_command.is_some()
+            || found.handed_from.is_some()
+            || found.parent.is_some()
+            || found.project.is_some()
+            || found.phase != TaskPhase::Queued
+            || hops.is_zero()
+            || command.as_uuid().is_nil()
+        {
+            return Err(Ignored::TaskNotOpen(task));
+        }
+        found.peer_command = Some(command);
+        found.hops = hops;
+        Ok(())
+    }
+
     /// Decides the events for a fact the engine records. A fact that already
     /// holds decides to no events.
     #[expect(
@@ -443,7 +481,10 @@ impl BotStream {
             (BotEngineCommand::Remove, Some(bot)) if bot.removed => Ok(vec![]),
             (BotEngineCommand::Remove, Some(bot)) => {
                 let mut events = Vec::new();
-                let roots = bot.open_tasks().filter(|t| t.parent.is_none());
+                let roots = bot
+                    .tasks
+                    .values()
+                    .filter(|t| t.phase.is_open() && t.parent.is_none());
                 for root in roots {
                     events.extend(bot.close(
                         root.id,

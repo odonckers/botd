@@ -9,7 +9,7 @@
 /// Version of the durable tables (the log, receipts, pending effects, steps,
 /// meta), kept in `meta` under `schema_version`. Changed only by appending to
 /// [`MIGRATIONS`].
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
@@ -113,7 +113,26 @@ CREATE TABLE pending_effects (
     STEPS_MIGRATION,
     READERS_MIGRATION,
     ORIGINS_MIGRATION,
+    PEER_RECEIPTS_MIGRATION,
 ];
+
+/// A remote command id is unique only at its issuer. Keep its original
+/// request and local result together for as long as the command receipt.
+const PEER_RECEIPTS_MIGRATION: &str = r"
+CREATE TABLE peer_receipts (
+    issuer text NOT NULL,
+    remote_command text NOT NULL,
+    local_command text NOT NULL UNIQUE REFERENCES command_receipts(command_id),
+    request text NOT NULL,
+    task_id text NOT NULL,
+    PRIMARY KEY (issuer, remote_command)
+);
+REVOKE ALL ON peer_receipts FROM PUBLIC;
+CREATE TRIGGER peer_receipts_permanent BEFORE UPDATE OR DELETE ON peer_receipts
+    FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('peer receipts are permanent');
+CREATE TRIGGER peer_receipts_no_truncate BEFORE TRUNCATE ON peer_receipts
+    FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('peer receipts are permanent');
+";
 
 /// Version 2: the activity log. `steps` holds the finer steps that are not
 /// domain events, and the two views read them.

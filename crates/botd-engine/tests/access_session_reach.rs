@@ -86,6 +86,75 @@ async fn start_reaches_the_sessions_a_bot_opened_and_manage_reaches_every_one() 
     engine.shutdown().await;
 }
 
+async fn add_foreign_history(engine: &Engine, mixed: ThreadId) {
+    use botd_domain::{Address, DaemonName, ThreadCommand, UserMessage};
+
+    // The session started locally. Only a later message carries foreign work.
+    let remote = DaemonName::new("mac").unwrap();
+    let origin = botd_store::testing::identity().daemon_origin(&[
+        Address::new("ana", &remote).unwrap(),
+        Address::new("reviewer", &remote).unwrap(),
+    ]);
+    let outcome = engine
+        .dispatch(
+            mixed,
+            support::command(71),
+            origin,
+            ThreadCommand::SendMessage {
+                turn: support::turn(71),
+                item: support::item(71),
+                message: UserMessage {
+                    text: "private peer context".into(),
+                    attachments: vec![],
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(outcome, botd_store::Outcome::Accepted { .. }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn foreign_history_hides_a_plain_session_from_its_opener_and_managers() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let shop = project(dir.path());
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), [START, MANAGE, ""]).await;
+    let local = open(&engine, alice, &shop, "Check the cart.").await;
+    let mixed = open(&engine, alice, &shop, "Check the till.").await;
+
+    add_foreign_history(&engine, mixed).await;
+
+    let nowhere = ThreadId::from_uuid(uuid::Uuid::now_v7());
+    for caller in [alice, bob] {
+        for (which, extra) in [
+            (AgentTool::ReadSession, json!({})),
+            (AgentTool::MessageSession, json!({"text":"continue"})),
+            (AgentTool::StopSession, json!({})),
+        ] {
+            let refusal = async |id: ThreadId| {
+                let result = call(&engine, caller, which, id, extra.clone()).await;
+                let Err(ToolError::Refused(why)) = result else {
+                    panic!("expected a generic refusal, got {result:?}");
+                };
+                why.replace(&id.to_string(), "<session>")
+            };
+            assert_eq!(refusal(mixed).await, refusal(nowhere).await);
+        }
+        let read = call(&engine, caller, AgentTool::ReadSession, local, json!({}))
+            .await
+            .unwrap();
+        assert_eq!(read["session"]["title"], "Check the cart.");
+    }
+    let listed = tool(&engine, bob, AgentTool::ListSessions, json!({}))
+        .await
+        .unwrap();
+    let rows = listed["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{listed}");
+    assert_eq!(rows[0]["id"], json!(local));
+    engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_that_is_not_a_plain_session_is_never_reached() {
     let dir = tempfile::tempdir().unwrap();
@@ -288,6 +357,46 @@ async fn an_approved_message_is_refused_when_the_session_was_archived_meanwhile(
     engine.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn approval_cannot_reopen_a_session_that_received_foreign_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let shop = project(dir.path());
+    let held = "[access]\nsessions = \"manage\"\nask_before = [\"message_session\"]\n";
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), [held, MANAGE, ""]).await;
+    let session = open(&engine, bob, &shop, "Look at the till.").await;
+    let waiting = call(
+        &engine,
+        alice,
+        AgentTool::MessageSession,
+        session,
+        json!({"text": "Hold on."}),
+    )
+    .await
+    .unwrap();
+    let decision = id_in(&waiting, "decision");
+
+    add_foreign_history(&engine, session).await;
+    let before = refusals(&env);
+    answer(&engine, alice, 90, decision, "approve").await;
+    support::wait_no_pending_effects(&engine).await;
+    let entry = wait_entry(&engine, alice, "the refusal is read", |e| {
+        e.text().contains("could not be done")
+    })
+    .await;
+    assert!(
+        entry.text().contains("No plain session"),
+        "{}",
+        entry.text()
+    );
+    assert!(!entry.text().contains("private peer context"));
+    assert!(!entry.text().contains("Look at the till."));
+    assert!(engine.flush_steps(std::time::Duration::from_secs(5)).await);
+    assert_eq!(refusals(&env), before + 1);
+    assert_eq!(inbox(&state_of(&engine, session).await).len(), 0);
+    engine.shutdown().await;
+}
+
 /// The count of access refusals the log holds.
 fn refusals(env: &support::Env) -> usize {
     env.session()
@@ -416,7 +525,17 @@ async fn a_refusal_of_a_session_nobody_has_is_logged_like_the_others() {
     let missing = call(&engine, bob, AgentTool::ReadSession, nowhere, json!({})).await;
     assert!(refused(&missing, "No plain session"), "{missing:?}");
     support::wait_no_pending_effects(&engine).await;
+    // The effect queue and the activity writer drain independently.
+    assert!(engine.flush_steps(std::time::Duration::from_secs(5)).await);
     assert_eq!(refusals(&env), before + 1);
+    let row = env.session().scalar(
+        "SELECT json_build_array(bot, thread, body->>'tool')::text
+         FROM steps WHERE kind = 'bot.access_refused' ORDER BY id DESC LIMIT 1",
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&row).unwrap(),
+        json!([BOB, bob, "read_session"])
+    );
     engine.shutdown().await;
 }
 
@@ -456,5 +575,122 @@ async fn an_approved_call_is_refused_when_access_was_lowered_meanwhile() {
     assert!(entry.text().contains("manage"), "{}", entry.text());
     let state = state_of(&engine, session).await;
     assert!(state.thread().unwrap().in_flight_turn().is_some());
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_approval_cannot_release_a_local_tool_after_restart() {
+    use botd_domain::{Address, DaemonName, DecisionAnswer, ThreadCommand};
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let shop = project(dir.path());
+    let held = "[access]\nsessions = \"manage\"\nask_before = [\"message_session\"]\n";
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), [held, MANAGE, ""]).await;
+    let session = open(&engine, bob, &shop, "Look at the till.").await;
+    let waiting = call(
+        &engine,
+        alice,
+        AgentTool::MessageSession,
+        session,
+        json!({"text":"hold this message"}),
+    )
+    .await
+    .unwrap();
+    let decision = id_in(&waiting, "decision");
+    engine.shutdown().await;
+    drop(engine);
+    env.wait_ledger_free().await;
+    let (engine, _) = team(&env, dir.path(), [held, MANAGE, ""]).await;
+    let identity = botd_store::testing::identity();
+    let peer = Address::new("ana", &DaemonName::new("mac").unwrap()).unwrap();
+    let before = refusals(&env);
+    let answer = ThreadCommand::AnswerDecision {
+        decision,
+        answer: DecisionAnswer::Choose {
+            option: "approve".into(),
+        },
+    };
+    let foreign = identity.daemon_origin(&[peer]);
+    let bot = Address::new("alice", identity.daemon()).unwrap();
+    for (id, origin) in [
+        (
+            97,
+            identity.tool_origin(bot, std::slice::from_ref(identity.owner())),
+        ),
+        (
+            98,
+            identity.session_origin(std::slice::from_ref(identity.owner())),
+        ),
+        (99, foreign.clone()),
+    ] {
+        let outcome = engine
+            .dispatch(alice, support::command(id), origin, answer.clone())
+            .await;
+        assert!(matches!(outcome, Err(botd_engine::EngineError::Refused(_))));
+        assert_eq!(open_decisions(&engine, alice).await.len(), 1);
+    }
+
+    // Simulate an old writer recording a remote answer despite a local
+    // release effect. Leave the append-only history untouched.
+    let raw = serde_json::to_string(&foreign).unwrap();
+    env.session().execute(&format!(
+        "CREATE FUNCTION old_answer() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+            IF NEW.type = 'decision_answered' THEN NEW.origin := $json${raw}$json$::jsonb; END IF;
+            RETURN NEW;
+         END $$;
+         CREATE TRIGGER old_writer BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION old_answer()"
+    ));
+    let outcome = engine
+        .dispatch(
+            alice,
+            support::command(100),
+            identity.local_origin(),
+            answer,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(outcome, botd_store::Outcome::Accepted { .. }));
+    support::wait_no_pending_effects(&engine).await;
+    assert_eq!(inbox(&state_of(&engine, session).await).len(), 0);
+    assert!(engine.flush_steps(std::time::Duration::from_secs(5)).await);
+    assert_eq!(refusals(&env), before + 4);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_message_cannot_use_the_bots_old_access_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let shop = project(dir.path());
+    let held = "[access]\nsessions = \"manage\"\nask_before = [\"message_session\"]\n";
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), [held, MANAGE, ""]).await;
+    let session = open(&engine, bob, &shop, "Look at the till.").await;
+    let waiting = call(
+        &engine,
+        alice,
+        AgentTool::MessageSession,
+        session,
+        json!({"text": "Hold on."}),
+    )
+    .await
+    .unwrap();
+    let decision = id_in(&waiting, "decision");
+
+    engine.shutdown().await;
+    drop(engine);
+    env.wait_ledger_free().await;
+    let (engine, _) = team(&env, dir.path(), [START, MANAGE, ""]).await;
+    let before = refusals(&env);
+    answer(&engine, alice, 90, decision, "approve").await;
+    support::wait_no_pending_effects(&engine).await;
+    let entry = wait_entry(&engine, alice, "refusal after restart", |e| {
+        e.text().contains("could not be done")
+    })
+    .await;
+    assert!(entry.text().contains("manage"), "{}", entry.text());
+    assert_eq!(inbox(&state_of(&engine, session).await).len(), 0);
+    assert!(engine.flush_steps(std::time::Duration::from_secs(5)).await);
+    assert_eq!(refusals(&env), before + 1);
     engine.shutdown().await;
 }

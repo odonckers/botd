@@ -166,6 +166,31 @@ docker compose -f docker/compose.yaml up -d --build --pull never
 
 This compiles botd, which takes many minutes on a NAS's processor. Released images come from the release's own Linux binaries, for Intel and Arm.
 
+### Check a source build with the OpenAI API
+
+Use a disposable stack with its own empty data and project folders. In the checkout's `docker/config.example.toml`, the commented `openai` example uses Chat Completions at `https://api.openai.com/v1`. Copy just those two tables into `$BOTD_DATA/.config/botd/config.toml`, uncomment them and choose a model enabled for your API project. Store the API key alone in `$BOTD_DATA/.config/botd/keys/openai`, readable only by the service account. Keep the key out of Compose variables, command arguments and logs. Signing in to the ChatGPT app does not configure this API key.
+
+Run the commands below from the checkout's `docker/` directory. Substitute your `BOTD_USER` for `me`. Restarting the stack interrupts its sessions. Wait for both services and the database to answer before each question. The two questions send data to OpenAI and can incur API charges. Use synthetic data and an approved budget.
+
+```sh
+docker compose restart
+docker compose exec -T -u me botd botd config check
+docker compose exec -T -u me botd botd status
+docker compose exec -T -u me botd botd ask --mode once 'My marker is SAPPHIRE731. Reply with just the marker.'
+docker compose exec -T -u me botd botd sessions --asks
+```
+
+Save the full session ID. After the first answer, restart both services and use that same ID in place of `SESSION`.
+
+```sh
+docker compose restart
+docker compose exec -T -u me botd botd status
+docker compose exec -T -u me botd botd ask --mode once --resume SESSION 'What was my marker?'
+docker compose exec -T -u me botd botd log --session SESSION --limit 1000 --json
+```
+
+Check for the original marker, one thread, two prompts, two replies and two settled turns. A shutdown can append a session stop event. A missing answer needs inspection before another request. This checks the configured model and its session history. Test other providers separately.
+
 ## Test two locations on a Mac
 
 Use a clean clone on a Mac with Docker Desktop running on the `desktop-linux` context, Compose v5, Git, Bash, `timeout`, `uuidgen` and Rust from `rust-toolchain.toml`. Leave `DOCKER_HOST` unset. The first build needs internet access. Run this from the repository root.

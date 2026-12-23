@@ -926,7 +926,7 @@ fn a_database_at_schema_2_gets_the_readers_when_it_is_opened() {
     let store = open(&db);
     assert_eq!(
         direct.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
-        "4"
+        botd_store::SCHEMA_VERSION.to_string()
     );
     let mut reader = LogReader::open(db.target()).unwrap();
     direct.execute(&format!(

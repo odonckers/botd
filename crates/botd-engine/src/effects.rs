@@ -275,6 +275,9 @@ impl Effect {
     /// Reads a stored effect back. `None` for a kind this build does not know.
     /// An effect stored before origins existed acts for `owed_before`.
     pub(crate) fn from_pending(pending: &PendingEffect, owed_before: &Origin) -> Option<Self> {
+        if pending.origin_unreadable {
+            return None;
+        }
         let StreamId::Thread(thread) = pending.target else {
             return None;
         };

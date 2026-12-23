@@ -252,3 +252,60 @@ async fn a_task_handed_over_keeps_who_handed_it_when_the_thread_is_replaced() {
     );
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_message_keeps_its_requester_across_standing_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let held = "[access]\ntalk_to = [\"bob\"]\nask_before = [\"message_bot\"]\n";
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), [held, "", ""]).await;
+    let waiting = message_bot(&engine, alice, "bob", "Review the patch.")
+        .await
+        .unwrap();
+    let original: DecisionId = id_in(&waiting, "decision");
+    let members = [
+        botd_engine::BotDecl {
+            profile: botd_domain::ProfileId("elsewhere".to_owned()),
+            ..member(dir.path(), "alice", ALICE, held)
+        },
+        member(dir.path(), "bob", BOB, ""),
+        member(dir.path(), "carol", support::team::CAROL, ""),
+    ];
+    assert!(
+        engine
+            .set_bots(support::standing::declared(
+                &members.iter().collect::<Vec<_>>()
+            ))
+            .await
+            .is_empty()
+    );
+    let new = support::standing::standing_of(&engine, ALICE).await;
+    assert_ne!(new, alice);
+    support::wait_until_on(&engine, alice, "the old thread to retire", |s| {
+        s.thread().is_some_and(botd_domain::Thread::is_archived)
+    })
+    .await;
+    support::wait_no_pending_effects(&engine).await;
+    let decisions = open_decisions(&engine, new).await;
+    assert_eq!(decisions.len(), 1);
+    let moved = decisions[0].id();
+    let (before, after) = engine
+        .read(move |r| {
+            Ok((
+                r.required_origin_of(alice, botd_store::EventRef::DecisionRaised(original))?,
+                r.required_origin_of(new, botd_store::EventRef::DecisionRaised(moved))?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(before.is_some());
+    assert_eq!(before, after);
+    answer(&engine, new, 107, moved, "approve").await;
+    support::wait_no_pending_effects(&engine).await;
+    let messages = inbox(&state_of(&engine, bob).await);
+    assert_eq!(
+        messages.iter().filter(|e| message_from(e, ALICE)).count(),
+        1
+    );
+    engine.shutdown().await;
+}

@@ -400,8 +400,80 @@ fn secret_file(path: &Path) -> Result<String, String> {
     Ok(text.trim_end_matches(['\n', '\r']).to_owned())
 }
 
+#[derive(clap::Args)]
+pub struct Serve {
+    /// Attach one local sender profile for operator dispatch from active tasks.
+    #[arg(long = "peer-sender", value_name = "DIRECTORY")]
+    sender: Option<PathBuf>,
+    /// Receive queued handoffs on loopback using an enrolled private profile.
+    #[arg(
+        long = "peer-receiver",
+        value_name = "DIRECTORY",
+        conflicts_with = "directory"
+    )]
+    receiver: Option<PathBuf>,
+    /// Attach an existing private peer decision directory for historical reads.
+    #[arg(long = "peer-history", value_name = "DIRECTORY", requires_all = ["issuer", "key"])]
+    directory: Option<PathBuf>,
+    /// Receiver issuer UUID from the trusted enrollment record.
+    #[arg(long = "peer-issuer", value_name = "UUID", requires = "directory")]
+    issuer: Option<uuid::Uuid>,
+    /// Pinned receiver public key fingerprint as 64 hexadecimal digits.
+    #[arg(long = "peer-key", value_name = "SHA256", requires = "directory", value_parser = parse_fingerprint)]
+    key: Option<[u8; 32]>,
+}
+
+fn parse_fingerprint(value: &str) -> Result<[u8; 32], String> {
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("expected 64 hexadecimal digits".into());
+    }
+    let mut key = [0; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte =
+            u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).map_err(|e| e.to_string())?;
+    }
+    Ok(key)
+}
+
+impl Serve {
+    fn receiver_profile(
+        &self,
+        config: &Config,
+    ) -> std::io::Result<Option<botd_server::links::profile::ReceiverProfile>> {
+        self.receiver
+            .as_ref()
+            .map(|path| botd_server::links::profile::ReceiverProfile::open(path, config))
+            .transpose()
+    }
+
+    fn history(
+        &self,
+        config: &Config,
+    ) -> std::io::Result<Option<botd_server::links::decisions::Decisions>> {
+        match (&self.directory, self.issuer, self.key) {
+            (None, None, None) => Ok(None),
+            (Some(directory), Some(issuer), Some(key)) => {
+                botd_server::links::decisions::Decisions::open_history(
+                    directory, config, issuer, key,
+                )
+                .map(Some)
+            }
+            _ => Err(std::io::ErrorKind::InvalidInput.into()),
+        }
+    }
+}
+
 /// Runs the server in the foreground until SIGINT or SIGTERM.
-pub fn serve(flags: &[String]) -> ExitCode {
+pub fn serve(args: &Serve, flags: &[String]) -> ExitCode {
+    if (args.sender.is_some() || args.receiver.is_some() || args.directory.is_some())
+        && let Err(code) = crate::peer_admin::require_owner()
+    {
+        return code;
+    }
+    run_server(args, flags)
+}
+
+fn detach_if_background() {
     // Started in the background, as auto-start does with no standard
     // input, the server leaves the session of the terminal it came from,
     // so closing that terminal does not end it. Under a service manager it
@@ -409,6 +481,10 @@ pub fn serve(flags: &[String]) -> ExitCode {
     if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         let _ = rustix::process::setsid();
     }
+}
+
+fn run_server(args: &Serve, flags: &[String]) -> ExitCode {
+    detach_if_background();
     let paths = match paths("botd") {
         Ok(paths) => paths,
         Err(code) => return code,
@@ -423,6 +499,20 @@ pub fn serve(flags: &[String]) -> ExitCode {
     };
     let configured = configured_instances(&effective);
     let config = effective.config;
+    let receiver = match args.receiver_profile(&config) {
+        Ok(profile) => profile,
+        Err(error) => {
+            eprintln!("botd: could not open peer receiver: {error}");
+            return ExitCode::from(exit::FAILURE);
+        }
+    };
+    let history = match args.history(&config) {
+        Ok(history) => history,
+        Err(error) => {
+            eprintln!("botd: could not open peer decision history: {error}");
+            return ExitCode::from(exit::FAILURE);
+        }
+    };
     let data_dir = paths.dir(Dir::Data).to_owned();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -432,7 +522,7 @@ pub fn serve(flags: &[String]) -> ExitCode {
         }
     };
     runtime.block_on(async {
-        let server = match Server::start(&paths, &config, |ledger| {
+        let mut server = match Server::start(&paths, &config, |ledger| {
             register(&config, &configured, ledger, &data_dir)
         })
         .await
@@ -444,6 +534,19 @@ pub fn serve(flags: &[String]) -> ExitCode {
             }
             Err(e) => {
                 eprintln!("botd: {e}");
+                return ExitCode::from(exit::FAILURE);
+            }
+        };
+        if !attach_text_worker(&mut server) {
+            eprintln!("botd: invalid proposal worker. Set both BOTD_PROPOSAL_SOCKET and BOTD_PROPOSAL_MODEL and use a private local inference socket.");
+            server.run(async {}).await;
+            return ExitCode::from(exit::FAILURE);
+        }
+        let ingress = match attach_peers(&mut server, args, &config, history, receiver).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!("botd: could not attach local peer profile: {error}");
+                server.run(async {}).await;
                 return ExitCode::from(exit::FAILURE);
             }
         };
@@ -459,10 +562,111 @@ pub fn serve(flags: &[String]) -> ExitCode {
                 async move { live.apply(&config).await }
             },
         ));
-        server.run(shutdown()).await;
+        let mut result = Ok(());
+        server
+            .run(async {
+                result = receive_until_shutdown(ingress).await;
+            })
+            .await;
         watch.abort();
-        ExitCode::SUCCESS
+        match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("botd: peer receiver stopped: {error}");
+                ExitCode::from(exit::FAILURE)
+            }
+        }
     })
+}
+
+fn attach_text_worker(server: &mut Server) -> bool {
+    let path = std::env::var_os("BOTD_PROPOSAL_SOCKET");
+    let name = std::env::var_os("BOTD_PROPOSAL_MODEL");
+    if path.is_none() && name.is_none() {
+        return true;
+    }
+    let (Some(path), Some(model)) = (path, name.and_then(|v| v.into_string().ok())) else {
+        return false;
+    };
+    let Some(worker) = botd_harness_botd::text::TextWorker::new(path.into(), model.clone()) else {
+        return false;
+    };
+    server.proposal_worker(model, move |text| {
+        let worker = worker.clone();
+        Box::pin(async move { worker.answer(text).await })
+    });
+    true
+}
+
+async fn attach_peers(
+    server: &mut Server,
+    args: &Serve,
+    config: &Config,
+    history: Option<botd_server::links::decisions::Decisions>,
+    receiver: Option<botd_server::links::profile::ReceiverProfile>,
+) -> std::io::Result<Option<botd_server::links::Ingress>> {
+    if let Some(path) = &args.sender {
+        server.peer_sender(path, config)?;
+    }
+    if let Some(history) = history {
+        server.peer_reviews(history)?;
+    }
+    match receiver {
+        Some(profile) => profile.attach(server).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+async fn receive_until_shutdown(
+    ingress: Option<botd_server::links::Ingress>,
+) -> std::io::Result<()> {
+    let Some(listener) = ingress else {
+        shutdown().await;
+        return Ok(());
+    };
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let addr = listener.local_addr()?;
+    let (send, events) = std::sync::mpsc::sync_channel(128);
+    // A stopped log reader must not stall admission or signal handling.
+    std::thread::Builder::new()
+        .name("peer-diagnostics".into())
+        .spawn(move || {
+            for event in events {
+                report_peer(event);
+            }
+        })?;
+    let running = listener.run_with_audit(stopped, move |event| {
+        let _ = send.try_send(event);
+    });
+    tokio::pin!(running);
+    eprintln!("botd: peer receiver on {addr}");
+    tokio::select! {
+        result = &mut running => result,
+        () = shutdown() => {
+            let _ = stop.send(());
+            running.await
+        }
+    }
+}
+
+fn report_peer(event: botd_server::links::ReceiptEvent) {
+    use botd_server::links::ReceiptEvent;
+    match event {
+        ReceiptEvent::Staged(task) => {
+            eprintln!("botd: peer task ready for local review: {task}");
+        }
+        ReceiptEvent::ReviewRefused(reason) => {
+            eprintln!("botd: peer review unavailable: {reason:?}");
+        }
+        ReceiptEvent::Withheld(reason) => {
+            eprintln!("botd: peer task accepted without new review: {reason:?}");
+        }
+        ReceiptEvent::AdmissionRefused(reason) => {
+            eprintln!("botd: peer admission refused: {reason:?}");
+        }
+        ReceiptEvent::ConnectionRefused => eprintln!("botd: peer connection refused"),
+        ReceiptEvent::ReplyInterrupted => eprintln!("botd: peer receipt interrupted"),
+    }
 }
 
 /// Completes on SIGINT or SIGTERM.
@@ -618,5 +822,42 @@ mod tests {
             "{secrets:?}"
         );
         assert!(secrets.contains(&"sk-in-the-config".to_owned()));
+    }
+}
+
+#[cfg(test)]
+mod peer_history_tests {
+    use crate::cli::Cli;
+    use clap::Parser;
+
+    #[test]
+    fn history_requires_complete_independent_authority_pins() {
+        let id = "00000000-0000-0000-0000-000000000002";
+        let key = "ab".repeat(32);
+        let complete = [
+            "botd",
+            "serve",
+            "--peer-history",
+            "/tmp/history",
+            "--peer-issuer",
+            id,
+            "--peer-key",
+            &key,
+        ];
+        assert!(Cli::try_parse_from(complete).is_ok());
+        let receiver = ["--peer-receiver", "/tmp/receiver"];
+        assert!(Cli::try_parse_from(["botd", "serve"].into_iter().chain(receiver)).is_ok());
+        assert!(Cli::try_parse_from(complete.into_iter().chain(receiver)).is_err());
+        assert!(Cli::try_parse_from(["botd", "serve"]).is_ok());
+        for offset in [2, 4, 6] {
+            let mut partial = complete.to_vec();
+            partial.drain(offset..offset + 2);
+            assert!(Cli::try_parse_from(partial).is_err());
+        }
+        for malformed in ["ab", "👋", &"z".repeat(64)] {
+            let mut args = complete;
+            args[7] = malformed;
+            assert!(Cli::try_parse_from(args).is_err());
+        }
     }
 }

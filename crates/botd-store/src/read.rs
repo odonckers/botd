@@ -189,6 +189,8 @@ impl Reader<'_> {
             params![int(after.map_or(0, |p| p.0))?, self::limit(limit)],
         )?;
         collect(&rows, |row| {
+            let raw: Option<String> = row.try_get(11)?;
+            let origin = raw.as_deref().and_then(acting_origin);
             Ok(PendingEffect {
                 position: EffectPosition(u64_at(row, 0)?),
                 command: parse(row, 1)?,
@@ -201,7 +203,8 @@ impl Reader<'_> {
                 attempts: u32_at(row, 8)?,
                 last_attempt_at: row.try_get::<_, Option<i64>>(9)?.map(Timestamp),
                 last_error: row.try_get(10)?,
-                origin: parse_origin(row, 11)?,
+                origin_unreadable: raw.is_some() && origin.is_none(),
+                origin,
             })
         })
     }
@@ -376,6 +379,36 @@ impl Reader<'_> {
         Ok(collect(&rows, plain_row)?.pop())
     }
 
+    /// Tool-visible plain sessions. Filter before limiting, so restricted
+    /// rows cannot displace local sessions from the result.
+    pub fn local_plain_sessions(
+        &mut self,
+        daemon: &botd_domain::DaemonName,
+        limit: usize,
+    ) -> Result<Vec<PlainSession>, StoreError> {
+        let rows = self.tx.query(
+            &format!(
+                "{PLAIN_SESSION_SELECT} AND NOT t.archived AND {LOCAL_HISTORY}
+                      ORDER BY t.last_activity_at DESC, t.thread_id DESC LIMIT $2"
+            ),
+            params![daemon.as_str(), self::limit(limit)],
+        )?;
+        collect(&rows, plain_row)
+    }
+
+    /// Look up a tool-visible session in the same snapshot as its stream.
+    pub fn local_plain_session(
+        &mut self,
+        daemon: &botd_domain::DaemonName,
+        id: ThreadId,
+    ) -> Result<Option<PlainSession>, StoreError> {
+        let rows = self.tx.query(
+            &format!("{PLAIN_SESSION_SELECT} AND t.thread_id = $2 AND {LOCAL_HISTORY}"),
+            params![daemon.as_str(), id.to_string()],
+        )?;
+        Ok(collect(&rows, plain_row)?.pop())
+    }
+
     /// How many sessions `bot` opened that are open: not archived, with a
     /// turn running or waiting.
     pub fn open_sessions_of(&mut self, bot: BotId) -> Result<u64, StoreError> {
@@ -513,6 +546,19 @@ const PLAIN_SESSION_SELECT: &str =
      FROM rm_threads t JOIN rm_projects p ON p.project_id = t.project_id
      WHERE t.bot_id IS NULL";
 
+// Addresses serialize as name@daemon. SQL NULL predates origin recording.
+// Any recorded foreign author or intermediary permanently restricts the row.
+const LOCAL_HISTORY: &str =
+    "NOT EXISTS (
+        SELECT 1 FROM events e
+        WHERE e.stream = 'thread:' || t.thread_id AND e.origin IS NOT NULL
+          AND (split_part(e.origin->>'author', '@', 2) IS DISTINCT FROM $1
+               OR EXISTS (
+                   SELECT 1 FROM jsonb_array_elements_text(e.origin->'on_behalf_of') AS actor(address)
+                   WHERE split_part(actor.address, '@', 2) IS DISTINCT FROM $1
+               ))
+    )";
+
 /// A plain session from a row of [`PLAIN_SESSION_SELECT`].
 fn plain_row(row: &postgres::Row) -> Result<PlainSession, StoreError> {
     Ok(PlainSession {
@@ -590,6 +636,33 @@ fn collect<T>(
     rows.iter().map(read).collect()
 }
 
+/// History is forward compatible. Running work needs a known route and
+/// a chain consistent with the domain constructors.
+pub(crate) fn acting_origin(raw: &str) -> Option<Origin> {
+    use botd_domain::{MAX_CHAIN, Via};
+
+    let origin: Origin = serde_json::from_str(raw).ok()?;
+    let author = origin.author();
+    let chain = origin.on_behalf_of();
+    let valid = match origin.via() {
+        Via::Unknown => false,
+        Via::Daemon => author.is_daemon(),
+        Via::Device { .. } => !author.is_daemon() && chain.is_empty(),
+        Via::Tool => !author.is_daemon(),
+        Via::Harness => true,
+    };
+    if !valid
+        || chain.len() >= MAX_CHAIN
+        || chain
+            .iter()
+            .enumerate()
+            .any(|(i, actor)| actor == author || actor.is_daemon() || chain[..i].contains(actor))
+    {
+        return None;
+    }
+    Some(origin)
+}
+
 /// The origin in column `at`, `None` when it is null or this build cannot
 /// read it, as one a newer daemon wrote: the row itself still reads.
 pub(crate) fn parse_origin(row: &Row, at: usize) -> Result<Option<Origin>, StoreError> {
@@ -659,6 +732,7 @@ pub(crate) fn fold_stream<S: Stream>(
         if page.is_empty() {
             return Ok(state);
         }
+        let mut peer = peer_submissions(db, &page)?;
         for recorded in page {
             if recorded.version != state.version().next() {
                 return Err(StoreError::corrupt(format!(
@@ -675,6 +749,9 @@ pub(crate) fn fold_stream<S: Stream>(
             })?;
             if let Err(reason) = state.fold(&event, recorded.recorded_at) {
                 ignored(recorded.sequence, reason);
+            }
+            if let Some((task, hops)) = peer.remove(&recorded.command) {
+                state.bind_peer(task, recorded.command, hops)?;
             }
         }
     }
@@ -715,4 +792,67 @@ pub(crate) fn receipt(
         recorded_at: Timestamp(row.try_get(1)?),
         outcome,
     }))
+}
+
+/// Resolve one bounded page using the private local-command index. Never let
+/// an ordinary inbox treat a foreign submission with missing evidence as local.
+fn peer_submissions(
+    db: &mut Transaction<'_>,
+    page: &[RecordedEvent],
+) -> Result<
+    std::collections::HashMap<CommandId, (botd_domain::TaskId, botd_domain::Hops)>,
+    StoreError,
+> {
+    use botd_domain::{BotEvent, Hops, TaskId};
+    use std::collections::HashMap;
+    let mut submissions = HashMap::new();
+    for record in page {
+        if let Event::Bot {
+            event: BotEvent::TaskSubmitted { task, .. },
+            ..
+        } = &record.event
+        {
+            submissions.insert(record.command, (*task, record.origin.as_ref()));
+        }
+    }
+    let mut peers = HashMap::new();
+    if submissions.is_empty() {
+        return Ok(peers);
+    }
+    let commands: Vec<_> = submissions.keys().map(ToString::to_string).collect();
+    let invalid = || StoreError::corrupt("inconsistent peer task submission");
+    for row in db.query(
+        "SELECT local_command, task_id FROM peer_receipts WHERE local_command = ANY($1)",
+        params![commands],
+    )? {
+        let command: CommandId = parse(&row, 0)?;
+        let task: TaskId = parse(&row, 1)?;
+        let (expected, origin) = submissions.remove(&command).ok_or_else(invalid)?;
+        let origin = origin.ok_or_else(invalid)?;
+        let chain = origin.on_behalf_of();
+        if expected != task
+            || !origin.author().is_daemon()
+            || !matches!(origin.via(), botd_domain::Via::Daemon)
+            || chain.len() < 2
+            || chain
+                .iter()
+                .any(|actor| actor.daemon_name() == origin.author().daemon_name())
+        {
+            return Err(invalid());
+        }
+        peers.insert(
+            command,
+            (
+                task,
+                Hops::new(u32::try_from(chain.len() - 1).map_err(|_| invalid())?),
+            ),
+        );
+    }
+    if submissions
+        .values()
+        .any(|(_, origin)| origin.is_some_and(Origin::carries_foreign_work))
+    {
+        return Err(invalid());
+    }
+    Ok(peers)
 }

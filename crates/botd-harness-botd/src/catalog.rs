@@ -150,18 +150,23 @@ pub fn system_prompt(
     today: &str,
 ) -> String {
     let mut prompt = String::from(
-        "You are a coding agent running inside botd. Help the user inspect files, run commands and change code, using the tools you are given.\n",
+        "You are an assistant running inside botd. Answer the current request directly.\n",
     );
     if tools.is_empty() {
         prompt.push_str("\nYou have no tools in this conversation. Answer from what you know.\n");
     } else {
-        prompt.push_str("\nTools:\n");
+        prompt.push_str("\nTools available when needed:\n");
         for tool in tools {
             let first = tool.description.split(". ").next().unwrap_or_default();
             let _ = writeln!(prompt, "- {}: {}", tool.name, first.trim_end_matches('.'));
         }
         prompt.push_str(
-            "\nRules:\n- Use read to look at files, not cat or sed.\n- Use edit for precise changes and write for whole files.\n- Be concise. Show file paths clearly when you speak of files.\n",
+            "\nRules:\n\
+             - If the request can be answered from the supplied information, reply in plain text in the requested format.\n\
+             - For coding tasks, use the tools to inspect files, run commands and change code.\n\
+             - Use read to look at files, not cat or sed.\n\
+             - Use edit for precise changes and write for whole files.\n\
+             - Be concise. Show file paths clearly when you speak of files.\n",
         );
     }
     if let Some(text) = botd_harness::skills_text(skills) {
@@ -250,6 +255,15 @@ mod tests {
         assert!(with.contains(block), "{with}");
         assert!(with.find(block) < with.find("Current date"));
         assert!(!system_prompt(&[], dir.path(), false, &[], "2026-01-02").contains("<skill"));
+    }
+
+    #[test]
+    fn offering_tools_still_allows_a_direct_answer() {
+        let tools = of_kind(ToolKind::Read, false);
+        let prompt = system_prompt(&tools, Path::new("."), false, &[], "2026-01-02");
+        assert!(prompt.contains("reply in plain text in the requested format"));
+        assert!(prompt.contains("- read:"));
+        assert!(prompt.contains("For coding tasks"));
     }
 
     #[test]

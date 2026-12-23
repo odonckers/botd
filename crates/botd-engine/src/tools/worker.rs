@@ -130,7 +130,7 @@ impl Engine {
                 ));
             }
         };
-        let Some(found) = caller.state.bot().and_then(|b| b.task(task)) else {
+        let Some(found) = caller.state.bot().and_then(|b| b.local_task(task)) else {
             return refuse(format!(
                 "Task {task} is not one of this bot's. {}",
                 open_tasks(&caller.state)
@@ -329,7 +329,7 @@ impl Engine {
         let Some(bot) = state.bot() else {
             return refuse(format!("Task {task} is not one of this bot's."));
         };
-        match bot.task(task) {
+        match bot.local_task(task) {
             Some(found) => Ok(json!({
                 "after": found.after().collect::<Vec<_>>(),
                 "waiting_on": bot.waiting_on(task),
@@ -350,7 +350,7 @@ impl Engine {
         self.tool_fact(caller, BotEngineCommand::ReportTask { task, report })
             .await?;
         let state = self.bot_state(caller.bot_id()).await?;
-        match state.bot().and_then(|b| b.task(task)) {
+        match state.bot().and_then(|b| b.local_task(task)) {
             Some(found) => Ok(json!({"phase": found.phase()})),
             None => refuse(format!("Task {task} is not one of this bot's.")),
         }

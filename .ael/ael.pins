@@ -509,7 +509,7 @@
         "crates::botd-store::tests::format::the_log_cannot_be_rewritten": {
           "file": "crates/botd-store/tests/format.rs",
           "signature_hash": "da84cda9b1189b3debded42372422b0e11eee8daca0c74bd8bbbe1be14b6fb7f",
-          "body_hash": "fbd02ec6a09d4832a47514850ae57bb614aba7548243a9a52eb1e8dc43d791f7"
+          "body_hash": "28b065f3062e443b85d2d85a2c40fa1bbeabdf9eb5a9809ec5821053ef42c6ad"
         }
       }
     },
@@ -1138,7 +1138,7 @@
           "content_hash": "3e85f2402cfdfc8fba444ae531edcddf8a415ebc1095e6ac62935ca3028d4aba"
         },
         "crates/botd-protocol/tests/shell.rs": {
-          "content_hash": "4c188bb24d0e6036491c4c743e17bb8e947fdb66bbede6afbb99ba0f4ada6ce0"
+          "content_hash": "ddb093e26da88dee6a20a3db5c16d40f2df3e30242ce5eab3fc095f34c442210"
         }
       },
       "verifier_symbols": {
@@ -1185,7 +1185,7 @@
         "crates::botd-store::tests::activity::a_database_at_schema_1_is_migrated_to_the_steps_table": {
           "file": "crates/botd-store/tests/activity.rs",
           "signature_hash": "5ac6bc8bc8598028ea815895c2f5a5de1fd4ab9d9fdc2a463ee84eabc0591c50",
-          "body_hash": "f96cb2e0a378a602970d929613787efe09eabb82664c82bbc3112e2f1b245085"
+          "body_hash": "eb663e299d119a3e8d769655c93b2745dd7ab36903b3fb543ae1c0bf7400f210"
         },
         "crates::botd-store::tests::activity::a_step_cannot_be_rewritten_or_removed": {
           "file": "crates/botd-store/tests/activity.rs",
@@ -1730,7 +1730,7 @@
       },
       "verifier_files": {
         "crates/botd-config/tests/secrets.rs": {
-          "content_hash": "a1e2c0e10959a94a4c1cd70cc6523951d76ff99711ee54aa3a43d8163ab8fa90"
+          "content_hash": "1ebd6e52e09941704dd6958d3939900e5b5e99e51cca59f0262023af10907631"
         }
       }
     },
@@ -2477,7 +2477,7 @@
         "crates::botd-engine::tests::access_session_reach::a_refusal_of_a_session_nobody_has_is_logged_like_the_others": {
           "file": "crates/botd-engine/tests/access_session_reach.rs",
           "signature_hash": "1683bc4095659821aea15dfa44ab460377428805f6c92a670976b0217f7fca39",
-          "body_hash": "83b90431686bae724b321c419d4d9f60cc354bea18315cc21674c9b50a2530bb"
+          "body_hash": "e10febf07b7fc232b695411208d64df97cc1978076058ffa31b5877c4ef3b083"
         },
         "crates::botd-engine::tests::access_session_reach::a_stop_after_new_work_stops_again_and_one_without_says_so": {
           "file": "crates/botd-engine/tests/access_session_reach.rs",

@@ -35,6 +35,7 @@ mod bots;
 mod captures;
 mod configure;
 mod effects;
+mod peer;
 pub mod presets;
 mod projects;
 mod runner;
@@ -88,6 +89,9 @@ pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 pub use crate::bots::{BotDecl, BotFailure, BotsConfig, ProjectModels};
 pub use crate::captures::{CaptureRequest, Captured};
 pub use crate::configure::{BotForm, ConfigError, Folder, FormEdit, Made, Planned};
+pub use crate::peer::{
+    PeerAccepted, PeerAuthority, PeerBinding, PeerError, PeerReceipt, PeerReview, PeerTask,
+};
 pub use crate::sessions::SessionCount;
 pub use crate::steps::ActivityConfig;
 pub use crate::tasks::{Handed, SubmitError, Submitted, TaskRequest};
@@ -336,13 +340,20 @@ impl Shared {
         thread: ThreadId,
         event: EventRef,
     ) -> Result<Vec<Address>, EngineError> {
-        let origin = self
-            .store
-            .run(move |s| s.read(|r| r.origin_of(thread, event)))
+        let origin = self.origin_of(thread, event).await?;
+        Ok(self.identity.acting_for(origin.as_ref()))
+    }
+
+    async fn origin_of(
+        &self,
+        thread: ThreadId,
+        event: EventRef,
+    ) -> Result<Option<botd_domain::Origin>, EngineError> {
+        self.store
+            .run(move |s| s.read(|r| r.required_origin_of(thread, event)))
             .await
             .map_err(|_| EngineError::Unavailable)?
-            .map_err(EngineError::Store)?;
-        Ok(self.identity.acting_for(origin.as_ref()))
+            .map_err(EngineError::Store)
     }
 
     fn actors(&self) -> std::sync::MutexGuard<'_, Actors> {
@@ -500,7 +511,9 @@ impl Engine {
         .map_err(EngineError::Store)?;
         let bots = Arc::new(bots::Registry::new(config.bots.as_ref()));
         let memory = config.memory.map(|client| {
+            let scoped = client.scoped_socket();
             client.observed(steps::memory_observer(
+                scoped,
                 &steps,
                 Arc::clone(&bots),
                 config.identity.clone(),
@@ -645,6 +658,12 @@ impl Engine {
         Ok(all)
     }
 
+    fn owner_device(&self, origin: &botd_domain::Origin) -> bool {
+        matches!(origin.via(), botd_domain::Via::Device { .. })
+            && origin.author() == self.shared.identity.owner()
+            && origin.on_behalf_of().is_empty()
+    }
+
     /// Dispatches a client command to its thread. A command id seen before
     /// returns its first outcome and changes nothing. A command the
     /// thread's profile does not allow is rejected. While the
@@ -666,6 +685,13 @@ impl Engine {
                 &steps::Refusal::ReservedId,
             ));
             return Err(EngineError::ReservedCommandId(id));
+        }
+        if matches!(command, ThreadCommand::AnswerDecision { .. }) && !self.owner_device(&origin) {
+            let reason = "a decision requires the owner's device";
+            self.shared.steps.record(
+                steps::Whose::of_thread(thread, origin).point(StepKind::BotAccessRefused, reason),
+            );
+            return Err(EngineError::Refused(reason.into()));
         }
         let (reply, rx) = oneshot::channel();
         self.shared.send(
@@ -703,6 +729,15 @@ impl Engine {
         self.project_fact(project, id, origin, command).await
     }
 
+    /// Scoped sockets accept curation only from the local owner, even for
+    /// capability queries. A paired device cannot borrow that authority.
+    pub fn scoped_memory(&self) -> bool {
+        self.shared
+            .memory
+            .as_ref()
+            .is_ok_and(MemoryClient::scoped_socket)
+    }
+
     /// Passes a curation call to the memory server as `bot`'s agent and
     /// returns what it answered, a refusal included. Who may send which
     /// call is the caller's to enforce.
@@ -718,11 +753,32 @@ impl Engine {
             .memory
             .as_ref()
             .map_err(|why| MemoryError::MemoryUnavailable(why.clone()))?;
+        let agent = if memory.scoped_socket() {
+            let directory = self.directory();
+            let binding = directory
+                .named(bot.as_str())
+                .filter(|decl| {
+                    !decl.internal()
+                        && origin == self.identity().local_origin()
+                        && mind == Mind::Bot
+                })
+                .and_then(|decl| directory.memory_agent(decl.id, bot));
+            let Some(agent) = binding else {
+                tracing::warn!("scoped memory curation refused");
+                return Ok(MemoryAnswer::Refused {
+                    code: botd_domain::MemoryRefusal::Forbidden,
+                    message: "Memory access denied.".to_owned(),
+                });
+            };
+            agent
+        } else {
+            bot.clone()
+        };
         // The client answers a refusal of the call itself as
         // `MemoryAnswer::Refused`; one left here refused the capabilities.
         memory
             .acting(origin)
-            .curate(bot, mind, call)
+            .curate(&agent, mind, call)
             .await
             .map_err(|e| match e {
                 botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),

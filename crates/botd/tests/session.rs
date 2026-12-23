@@ -2852,3 +2852,229 @@ fn check_resumed_process(home: &Home) {
     );
     assert!(!log.contains("unintended"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoked_operator_loses_both_cached_management_and_thread_views() {
+    use botd_client::protocol::Role;
+    let server = Home::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    server.write_config(&format!(
+        "[server]\nname='home'\nlisten=['127.0.0.1:{port}']\n"
+    ));
+    write_contact_bots(&server);
+    let (stop, task) = serve(&server).await;
+    let operator = paired_client(&server, "operator", false).await;
+    let observer = paired_client(&server, "observer", false).await;
+    let chief = operator.contacts().await.unwrap().pop().unwrap();
+    let mut management = operator.subscribe_management();
+    let mut thread = operator.subscribe_contact(&chief).await.unwrap();
+    tokio::time::timeout(PATIENCE, async {
+        management.reached(None).await.unwrap();
+        thread.reached(None).await.unwrap();
+        verify_revoked(&server, &operator, &chief).await;
+        management
+            .wait_for(|v| v.mirror.is_none())
+            .await
+            .map(drop)
+            .unwrap();
+        thread
+            .wait_for(|v| v.mirror.is_none())
+            .await
+            .map(drop)
+            .unwrap();
+    })
+    .await
+    .unwrap();
+    assert_eq!(operator.role(), Role::Unknown);
+    assert_eq!(observer.role(), Role::Observer);
+    assert_eq!(observer.contacts().await.unwrap(), vec![chief]);
+    observer_cannot_administer(&observer).await;
+    stop.send(()).unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guest_pairing_allows_only_scoped_directory_discovery() {
+    use botd_client::{ContactError, protocol::Role};
+    use uuid::Uuid;
+
+    let server = Home::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    server.write_config(&format!(
+        "[server]\nname='home'\nlisten=['127.0.0.1:{port}']\n"
+    ));
+    let bots = server.paths().path(Location::Bots);
+    std::fs::create_dir_all(&bots).unwrap();
+    let public = Uuid::now_v7();
+    let private = Uuid::now_v7();
+    for (name, id, visibility) in [
+        ("chief", public, "public"),
+        ("hidden", private, "private"),
+        ("other", Uuid::now_v7(), "public"),
+    ] {
+        std::fs::write(
+            bots.join(format!("{name}.toml")),
+            format!("id='{id}'\ninstructions='hello'\ncontact='{visibility}'\n"),
+        )
+        .unwrap();
+    }
+    let (stop, daemon_task) = serve(&server).await;
+    let person = Uuid::now_v7().to_string();
+    let expires = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 600_000)
+        .to_string();
+    let code = server.botd(&[
+        "pair",
+        "--role",
+        "guest",
+        "--person",
+        &person,
+        "--bot",
+        &public.to_string(),
+        "--bot",
+        &private.to_string(),
+        "--expires-at",
+        &expires,
+        "--json",
+    ]);
+    assert!(code.status.success(), "{}", text(&code).1);
+    let invitation: serde_json::Value = serde_json::from_slice(&code.stdout).unwrap();
+    assert_eq!(invitation["role"], "guest");
+    let device = Home::new();
+    let add = device.botd(&[
+        "host",
+        "add",
+        "fixture",
+        invitation["uri"].as_str().unwrap(),
+        "--device",
+        "visitor",
+    ]);
+    assert!(add.status.success() && text(&add).0.contains("guest"));
+    let listed = device.botd(&["--host", "fixture", "bots", "--json"]);
+    assert!(listed.status.success(), "{}", text(&listed).1);
+    let entries: Vec<botd_client::protocol::ContactEntry> =
+        serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id.as_uuid(), public);
+    assert!(entries[0].standing_thread.is_none());
+    let guest = guest_client(&device).await;
+    assert_eq!(guest.role(), Role::Guest);
+    let hidden = guest
+        .add_contact("hidden@home".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(hidden.key.bot.as_uuid(), private);
+    assert_eq!(
+        guest.contact_thread(&hidden).await,
+        Err(ContactError::Forbidden)
+    );
+    assert!(matches!(
+        guest.subscribe_contact(&hidden).await,
+        Err(ContactError::Forbidden)
+    ));
+    assert_eq!(
+        guest.add_contact("other@home".parse().unwrap()).await,
+        Err(ContactError::Unavailable)
+    );
+    assert!(guest.list_devices().await.is_err());
+    guest_proposal_flow(&server, &device, &person, public);
+    drop(guest);
+    stop.send(()).unwrap();
+    daemon_task.await.unwrap();
+}
+
+async fn guest_client(device: &Home) -> Client {
+    let paths = device.paths();
+    let config = botd_config::load(&Sources {
+        paths: &paths,
+        project_root: None,
+        env: &[],
+        flags: &[],
+    })
+    .unwrap()
+    .config;
+    let host = botd_client::Host::pick(&config, &paths, Some("fixture")).unwrap();
+    Client::connect(ConnectOptions {
+        routes: host.routes,
+        autostart: None,
+        name: "guest".into(),
+    })
+    .await
+    .unwrap()
+}
+
+fn guest_proposal_flow(server: &Home, device: &Home, person: &str, bot: uuid::Uuid) {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let command = uuid::Uuid::now_v7().to_string();
+    let bot = bot.to_string();
+    let owner = |verb: &str, extra: &[&str]| {
+        let mut args = vec!["devices", verb, "--command", &command];
+        args.extend_from_slice(extra);
+        let result = server.botd(&args);
+        assert!(result.status.success(), "{}", text(&result).1);
+        assert!(result.stdout.is_ascii());
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()
+    };
+    let propose = |prompt: &[u8]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_botd"))
+            .args([
+                "--host",
+                "fixture",
+                "devices",
+                "propose",
+                "--command",
+                &command,
+                "--bot",
+                &bot,
+            ])
+            .env_clear()
+            .envs(device.vars())
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .current_dir(device.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(prompt).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let prompt = "Review this proposal.\nA second line.";
+    assert!(!propose(prompt.as_bytes()).status.success());
+    let grant = owner(
+        "grant-proposal",
+        &["--device", "visitor", "--person", person, "--bot", &bot],
+    );
+    assert_eq!(grant["person"], person);
+    assert_eq!(grant["command"], command);
+    assert_eq!(grant["bot"], bot);
+    assert!(grant["prompt"].is_null());
+    for _ in 0..2 {
+        let result = propose(prompt.as_bytes());
+        assert!(result.status.success(), "{}", text(&result).1);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap(),
+            serde_json::json!({"command":command})
+        );
+    }
+    assert!(!propose(b"different").status.success());
+    let record = owner("read-proposal", &[]);
+    assert_eq!(record["prompt"], prompt);
+    assert!(record["submitted_at"].is_number());
+    assert!(owner("revoke-proposal", &[])["revoked_at"].is_number());
+    assert!(!propose(prompt.as_bytes()).status.success());
+    assert_eq!(owner("read-proposal", &[])["prompt"], prompt);
+}

@@ -100,10 +100,12 @@ impl Runner {
         // Ends when the command has exited and its pipe is drained, or at
         // once on an interrupt or the deadline, whether or not the pipe is
         // still open: a command can close its output and keep running.
+        let mut drain_until = None;
+        let mut sending: Option<BoxFuture<'static, ()>> = None;
         while !(eof && status.is_some()) {
             let after_exit = async {
-                if status.is_some() {
-                    tokio::time::sleep(AFTER_EXIT).await;
+                if let Some(end) = drain_until {
+                    tokio::time::sleep_until(end).await;
                 } else {
                     std::future::pending::<()>().await;
                 }
@@ -113,19 +115,25 @@ impl Runner {
                 () = cancel.cancelled() => { interrupted = true; break; }
                 () = &mut sleep_until => { timed_out = timeout; break; }
                 () = after_exit => break,
-                read = stdout.read(&mut buf), if !eof => match read {
+                waited = process.child_mut().wait(), if status.is_none() => {
+                    status = Some(waited.ok().and_then(|s| s.code()));
+                    drain_until = Some(tokio::time::Instant::now() + AFTER_EXIT);
+                }
+                () = async {
+                    if let Some(send) = &mut sending {
+                        send.await;
+                    }
+                }, if sending.is_some() => sending = None,
+                read = stdout.read(&mut buf), if !eof && sending.is_none() => match read {
                     Ok(0) | Err(_) => eof = true,
                     Ok(n) => {
                         kept.extend_from_slice(&buf[..n]);
                         if kept.len() > KEPT {
                             kept.drain(..kept.len() - KEPT);
                         }
-                        on_output(String::from_utf8_lossy(&buf[..n]).into_owned()).await;
+                        sending = Some(on_output(String::from_utf8_lossy(&buf[..n]).into_owned()));
                     }
                 },
-                waited = process.child_mut().wait(), if status.is_none() => {
-                    status = Some(waited.ok().and_then(|s| s.code()));
-                }
             }
         }
         // Whatever the command left running ends with it.
@@ -228,6 +236,77 @@ mod tests {
             .unwrap();
         assert_eq!(next.exit_code, Some(0));
         assert_eq!(next.output, "ready");
+    }
+
+    #[tokio::test]
+    async fn a_chatty_background_helper_does_not_extend_the_drain_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ignore = |_: String| Box::pin(async {}) as BoxFuture<'static, ()>;
+        let ran = runner(dir.path())
+            .shell(
+                "(while true; do echo tick; sleep 0.05; done) & exit 4",
+                Some(Duration::from_secs(3)),
+                &CancellationToken::new(),
+                &mut ignore,
+            )
+            .await
+            .unwrap();
+        assert_eq!(ran.timed_out, None);
+        assert_eq!(ran.exit_code, Some(4));
+        assert!(ran.output.contains("tick"));
+    }
+
+    #[tokio::test]
+    async fn an_exited_command_with_a_stalled_sink_keeps_its_status_without_a_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stalled = |_: String| Box::pin(std::future::pending()) as BoxFuture<'static, ()>;
+        let ran = tokio::time::timeout(
+            Duration::from_secs(3),
+            runner(dir.path()).shell(
+                "printf ready; exit 4",
+                None,
+                &CancellationToken::new(),
+                &mut stalled,
+            ),
+        )
+        .await
+        .expect("draining output must end even if the consumer stops")
+        .unwrap();
+        assert_eq!(ran.output, "ready");
+        assert_eq!(ran.exit_code, Some(4));
+        assert_eq!(ran.timed_out, None);
+        assert!(!ran.interrupted);
+    }
+
+    #[tokio::test]
+    async fn a_stalled_output_consumer_cannot_prevent_cancellation_or_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = runner(dir.path());
+        for interrupt in [true, false] {
+            let cancel = CancellationToken::new();
+            let mut stalled = |_: String| {
+                if interrupt {
+                    cancel.cancel();
+                }
+                Box::pin(std::future::pending()) as BoxFuture<'static, ()>
+            };
+            let limit = Duration::from_secs(1);
+            let ran = tokio::time::timeout(
+                Duration::from_secs(5),
+                run.shell(
+                    "printf ready; exec sleep 10",
+                    Some(limit),
+                    &cancel,
+                    &mut stalled,
+                ),
+            )
+            .await
+            .expect("a stalled consumer held the process open")
+            .unwrap();
+            assert_eq!(ran.output, "ready");
+            assert_eq!(ran.interrupted, interrupt);
+            assert_eq!(ran.timed_out, (!interrupt).then_some(limit));
+        }
     }
 
     /// A command that closes its output and keeps running, as a daemon does.

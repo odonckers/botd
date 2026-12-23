@@ -113,7 +113,10 @@ pub struct PendingEffect {
     pub attempts: u32,
     pub last_attempt_at: Option<Timestamp>,
     pub last_error: Option<String>,
-    /// The origin the effect was added with, `None` for one added before
-    /// origins existed.
+    /// The decoded origin. Only use the legacy fallback when this is
+    /// absent and `origin_unreadable` is false.
     pub origin: Option<Origin>,
+    /// A recorded origin that this daemon does not understand. Leave the
+    /// effect pending for a compatible daemon.
+    pub origin_unreadable: bool,
 }

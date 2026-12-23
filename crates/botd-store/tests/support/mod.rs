@@ -279,6 +279,7 @@ pub fn next_turn_step(
 /// Takes a database at the current schema back to what version 2 left, so a
 /// test can migrate it forward again.
 pub const UNDO_READERS: &str = r"
+    DROP TABLE peer_receipts;
     DROP POLICY events_scoped ON events;
     ALTER TABLE events DISABLE ROW LEVEL SECURITY;
     DROP POLICY steps_scoped ON steps;

@@ -270,7 +270,9 @@ impl Shell {
         out: &mut Update,
     ) {
         let Some(bot) = model.bot(bot) else { return };
-        let Some(found) = bot.task(task) else { return };
+        let Some(found) = bot.local_task(task) else {
+            return;
+        };
         let summary = self.summarize_task(model, bot, found);
         let before = self.tasks.insert(task, summary.clone());
         if matches!(summary.phase, TaskPhase::Done | TaskPhase::Failed)
@@ -297,7 +299,7 @@ impl Shell {
     /// One task in full, if any bot has it.
     pub(crate) fn task_detail(&self, model: &ReadModel, id: TaskId) -> Option<TaskDetail> {
         let bot = model.bot(self.tasks.get(&id)?.bot)?;
-        let task = bot.task(id)?;
+        let task = bot.local_task(id)?;
         let outcome = match (task.outcome(), task.phase()) {
             (Some(TaskOutcome::Done { summary }), _) => Some(TaskResult::Done {
                 summary: summary.clone(),
@@ -354,6 +356,7 @@ impl Shell {
             .map(|t| t.last_activity_at())
             .fold(task.updated_at(), Timestamp::max);
         TaskSummary {
+            journal_len: task.journal().len(),
             id: task.id(),
             bot: bot.id(),
             title: task.title().to_owned(),

@@ -14,9 +14,14 @@ use super::{Actor, Fatal, Msg};
 use crate::bots::{self, MemoryFault, REMEMBER_RETRY, RememberJob};
 use crate::effects::{self, Effect};
 
+/// A crash can hide a refusal. Never resend under a later grant.
+const UNCERTAIN: &str = "scoped memory write outcome unknown";
+
 /// How a call to the memory server for a turn ended.
 pub(crate) enum Remembered {
     Stored,
+    /// A scoped credential refusal needs a durable, redacted audit.
+    Denied,
     /// The server refused the turn in a way sending it again cannot mend.
     /// The turn is given up on, with the reason.
     Dropped(String),
@@ -26,6 +31,14 @@ pub(crate) enum Remembered {
 }
 
 impl Remembered {
+    /// Restoring a scoped grant must not authorize a backlog of denied turns.
+    pub(super) fn for_write<T>(answer: &Result<T, botd_memory::Error>, scoped: bool) -> Self {
+        match Self::of(answer) {
+            Self::Retry(MemoryFault::Credentials(_)) if scoped => Self::Denied,
+            outcome => outcome,
+        }
+    }
+
     /// What the memory server's answer to a `remember` means for the turn.
     ///
     /// A refusal of the request, or a server that does not offer the call,
@@ -46,38 +59,91 @@ impl Remembered {
 impl Actor {
     /// What the bot's memory is to be told of `turn`, or `None` when there
     /// is nothing to tell: no memory server, or the turn has no reply.
-    pub(super) async fn remembering(&self, turn: TurnId) -> Result<Option<RememberJob>, Fatal> {
-        let (Ok(_), Some(thread)) = (&self.shared.memory, self.state.thread()) else {
+    pub(super) async fn remembering(
+        &self,
+        turn: TurnId,
+        effect: &Effect,
+    ) -> Result<Option<RememberJob>, Fatal> {
+        let queued = self
+            .shared
+            .origin_of(self.id, botd_store::EventRef::TurnQueued(turn))
+            .await?;
+        if self.foreign_origin(&effect.origin)
+            || self.restricted_work(turn, queued.as_ref()).await?
+        {
+            self.record_dropped(effect, "peer work requires separate memory authorization");
+            return Ok(None);
+        }
+        let (Ok(memory), Some(thread)) = (&self.shared.memory, self.state.thread()) else {
             return Ok(None);
         };
         let Some(bot) = thread.role().standing_bot() else {
             return Ok(None);
         };
-        let name = self.bot_stream(bot).await?.bot().map(|b| b.name().clone());
+        let name = if memory.scoped_socket() {
+            // Never redirect a pending turn to the new occupant of a name.
+            let directory = self.shared.bots.directory();
+            let agent = directory
+                .decl(bot)
+                .and_then(|decl| directory.memory_agent(bot, &decl.name));
+            if agent.is_none() {
+                self.record_dropped(effect, "no stable memory identity for this thread");
+            }
+            agent
+        } else {
+            self.bot_stream(bot).await?.bot().map(|b| b.name().clone())
+        };
         Ok(name.and_then(|name| bots::remember_job(thread, turn, name)))
     }
 
     /// Records the turn in the bot's memory on a task of its own, so a slow
-    /// memory server holds up neither the actor nor the runner. A failure
-    /// waits a while and tries again: the effect stays pending until the
-    /// memory server has the turn.
-    pub(super) fn remember(&mut self, effect: Effect, job: RememberJob) {
+    /// memory server holds up neither the actor nor the runner. Only retryable
+    /// failures leave the effect pending.
+    pub(super) async fn remember(&mut self, effect: Effect, job: RememberJob) -> Result<(), Fatal> {
         self.settling.retain(|task| !task.is_finished());
         let Ok(memory) = self.shared.memory.clone() else {
-            return;
+            return Err(Fatal::Storage);
         };
+        let id = effect.id;
+        let shared = self.shared.clone();
+        let scoped = memory.scoped_socket();
+        match shared
+            .store
+            .run(move |s| s.claim_effect_attempt(id, crate::now(), UNCERTAIN, scoped))
+            .await
+        {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => {
+                self.running.remove(&id);
+                self.record_dropped(&effect, UNCERTAIN);
+                return self.record_done(&effect, &[]).await;
+            }
+            _ => return Err(Fatal::Storage),
+        }
         let me = self.me.clone();
         let memory = memory.acting(effect.origin.clone());
         let task = tokio::spawn(async move {
             let answer = memory.remember(&job.bot, &job.memory).await;
-            let outcome = Remembered::of(&answer);
+            let outcome = Remembered::for_write(&answer, memory.scoped_socket());
             if let (Remembered::Retry(_), Err(e)) = (&outcome, &answer) {
+                if memory.scoped_socket() {
+                    let cleared = shared
+                        .store
+                        .run(move |s| s.clear_effect_error(id, UNCERTAIN))
+                        .await;
+                    if !matches!(cleared, Ok(Ok(true))) {
+                        let outcome = Remembered::Dropped(UNCERTAIN.to_owned());
+                        let _ = me.send(Msg::Remembered { effect, outcome });
+                        return;
+                    }
+                }
                 tracing::warn!(bot = %job.bot, error = %e, "a turn was not remembered; trying again later");
                 tokio::time::sleep(REMEMBER_RETRY).await;
             }
             let _ = me.send(Msg::Remembered { effect, outcome });
         });
         self.settling.push(task.abort_handle());
+        Ok(())
     }
 
     /// Takes in what the memory server did with a turn. Any answer, a
@@ -91,6 +157,16 @@ impl Actor {
         self.running.remove(&effect.id);
         match outcome {
             Remembered::Stored => {
+                self.memory_reached().await?;
+                self.record_done(&effect, &[]).await?;
+            }
+            Remembered::Denied => {
+                let step = self.dropped_step(&effect, "scoped memory write denied");
+                let audit = self.shared.steps.prepare(step);
+                let written = self.shared.store.run(move |s| s.commit_audit(audit)).await;
+                if !matches!(written, Ok(Ok(()))) {
+                    return Err(Fatal::Storage);
+                }
                 self.memory_reached().await?;
                 self.record_done(&effect, &[]).await?;
             }

@@ -162,6 +162,13 @@ pub fn run(home: &Home, args: &[&str]) -> TaskId {
 
 /// A server in this process with the fake as its only harness.
 pub async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    serve_with(home, |_, _| {}).await
+}
+
+pub async fn serve_with(
+    home: &Home,
+    setup: impl FnOnce(&mut Server, &botd_config::Config),
+) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
     let paths = home.paths();
     let config = botd_config::load(&Sources {
         paths: &paths,
@@ -171,7 +178,7 @@ pub async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle
     })
     .unwrap()
     .config;
-    let server = Server::start(&paths, &config, |ledger| {
+    let mut server = Server::start(&paths, &config, |ledger| {
         let driver: Arc<dyn HarnessDriver> = Arc::new(FakeDriver::new(
             ProfileId("fake".to_owned()),
             FakeProgram {
@@ -188,6 +195,7 @@ pub async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle
     })
     .await
     .unwrap();
+    setup(&mut server, &config);
     let (stop, stopped) = oneshot::channel();
     let task = tokio::spawn(server.run(async {
         let _ = stopped.await;

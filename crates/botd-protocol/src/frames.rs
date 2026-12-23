@@ -105,6 +105,8 @@ pub enum DeviceRole {
     Operator,
     /// Read and subscribe.
     Observer,
+    /// Scoped directory access. Proposals require a separate grant.
+    Guest,
 }
 
 impl DeviceRole {
@@ -113,6 +115,7 @@ impl DeviceRole {
         match self {
             Self::Operator => Role::Operator,
             Self::Observer => Role::Observer,
+            Self::Guest => Role::Guest,
         }
     }
 }
@@ -209,6 +212,50 @@ pub enum ModelPreviewChoice {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum RequestBody {
+    RevokePeerLink {
+        receiver_name: String,
+        receiver_issuer: String,
+        receiver_key: [u8; 32],
+        sender_name: String,
+        sender_issuer: String,
+        sender_key: [u8; 32],
+        enrollment: String,
+        revision: u64,
+    },
+    ReviewPeerRestage {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+    },
+    RestagePeerTask {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+        review: CommandId,
+    },
+    ReviewPeerSend {
+        parent: TaskId,
+        command: CommandId,
+    },
+    SendPeerTask {
+        parent: TaskId,
+        command: CommandId,
+        review: CommandId,
+    },
+    /// Local operator history, with no remote access or action.
+    ReadPeerDecision {
+        task: TaskId,
+    },
+    /// Local operator only. No side effects or remote lookup.
+    ReviewPeerTask {
+        task: TaskId,
+    },
+    /// Single-use review bound to this connection. Records intent only.
+    DecidePeerTask {
+        task: TaskId,
+        review: CommandId,
+        approve: bool,
+    },
     ReadBotSettings {
         bot: BotId,
     },
@@ -375,6 +422,49 @@ pub enum RequestBody {
     },
     /// Ends the registration. An operator only.
     UnregisterNotifier,
+    /// Approve this exact submitted record and model. Local operator only.
+    RunProposal {
+        reviewed: Box<TaskProposal>,
+        model: String,
+    },
+    /// Release the reviewed answer to the submitting device. Local operator only.
+    ReleaseProposal {
+        reviewed: Box<TaskProposal>,
+    },
+    /// Fetch an answer after release. Only the original guest device.
+    ReadProposalAnswer {
+        command: CommandId,
+        bot: BotId,
+    },
+    /// Reserve one proposal for a currently paired guest. Local operator only.
+    GrantProposal {
+        command: CommandId,
+        device: DeviceName,
+        person: String,
+        bot: BotId,
+    },
+    /// Inspect a slot, including any untrusted prompt. Local operator only.
+    ReadProposal {
+        command: CommandId,
+    },
+    /// Permanently close a slot. Local operator only.
+    RevokeProposal {
+        command: CommandId,
+    },
+    /// Fill a slot as the invited guest. This never starts work.
+    ProposeTask {
+        command: CommandId,
+        bot: BotId,
+        prompt: String,
+    },
+    /// Invites a directory guest. Only the local operator may issue this code.
+    CreateGuestCode {
+        person: String,
+        bots: Vec<BotId>,
+        expires_at: Timestamp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
     /// Makes a one-time code a device pairs with over TCP. `role` defaults
     /// to `[server] default_device_role`. An operator only.
     CreatePairingCode {
@@ -468,6 +558,8 @@ pub enum Role {
     /// Read and subscribe. Every request that would change state is
     /// refused with `forbidden`.
     Observer,
+    /// Scoped directory access. Proposals require a separate grant.
+    Guest,
     /// A harness agent the server started, connected on the local socket.
     /// Reads like an observer and can never answer a decision.
     Agent,
@@ -519,10 +611,125 @@ pub enum TurnInspection {
     Unavailable,
 }
 
+/// An owner-reserved slot for one untrusted proposal. Never an execution grant.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskProposal {
+    pub command: CommandId,
+    pub device: DeviceName,
+    pub person: String,
+    pub bot: BotId,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub submitted_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<TextRun>,
+}
+
+/// An immutable execution claim. No finish time means the outcome may be unknown.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextRun {
+    pub model: String,
+    pub started_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
+    pub answer: Option<String>,
+    pub released_at: Option<Timestamp>,
+}
+
+impl std::fmt::Debug for TextRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextRun")
+            .field("started_at", &self.started_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for TaskProposal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskProposal")
+            .field("command", &self.command)
+            .field("bot", &self.bot)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Released proposal content stays private in diagnostic output.
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct ReleasedText(pub String);
+
+impl std::fmt::Debug for ReleasedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReleasedText([redacted])")
+    }
+}
+
+#[test]
+fn released_text_is_plain_on_wire_and_private_in_debug() {
+    let text = ReleasedText("private".into());
+    assert_eq!(serde_json::to_string(&text).unwrap(), r#""private""#);
+    assert!(!format!("{text:?}").contains("private"));
+}
+
 /// What a request got. Its `kind` matches the request's method.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResponseBody {
+    ProposalAnswer {
+        command: CommandId,
+        bot: BotId,
+        #[schemars(with = "String")]
+        answer: ReleasedText,
+    },
+    Proposal {
+        proposal: Box<TaskProposal>,
+    },
+    ProposalReceived {
+        command: CommandId,
+    },
+    PeerLinkRevoked {
+        enrollment: String,
+        revision: u64,
+    },
+    PeerSendReview {
+        parent: TaskId,
+        command: CommandId,
+        review: CommandId,
+        summary: String,
+    },
+    PeerRestageAttempted {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+    },
+    PeerSent {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+    },
+    /// Recorded intent only. The review identifies the decision attempt.
+    PeerDecisionStatus {
+        task: TaskId,
+        review: CommandId,
+        approved: bool,
+        at: Timestamp,
+    },
+    PeerTaskReview {
+        task: TaskId,
+        review: CommandId,
+        from: Vec<Address>,
+        recipient: Address,
+        parent: Option<TaskId>,
+        title: String,
+        brief: String,
+    },
+    PeerTaskDecision {
+        task: TaskId,
+        approved: bool,
+    },
     BotSettings {
         settings: BotSettings,
     },

@@ -308,14 +308,36 @@ impl Actor {
             };
             after = Some(last.position);
             for pending in page.iter().filter(|p| p.target == mine) {
-                found += 1;
                 if let Some(effect) = Effect::from_pending(pending, &legacy) {
+                    // A readable effect can still refer to an event from
+                    // a newer writer. Keep it pending without stopping
+                    // unrelated work on this thread.
+                    if let (effects::Kind::Remember, effects::Subject::Turn(turn)) =
+                        (effect.kind, effect.subject)
+                    {
+                        match self
+                            .shared
+                            .origin_of(self.id, botd_store::EventRef::TurnQueued(turn))
+                            .await
+                        {
+                            Ok(_) => {}
+                            Err(crate::EngineError::Store(error))
+                                if error.kind() == botd_store::ErrorKind::Corrupt =>
+                            {
+                                tracing::warn!(thread = %self.id, command = %pending.command, "left memory pending without a readable source");
+                                continue;
+                            }
+                            Err(_) => return Err(CommitFailure::Storage),
+                        }
+                    }
+                    found += 1;
                     self.todo.push_back(effect);
                 } else {
                     tracing::warn!(
                         thread = %self.id,
-                        kind = %pending.kind.0,
-                        "left a pending effect this build does not know"
+                        command = %pending.command,
+                        origin_unreadable = pending.origin_unreadable,
+                        "left an unsupported effect or origin pending"
                     );
                 }
             }

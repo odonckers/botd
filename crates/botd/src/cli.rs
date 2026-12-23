@@ -42,7 +42,7 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     /// Run the server in the foreground.
-    Serve,
+    Serve(crate::serve::Serve),
     /// Install the server as a user service.
     #[command(subcommand)]
     Service(service::Service),
@@ -75,6 +75,27 @@ pub enum Command {
     Task(tasks::Task),
     /// List the decisions waiting on you, or answer one.
     Decide(decisions::Decide),
+    /// Manage local peer identities and inbound access while the receiver is offline.
+    #[command(subcommand)]
+    PeerAdmin(Box<crate::peer_admin::Command>),
+    /// Revoke an exact enrollment and its grants on the running local receiver.
+    /// Confirm on a trusted terminal. Keep the receiver isolated after an uncertain result.
+    PeerRevoke(Box<crate::peer_admin::Live>),
+    /// Review one local handoff and deliver it or recover its saved receipt.
+    PeerSend(crate::peer_send::Send),
+    /// Review a child handoff through the running local daemon on a trusted terminal.
+    /// Reuse the same two IDs to reconcile an uncertain delivery.
+    PeerDispatch(crate::peer_send::Dispatch),
+    /// Review one queued peer task by full ID on a trusted terminal.
+    /// Recording approval or denial grants no execution rights.
+    PeerReview {
+        /// Full task UUID supplied by the receiving daemon.
+        task: botd_client::domain::TaskId,
+        /// Read your recorded decision without prompting. Compare the review UUID
+        /// with the one shown before deciding. An error leaves the outcome unknown.
+        #[arg(long)]
+        status: bool,
+    },
     /// See and fix what a bot remembers.
     Memory(memory::MemoryArgs),
     /// Read what botd did, step by step: prompts, replies, tool calls,

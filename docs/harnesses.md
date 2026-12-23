@@ -18,7 +18,7 @@ A **profile** is one setup of one harness, configured as a `[profiles.<profile>]
 
 Whichever harness runs the turn, it reaches botd's data and tools the same way: through MCP. botd serves its [agent tool endpoint](./specs/agent-tools.md) to each harness as an MCP server named `botd` (pi, which loads no MCP, gets the same tools through a small extension), so a bot on OpenCode or Vibe hands off tasks, reads its memory and reports to you exactly as a bot on the botd harness does.
 
-### Why botd keeps its own loop
+## Why botd keeps its own loop
 
 botd could leave every turn to an outside harness and only serve data to it. We keep a loop of our own because three things need botd to own the turn:
 
@@ -343,7 +343,9 @@ botd supports the Claude Code versions it was checked against and refuses newer 
 
 ## Codex
 
-> **Planned for milestone 8.** The `codex` harness, which runs `codex app-server`, is not built yet. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+The native `codex` profile is still unavailable in `botd serve`. The offline tests use a pinned Codex App Server with a disposable home and a local scripted provider. They do not require an account.
+
+In those tests, threads share one App Server per profile. Closing an active session while another session is open interrupts only the closing thread. The adapter waits for Codex to confirm that the turn ended. If it cannot confirm the stop, it shuts down the server and reports each unfinished turn as failed so the caller can retry. Closing the last session stops the server.
 
 ## pi
 

@@ -187,7 +187,10 @@ impl Actor {
         let (thread, me) = (self.id, self.me.clone());
         let task = tokio::spawn(async move {
             let ReleaseJob { decision, gate } = job;
-            let said = engine.release(thread, decision, gate).await.ok();
+            let said = engine
+                .release(thread, decision, gate, &effect.origin)
+                .await
+                .ok();
             if said.is_none() {
                 tokio::time::sleep(RELEASE_RETRY).await;
             }

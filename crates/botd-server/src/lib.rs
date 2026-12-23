@@ -9,7 +9,7 @@
 //! this server started, or descends from a harness process, is an agent,
 //! with no operator rights, and the thread of that process, which the
 //! ledger records, is the one thread whose activity it may read. A peer the
-//! server cannot identify is an observer; any other peer is an operator.
+//! server cannot identify is refused at hello. Other local peers are operators.
 
 mod activity;
 mod agent_command;
@@ -21,8 +21,10 @@ mod connection;
 mod devices;
 mod hub;
 mod info;
+pub mod links;
 mod live;
 mod notify;
+mod proposals;
 mod summary;
 mod tasks;
 mod tls;
@@ -455,6 +457,9 @@ impl Server {
                     paths: paths.clone(),
                     flags: Vec::new(),
                     devices: booted.devices,
+                    proposals: None,
+                    reviews: None,
+                    dispatcher: None,
                 },
                 hub: booted.hub_task,
                 notify: booted.notify,
@@ -651,6 +656,29 @@ impl Server {
         self
     }
 
+    /// Attach a single local operator sender. No client supplies a path.
+    pub fn peer_sender(&mut self, path: &std::path::Path, config: &Config) -> std::io::Result<()> {
+        if self.context.dispatcher.is_some() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        self.context.dispatcher = Some(links::sender::dispatch::Dispatcher::open(path, config)?);
+        Ok(())
+    }
+
+    /// Attach a dedicated operator decision journal before serving requests.
+    /// The caller supplies authenticated peer frames separately.
+    pub fn peer_reviews(
+        &mut self,
+        journal: links::decisions::Decisions,
+    ) -> std::io::Result<links::PeerReviews> {
+        if self.context.reviews.is_some() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        let reviews = links::PeerReviews::new(self.engine.clone(), journal)?;
+        self.context.reviews = Some(reviews.clone());
+        Ok(reviews)
+    }
+
     pub fn socket(&self) -> &Path {
         &self.socket
     }
@@ -708,7 +736,11 @@ impl Server {
                 () = &mut shutdown => break,
                 accepted = self.listener.accept() => match accepted {
                     Ok((stream, _)) => {
-                        let caller = caller(&self.ledger, &stream);
+                        let Some(cred) = owner_peer(&stream, rustix::process::geteuid().as_raw()) else {
+                            tracing::warn!("refused local connection without matching account credentials");
+                            continue;
+                        };
+                        let caller = caller(&self.ledger, cred.pid());
                         let (reader, writer) = stream.into_split();
                         connections.spawn(connection::serve(Arc::clone(&context), reader, writer, connection::Peer::Local(caller)));
                     }
@@ -744,9 +776,26 @@ impl Server {
     }
 }
 
+/// The socket path alone cannot establish the peer's account. In particular,
+/// never grant observer access when the kernel cannot identify that account.
+fn owner_peer(stream: &UnixStream, owner: u32) -> Option<tokio::net::unix::UCred> {
+    // Tokio reports a synthetic zero on targets without peer credentials.
+    if cfg!(any(
+        target_os = "espidf",
+        target_os = "fuchsia",
+        target_os = "hurd",
+        target_os = "nuttx",
+        target_os = "vita"
+    )) {
+        return None;
+    }
+    let cred = stream.peer_cred().ok()?;
+    (owner != u32::MAX && cred.uid() == owner).then_some(cred)
+}
+
 /// Who a peer on the socket is, from its process and the harness
 /// processes in the ledger.
-fn caller(ledger: &ProcessLedger, stream: &UnixStream) -> Caller {
+fn caller(ledger: &ProcessLedger, pid: Option<i32>) -> Caller {
     let leaders = ledger.entries().map(|entries| {
         entries
             .iter()
@@ -756,11 +805,7 @@ fn caller(ledger: &ProcessLedger, stream: &UnixStream) -> Caller {
             })
             .collect::<Vec<_>>()
     });
-    let peer = stream
-        .peer_cred()
-        .ok()
-        .and_then(|c| c.pid())
-        .and_then(Peer::read);
+    let peer = pid.and_then(Peer::read);
     classify(peer.as_ref(), leaders.as_deref().ok())
 }
 
@@ -814,8 +859,8 @@ impl Peer {
 
 /// A peer is an agent when it runs in a harness's process group or
 /// descends from a harness process. It fails closed: a peer the server
-/// cannot identify, or a ledger it cannot read, makes an observer, never an
-/// operator.
+/// cannot identify, or a ledger it cannot read, yields the local observer
+/// classification that the hello exchange refuses.
 ///
 /// On Linux and macOS, a process that leaves its harness's group with
 /// `setsid` can still be identified by its ancestors or by the marker in
@@ -1064,6 +1109,15 @@ mod tests {
         assert_eq!(other, "the database: it broke");
     }
 
+    #[tokio::test]
+    async fn the_local_account_gate_precedes_the_hello_and_role_assignment() {
+        let (stream, _silent_peer) = UnixStream::pair().unwrap();
+        let uid = rustix::process::geteuid().as_raw();
+        assert_eq!(owner_peer(&stream, uid).unwrap().uid(), uid);
+        assert!(owner_peer(&stream, uid ^ 1).is_none());
+        assert!(owner_peer(&stream, u32::MAX).is_none());
+    }
+
     fn peer(group: i32, ancestors: &[i32]) -> Peer {
         Peer {
             group,
@@ -1080,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn a_peer_the_server_cannot_identify_is_an_observer() {
+    fn a_same_account_peer_without_process_details_is_an_observer() {
         let leaders = [leader(40, Some(1))];
         assert_eq!(classify(None, Some(&leaders)), Caller::Observer);
         assert_eq!(classify(Some(&peer(7, &[])), None), Caller::Observer);

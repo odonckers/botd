@@ -124,7 +124,7 @@ pub(crate) async fn bot_fact(
     .await
 }
 
-fn publish(
+pub(crate) fn publish(
     shared: &Shared,
     command: CommandId,
     recorded_at: Timestamp,

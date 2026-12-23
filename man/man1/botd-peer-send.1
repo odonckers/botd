@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-peer-send 1 "" botd "botd manual"
+.SH NAME
+botd\-peer\-send \- Review one local handoff and deliver it or recover its saved receipt
+.SH SYNOPSIS
+\fBbotd peer\-send\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIDIRECTORY\fR> <\fICOMMAND\fR> 
+.SH DESCRIPTION
+Review one local handoff and deliver it or recover its saved receipt
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIDIRECTORY\fR>
+Private owner directory with sender profile, credentials and outbox
+.TP
+<\fICOMMAND\fR>
+Full command UUID. Reuse this ID to reconcile an uncertain receipt
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

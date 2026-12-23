@@ -24,6 +24,64 @@ fn fake_harness() {
     support::fake_harness();
 }
 
+#[tokio::test]
+async fn heartbeats_start_only_after_the_server_hello() {
+    let db = TestDatabase::new();
+    let (_dir, paths, config) = setup(Some(&db), &[]);
+    let interval = Duration::from_millis(500);
+    let server = Server::start(&paths, &config, |_| Vec::new())
+        .await
+        .unwrap()
+        .heartbeat(interval);
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(server.run(async {
+        let _ = stopped.await;
+    }));
+    let mut stream = UnixStream::connect(paths.path(Location::Socket))
+        .await
+        .unwrap();
+    tokio::time::sleep(interval * 2).await;
+    send(&mut stream, &hello(PROTOCOL_VERSION)).await;
+    assert!(matches!(
+        codec::read::<ServerFrame>(&mut stream).await.unwrap(),
+        Some(Decoded::Frame(ServerFrame::Hello(_)))
+    ));
+    assert!(matches!(
+        tokio::time::timeout(interval * 2, codec::read::<ServerFrame>(&mut stream))
+            .await
+            .unwrap()
+            .unwrap(),
+        Some(Decoded::Frame(ServerFrame::Heartbeat))
+    ));
+    drop(stream);
+    stop.send(()).unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unreadable_ledger_refuses_local_connections_until_recovery() {
+    let server = Running::start().await;
+    let ledger = server.paths.dir(botd_config::Dir::State).join("processes");
+    let saved = ledger.with_extension("saved");
+    std::fs::rename(&ledger, &saved).unwrap();
+    let mut client = server.raw().await;
+    send(&mut client, &hello(PROTOCOL_VERSION)).await;
+    let reply = recv(&mut client).await;
+    std::fs::rename(saved, ledger).unwrap();
+    assert!(
+        matches!(&reply, ServerFrame::Error(e) if e.code == ErrorCode::Forbidden && e.id.is_none()),
+        "{reply:?}"
+    );
+    assert!(
+        codec::read::<ServerFrame>(&mut client)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    drop(server.connect().await);
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn hello_reports_the_log_and_another_version_is_refused() {
     let server = Running::start().await;

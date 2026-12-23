@@ -731,3 +731,45 @@ fn a_group_commits_each_batch_on_its_own() {
     assert_log_intact(&db);
     support::assert_rebuild_equal(&db);
 }
+
+#[test]
+fn an_uncertain_attempt_survives_reopen_and_blocks_even_an_unmarked_retry() {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let created = ProjectStream::new(PROJECT).decide(&create_project());
+    let mut request = batch(cmd(1), 1, created);
+    let id = cmd(100);
+    if let Decision::Accept { effects, .. } = &mut request.decision {
+        effects.push(effect(id, StreamId::Thread(thread_id(1))));
+    }
+    commit(&mut store, ProjectStream::new(PROJECT), request);
+    let marker = "unknown outcome";
+    assert!(
+        store
+            .claim_effect_attempt(id, Timestamp(2), marker, true)
+            .unwrap()
+    );
+    drop(store);
+    let mut store = open(&db);
+    assert!(!store.clear_effect_error(id, "other").unwrap());
+    for mark in [true, false] {
+        assert!(
+            !store
+                .claim_effect_attempt(id, Timestamp(3), marker, mark)
+                .unwrap()
+        );
+    }
+    let pending = store.read(|r| r.pending_effects(None, 1)).unwrap();
+    assert_eq!(pending[0].attempts, 1);
+    assert_eq!(pending[0].last_error.as_deref(), Some(marker));
+    assert!(store.clear_effect_error(id, marker).unwrap());
+    assert!(!store.clear_effect_error(id, marker).unwrap());
+    assert!(
+        store
+            .claim_effect_attempt(id, Timestamp(4), marker, false)
+            .unwrap()
+    );
+    let pending = store.read(|r| r.pending_effects(None, 1)).unwrap();
+    assert_eq!(pending[0].attempts, 2);
+    assert_eq!(pending[0].last_error, None);
+}

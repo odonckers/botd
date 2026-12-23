@@ -1,6 +1,6 @@
 -- meta event_schema_version 4
 -- meta read_model_version 6
--- meta schema_version 4
+-- meta schema_version 5
 
 column activity.id uuid
 column activity.at timestamp with time zone
@@ -40,6 +40,11 @@ column events.written_at timestamp with time zone default clock_timestamp()
 column events.origin jsonb
 column meta.key text not null
 column meta.value text not null
+column peer_receipts.issuer text not null
+column peer_receipts.remote_command text not null
+column peer_receipts.local_command text not null
+column peer_receipts.request text not null
+column peer_receipts.task_id text not null
 column pending_effects.position bigint not null identity a
 column pending_effects.command_id text not null
 column pending_effects.source_command text not null
@@ -156,6 +161,9 @@ constraint command_receipts command_receipts_pkey PRIMARY KEY (command_id)
 constraint events events_pkey PRIMARY KEY (sequence)
 constraint events events_stream_version_key UNIQUE (stream, version)
 constraint meta meta_pkey PRIMARY KEY (key)
+constraint peer_receipts peer_receipts_local_command_fkey FOREIGN KEY (local_command) REFERENCES command_receipts(command_id)
+constraint peer_receipts peer_receipts_local_command_key UNIQUE (local_command)
+constraint peer_receipts peer_receipts_pkey PRIMARY KEY (issuer, remote_command)
 constraint pending_effects pending_effects_command_id_key UNIQUE (command_id)
 constraint pending_effects pending_effects_pkey PRIMARY KEY ("position")
 constraint rm_bots rm_bots_check CHECK (((standing_thread IS NULL) = (standing_profile IS NULL)))
@@ -199,6 +207,8 @@ index CREATE UNIQUE INDEX command_receipts_pkey ON public.command_receipts USING
 index CREATE UNIQUE INDEX events_pkey ON public.events USING btree (sequence)
 index CREATE UNIQUE INDEX events_stream_version_key ON public.events USING btree (stream, version)
 index CREATE UNIQUE INDEX meta_pkey ON public.meta USING btree (key)
+index CREATE UNIQUE INDEX peer_receipts_local_command_key ON public.peer_receipts USING btree (local_command)
+index CREATE UNIQUE INDEX peer_receipts_pkey ON public.peer_receipts USING btree (issuer, remote_command)
 index CREATE UNIQUE INDEX pending_effects_command_id_key ON public.pending_effects USING btree (command_id)
 index CREATE UNIQUE INDEX pending_effects_pkey ON public.pending_effects USING btree ("position")
 index CREATE UNIQUE INDEX rm_bots_pkey ON public.rm_bots USING btree (bot_id)
@@ -217,6 +227,8 @@ trigger CREATE TRIGGER command_receipts_no_truncate BEFORE TRUNCATE ON public.co
 trigger CREATE TRIGGER command_receipts_permanent BEFORE DELETE OR UPDATE ON public.command_receipts FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('command receipts are permanent')
 trigger CREATE TRIGGER events_append_only BEFORE DELETE OR UPDATE ON public.events FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('the event log is append-only')
 trigger CREATE TRIGGER events_no_truncate BEFORE TRUNCATE ON public.events FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('the event log is append-only')
+trigger CREATE TRIGGER peer_receipts_no_truncate BEFORE TRUNCATE ON public.peer_receipts FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('peer receipts are permanent')
+trigger CREATE TRIGGER peer_receipts_permanent BEFORE DELETE OR UPDATE ON public.peer_receipts FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('peer receipts are permanent')
 trigger CREATE TRIGGER steps_append_only BEFORE DELETE OR UPDATE ON public.steps FOR EACH ROW EXECUTE FUNCTION botd_steps_guard()
 trigger CREATE TRIGGER steps_no_truncate BEFORE TRUNCATE ON public.steps FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('the activity log is append-only')
 

@@ -428,7 +428,12 @@ async fn what_an_operator_device_changes_names_the_device_as_its_origin() {
         },
     );
     send_on(&mut stream, &query).await;
-    let rows = match recv(&mut stream).await {
+    assert!(
+        matches!(recv(&mut stream).await, ServerFrame::Error(e) if e.code == ErrorCode::Forbidden)
+    );
+    let mut local = running.connect().await;
+    send(&mut local, &query).await;
+    let rows = match recv(&mut local).await {
         ServerFrame::Response(r) => match r.body {
             ResponseBody::Activity {
                 answer: botd_protocol::ActivityAnswer::Rows { rows, .. },
@@ -549,5 +554,238 @@ async fn a_missing_certificate_is_made_again_from_the_key() {
     let code = code(&running, None).await;
     let (_, seen) = tls(&running).await;
     assert_eq!(code.fingerprint, seen.to_string());
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn paired_operators_never_inherit_local_database_owner_access() {
+    use botd_domain::{ActivityBound, ActivityQuery};
+    let running = listening().await;
+    let code = code(&running, Some(DeviceRole::Operator)).await;
+    let device = pair(&running, &code.code).await.paired.unwrap();
+    let (mut stream, _) = with_token(&running, &device.token).await;
+    for body in [
+        RequestBody::QueryActivity {
+            query: ActivityQuery::Sql {
+                statement: "SELECT count(*) FROM peer_receipts".into(),
+                limit: None,
+            },
+        },
+        RequestBody::QueryActivity {
+            query: ActivityQuery::Show {
+                id: "deadbeef".into(),
+            },
+        },
+        RequestBody::PruneActivity {
+            before: ActivityBound::Ago(3600),
+        },
+    ] {
+        send_on(&mut stream, &request(11, body)).await;
+        assert!(
+            matches!(recv(&mut stream).await, ServerFrame::Error(e) if e.code == ErrorCode::Forbidden)
+        );
+    }
+    send_on(
+        &mut stream,
+        &request(12, RequestBody::DescribeServer { project: None }),
+    )
+    .await;
+    assert!(matches!(recv(&mut stream).await, ServerFrame::Response(_)));
+    running.stop().await;
+}
+
+async fn refused_peer_review(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    expected: Option<&str>,
+) {
+    let task = botd_domain::TaskId::from_u128(101);
+    let review = support::command(102);
+    for (id, body) in [
+        (1, RequestBody::ReviewPeerTask { task }),
+        (
+            2,
+            RequestBody::DecidePeerTask {
+                task,
+                review,
+                approve: true,
+            },
+        ),
+        (
+            3,
+            RequestBody::DecidePeerTask {
+                task,
+                review,
+                approve: false,
+            },
+        ),
+        (4, RequestBody::ReadPeerDecision { task }),
+        (
+            8,
+            RequestBody::ReviewPeerRestage {
+                parent: task,
+                command: support::command(103),
+                task,
+            },
+        ),
+        (
+            9,
+            RequestBody::RestagePeerTask {
+                parent: task,
+                command: support::command(103),
+                task,
+                review,
+            },
+        ),
+        (
+            7,
+            RequestBody::RevokePeerLink {
+                receiver_name: "nas".into(),
+                receiver_issuer: review.to_string(),
+                receiver_key: [1; 32],
+                sender_name: "mac".into(),
+                sender_issuer: task.to_string(),
+                sender_key: [2; 32],
+                enrollment: support::command(104).to_string(),
+                revision: 1,
+            },
+        ),
+        (
+            5,
+            RequestBody::ReviewPeerSend {
+                parent: task,
+                command: support::command(103),
+            },
+        ),
+        (
+            6,
+            RequestBody::SendPeerTask {
+                parent: task,
+                command: support::command(103),
+                review,
+            },
+        ),
+    ] {
+        codec::write(stream, &request(id, body)).await.unwrap();
+        let frame = recv(stream).await;
+        let ServerFrame::Error(error) = frame else {
+            panic!("expected a refusal for request {id}, got {frame:?}");
+        };
+        assert_eq!(error.id, Some(botd_protocol::CallId(id)));
+        assert_eq!(error.code, ErrorCode::Forbidden);
+        if matches!(id, 5 | 6 | 8 | 9) && expected == Some("peer review unavailable") {
+            assert_eq!(error.message, "peer dispatch unavailable");
+        } else if let Some(message) = expected {
+            assert_eq!(error.message, message);
+        } else {
+            assert_ne!(error.message, "peer review unavailable");
+            assert_ne!(error.message, "peer dispatch unavailable");
+        }
+    }
+}
+
+#[tokio::test]
+async fn peer_review_requires_a_local_operator_and_a_staged_task() {
+    let running = listening().await;
+    let mut local = running.connect().await;
+    refused_peer_review(&mut local, Some("peer review unavailable")).await;
+
+    for (device, role) in [
+        (DeviceRole::Operator, Role::Operator),
+        (DeviceRole::Observer, Role::Observer),
+    ] {
+        let code = code(&running, Some(device)).await;
+        let paired = pair(&running, &code.code).await.paired.unwrap();
+        let (mut stream, hello) = with_token(&running, &paired.token).await;
+        assert_eq!(hello.role, role);
+        refused_peer_review(&mut stream, Some("peer review requires a local operator")).await;
+    }
+    drop(local);
+    running.stop().await;
+}
+
+/// The held profile starts this test in the harness process group. Check
+/// its actual socket role before allowing the fake to start the turn.
+#[tokio::test]
+async fn fake_harness() {
+    use std::os::unix::ffi::OsStrExt;
+
+    if !botd_engine::fake::is_child() {
+        return;
+    }
+    let log = std::path::PathBuf::from(std::env::var_os(botd_engine::fake::LOG_ENV).unwrap());
+    let socket = std::fs::read(log.with_extension("socket")).unwrap();
+    let mut stream = tokio::net::UnixStream::connect(std::ffi::OsStr::from_bytes(&socket))
+        .await
+        .unwrap();
+    send(&mut stream, &support::hello(PROTOCOL_VERSION)).await;
+    assert!(
+        matches!(recv(&mut stream).await, ServerFrame::Hello(hello) if hello.role == Role::Agent)
+    );
+    refused_peer_review(&mut stream, None).await;
+    drop(stream);
+    std::fs::write(log.with_extension("checked"), b"agent").unwrap();
+    support::fake_harness();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_cannot_review_or_decide_peer_tasks_on_the_local_socket() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let running = Running::start_with_held_sessions().await;
+    let log = support::fake_log(&running.paths);
+    std::fs::write(
+        log.with_extension("socket"),
+        running.paths.path(Location::Socket).as_os_str().as_bytes(),
+    )
+    .unwrap();
+    let _ = support::held_task(&running).await;
+    assert_eq!(
+        std::fs::read(log.with_extension("checked")).unwrap(),
+        b"agent"
+    );
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn scoped_memory_refuses_both_paired_roles_before_contacting_memory() {
+    use botd_domain::{BotName, MemoryCall, Mind};
+    const CHILD: &str = "BOTD_TEST_SCOPED_MEMORY";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "scoped_memory_refuses_both_paired_roles_before_contacting_memory",
+            ])
+            .env(CHILD, "1")
+            .env("BOTD_MEM_SOCKET_CREDENTIALS", "/missing/credentials.json")
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    }
+    let running = listening().await;
+    for role in [DeviceRole::Operator, DeviceRole::Observer] {
+        let invitation = code(&running, Some(role)).await;
+        let device = pair(&running, &invitation.code).await.paired.unwrap();
+        let (mut stream, _) = with_token(&running, &device.token).await;
+        for (id, call) in [
+            (1, MemoryCall::Capabilities),
+            (2, MemoryCall::List(botd_domain::MemoryQuery::default())),
+            (3, MemoryCall::Import { files: vec![] }),
+        ] {
+            let body = RequestBody::CurateMemory {
+                bot: BotName::new("chief").unwrap(),
+                mind: Mind::Bot,
+                call,
+            };
+            codec::write(&mut stream, &request(id, body)).await.unwrap();
+            let ServerFrame::Error(error) = recv(&mut stream).await else {
+                panic!("paired device reached scoped memory");
+            };
+            assert_eq!(error.id, Some(botd_protocol::CallId(id)));
+            assert_eq!(error.code, ErrorCode::Forbidden);
+            assert_eq!(error.message, "memory access denied");
+        }
+    }
     running.stop().await;
 }

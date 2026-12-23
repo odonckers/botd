@@ -100,7 +100,28 @@ fn create(
     Ok(())
 }
 
-/// Replaces `path` whole with `bytes`, created with `mode`.
+/// Sync the directory entry separately from the replaced file. Use
+/// POSIX fsync on the directory descriptor, including on macOS.
+pub(crate) fn sync_parent(path: &Path) -> std::io::Result<()> {
+    use rustix::fs::{Mode, OFlags, fsync, open};
+
+    let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let dir = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let fd = open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    Ok(fsync(fd)?)
+}
+
+/// Replaces `path` whole with `bytes`, created with `mode`. Return immediately
+/// after rename so callers can distinguish a later directory sync failure
+/// from an error before installation.
 pub(crate) fn write(path: &Path, bytes: &[u8], mode: u32) -> Result<(), ServeError> {
     let temporary = path.with_extension("tmp");
     let _ = fs::remove_file(&temporary);

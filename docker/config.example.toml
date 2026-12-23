@@ -12,6 +12,17 @@ model = "mistral-medium-latest"
 harness = "botd"
 provider = "mistral"
 
+# Or use the OpenAI API. Keep just this provider and profile for a
+# single-provider test. Choose a Chat Completions model on your project.
+# Save the API key alone in $BOTD_DATA/.config/botd/keys/openai.
+# [providers.openai]
+# key_file = "~/.config/botd/keys/openai"
+# model = "gpt-4.1-mini"
+#
+# [profiles.openai-api]
+# harness = "botd"
+# provider = "openai"
+
 # Or any OpenAI-compatible service, such as Fireworks AI, with its key in
 # $BOTD_DATA/.config/botd/keys/fireworks.
 # [providers.fireworks]

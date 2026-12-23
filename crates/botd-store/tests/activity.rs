@@ -46,11 +46,7 @@ fn recorder(db: &TestDatabase) -> Recorder {
 
 const FLUSH: Duration = Duration::from_secs(20);
 
-#[test]
-fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
-    let db = TestDatabase::new();
-    drop(open(&db));
-    let session = db.session();
+fn restore_schema_1(session: &Session) {
     session.execute(support::UNDO_READERS);
     session.execute(
         "DROP VIEW spans, activity;
@@ -60,13 +56,66 @@ fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
          ALTER TABLE events DROP COLUMN origin;
          UPDATE meta SET value = '1' WHERE key = 'schema_version'",
     );
+}
+
+#[test]
+fn an_empty_schema_1_database_migrates_without_inventing_history() {
+    let db = TestDatabase::new();
+    drop(open(&db));
+    let session = db.session();
+    restore_schema_1(&session);
+    for _ in 0..2 {
+        drop(open(&db));
+        assert_eq!(
+            session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
+            "5"
+        );
+        for table in [
+            "events",
+            "command_receipts",
+            "steps",
+            "activity",
+            "spans",
+            "peer_receipts",
+        ] {
+            assert_eq!(
+                count(&session, &format!("SELECT count(*) FROM {table}")),
+                0,
+                "{table}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let thread = thread_id(1);
+    let created = ThreadStream::new(thread).decide(&create_thread());
+    commit(
+        &mut store,
+        ThreadStream::new(thread),
+        batch(CommandId::from_u128(1), 1, created),
+    );
+    drop(store);
+    let session = db.session();
+    let event = "SELECT json_build_array(sequence, stream, version, command_id, recorded_at,
+                 schema_version, type, payload)::text FROM events";
+    let receipt = "SELECT row_to_json(r)::text FROM command_receipts r";
+    let before = (session.scalar(event), session.scalar(receipt));
+    restore_schema_1(&session);
     drop(open(&db));
     assert_eq!(
         session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
-        "4"
+        "5"
     );
     assert_eq!(count(&session, "SELECT count(*) FROM steps"), 0);
-    assert_eq!(count(&session, "SELECT count(*) FROM activity"), 0);
+    assert_eq!(count(&session, "SELECT count(*) FROM activity"), 1);
+    assert_eq!(count(&session, "SELECT count(*) FROM spans"), 0);
+    assert_eq!(count(&session, "SELECT count(*) FROM peer_receipts"), 0);
+    assert_eq!((session.scalar(event), session.scalar(receipt)), before);
+    support::assert_log_intact(&db);
 }
 
 #[test]
@@ -951,4 +1000,22 @@ fn an_event_keeps_its_origin_and_a_row_from_before_origins_has_none() {
         session.column("SELECT coalesce(origin->>'author', '-') FROM activity ORDER BY at, id"),
         ["owen@test", "-"]
     );
+}
+
+#[test]
+fn an_audit_is_visible_on_return_and_an_ignored_insert_is_an_error() {
+    let db = TestDatabase::new();
+    let rec = recorder(&db);
+    let mut store = open(&db);
+    let audit = rec.prepare(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::BotRememberDropped,
+        "scoped memory write denied",
+    ));
+    store.commit_audit(audit.clone()).unwrap();
+    let session = db.session();
+    let sql = "SELECT count(*) FROM steps WHERE kind = 'bot.remember_dropped'";
+    assert_eq!(count(&session, sql), 1);
+    assert!(store.commit_audit(audit).is_err());
+    assert_eq!(count(&session, sql), 1);
 }

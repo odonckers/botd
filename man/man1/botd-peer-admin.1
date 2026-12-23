@@ -1,0 +1,36 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-peer-admin 1 "" botd "botd manual"
+.SH NAME
+botd\-peer\-admin \- Manage local peer identities and inbound access while the receiver is offline
+.SH SYNOPSIS
+\fBbotd peer\-admin\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Manage local peer identities and inbound access while the receiver is offline
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+botd\-peer\-admin\-init(1)
+Create a new local identity. This grants no access
+.TP
+botd\-peer\-admin\-enroll(1)
+Enroll an independently verified sender with no grants
+.TP
+botd\-peer\-admin\-grants(1)
+Replace all link grants with the reviewed contents of private grants.json
+.TP
+botd\-peer\-admin\-revoke(1)
+Revoke this exact enrollment and its grants
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

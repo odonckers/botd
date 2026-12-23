@@ -30,7 +30,9 @@ The client's first frame is a `hello`. The server answers nothing before it. A f
 | `token` | On TCP, the device token of a paired device. See [Wire over TCP](./tcp.md#the-hello-on-tcp). |
 | `pair` | On TCP, the proof of a device that is pairing, in place of `token`. See [Pairing](./tcp.md#pairing). |
 
-The server answers with its own `hello`:
+If the server cannot identify a local process or read the process ledger, it sends `forbidden` without a request id and closes the connection before returning any log metadata. An authenticated observer on TCP keeps read access.
+
+The server answers an accepted client with its own `hello`:
 
 ```json
 {"type":"hello","protocol":1,"server":"laptop","log_id":"0190a000-0000-7000-8000-000000000000","high_water":42,"role":"operator","heartbeat_ms":10000}
@@ -42,9 +44,15 @@ The server answers with its own `hello`:
 | `server` | The name clients show for this server. |
 | `log_id` | The id of the server's event log. A client discards any state it kept from a log with another id. |
 | `high_water` | The highest committed sequence. Absent for an empty log. A client whose cursor is beyond it discards its state. |
-| `role` | What this connection may do: `operator` (everything), `observer` (read and subscribe), or `agent` (an agent in a harness the server started; reads like an observer and never answers a decision). |
+| `role` | What this connection may do: `operator` (everything), `observer` (read and subscribe), or `agent` (an agent in a harness the server started; can read its own activity and submit permitted agent commands). |
 | `heartbeat_ms` | The heartbeat interval. |
 | `paired` | Only in answer to a hello with `pair`: the new device's name, its token and the server's proof. See [Pairing](./tcp.md#pairing). |
+
+## Reconnecting a client
+
+In protocol 1, a client can reuse a thread cursor only for the same authenticated server, log and role, and only through the new high water mark. Compare the server name as well as the transport binding. A name alone cannot authenticate a peer. Discard incompatible views and cursors before announcing the new connection. A reconnect that changes the server, log or role must not replay presence from the prior connection. A role is current only while connected.
+
+If the server refuses a subscription, remove its cached view and cursor together with marking it failed. If authentication fails or the pinned certificate changes, clear cached views before asking for pairing. A temporary transport outage may retain a visibly stale view. Reject a command queued for an earlier connection before writing it on a new one. An automatic retry must retain the original command id and stop when the route, server, log or role changes. Report an uncertain outcome with the original id so the caller can reconcile it on the original server. Neither the cursor nor a previous subscription authorizes a read or a command. The server checks each request again.
 
 ## Heartbeats
 

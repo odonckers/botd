@@ -29,6 +29,8 @@ use crate::devices::{self, Devices, REFUSAL_DELAY};
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
 use crate::tasks;
 
+mod guest;
+
 /// How long a quiet side waits before it sends a heartbeat, unless
 /// [`Server::heartbeat`](crate::Server::heartbeat) sets another interval.
 /// A side that hears nothing for three intervals closes the connection.
@@ -48,8 +50,9 @@ pub(crate) const MAX_IN_FLIGHT: usize = 64;
 pub(crate) enum Caller {
     /// The user, or something the user runs.
     Operator,
-    /// A peer the server could not identify. It never reads the activity log.
+    /// A paired reader, or an unidentified local peer refused at hello.
     Observer,
+    Guest,
     /// A harness's process or one it started.
     Agent {
         /// The thread of the harness process the ledger names. It is the
@@ -65,6 +68,7 @@ impl Caller {
         match self {
             Self::Operator => Role::Operator,
             Self::Observer => Role::Observer,
+            Self::Guest => Role::Guest,
             Self::Agent { .. } => Role::Agent,
         }
     }
@@ -73,6 +77,9 @@ impl Caller {
 /// What every connection shares.
 pub(crate) struct Context {
     pub(crate) engine: Engine,
+    pub(crate) proposals: Option<crate::proposals::Worker>,
+    pub(crate) dispatcher: Option<crate::links::sender::dispatch::Dispatcher>,
+    pub(crate) reviews: Option<crate::links::PeerReviews>,
     pub(crate) hub: mpsc::UnboundedSender<hub::Msg>,
     pub(crate) info: crate::info::Info,
     pub(crate) next: AtomicU64,
@@ -138,11 +145,18 @@ fn no_origin(id: CallId) -> ServerFrame {
 /// which the engine checks against the access of its bot. It reads nothing
 /// else, and changes nothing but that.
 ///
-/// An observer is a peer the server could not identify. It may read the
-/// event log, as before, but not the activity log, which holds more than
-/// the events do: the prompts and replies in full, the memory calls and the
-/// refusals. Only the operator prunes.
+/// Only paired observers reach this table. They may read events but
+/// never the activity log, which includes prompts and memory calls.
 fn allowed(role: Role, request: &RequestBody) -> bool {
+    if role == Role::Guest {
+        return matches!(
+            request,
+            RequestBody::ListContacts
+                | RequestBody::ResolveContact { .. }
+                | RequestBody::ProposeTask { .. }
+                | RequestBody::ReadProposalAnswer { .. }
+        );
+    }
     let reader = matches!(role, Role::Operator | Role::Observer);
     match request {
         RequestBody::DescribeServer { project: None } => true,
@@ -158,7 +172,21 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
         RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
         RequestBody::AgentCommand { .. } => role == Role::Agent,
-        RequestBody::SubscribeManagement { .. }
+        RequestBody::ProposeTask { .. } | RequestBody::ReadProposalAnswer { .. } => false,
+        RequestBody::RunProposal { .. }
+        | RequestBody::ReleaseProposal { .. }
+        | RequestBody::GrantProposal { .. }
+        | RequestBody::ReadProposal { .. }
+        | RequestBody::RevokeProposal { .. }
+        | RequestBody::ReviewPeerRestage { .. }
+        | RequestBody::RestagePeerTask { .. }
+        | RequestBody::ReviewPeerSend { .. }
+        | RequestBody::SendPeerTask { .. }
+        | RequestBody::RevokePeerLink { .. }
+        | RequestBody::ReadPeerDecision { .. }
+        | RequestBody::ReviewPeerTask { .. }
+        | RequestBody::DecidePeerTask { .. }
+        | RequestBody::SubscribeManagement { .. }
         | RequestBody::ThreadCommand { .. }
         | RequestBody::ProjectCommand { .. }
         | RequestBody::BotCommand { .. }
@@ -172,10 +200,10 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::ReportPresence { .. }
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier
-        | RequestBody::PruneActivity { .. } => role == Role::Operator,
-        RequestBody::CreatePairingCode { .. } | RequestBody::RevokeDevice { .. } => {
-            role == Role::Operator
-        }
+        | RequestBody::PruneActivity { .. }
+        | RequestBody::CreateGuestCode { .. }
+        | RequestBody::CreatePairingCode { .. }
+        | RequestBody::RevokeDevice { .. } => role == Role::Operator,
     }
 }
 
@@ -252,6 +280,12 @@ async fn greet(
                 outbox.send(fail(code, message)).await;
                 return None;
             }
+            if caller == Caller::Observer {
+                tracing::warn!(conn, "refused an unidentified local peer");
+                let message = "cannot verify the local peer".to_owned();
+                outbox.send(fail(ErrorCode::Forbidden, message)).await;
+                return None;
+            }
             (caller, caller.origin(identity), None)
         }
         Peer::Tcp(tcp) => {
@@ -272,25 +306,34 @@ async fn greet(
                     Some(identity.device_origin(device.device.clone())),
                 ),
                 DeviceRole::Observer => (Caller::Observer, None),
+                DeviceRole::Guest => (Caller::Guest, None),
             };
             (caller, by, device.paired)
         }
     };
-    #[expect(
-        clippy::redundant_closure_for_method_calls,
-        reason = "naming the reader's type would import the store, which the server may not"
-    )]
-    let Ok(high_water) = context.engine.read(|r| r.high_water()).await else {
-        let message = "the server cannot read its log; retry shortly".to_owned();
-        outbox.send(fail(ErrorCode::NotReady, message)).await;
-        return None;
+    let (log_id, high_water) = if caller == Caller::Guest {
+        (
+            botd_domain::LogId::from_u128(uuid::Uuid::now_v7().as_u128()),
+            None,
+        )
+    } else {
+        #[expect(
+            clippy::redundant_closure_for_method_calls,
+            reason = "naming the reader's type would import the store, which the server may not"
+        )]
+        let Ok(high_water) = context.engine.read(|r| r.high_water()).await else {
+            let message = "the server cannot read its log; retry shortly".to_owned();
+            outbox.send(fail(ErrorCode::NotReady, message)).await;
+            return None;
+        };
+        (context.engine.log_id(), high_water)
     };
     tracing::debug!(conn, role = ?caller.role(), "a client connected");
     outbox
         .send(ServerFrame::Hello(ServerHello {
             protocol: PROTOCOL_VERSION,
             server: context.info.get().name,
-            log_id: context.engine.log_id(),
+            log_id,
             high_water,
             role: caller.role(),
             heartbeat_ms: u64::try_from(context.heartbeat.as_millis()).unwrap_or(u64::MAX),
@@ -376,6 +419,34 @@ async fn refused(refusal: devices::Refusal) -> devices::Refusal {
 struct ConnectionState {
     log_turn: tokio::sync::Mutex<()>,
     form: configure::FormSlot,
+    dispatch: tokio::sync::Mutex<Option<crate::links::sender::dispatch::Challenge>>,
+    review: tokio::sync::Mutex<Option<crate::links::Challenge>>,
+}
+
+fn paired_refusal(context: &Context, body: &RequestBody) -> Option<&'static str> {
+    match body {
+        RequestBody::RunProposal { .. }
+        | RequestBody::ReleaseProposal { .. }
+        | RequestBody::GrantProposal { .. }
+        | RequestBody::ReadProposal { .. }
+        | RequestBody::RevokeProposal { .. } => Some("proposal review requires a local operator"),
+        RequestBody::CreateGuestCode { .. } => Some("guest invitations require a local operator"),
+        RequestBody::CurateMemory { .. } if context.engine.scoped_memory() => {
+            Some("memory access denied")
+        }
+        RequestBody::ReviewPeerRestage { .. }
+        | RequestBody::RestagePeerTask { .. }
+        | RequestBody::ReviewPeerSend { .. }
+        | RequestBody::SendPeerTask { .. }
+        | RequestBody::RevokePeerLink { .. }
+        | RequestBody::ReadPeerDecision { .. }
+        | RequestBody::ReviewPeerTask { .. }
+        | RequestBody::DecidePeerTask { .. } => Some("peer review requires a local operator"),
+        RequestBody::QueryActivity { .. } | RequestBody::PruneActivity { .. } => {
+            Some("activity administration requires a local connection")
+        }
+        _ => None,
+    }
 }
 
 async fn read(
@@ -387,7 +458,7 @@ async fn read(
     requests: &mut tokio::task::JoinSet<()>,
 ) {
     let silence = context.heartbeat * 3;
-    let unidentified = matches!(peer.0, Peer::Local(Caller::Observer));
+    let paired = matches!(&peer.0, Peer::Tcp(_));
     let Some((caller, by)) = greet(context, conn, &mut reader, outbox, peer).await else {
         return;
     };
@@ -424,13 +495,18 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
-                if !allowed(caller.role(), &body)
-                    || (unidentified
-                        && matches!(
-                            body,
-                            RequestBody::ListContacts | RequestBody::ResolveContact { .. }
-                        ))
+                if paired
+                    && caller != Caller::Guest
+                    && let Some(reason) = paired_refusal(context, &body)
                 {
+                    tracing::warn!(conn, reason, "paired operation refused");
+                    outbox
+                        .send(error(id, ErrorCode::Forbidden, reason.into()))
+                        .await;
+                    continue;
+                }
+                if !allowed(caller.role(), &body) {
+                    tracing::warn!(conn, role = ?caller.role(), "request refused by role");
                     let message = format!(
                         "a connection with the {:?} role cannot do this",
                         caller.role()
@@ -447,8 +523,11 @@ async fn read(
                 let state = Arc::clone(&state);
                 let by = by.clone();
                 requests.spawn(async move {
-                    let frame =
-                        request(&context, conn, &outbox, (caller, by), &state, id, body).await;
+                    let frame = if local_thread(&context, caller, &body).await {
+                        request(&context, conn, &outbox, (caller, by), &state, id, body).await
+                    } else {
+                        error(id, ErrorCode::Forbidden, "thread access denied".into())
+                    };
                     outbox.send(frame).await;
                     drop(permit);
                 });
@@ -557,6 +636,96 @@ async fn inspect_turn(context: &Context, thread: ThreadId) -> ResponseBody {
     ResponseBody::TurnObservation { thread, result }
 }
 
+/// A device request names its thread. An agent's thread comes only from
+/// the process ledger. The hub owns the history used for this decision.
+async fn local_thread(context: &Context, caller: Caller, body: &RequestBody) -> bool {
+    let thread = match body {
+        RequestBody::InspectTurn { thread }
+        | RequestBody::ThreadCommand { thread, .. }
+        | RequestBody::ItemOutput { thread, .. } => *thread,
+        RequestBody::QueryActivity { .. } | RequestBody::AgentCommand { .. } => {
+            let Caller::Agent {
+                thread: Some(thread),
+            } = caller
+            else {
+                return true;
+            };
+            thread
+        }
+        _ => return true,
+    };
+    let (reply, answer) = oneshot::channel();
+    context
+        .hub
+        .send(hub::Msg::LocalThread { thread, reply })
+        .is_ok()
+        && answer.await.unwrap_or(false)
+}
+
+async fn contacts(
+    context: &Context,
+    id: CallId,
+    address: Option<botd_domain::Address>,
+) -> ServerFrame {
+    let (reply, rx) = oneshot::channel();
+    ask(context, id, hub::Msg::Contacts { address, reply }, rx).await
+}
+
+async fn dispatch(
+    context: &Context,
+    state: &ConnectionState,
+    id: CallId,
+    by: Option<Origin>,
+    body: RequestBody,
+) -> ServerFrame {
+    let refused = || error(id, ErrorCode::Forbidden, "peer dispatch unavailable".into());
+    let (Some(sender), Some(by)) = (&context.dispatcher, by) else {
+        return refused();
+    };
+    let mut slot = state.dispatch.lock().await;
+    match sender
+        .answer(&context.engine, &context.paths, &by, body, &mut slot)
+        .await
+    {
+        Some(Ok(body)) => ServerFrame::Response(ResponseFrame { id, body }),
+        Some(Err(())) => {
+            tracing::warn!("peer dispatch outcome unknown");
+            error(
+                id,
+                ErrorCode::Internal,
+                "peer dispatch outcome unknown".into(),
+            )
+        }
+        None => {
+            tracing::warn!("peer dispatch refused");
+            refused()
+        }
+    }
+}
+
+async fn peer_review(
+    context: &Context,
+    state: &ConnectionState,
+    id: CallId,
+    by: Option<Origin>,
+    body: RequestBody,
+) -> ServerFrame {
+    let refused = || error(id, ErrorCode::Forbidden, "peer review unavailable".into());
+    let (Some(desk), Some(by)) = (&context.reviews, by) else {
+        return refused();
+    };
+    let mut challenge = state.review.lock().await;
+    match desk.answer(&by, body, &mut challenge).await {
+        Some(Ok(body)) => ServerFrame::Response(ResponseFrame { id, body }),
+        Some(Err(())) => error(
+            id,
+            ErrorCode::Internal,
+            "peer operation outcome unknown".into(),
+        ),
+        None => refused(),
+    }
+}
+
 /// Answers one request. Each runs on its own, so a slow one does not hold
 /// up the next.
 async fn request(
@@ -568,17 +737,21 @@ async fn request(
     id: CallId,
     body: RequestBody,
 ) -> ServerFrame {
+    if caller == Caller::Guest {
+        return guest::answer(context, conn, id, body);
+    }
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
     match body {
-        RequestBody::ListContacts | RequestBody::ResolveContact { .. } => {
-            let address = if let RequestBody::ResolveContact { address } = body {
-                Some(address)
-            } else {
-                None
-            };
-            let (reply, rx) = oneshot::channel();
-            ask(context, id, hub::Msg::Contacts { address, reply }, rx).await
-        }
+        body @ (RequestBody::ReviewPeerRestage { .. }
+        | RequestBody::RestagePeerTask { .. }
+        | RequestBody::ReviewPeerSend { .. }
+        | RequestBody::SendPeerTask { .. }) => dispatch(context, state, id, by, body).await,
+        body @ (RequestBody::RevokePeerLink { .. }
+        | RequestBody::ReadPeerDecision { .. }
+        | RequestBody::ReviewPeerTask { .. }
+        | RequestBody::DecidePeerTask { .. }) => peer_review(context, state, id, by, body).await,
+        RequestBody::ListContacts => contacts(context, id, None).await,
+        RequestBody::ResolveContact { address } => contacts(context, id, Some(address)).await,
         RequestBody::SubscribeManagement { subscription } => {
             let mut admin = outbox.clone();
             admin.management = true;
@@ -650,19 +823,82 @@ async fn request(
         body @ (RequestBody::ReportPresence { .. }
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier) => respond(notify(context, conn, outbox, body)),
+        body @ (RequestBody::RunProposal { .. }
+        | RequestBody::ReleaseProposal { .. }
+        | RequestBody::ReadProposalAnswer { .. }
+        | RequestBody::GrantProposal { .. }
+        | RequestBody::ReadProposal { .. }
+        | RequestBody::RevokeProposal { .. }
+        | RequestBody::ProposeTask { .. }
+        | RequestBody::CreateGuestCode { .. }
+        | RequestBody::CreatePairingCode { .. }
+        | RequestBody::ListDevices
+        | RequestBody::RevokeDevice { .. }) => device_request(context, id, by.as_ref(), body).await,
+    }
+}
+
+async fn device_request(
+    context: &Context,
+    id: CallId,
+    by: Option<&Origin>,
+    body: RequestBody,
+) -> ServerFrame {
+    let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
+    match body {
+        body @ (RequestBody::RunProposal { .. } | RequestBody::ReleaseProposal { .. })
+            if by == Some(&context.engine.identity().local_origin()) =>
+        {
+            crate::proposals::review(context, id, body).await
+        }
+        body @ (RequestBody::GrantProposal { .. }
+        | RequestBody::ReadProposal { .. }
+        | RequestBody::RevokeProposal { .. })
+            if by == Some(&context.engine.identity().local_origin()) =>
+        {
+            guest::review(context, id, body)
+        }
+        RequestBody::CreateGuestCode {
+            person,
+            bots,
+            expires_at,
+            label,
+        } => {
+            if by != Some(&context.engine.identity().local_origin())
+                || !context.engine.guest_scope(&bots)
+            {
+                return error(
+                    id,
+                    ErrorCode::Forbidden,
+                    "guest invitation unavailable".into(),
+                );
+            }
+            match context
+                .devices
+                .create_guest_code(person, bots, expires_at, label)
+            {
+                Ok(code) => respond(ResponseBody::PairingCode(code)),
+                Err((code, message)) => error(id, code, message),
+            }
+        }
         RequestBody::CreatePairingCode { role, label } => {
             match context.devices.create_code(role, label) {
                 Ok(code) => respond(ResponseBody::PairingCode(code)),
                 Err((code, message)) => error(id, code, message),
             }
         }
-        RequestBody::ListDevices => respond(ResponseBody::Devices {
-            devices: context.devices.list(),
-        }),
+        RequestBody::ListDevices => match context.devices.try_list() {
+            Ok(devices) => respond(ResponseBody::Devices { devices }),
+            Err((code, message)) => error(id, code, message),
+        },
         RequestBody::RevokeDevice { device } => match context.devices.revoke(&device) {
             Ok(closed) => respond(ResponseBody::DeviceRevoked { device, closed }),
             Err((code, message)) => error(id, code, message),
         },
+        _ => error(
+            id,
+            ErrorCode::Forbidden,
+            "device request unavailable".into(),
+        ),
     }
 }
 
@@ -897,6 +1133,7 @@ async fn write(
     mut writer: impl AsyncWrite + Unpin,
     mut inbox: Inbox,
 ) {
+    let mut greeted = false;
     loop {
         // Queued frames first: a subscription is told to resync only after
         // every frame queued for it was written, so none follows the resync.
@@ -913,11 +1150,17 @@ async fn write(
                     reason,
                 }))
                 .collect(),
-            () = tokio::time::sleep(context.heartbeat) => vec![ServerFrame::Heartbeat],
+            () = tokio::time::sleep(context.heartbeat), if greeted => vec![ServerFrame::Heartbeat],
         };
-        for frame in frames {
+        for mut frame in frames {
+            guest::recheck(&mut frame, &context.devices, conn, |bot| {
+                context.engine.guest_scope(&[bot])
+            });
             let instead = match codec::write(&mut writer, &frame).await {
-                Ok(()) => continue,
+                Ok(()) => {
+                    greeted |= matches!(frame, ServerFrame::Hello(_));
+                    continue;
+                }
                 Err(FrameError::TooLarge(_)) => too_large(context, conn, &frame),
                 Err(_) => return,
             };
@@ -1003,7 +1246,7 @@ mod tests {
     }
 
     /// The operator asks and prunes, an agent only asks, and the rest do
-    /// neither: an observer is a peer the server could not identify.
+    /// neither.
     #[test]
     fn the_activity_log_is_read_by_operators_and_agents_and_pruned_by_operators() {
         let query = RequestBody::QueryActivity {

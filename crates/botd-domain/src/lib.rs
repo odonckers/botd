@@ -15,6 +15,7 @@ mod bot;
 mod capability;
 mod config_change;
 mod event;
+pub mod federation;
 mod hops;
 mod id;
 mod identity;

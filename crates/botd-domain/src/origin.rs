@@ -313,6 +313,16 @@ impl Origin {
         &self.on_behalf_of
     }
 
+    /// A submission carried by this daemon for actors on another daemon.
+    /// This restricts local processing. It never establishes permission.
+    pub fn carries_foreign_work(&self) -> bool {
+        self.author().is_daemon()
+            && self
+                .on_behalf_of()
+                .iter()
+                .any(|actor| actor.daemon_name() != self.author().daemon_name())
+    }
+
     /// Everyone work that follows from this origin acts for: whom this origin
     /// acts for, then its author, unless the author is the daemon, which only
     /// carries work for others. What a bot that answers this origin acts for.

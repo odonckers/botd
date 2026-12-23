@@ -60,3 +60,26 @@ impl Restricted {
         Transport::spawn(&self.ledger, (self.spec)()).await
     }
 }
+
+#[cfg(test)]
+impl Restricted {
+    pub(super) fn scripted(
+        ledger: Arc<ProcessLedger>,
+        cwd: std::path::PathBuf,
+        script: &'static str,
+    ) -> Self {
+        Self {
+            sample: None,
+            ledger,
+            home: cwd.to_str().unwrap().into(),
+            spec: Box::new(move || ProgramSpec {
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), script.into()],
+                env: vec![],
+                cwd: cwd.clone(),
+                thread: None,
+                stderr: botd_harness::Stderr::Piped,
+            }),
+        }
+    }
+}

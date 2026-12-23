@@ -4,7 +4,7 @@
 .SH NAME
 botd\-pair \- Make a one\-time code that pairs a device with the daemon over TCP, and print it with a QR code
 .SH SYNOPSIS
-\fBbotd pair\fR [\fB\-c \fR] [\fB\-\-role\fR] [\fB\-\-host\fR] [\fB\-\-label\fR] [\fB\-\-address\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBbotd pair\fR [\fB\-c \fR] [\fB\-\-role\fR] [\fB\-\-host\fR] [\fB\-\-person\fR] [\fB\-\-bot\fR] [\fB\-\-expires\-at\fR] [\fB\-\-label\fR] [\fB\-\-address\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
 Make a one\-time code that pairs a device with the daemon over TCP, and print it with a QR code
 .SH OPTIONS
@@ -13,7 +13,7 @@ Make a one\-time code that pairs a device with the daemon over TCP, and print it
 Set a configuration key for this run, as `table.key=value`. Repeatable
 .TP
 \fB\-\-role\fR \fI<ROLE>\fR
-What the device may do: `operator` (everything) or `observer` (read only). Defaults to `[server] default_device_role`
+Device access. Operators have full access, observers have read access, guests can only discover selected contacts. Defaults to the server\*(Aqs configured device role. Guests require an explicit role and scope
 .br
 
 .br
@@ -23,10 +23,21 @@ What the device may do: `operator` (everything) or `observer` (read only). Defau
 operator
 .IP \(bu 2
 observer
+.IP \(bu 2
+guest
 .RE
 .TP
 \fB\-\-host\fR \fI<NAME>\fR
 Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-person\fR \fI<UUID>\fR
+Guest\*(Aqs independently verified person UUID (version 4 or 7)
+.TP
+\fB\-\-bot\fR \fI<UUID>\fR
+Stable bot UUID the guest may discover. Repeat for up to 64 bots
+.TP
+\fB\-\-expires\-at\fR \fI<MS>\fR
+Exclusive guest access deadline in Unix milliseconds
 .TP
 \fB\-\-label\fR \fI<TEXT>\fR
 What to call the device, such as `owen\*(Aqs phone`. Defaults to the name the device gives

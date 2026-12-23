@@ -99,7 +99,9 @@ botd-pair://nas.tailnet.ts.net:7443?code=7KQ2-M9XD-4TRB-HC0W&fp=3b0c…&name=nas
 
 ## Roles
 
-A paired device is an `operator` or an `observer`, fixed when it pairs: by the role of its code, which defaults to `[server] default_device_role`. An observer may describe the server, subscribe, fetch item output, read tasks, list devices, and send the memory calls that read. Every other request gets `forbidden`. [Wire frames](./frames.md) says which role may send each request.
+The code fixes the device role at pairing. Ordinary codes grant `operator` or `observer` and default to `[server] default_device_role`. A [guest](#directory-guests) requires a dedicated invitation. An observer may describe the server, subscribe, fetch item output, read tasks, list devices, and send the memory calls that read. Every other request gets `forbidden`. [Wire frames](./frames.md) says which role may send each request.
+
+All paired devices receive `forbidden` for `query_activity` and `prune_activity`. Device pairing does not grant access to the database owner’s activity log.
 
 What a device sends, the server records with the origin of the person the device belongs to, `via` `device`, with the device's name: `{"author":"owen@nas","via":{"type":"device","device":"owens-iphone"},"on_behalf_of":[]}`. A device runs turns on the daemon's harness accounts and inference keys, so it is for the use of that person alone.
 
@@ -146,3 +148,33 @@ A client reports two failures of its own, and stops reconnecting on either until
 
 - **Certificate changed.** The server's certificate differs from the pinned one. The client sent nothing.
 - **Authentication failed.** The server answered `unauthenticated`: the device was revoked, or its token is wrong.
+
+## Directory guests
+
+A guest device is bound to a separate person by a one-time invitation from the local Unix operator. Use a stable, distinct version 4 or 7 person UUID. A label or a caller-supplied name never establishes the person. Deliver the invitation privately after verifying the recipient. Device possession authenticates that invitation's holder. Each device has its own credential and independent revocation.
+
+A `guest` invitation alone permits listing and resolving contacts in the explicit bot UUID allowlist. Only a separately granted proposal permits a submission. A released answer is readable by the original submitting device. It has no observer or operator authority. A guest cannot subscribe, inspect history, send a message, run a task, use tools, access memory, pair another device or inspect the device registry. The hello has no high-water mark and uses an isolated log ID. No standing thread IDs are returned. Do not use an operator or observer invitation to share a restricted directory.
+
+Only the dedicated guest invitation may grant this role. The owner supplies 1 to 64 distinct stable bot UUIDs and an exclusive expiry in Unix milliseconds. Access is checked upon pairing, on each connection and on each lookup. Persist the person, expiry and UUIDs alongside the token digest. Reject malformed records and expired authorizations. Device revocation invalidates active connections. Public bots in scope are listable. A private bot in scope requires an exact qualified address. Internal, missing, ambiguous, broken and name-derived bots are always absent. Renaming a bot preserves its UUID grant. Reusing its name grants no access.
+
+## Single-use task proposals
+
+A directory grant alone never authorizes a task proposal. The local operator may separately reserve one proposal slot for an active guest by device, verified person UUID and one currently eligible bot UUID from that device's scope. Use an independent version 4 or 7 command UUID for each slot. Deliver the UUID privately to that person. The slot expires with the device and can be revoked earlier. Keep the slot and its history after device revocation so reusing a device name or command UUID cannot revive it.
+
+The authenticated guest may submit one bounded, nonempty prompt for that command UUID and bot UUID. Recheck current eligibility and credential on every attempt. Return only an acknowledgement. Identical retries while authorized return the same acknowledgement. Refuse a different prompt, different target, unauthorized caller or inactive slot without disclosing any stored content. Only the local operator can inspect or revoke a slot. Retain the original person, device, bot, deadline, creation, submission and revocation times for review. A revoked slot stays revoked across restart. No proposal may create an executable task, dispatch a tool, enter a standing thread or acquire memory permissions. Prompts are untrusted input.
+
+## Reviewed text runs
+
+An installed local worker may answer a single-use proposal as text. This requires a second, explicit local owner action after submission. The operator inspects the complete proposal and model then confirms the exact record. A grant, submission or retry alone never authorizes a model request. A separate local action releases the exact reviewed answer to the original guest device. The guest may read only the released text for its own command and bot. There is no transcript, project, tool, delegation or memory grant.
+
+The daemon must have a dedicated text worker. Pass only a fixed system instruction, approved model and proposal text to a trusted local inference socket. No profiles, standing history, project instructions, tools, keys or redirects. No automatic retries. Refuse an inactive slot, an ineligible bot, an unexpected model or a different reviewed record. Persist the model, start time and claim before inference. An interrupted claim is never dispatched again. The operator can inspect the record after disconnect or restart. A failed or uncertain run requires a fresh proposal if another attempt is needed.
+
+Recheck authority during processing and before storing or releasing the result. Withdrawal prevents future delivery. It cannot retract bytes already received by the inference server or guest. Retain submitted and reviewed history for the local owner. Treat all output as untrusted. The owner must verify that the inference service itself is isolated, local and suitable for this data.
+
+Before writing a queued answer, the server rechecks the guest connection, command, bot eligibility, active grant and exact released answer. A failed check yields a denial or a closed connection. Revocation cannot recall a write already in progress.
+
+On Unix the registry writer syncs both the replacement file and the directory containing the renamed entry before acknowledging a change or dispatching inference. If the rename succeeded but directory sync failed, retain the replacement in memory and fail closed on uncertain persistence.
+
+While persistence is uncertain the daemon disables registry operations and disconnects enrolled devices. Reopening requires a successful directory sync and registry validation. Inspect the stored state before taking any new action.
+
+The worker requires the response model identifier to match the configured identifier exactly. This consistency check relies on the trusted endpoint to identify its weights truthfully. Debug formatting of a released answer must omit its text.

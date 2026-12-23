@@ -4,14 +4,14 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use botd_domain::BotName;
+use botd_domain::{BotName, MemoryRefusal};
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full};
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{Error, Tokens};
+use crate::{Error, Tokens, socket_credentials};
 
 /// How the client reaches the memory server.
 #[derive(Clone, Debug)]
@@ -134,7 +134,7 @@ impl Call {
 pub(crate) enum Caller<'a> {
     /// No one: capabilities, or a call made to see it refused.
     Nobody,
-    /// A bot: its name on the socket, its token over TCP.
+    /// A bot: its name and optional credential on the socket, its token over TCP.
     Agent(&'a BotName),
     /// The credential as it is sent, unchecked: the `Memory-Agent` value on
     /// the socket, the bearer token over TCP. For a check that sends one a
@@ -154,15 +154,25 @@ pub(crate) async fn send(route: &Route, caller: Caller<'_>, call: Call) -> Resul
     match route {
         Route::Socket(path) => {
             request = request.uri(call.path).header("host", "localhost");
-            match caller {
-                Caller::Nobody => {}
-                Caller::Agent(agent) => request = request.header("memory-agent", agent.as_str()),
-                Caller::Raw(value) => request = request.header("memory-agent", value),
-            }
+            let credential = match caller {
+                Caller::Nobody => None,
+                Caller::Agent(agent) => {
+                    request = request.header("memory-agent", agent.as_str());
+                    socket_credentials::for_agent(path, agent).await?
+                }
+                Caller::Raw(value) => {
+                    request = request.header("memory-agent", value);
+                    None
+                }
+            };
             let stream = tokio::net::UnixStream::connect(path)
                 .await
                 .map_err(|e| Error::Unavailable(format!("{}: {e}", path.display())))?;
-            exchange(stream, request, call.body).await
+            let scoped = credential.is_some();
+            if let Some(credential) = credential {
+                request = request.header("authorization", credential.for_peer(&stream)?);
+            }
+            exchange(stream, request, call.body, scoped).await
         }
         Route::Tcp {
             authority,
@@ -196,7 +206,7 @@ pub(crate) async fn send(route: &Route, caller: Caller<'_>, call: Call) -> Resul
             let stream = tokio::net::TcpStream::connect((host.as_str(), *port))
                 .await
                 .map_err(|e| Error::Unavailable(format!("{authority}: {e}")))?;
-            exchange(stream, request, call.body).await
+            exchange(stream, request, call.body, false).await
         }
     }
 }
@@ -205,6 +215,7 @@ async fn exchange(
     stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
     request: hyper::http::request::Builder,
     body: Option<Vec<u8>>,
+    scoped: bool,
 ) -> Result<Reply, Error> {
     let unavailable = |e: &dyn std::fmt::Display| Error::Unavailable(e.to_string());
     let request = match body {
@@ -222,14 +233,28 @@ async fn exchange(
     let driver = tokio::spawn(connection);
     let response = sender.send_request(request).await;
     let reply = async {
-        let response = response?;
+        let response = response.map_err(|e| unavailable(&e))?;
         let status = response.status();
-        let body = response.into_body().collect().await?.to_bytes();
-        Ok::<_, hyper::Error>(Reply { status, body })
+        // A denied write must never become retryable because the error
+        // body was cut short. Do not copy its contents into observations.
+        if scoped {
+            match status {
+                StatusCode::UNAUTHORIZED => return Err(Error::denied(MemoryRefusal::Unauthorized)),
+                StatusCode::FORBIDDEN => return Err(Error::denied(MemoryRefusal::Forbidden)),
+                _ => {}
+            }
+        }
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| unavailable(&e))?
+            .to_bytes();
+        Ok(Reply { status, body })
     }
     .await;
     driver.abort();
-    reply.map_err(|e| unavailable(&e))
+    reply
 }
 
 /// `s` with every byte but the unreserved ones percent-encoded, for a
@@ -280,6 +305,42 @@ mod tests {
         }
         let https = route("https://127.0.0.1:4673").unwrap_err();
         assert!(https.contains("HTTPS"), "{https}");
+    }
+
+    #[tokio::test]
+    async fn a_scoped_denial_does_not_wait_for_or_copy_the_error_body() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        for (status, code) in [
+            ("401 Unauthorized", MemoryRefusal::Unauthorized),
+            ("403 Forbidden", MemoryRefusal::Forbidden),
+        ] {
+            let (stream, mut server) = tokio::io::duplex(1024);
+            let request = Request::builder()
+                .uri("/v1/memories")
+                .header("host", "localhost");
+            let responder = async {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(server.read_u8().await.unwrap());
+                }
+                let partial = format!("HTTP/1.1 {status}\r\nContent-Length: 999\r\n\r\nprivate");
+                server.write_all(partial.as_bytes()).await.unwrap();
+            };
+            // Keep the connection open so reading the body would time out.
+            let call = exchange(stream, request, None, true);
+            let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                tokio::join!(call, responder)
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                result.err(),
+                Some(Error::Refused {
+                    code,
+                    message: "scoped memory access denied".to_owned(),
+                })
+            );
+        }
     }
 
     #[test]

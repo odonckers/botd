@@ -38,10 +38,17 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `curate_memory` | `bot`, `mind`, `call` | Passes a curation call to the memory server as the bot's agent. See [Curating memory](#curating-memory). |
 | `query_activity` | `query` | Reads the activity log as the connection's role: filtered rows or spans, one row in full, or read-only SQL. See [Reading the activity log](#reading-the-activity-log). |
 | `agent_command` | `tool`, `arguments` | An agent runs one of the commands of `botd` as the bot it runs for. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
-| `prune_activity` | `before` | Deletes the steps recorded before an instant, which is a duration ago, a date or an RFC 3339 instant, and the body files no step or event names any more. Never events. An operator only. See [Reading the activity log](#reading-the-activity-log). |
+| `prune_activity` | `before` | Deletes the steps recorded before an instant, which is a duration ago, a date or an RFC 3339 instant, and the body files no step or event names any more. Never events. A local operator only. See [Reading the activity log](#reading-the-activity-log). |
 | `report_presence` | `presence`, `viewing` (optional) | Tells the server whether this front end is in use. See [Wire notifications](./notifications.md#presence). |
 | `register_notifier` | `events` (optional) | Registers the connection to receive notifications when no front end is in use. See [Wire notifications](./notifications.md#notifier-registration). |
 | `unregister_notifier` | | Ends the registration. |
+| `run_proposal` | `reviewed`, `model` | Local operator approves one [reviewed text run](./tcp.md#reviewed-text-runs) for the exact submitted proposal. |
+| `release_proposal` | `reviewed` | Local operator approves delivery of the exact completed answer. |
+| `read_proposal_answer` | `command`, `bot` | Only the original guest device may fetch a released answer. |
+| `grant_proposal` | `command`, `device`, `person`, `bot` | Reserve one [proposal](./tcp.md#single-use-task-proposals). Local operator only. |
+| `read_proposal`, `revoke_proposal` | `command` | Inspect or permanently close a slot. Local operator only. |
+| `propose_task` | `command`, `bot`, `prompt` | Submit untrusted text as the authorized guest. Never starts work. |
+| `create_guest_code` | `person`, `bots`, `expires_at`, optional `label` | Local operator only. Creates a [directory guest invitation](./tcp.md#directory-guests). |
 | `create_pairing_code` | `role` (optional), `label` (optional) | Makes a one-time code a device pairs with over TCP. An operator only. See [Wire over TCP](./tcp.md#create_pairing_code). |
 | `list_devices` | | Lists the paired devices. An operator or an observer. See [Wire over TCP](./tcp.md#list_devices). |
 | `revoke_device` | `device` | Forgets a device and closes its connections. An operator only. See [Wire over TCP](./tcp.md#revoke_device). |
@@ -175,6 +182,8 @@ The server rejects an answer, and keeps the rejection: `no_such_decision` when t
 
 ### Reading the activity log
 
+Only the local operator may query the full log or prune it. Paired connections cannot query or prune the log. Agents on the local socket retain their scoped queries.
+
 ```json
 {"type":"request","id":9,"body":{"method":"query_activity","query":{"by":"filter","kind":["tool.*"],"since":"2h","grep":"cargo","limit":50}}}
 {"type":"request","id":10,"body":{"method":"query_activity","query":{"by":"show","id":"3f2a9c01"}}}
@@ -182,7 +191,7 @@ The server rejects an answer, and keeps the rejection: `no_such_decision` when t
 {"type":"request","id":12,"body":{"method":"prune_activity","before":"2026-01-01"}}
 ```
 
-The server answers as the connection's role. An operator reads everything. An agent reads only the rows of its own session, or of its own bot and the bots it oversees. The [activity log](../../commands.md#botd-log) describes the rows and what the commands print. `query.by` names the form:
+The server answers as the connection's role. A local operator reads everything. An agent reads only the rows of its own session, or of its own bot and the bots it oversees. The [activity log](../../commands.md#botd-log) describes the rows and what the commands print. `query.by` names the form:
 
 | `by` | Fields | What it asks |
 | --- | --- | --- |
@@ -217,7 +226,7 @@ The answer is an `activity` response. Its `answer.answer` names the shape:
 
 Times in an answer are RFC 3339 in UTC, to the microsecond, as `2026-06-01T10:00:01.123456Z`. Every statement runs in a read-only transaction with a statement timeout of 10 seconds, and a `sql` statement returns at most 1000 rows. A statement that is not a `select`, `with`, `values` or `table` query, or that tries to write or to change its role, fails with `not_read_only` and nothing runs. One that runs past its timeout fails with `timed_out`. A filter or statement that does not parse fails with `invalid_query`, and the message says where. When the database cannot give a connection's role a login, the request fails with `log_unavailable`. So does an agent's request that finds eight questions from agents already waiting; asking again a moment later can succeed.
 
-An operator may send both requests. An observer may send neither. An agent may send `query_activity`, and the server answers as the role of the session the agent runs in; it fails with `forbidden` when the server cannot tell which session that is. An agent cannot send `prune_activity`. The `pruned` response says how many steps `prune_activity` deleted.
+A local operator may send both requests. An observer may send neither. An agent may send `query_activity`, and the server answers as the role of the session the agent runs in; it fails with `forbidden` when the server cannot tell which session that is. An agent cannot send `prune_activity`. The `pruned` response says how many steps `prune_activity` deleted.
 
 ### credit
 
@@ -262,7 +271,10 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
 | `command_result` | `agent_command` | `result`, what the tool answered. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 | `presence_reported`, `notifier_registered`, `notifier_unregistered` | `report_presence`, `register_notifier`, `unregister_notifier` | Nothing. |
-| `pairing_code` | `create_pairing_code` | `code`, `fingerprint`, `addresses`, `role`, `expires_at` and `notice`. See [Wire over TCP](./tcp.md#create_pairing_code). |
+| `proposal_answer` | `read_proposal_answer` | `command`, `bot`, `answer`. Treat the text as untrusted. |
+| `proposal` | `run_proposal`, `release_proposal`, `grant_proposal`, `read_proposal`, `revoke_proposal` | `proposal` contains command, device, person, bot, created_at, expires_at, submitted_at, revoked_at, prompt and optional run. A run contains model, started_at, finished_at, answer and released_at. Omit run before the first claim. Other unset values are null. Times are Unix milliseconds. |
+| `proposal_received` | `propose_task` | `command` only. Retry with identical bytes if the response is lost. |
+| `pairing_code` | `create_guest_code`, `create_pairing_code` | `code`, `fingerprint`, `addresses`, `role`, `expires_at` and `notice`. See [Wire over TCP](./tcp.md#create_pairing_code). |
 | `devices` | `list_devices` | `devices`, each paired device. See [Wire over TCP](./tcp.md#list_devices). |
 | `device_revoked` | `revoke_device` | `device`, and `closed`, how many of its connections were closed. |
 
@@ -316,7 +328,7 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 | `timed_out` | The query ran past its statement timeout and was cancelled. |
 | `unauthenticated` | On TCP, the hello carried no token, or one that is unknown or revoked. Sent after a fixed delay, without an `id`, and the connection closes. |
 | `invalid_code` | On TCP, the pairing proof matched no open code. Sent after a fixed delay, without an `id`, and the connection closes. |
-| `not_listening` | `create_pairing_code` on a server with no TCP listener: `[server] listen` is empty. |
+| `not_listening` | `create_guest_code` or `create_pairing_code` on a server with no TCP listener: `[server] listen` is empty. |
 | `no_such_device` | `revoke_device` named a device the server does not have. |
 | `log_unavailable` | The activity log cannot be read as the connection's role now: the database does not let botd make the role's login, or eight questions from agents are already waiting. |
 
@@ -351,7 +363,7 @@ The `task` of an entry of `decisions` or `agent_decisions` is the task the entry
 
 `task` on a thread summary is the id of the task a worker thread serves, and `parent` is the id of the thread that started it. Both are absent on a session and on a standing thread. A front end draws a task's thread tree from them: the threads whose `task` it is, each under its `parent`. A worker thread has `bot` as well, so a front end that lists sessions skips it. The `thread_created` event says it with a `role` of `{"type": "worker", "bot": id, "task": id, "parent": id}`. The thread stream also carries `inbox_queued` for an item that waits for the thread to read it and `inbox_dropped` for one that was given up, and a `turn_queued` that delivers an item names it in `carries`. An item in a thread snapshot's `inbox` that was given up has `dropped` set to true, and one that was not has no `dropped`. An item's `source` is `{"type":"task","task":id}`, `{"type":"capture","capture":id}` for a thought the person handed over, `{"type":"answer","decision":id}` for the person's answer to a decision, `{"type":"worker_result","task":id,"thread":id}`, `{"type":"message","from":id}`, `{"type":"task_order","task":id}` for a task that a task it waits on freed or let down, or `{"type":"restart"}`. The thread stream carries `decision_raised`, `decision_answered` and `decision_withdrawn` for the decisions the thread raised, and a thread snapshot lists them in `decisions`, each with its `state`, which is `open`, `answered` with the `answer`, or `withdrawn`. The `decision_answered` event is followed in the same batch by the `inbox_queued` that carries the answer to the thread. A client that meets a role it does not know reads it as `unknown`, a thread with no bot and no task that it does not list among sessions.
 
-A task summary is derived from the bot's and the task's threads' events, and is never written by a command. `phase` is `queued`, `working`, `done`, `failed` or `cancelled`. `doing` is the latest status line the bot reported while the task is open, and is absent before the first and once the task is finished. `parent` is the id of the task this one is a subtask of. `project` is the id of the project the task's worker threads run in, absent when the task has none. `open_decisions` is the number of entries of `decisions` and `agent_decisions` whose `task` is this task, and is zero once the task is done, failed or cancelled. `needs_user` is true when it is more than zero. `after` holds the task's links, as `submit_task` takes them, and `waiting_on` the links still holding it back: those whose task is not done, together with the start links of the task's parents. Both are absent when empty, and `waiting_on` is absent once the task has ended. `threads` holds the ids of the threads whose `task` it is, in the order they were created. `updated_at` is the time of the task's latest event or of the latest event of one of its threads. A worker's events move it without a `task_upserted` of their own: the shell sends the task again when the task's own record changes, or when any other field of the summary does.
+A task summary is derived from the bot's and the task's threads' events, and is never written by a command. `phase` is `queued`, `working`, `done`, `failed` or `cancelled`. `doing` is the latest status line the bot reported while the task is open, and is absent before the first and once the task is finished. `parent` is the id of the task this one is a subtask of. `project` is the id of the project the task's worker threads run in, absent when the task has none. `open_decisions` is the number of entries of `decisions` and `agent_decisions` whose `task` is this task, and is zero once the task is done, failed or cancelled. `needs_user` is true when it is more than zero. `after` holds the task's links, as `submit_task` takes them, and `waiting_on` the links still holding it back: those whose task is not done, together with the start links of the task's parents. Both are absent when empty, and `waiting_on` is absent once the task has ended. `threads` holds the ids of the threads whose `task` it is, in the order they were created. `updated_at` is the time of the task's latest event or of the latest event of one of its threads. The additive `journal_len` field counts entries in the task journal. Older senders omit it and readers default it to zero. An identical status repeated in the same millisecond still grows this count and produces a change. A worker's events move the timestamp without a `task_upserted` of their own: the shell sends the task again when the task's own record changes, or when any other field of the summary does.
 
 The shell's changes are `project_upserted`, `project_removed`, `thread_upserted`, `decision_opened`, `decision_closed`, `agent_decision_opened` (`decision`, the whole entry, which joins the end of `agent_decisions`), `agent_decision_closed` (`decision`, an id), `bot_upserted` (`bot`, the whole entry, which replaces any with its id), `bot_removed` (`bot`, an id), `task_upserted` (`task`, the whole entry, which replaces any with its id) and `task_removed` (`task`, an id). The server sends `task_removed` only when a task is archived, which no version of it does yet, but a front end folds it today. A bot is removed from the shell when its file is gone and its threads stay in `threads`. A change of a kind a client does not know folds as nothing.
 
@@ -426,3 +438,44 @@ Something waits on the person, or another event they asked to hear about happene
 ### heartbeat
 
 See [Wire framing](./framing.md#heartbeats).
+
+### Local peer task review
+
+Only a local operator can request these methods. Paired connections, observers and harness agents are forbidden. A local socket bridge has the same trust as its local process. This identifies a local account and does not establish independent human presence. Neither method initiates a handoff or executes work.
+
+* `review_peer_task` takes the full `task` ID. For a staged, live, queued handoff, return `peer_task_review` with `task`, a single-use `review` UUID, `from` (the ordered addresses beginning with the sender's person), `recipient`, optional remote `parent`, `title` and `brief`. Display all content as untrusted text. Keep it out of shell snapshots and notifications.
+* `decide_peer_task` takes `task`, `review` and a required boolean `approve`. Use only the same connection after inspecting this exact request. Replace the challenge on another review and invalidate it after one decision attempt, expiry, access change or disconnect. Recheck live authority and durable task state. Return `peer_task_decision` with `task` and `approved` only once the local decision is recorded. Never retry a decision automatically. A lost answer requires reconciliation.
+
+These decisions record operator intent only. No tool, model, memory, result disclosure or execution permission is conveyed.
+
+A decision storage failure returns `internal` with no work content. Its outcome is unknown. Check the local journal before taking any further action. A refusal before recording returns `forbidden`.
+
+### Reconciling a peer decision
+
+Use `read_peer_decision` with a full task UUID on a new or existing local operator connection. It reads the authenticated operator's own final journal entry. The `peer_decision_status` response contains only `task`, `review`, `approved` and `at` (Unix milliseconds). Compare the review UUID with the one shown before deciding to identify the exact answer. A different UUID identifies a different review of this task. No caller can supply the operator address. A missing or inaccessible record returns the same generic refusal as unavailable review. If the journal cannot be read reliably, report an unknown outcome. Absence or an error never establishes denial or permits a retry.
+
+This read neither creates nor spends a challenge. It works after restart without a live link and reveals no task content or current access. It does not permit dispatch. As with review, refuse all paired TCP, observer and agent connections.
+
+### Dispatch a child handoff from an active local task
+
+On a local operator connection only, `review_peer_send` takes two full UUIDs, `parent` (an open, directly submitted local task) and `command` (a stable caller-chosen identifier for one handoff). No request supplies a path, owner, bot chain, destination or work text. The server resolves these from its live directory, task attribution and owner-controlled sender profile. It returns `peer_send_review` with `parent`, `command`, a fresh `review` UUID and a locally formatted `summary`. Treat the summary as untrusted text. A matching local confirmation may instead return `peer_sent` with `parent`, `command` and the receiving `task` UUID. That response means queued only. Only a fresh review request may read a cached receipt. If another connection confirms the command first, refuse the outstanding send challenge.
+
+After explicit operator confirmation, `send_peer_task` supplies the same `parent`, `command` and `review`. Each connection holds at most one pending dispatch review. A new review replaces the prior challenge, even if the new request is refused. An attempt consumes the challenge even on mismatch. It expires after 60 seconds and cannot cross a reconnect. Refuse changed identity, scope, policy or work. Recheck the parent after authentication and before releasing the work. Return `peer_sent` only after the receipt is durable. A failure after dispatch begins leaves the outcome unconfirmed. Never automatically resend. Reconcile by reviewing the original pair again while the parent remains eligible. A closed parent does not authorize disclosure of cached receipts.
+
+### Live peer revocation
+
+Only the local Unix operator may request `revoke_peer_link`. Its fields are receiver_name, receiver_issuer, receiver_key, sender_name, sender_issuer, sender_key, enrollment and revision. Names and UUIDs are strings. Each key is a 32-element byte array containing the SHA-256 fingerprint. Revision is a positive integer. Both bindings and the enrollment version must match the attached receiver. Success returns `peer_link_revoked` with enrollment and revision. Refuse missing, stale or unauthorized targets generically. A lost response or internal error leaves the result uncertain. There is no automatic retry.
+
+### Scoped Unix memory curation
+
+When botd uses a scoped memory socket, only its local operator can curate through `curate_memory`, including reads. Use a current bot name and the bot mind. An unavailable or unbound identity returns a generic forbidden refusal before the store call. A successful record may show a stable UUID-based agent in its mind field. See [stable bot identities](../memory.md#stable-bot-identities-on-a-scoped-socket).
+
+### Directory guest invitation
+
+The local operator may request `create_guest_code` with `person` (canonical lowercase UUID string), `bots` (array of bot UUIDs), `expires_at` (exclusive access deadline, Unix milliseconds) and optional `label`. Return the usual pairing code with role `guest`. The shorter normal one-time code lifetime also applies. Reject guest in `create_pairing_code`. The device member address uses `guest-` followed by the person UUID at the issuing daemon. This address is administrative metadata only. See [directory guests](./tcp.md#directory-guests).
+
+### Refresh a confirmed peer handoff for review
+
+On one local owner connection, `review_peer_restage` supplies the original `parent`, `command` and confirmed receiver `task`. Return a `peer_send_review` challenge describing the exact saved content and confirmed task. The challenge belongs only to this operation. After explicit review, `restage_peer_task` takes those same three IDs plus the single-use `review` ID. Never substitute a send for a review refresh or accept a challenge across operations. Both operations share the one pending challenge per connection and the 60-second deadline.
+
+A `peer_restage_attempted` response echoes `parent`, `command` and `task` after a local write. It says nothing about remote state. When either endpoint lacks support, leave the receipt unchanged and check with the receiving owner. Never fall back to a new submission.

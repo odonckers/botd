@@ -18,6 +18,7 @@ mod driver;
 mod mcp;
 mod run;
 mod session;
+pub mod text;
 mod turn;
 
 use std::path::PathBuf;

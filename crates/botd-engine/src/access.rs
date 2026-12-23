@@ -28,6 +28,7 @@ use crate::{ActivityViewer, Engine};
 /// on what they do together.
 pub(crate) struct Directory {
     bots: Vec<BotDecl>,
+    broken: Vec<botd_domain::BotName>,
     tree: Tree,
     max_hops: Hops,
     held: Vec<AskStep>,
@@ -104,6 +105,7 @@ impl Directory {
             }
         }
         Self {
+            broken: config.broken.clone(),
             tree: tree_of(&bots),
             bots,
             max_hops: config.max_hops,
@@ -245,6 +247,36 @@ impl Directory {
             .count()
             == 1)
             .then_some(bot)
+    }
+
+    /// Resolve only a healthy, live identity. Implicit bot IDs are derived
+    /// from the file name (UUID version 5) and may be reused by its next occupant.
+    pub(crate) fn stable_target(&self, id: BotId) -> Option<&BotDecl> {
+        let uuid = id.as_uuid();
+        let bot = self.unique(id)?;
+        (uuid.get_variant() == uuid::Variant::RFC4122
+            && matches!(uuid.get_version_num(), 4 | 7)
+            && !self.broken.contains(&bot.name))
+        .then_some(bot)
+    }
+
+    pub(crate) fn memory_agent(
+        &self,
+        id: BotId,
+        name: &botd_domain::BotName,
+    ) -> Option<botd_domain::BotName> {
+        if &self.stable_target(id)?.name != name {
+            return None;
+        }
+        let uuid = id.as_uuid();
+        botd_domain::BotName::new(&format!("bot-{uuid}")).ok()
+    }
+
+    /// A fallback declaration from a broken file is not a live peer grant.
+    pub(crate) fn peer_target(&self, id: BotId, name: &str) -> bool {
+        self.unique(id).is_some_and(|bot| {
+            !bot.internal() && bot.name.as_str() == name && !self.broken.contains(&bot.name)
+        })
     }
 
     pub(crate) fn human_target(&self, id: BotId) -> bool {
@@ -897,3 +929,6 @@ mod tests {
         assert!(no_one.contains("does not reach `mid`"), "{no_one}");
     }
 }
+
+#[cfg(test)]
+mod memory_tests;

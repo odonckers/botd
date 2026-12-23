@@ -36,6 +36,14 @@ pub(crate) mod sealed {
         fn stream_id(&self) -> StreamId;
         fn version(&self) -> StreamVersion;
         fn fold(&mut self, event: &Self::Event, at: Timestamp) -> Result<(), Ignored>;
+        fn bind_peer(
+            &mut self,
+            _task: botd_domain::TaskId,
+            _command: botd_domain::CommandId,
+            _hops: botd_domain::Hops,
+        ) -> Result<(), StoreError> {
+            Err(StoreError::corrupt("peer task outside a bot stream"))
+        }
         fn wrap(&self, event: Self::Event) -> Event;
         fn unwrap(event: Event) -> Option<Self::Event>;
         /// Writes the rows that events after version `since`, already
@@ -227,6 +235,16 @@ impl sealed::StreamState for BotStream {
 
     fn fold(&mut self, event: &BotEvent, at: Timestamp) -> Result<(), Ignored> {
         self.apply(event, at)
+    }
+
+    fn bind_peer(
+        &mut self,
+        task: botd_domain::TaskId,
+        command: botd_domain::CommandId,
+        hops: botd_domain::Hops,
+    ) -> Result<(), StoreError> {
+        self.bind_peer_task(task, command, hops)
+            .map_err(|_| StoreError::corrupt("inconsistent peer task"))
     }
 
     fn wrap(&self, event: BotEvent) -> Event {

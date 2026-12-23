@@ -225,6 +225,17 @@ impl Profile {
             .find(|(_, t)| t.id == id)
             .map(|(name, _)| name.clone())
     }
+    async fn stop_thread(&mut self, id: ThreadId) -> Result<()> {
+        let Some(native) = self.native(id) else {
+            return Ok(());
+        };
+        if let Some(turn) = self.routes.threads[&native].running {
+            self.interrupt(&native, turn, Duration::from_secs(5))
+                .await?;
+        }
+        self.routes.threads.remove(&native);
+        Ok(())
+    }
     async fn ensure(&mut self, r: EnsureThread) -> Result<NativeThreadRef> {
         check(&r.model, r.permission_mode)?;
         if !r.tools.is_all() {
@@ -340,24 +351,23 @@ async fn run(mut profile: Profile, mut commands: mpsc::UnboundedReceiver<Command
                 let _ = tx.send(result);
             }
             Command::Close(id, ack) => {
-                if sessions.len() == 1
-                    || profile
-                        .routes
-                        .threads
-                        .values()
-                        .any(|t| t.id == id && t.running.is_some())
-                {
+                // Keep siblings alive only after a confirmed stop. A failed
+                // interrupt leaves the shared server unsafe to reuse.
+                let retire = sessions.len() == 1 || profile.stop_thread(id).await.is_err();
+                if retire {
                     profile.retire().await;
-                    while let Some(event) = profile.routes.events.pop_front() {
-                        deliver(&sessions, event).await;
-                    }
                     commands.close();
-                    let _ = ack.send(());
-                    return;
+                }
+                // The interrupt may have read events for either session.
+                // Deliver them in order before dropping the closing sender.
+                while let Some(event) = profile.routes.events.pop_front() {
+                    deliver(&sessions, event).await;
                 }
                 sessions.remove(&id);
-                profile.routes.threads.retain(|_, t| t.id != id);
                 let _ = ack.send(());
+                if retire {
+                    return;
+                }
             }
         }
         if sessions.is_empty() {
@@ -366,3 +376,6 @@ async fn run(mut profile: Profile, mut commands: mpsc::UnboundedReceiver<Command
     }
     profile.retire().await;
 }
+
+#[cfg(test)]
+mod tests;

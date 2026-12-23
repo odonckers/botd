@@ -97,10 +97,30 @@ impl ReadModel {
                 if next(self.bots.get(bot).map(BotStream::version)) != recorded.version {
                     return ApplyOutcome::Gap;
                 }
-                self.bots
+                let stream = self
+                    .bots
                     .entry(*bot)
-                    .or_insert_with(|| BotStream::new(*bot))
-                    .apply(event, at)
+                    .or_insert_with(|| BotStream::new(*bot));
+                let applied = stream.apply(event, at);
+                if let (Ok(()), crate::BotEvent::TaskSubmitted { task, .. }, Some(origin)) = (
+                    &applied,
+                    event,
+                    recorded
+                        .origin
+                        .as_ref()
+                        .filter(|o| o.carries_foreign_work()),
+                ) {
+                    // The public log lacks the private receipt. Quarantine even
+                    // a short path and never authorize from this projection.
+                    let count = origin.on_behalf_of().len().saturating_sub(1).max(1);
+                    stream.bind_peer_task(
+                        *task,
+                        recorded.command,
+                        crate::Hops::new(u32::try_from(count).unwrap_or(u32::MAX)),
+                    )
+                } else {
+                    applied
+                }
             }
         };
         self.sequence = Some(recorded.sequence);

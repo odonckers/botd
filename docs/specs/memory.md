@@ -20,14 +20,16 @@ The protocol is HTTP/1.1 with JSON bodies (`content-type: application/json`). It
 
 | Way in | Who is calling | Rules |
 | --- | --- | --- |
-| A Unix socket | The `Memory-Agent` header names the agent. | The socket must be readable and writable by its owner only. The server trusts every caller, so it needs no token. |
+| A Unix socket | The kernel identifies the connecting user. The `Memory-Agent` header names the agent. | The socket must be readable and writable by its owner only. Only peers with the server's effective UID may connect. No bearer token is required. |
 | TCP | A bearer token in `Authorization`, one per agent. | HTTPS, unless the host is a loopback address (`127.0.0.1`, `::1` or `localhost`). |
 
 An agent name is 1 to 64 characters of lowercase ASCII letters, digits and `-`. The name `person` is reserved for the person's mind.
 
 A request with no agent, or with a name that breaks this rule, is answered `400`. Over TCP, a missing or unknown token is answered `401`.
 
-On the socket, `Memory-Agent` names an agent; it does not prove who is calling. Anyone who can open the socket, an agent running as the same user among them, can act as any agent and on every mind, just as it could edit the server's files.
+On every accepted Unix connection, check the kernel peer credentials before reading any bytes. Close the connection without an HTTP response if the peer UID is unavailable or differs from the server's effective UID. This applies even to observers requesting capabilities without an agent header.
+
+The UID check identifies the local account. Any process running under that account can still choose the `Memory-Agent` header and act as any agent. Separate users and agents that do not trust one another need a stronger authorization boundary.
 
 ## Errors
 
@@ -43,7 +45,7 @@ Every error answer has this body:
 | 401 | `unauthorized` | Over TCP, no token or an unknown one. |
 | 403 | `forbidden` | The agent may not make this call. |
 | 404 | `not_found` | No such memory, mind or route. |
-| 409 | `conflict` | An import holds two files with one id. |
+| 409 | `conflict` | An import holds two files with one id, or a forget request targets an id held by more than one file in the same mind. |
 | 501 | `unsupported` | The server knows the route but does not offer the call. It also leaves the call out of its capabilities. |
 
 `message` is one sentence for a person. A client shows it as it is.
@@ -159,7 +161,9 @@ Pins a memory, so it stands in every priming of the agent, or lets it go. Answer
 
 ### `DELETE /v1/memories/{id}`
 
-Forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice; botd-mem keeps the file in a `forgotten/` folder.
+If several active files in the target mind have the requested memory id, botd-mem returns `409 conflict` without moving any file. Resolve the duplicates before retrying. A matching id in a different mind does not cause a conflict.
+
+On success this call forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice; botd-mem keeps the file in a `forgotten/` folder.
 
 ### `GET /v1/export`
 
@@ -221,5 +225,31 @@ A server may know more source types. One it does not know is refused with `400`.
 
 - Before each turn of a bot's thread, botd asks for a priming as the bot and puts its texts ahead of the prompt, as Priming says a harness must.
 - After the turn, botd records it with `remember` as an `episode`, `source_type = "conversation"`, with the priming's `decision_id` and the cited refs in `payload`.
+- A reply that uses memory should end with a line such as `Memories used: 0193a1b2, 0193a1b304`. Copy each complete ref from the current priming. A ref can be longer than eight characters. Omit the line when no memory informed the answer.
+- botd reads this list only at the end of the last assistant message. It also accepts a list after a completed sentence on the final line. The list contains lowercase hexadecimal refs separated by commas or spaces, with an optional final period. Earlier mentions, quoted examples and malformed lists do not count. Only exact matches in this turn's priming count, once each in citation order. Sending an item to the model does not establish that the answer used it.
 - `botd memory` sends curation calls through botd, which passes them to the memory server as the named bot. botd never reads a memory server's files.
 - botd reads `memory.server` once at start. See [Configuration](../configuration.md).
+
+## Scoped Unix credentials, version 1
+
+For a service with separate agent credentials set `BOTD_MEM_ACCESS_FILE` to an absolute policy file path before binding. Keep this setting in the service definition across restarts. An unset variable retains the existing single-owner protocol. An empty, missing or invalid configured file must fail closed. The local UID check still applies. GET /v1/capabilities remains available without a token and carries no memory.
+
+The private JSON document has exactly `version` (1) and `grants` (an array). Each grant contains exactly `agent`, `token_sha256`, `expires` and `calls`. Use a unique non-person agent name and a unique lowercase SHA-256 digest of the exact ASCII bearer string. Generate 32 random bytes for each token and encode them as 64 lowercase hexadecimal characters. Expiry is exclusive Unix time in milliseconds. Grant only the required operations from `list`, `read`, `edit`, `forget`, `pin`, `export`, `import`, `remember` and `prime_with_person`. The last explicitly permits priming from both the agent and person stores. This version has no agent-only priming. Direct operations on the person or another agent are always forbidden.
+
+Every data request requires one Memory-Agent and one Authorization header containing Bearer and the matching token. Reject ambiguous credentials. Recheck policy after collecting a request body and before authorizing a store operation, including on persistent connections. A replacement applies to the next authorization. It cannot recall an already authorized operation. Return generic authorization failures without disclosing other agents, records or credentials. Audit authorization decisions without tokens or memory content.
+
+For a client set `BOTD_MEM_SOCKET_CREDENTIALS` to the absolute path of a private JSON document with exactly `version` (1), `socket` (the absolute destination path) and `tokens` (an array of objects with exactly `agent` and `token`). Only send a credential on its configured socket to a matching kernel user ID. Refuse invalid configuration and absent credentials for agent requests. Never forward these tokens over TCP. Keep the client credentials, policy and memory files inaccessible to untrusted processes. Processes with filesystem access to the owner's data remain inside that owner's trust boundary.
+
+Use regular, owner-controlled, single-link mode 0600 files up to 1 MiB. Replace atomically. Duplicate agent names, tokens or operations invalidate the document. An empty grant array withdraws all data permissions.
+
+## Stable bot identities on a scoped socket
+
+When BOTD_MEM_SOCKET_CREDENTIALS is set and memory uses a Unix socket, botd derives the protocol agent and storage mind from the bot UUID. The exact spelling is `bot-` followed by the canonical lowercase hyphenated UUID. Use matching agent strings in the client and server documents. Require an explicitly provisioned RFC UUID version 4 or 7. Name-derived IDs, missing or ambiguous declarations and fallback declarations from broken files cannot authorize scoped memory. The generic memory protocol still accepts independent agents by name.
+
+Curation through botd requires the local owner and a unique, current non-internal bot declaration. The request names that bot by its current display name. Resolve it in the active directory and never interpret a caller-supplied name as a storage key. Priming uses the selected bot's ID. Remembering, including recovery after restart, uses the standing thread's bot ID. A rename preserves the storage mind. A replacement with the same name needs its own credentials and starts in a separate mind. The activity steps retain the resolved UUID even if the name changes during the request.
+
+Never retry using a display name when a UUID grant is absent. Old name-based files and grants remain separate. Before using this mode, review any existing data under the reserved UUID labels and choose a fresh, private service profile. No implicit migration occurs. Unscoped Unix and TCP routing keep their existing agent naming rules.
+
+For an authenticated Unix request, a 401 or 403 status is conclusive even with a missing, truncated or contradictory response body. Discard the body before logging the refusal.
+
+A scoped Unix authorization refusal on an automatic remember ends that attempt. Commit the generic denial to the activity log before settling the effect. If the process stops before that audit commit, recovery reports an unknown outcome. A recovery decision is distinct from the original refusal. Restoring the grant must not replay a settled refusal. This rule also covers unavailable local credentials reported as unauthorized. Before sending, botd marks a scoped write as having an unknown outcome in the pending effect. A reported transport failure clears that marker before retry. Recovery retires a marked write without resending, even if the grant or socket configuration changed. Check the memory store and task history before manually recovering any missing episode. A crash before dispatch can leave the episode absent, and a crash after a successful write can leave it present. Earlier unmarked effects lack this protection. Do not downgrade with pending writes. Grant restoration does not erase an existing conversation or retract an earlier prime.
