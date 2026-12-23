@@ -27,6 +27,10 @@ impl Reviews {
         thread: ThreadId,
         outcome: &TurnOutcome,
     ) -> Result<()> {
+        if self.cancelling.remove(&thread).is_some() && !matches!(outcome, TurnOutcome::Interrupted)
+        {
+            return Err(invalid());
+        }
         // A successful turn must account for each approved command.
         if let Some((_, Decision::Accept)) = self.answered.remove(&thread)
             && matches!(outcome, TurnOutcome::Completed)
@@ -41,8 +45,14 @@ impl Reviews {
         thread: ThreadId,
         turn: TurnId,
         item: &Value,
-    ) -> Result<HarnessEvent> {
-        let (review, decision) = self.answered.remove(&thread).ok_or_else(invalid)?;
+    ) -> Result<Option<HarnessEvent>> {
+        let cancelled = self.cancelling.get_mut(&thread);
+        let interrupted = cancelled.is_some();
+        let (review, decision) = if let Some(pending) = cancelled {
+            (pending.take().ok_or_else(invalid)?, Decision::Decline)
+        } else {
+            self.answered.remove(&thread).ok_or_else(invalid)?
+        };
         let expected = &review.prompt.params;
         let actual: Completion = serde_json::from_value(item.clone()).map_err(|_| invalid())?;
         if turn != review.turn
@@ -56,6 +66,9 @@ impl Reviews {
             (Decision::Decline, "declined")
                 if actual.exit_code.is_none() && actual.aggregated_output.is_none() =>
             {
+                if interrupted {
+                    return Ok(None);
+                }
                 (ClosedStatus::Failed, None)
             }
             (Decision::Accept, "completed" | "failed") => {
@@ -74,7 +87,7 @@ impl Reviews {
             }
             _ => return Err(invalid()),
         };
-        Ok(HarnessEvent::Item {
+        Ok(Some(HarnessEvent::Item {
             thread,
             turn,
             item: ids::item(thread, turn, &actual.id),
@@ -82,6 +95,6 @@ impl Reviews {
                 command: actual.command,
             },
             outcome: Some(ItemOutcome { status, result }),
-        })
+        }))
     }
 }

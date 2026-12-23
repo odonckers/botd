@@ -184,8 +184,8 @@ impl Routes {
                 match identity(&item["type"])? {
                     "userMessage" | "reasoning" => return Ok(()),
                     "commandExecution" => {
-                        let event = self.commands.result(thread, turn, item)?;
-                        self.events.push_back(event);
+                        self.events
+                            .extend(self.commands.result(thread, turn, item)?);
                         return Ok(());
                     }
                     "dynamicToolCall" => return self.finish_read(thread, turn, item),
@@ -335,6 +335,9 @@ impl Profile {
     }
 
     async fn create(&mut self, id: ThreadId, ephemeral: bool) -> Result<String> {
+        if self.command_root().is_some() && (ephemeral || self.restriction.sample.is_some()) {
+            return Err(invalid());
+        }
         let mut params = self.settings(ephemeral);
         if ephemeral {
             params["isolatedDynamicTools"] = json!(true);
@@ -353,11 +356,26 @@ impl Profile {
         self.bind_new(id, params).await
     }
 
+    fn command_root(&self) -> Option<&str> {
+        self.restriction
+            .command_limit
+            .map(|_| self.restriction.home())
+    }
+
+    fn environments(&self) -> Value {
+        match self.command_root() {
+            Some(root) => {
+                json!([{"environmentId":"local","cwd":root,"runtimeWorkspaceRoots":[root]}])
+            }
+            None => json!([]),
+        }
+    }
+
     fn settings(&self, ephemeral: bool) -> Value {
         json!({
             "cwd":self.restriction.home(),"model":"gpt-5.4","ephemeral":ephemeral,
             "approvalPolicy":"untrusted","approvalsReviewer":"user",
-            "sandbox":"read-only","environments":[]
+            "sandbox":"read-only","environments":self.environments()
         })
     }
 
@@ -372,8 +390,12 @@ impl Profile {
             id: request_id,
             thread: native.into(),
         };
-        self.routes
-            .bind(id, guard.finish(&raw).ok_or_else(invalid)?)
+        self.routes.bind(
+            id,
+            guard
+                .finish_at(&raw, self.command_root())
+                .ok_or_else(invalid)?,
+        )
     }
 
     async fn resume(&mut self, id: ThreadId, native: &str) -> Result<String> {
@@ -382,7 +404,11 @@ impl Profile {
         }
         let (guard, frame) = Resume::request(self.id + 1, native).ok_or_else(invalid)?;
         let raw = self.exchange(frame).await?;
-        let thread = guard.checked(&raw).ok_or_else(invalid)?;
+        if let Some(root) = self.command_root() {
+            let connection = guard.finish_at(&raw, Some(root)).ok_or_else(invalid)?;
+            return self.routes.bind(id, connection);
+        }
+        let thread = guard.checked(&raw).ok_or_else(invalid)?.thread;
         let connection = match thread.environments.as_slice() {
             [] => guard.finish(&raw),
             [
@@ -422,7 +448,7 @@ impl Profile {
         let reply = self
             .call(
                 "turn/start",
-                json!({"threadId":native,"environments":[],"input":[{"type":"text","text":text}]}),
+                json!({"threadId":native,"environments": self.environments(),"input":[{"type":"text","text":text}]}),
             )
             .await?;
         if let Err(err) = self.routes.start(native, turn, &reply["result"]["turn"]) {
@@ -474,6 +500,9 @@ impl Profile {
             return self.cancel_read(route.id, turn).await;
         }
         let params = json!({"threadId":native,"turnId":actual});
+        self.routes
+            .commands
+            .interrupt(route.id, &mut self.routes.events);
         let stop = async {
             self.call("turn/interrupt", params).await?;
             while self.routes.threads[native].running.is_some() {
