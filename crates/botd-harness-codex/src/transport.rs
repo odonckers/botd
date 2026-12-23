@@ -65,6 +65,7 @@ fn parse(line: &str) -> Result<Frame, HarnessError> {
 enum Mode<'a> {
     Ordinary,
     Commands,
+    Interrupt,
     Fixture(&'a str, &'a str),
     Pending,
 }
@@ -131,9 +132,10 @@ impl Session {
                 self.waiting = false;
             }
             Frame::Request { method, .. } | Frame::TextRequest { method, .. }
-                if matches!(context, Mode::Commands)
-                    && !self.waiting
-                    && method == "item/commandExecution/requestApproval" => {}
+                if matches!(
+                    (&context, self.waiting),
+                    (Mode::Commands, false) | (Mode::Interrupt, true)
+                ) && method == "item/commandExecution/requestApproval" => {}
             Frame::Request { .. } if !self.waiting => {
                 let Mode::Fixture(thread, turn) = context else {
                     return Err(invalid());
@@ -210,6 +212,12 @@ impl Transport {
 
     pub(crate) async fn receive_command(&mut self) -> Result<String, HarnessError> {
         self.receive_frame(Mode::Commands).await
+    }
+
+    // A sibling thread can request review while an interrupt is in flight.
+    // Reading it must leave the outstanding client request intact.
+    pub(crate) async fn receive_interrupt(&mut self) -> Result<String, HarnessError> {
+        self.receive_frame(Mode::Interrupt).await
     }
 
     pub(crate) async fn receive_pending(&mut self) -> Result<String, HarnessError> {

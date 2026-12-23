@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   native:
+    name: Native Codex (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
@@ -57,6 +58,8 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+      - name: Check the adapter including concurrent command reviews
+        run: cargo test --locked -p botd-harness-codex --lib
       - name: Verify sandbox confinement before exercising the adapter
         run: |
           cargo test --locked -p botd-harness-codex --lib -- --ignored --exact \
