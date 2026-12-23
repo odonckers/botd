@@ -18,6 +18,7 @@ use tokio_rustls::{TlsAcceptor, TlsConnector, client, server};
 use super::{Binding, Registry, Session};
 mod handoff;
 mod ingress;
+mod result;
 pub(super) use handoff::now;
 pub use handoff::{Handoff, Incoming, Pending, PreparedReply, Review, WorkerReview};
 pub use ingress::{Ingress, ReceiptEvent};

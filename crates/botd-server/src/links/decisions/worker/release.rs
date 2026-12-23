@@ -30,6 +30,18 @@ pub struct ResultOffer {
 /// One attempt, lost on drop or an uncertain outcome.
 pub struct WorkerRelease(ResultOffer);
 
+pub(in crate::links) fn check_summary(text: &str) -> Result<(), PeerError> {
+    if text.len() > 16_384
+        || text.trim().is_empty()
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return Err(PeerError::Conflict);
+    }
+    Ok(())
+}
+
 impl WorkerStart {
     /// Opt in via `returning_worker_review` before dispatch. Only a successful
     /// adapter call may propose a bounded summary, never its logs or credentials.
@@ -39,19 +51,12 @@ impl WorkerStart {
         by: &Origin,
         adapter: impl AsyncFnOnce(WorkerJob<'_>) -> Result<String, PeerError>,
     ) -> Result<ResultOffer, PeerError> {
-        if !self.0.can_return {
+        if self.0.returns.is_none() {
             return Err(Denial::LinkAccess.into());
         }
         let (worker, result) = self.execute(engine, by, adapter).await?;
         let text = result?;
-        if text.len() > 16_384
-            || text.trim().is_empty()
-            || text
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-        {
-            return Err(PeerError::Conflict);
-        }
+        check_summary(&text)?;
         let offer = ResultOffer {
             worker,
             text,
@@ -157,6 +162,22 @@ impl Decisions {
 }
 
 impl WorkerRelease {
+    // Always authenticate on the same live registry as the worker review.
+    pub(in crate::links) fn registry(
+        &self,
+    ) -> Result<&std::sync::Mutex<crate::links::Registry>, PeerError> {
+        self.0.worker.returns.as_deref().ok_or(PeerError::Conflict)
+    }
+
+    pub(in crate::links) async fn approved(
+        &self,
+        engine: &Engine,
+        by: &Origin,
+    ) -> Result<(&botd_engine::PeerTask, WorkerSummary<'_>), PeerError> {
+        self.0.refresh(engine, by).await?;
+        Ok((self.0.worker.current()?, self.0.preview(by)?))
+    }
+
     /// Hand the exact reviewed summary to a trusted local adapter once. It
     /// must use the original pinned route and parent, and never queue retries.
     pub async fn deliver(
@@ -194,7 +215,7 @@ impl WorkerRelease {
         let attempt = async {
             self.0.refresh(engine, by).await?;
             let request = self.0.worker.current()?;
-            let generation = intake.reserve(request, self.0.worker.id, id).await?;
+            let generation = intake.reserve(request, self.0.worker.id, id, None).await?;
             tracing::info!(%task,%id,"peer result intake reserved");
             self.0.refresh(engine, by).await?;
             intake

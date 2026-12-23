@@ -1,6 +1,7 @@
 //! Final local owner decisions on verified peer submissions. This is a
 //! blocking, private journal. A recorded approval cannot dispatch work.
 mod worker;
+pub(in crate::links) use worker::check_summary;
 pub use worker::{ResultOffer, WorkerJob, WorkerOffer, WorkerRelease, WorkerStart, WorkerSummary};
 
 use std::collections::HashSet;
