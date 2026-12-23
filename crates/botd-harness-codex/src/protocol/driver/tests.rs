@@ -15,7 +15,7 @@ fn sign_in_is_never_started_automatically() {
     assert!(check_account(&unexpected.to_string(), 2).is_err());
 }
 
-fn running() -> Routes {
+pub(super) fn running() -> Routes {
     let mut routes = Routes::default();
     for (name, id) in [("first", THREAD), ("second", ThreadId::from_u128(3))] {
         let (guard, _) = Resume::request(1, name).unwrap();

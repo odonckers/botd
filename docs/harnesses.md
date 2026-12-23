@@ -343,7 +343,9 @@ botd supports the Claude Code versions it was checked against and refuses newer 
 
 ## Codex
 
-> **Planned for milestone 8.** The `codex` harness, which runs `codex app-server`, is not built yet. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+The native `codex` profile is still unavailable in `botd serve`. The offline tests use a pinned Codex App Server with a disposable home and a local scripted provider. They do not require an account.
+
+In those tests, threads share one App Server per profile. Closing an active session while another session is open interrupts only the closing thread. The adapter waits for Codex to confirm that the turn ended. If it cannot confirm the stop, it shuts down the server and reports each unfinished turn as failed so the caller can retry. Closing the last session stops the server.
 
 ## pi
 
