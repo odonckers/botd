@@ -3,7 +3,7 @@ pub(crate) mod dispatch;
 use super::outbox::Outbox;
 use super::profile::{key_pair, read, strict};
 use super::transport::{Endpoint, Handoff, Remote, now};
-use super::{Binding, invalid, private};
+use super::{Binding, Version, invalid, private};
 use botd_config::{Config, XdgPaths, bots, value::ContactMode};
 use botd_domain::federation::{Action, Actor, Attempt, Grant, Policy, Route, Scope, Subject};
 use botd_domain::{CommandId, Hops, TaskId};
@@ -30,6 +30,17 @@ struct Settings {
     enrollment: Uuid,
     revision: NonZeroU64,
     eligible: Vec<Actor>,
+    link: Grant,
+    bot: Grant,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<ResultSettings>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ResultSettings {
+    enrollment: Uuid,
+    revision: NonZeroU64,
     link: Grant,
     bot: Grant,
 }
@@ -80,6 +91,7 @@ pub struct Sender {
     command: CommandId,
     work: Handoff,
     retry: bool,
+    result: Option<Version>,
 }
 
 impl Sender {
@@ -108,8 +120,10 @@ impl Sender {
         root.try_lock()?;
         let snapshot = read(&root, "sender.json")?;
         let settings: Settings = super::profile::decode(&snapshot)?;
-        if settings.version != 1
-            || settings.connect.port() == 0
+        if !matches!(
+            (settings.version, &settings.result),
+            (1, None) | (2, Some(_))
+        ) || settings.connect.port() == 0
             || !settings.connect.ip().is_loopback()
             || settings.local != strict::<Binding>(&root, "identity.json")?
             || !settings.local.valid()
@@ -118,7 +132,7 @@ impl Sender {
         {
             return Err(invalid("invalid sender profile or binding"));
         }
-        let policy = Policy {
+        let mut policy = Policy {
             route: Route {
                 from: settings.local.authority(),
                 to: settings.receiver.authority(),
@@ -130,6 +144,29 @@ impl Sender {
             eligible: settings.eligible,
             link: vec![settings.link],
             bot: vec![settings.bot],
+        };
+        let result = if let Some(result) = settings.result {
+            let mut scope = policy.link[0].scope.clone();
+            scope.action = Action::AcceptResult;
+            if parent.is_none()
+                || result.enrollment.is_nil()
+                || result.link.scope != scope
+                || result.bot.scope != scope
+            {
+                return Err(invalid("invalid parent or result grants"));
+            }
+            // Transport checks HandOff again after TLS. A result-bound
+            // dispatch must also stop if either return permission expired.
+            policy.link[0].expires = policy.link[0].expires.min(result.link.expires);
+            policy.bot[0].expires = policy.bot[0].expires.min(result.bot.expires);
+            policy.link.push(result.link);
+            policy.bot.push(result.bot);
+            Some(Version {
+                enrollment: result.enrollment,
+                revision: result.revision,
+            })
+        } else {
+            None
         };
         let scope = &policy.link[0].scope;
         check_sender(paths, config, &policy.route, scope)?;
@@ -160,11 +197,16 @@ impl Sender {
             command,
             work,
             retry,
+            result,
         };
         if sender.confirmed()?.is_none() {
+            let attempt = Self::attempt(&sender.policy, sender.command)?;
+            sender
+                .outbox
+                .check_dispatch(&sender.policy, &attempt, sender.result)?;
             sender
                 .policy
-                .admit(&Self::attempt(&sender.policy, sender.command)?)
+                .admit(&attempt)
                 .map_err(|_| invalid("sender policy refuses handoff"))?;
         }
         Ok(sender)
@@ -188,7 +230,8 @@ impl Sender {
     }
 
     pub fn review(&self) -> String {
-        let kind = if let Ok(Some(_)) = self.confirmed() {
+        let confirmed = self.confirmed();
+        let kind = if let Ok(Some(_)) = confirmed {
             "Request local review of the original confirmed handoff"
         } else if self.retry {
             "Reauthorize original pending handoff"
@@ -201,6 +244,13 @@ impl Sender {
             "{kind}\nCommand: {}\nEndpoint: {}\nEnrollment: {} revision {}\n",
             self.command, self.addr, policy.enrollment, policy.revision
         );
+        if let Some(result) = self.result.filter(|_| matches!(confirmed, Ok(None))) {
+            let _ = writeln!(
+                text,
+                "AcceptResult: receiver enrollment {} revision {} (pin only, no result requested)",
+                result.enrollment, result.revision
+            );
+        }
         for (label, authority) in [
             ("Sender", &policy.route.from),
             ("Receiver", &policy.route.to),
@@ -295,6 +345,9 @@ impl Sender {
         if restage.is_none() {
             if self.retry {
                 self.outbox.reauthorize(policy, &attempt, &self.work)?;
+            } else if let Some(receiver) = self.result {
+                self.outbox
+                    .enqueue_for_result(policy, &attempt, &self.work, receiver)?;
             } else {
                 self.outbox.enqueue(policy, &attempt, &self.work)?;
             }

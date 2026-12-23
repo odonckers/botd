@@ -200,3 +200,107 @@ async fn a_second_connection_can_review_when_an_in_flight_send_releases_the_outb
     assert!(!fresh.summary().contains(&a.to_string()));
     held::stop(served).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dispatch_pins_the_reviewed_receiver_before_connecting_and_refuses_a_changed_retry() {
+    use botd_client::domain::CommandId;
+    use botd_client::{Client, ConnectOptions, PeerSend, Route};
+    use botd_config::Location;
+    use serde_json::{Value, json};
+    use std::fs;
+    use tokio::net::TcpListener;
+    use tokio::time::timeout;
+    use uuid::Uuid;
+
+    let home = support::Home::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sender = sender_profile(&home, listener.local_addr().unwrap());
+    let path = sender.join("sender.json");
+    let plain: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut grants = plain["link"].clone();
+    grants["scope"]["action"] = json!("AcceptResult");
+    let receiver = Uuid::now_v7();
+    let mut profile = plain.clone();
+    profile["version"] = json!(2);
+    profile["result"] = json!({
+        "enrollment": receiver, "revision": 7, "link": grants, "bot": grants
+    });
+    let write = |value: &Value| fs::write(&path, value.to_string()).unwrap();
+    write(&profile);
+    let served = held::serve_with(&home, |server, config| {
+        server.peer_sender(&sender, config).unwrap();
+    })
+    .await;
+    let parent = held::run(&home, &["--bot", "chief", "Check this build."]);
+    let client = Client::connect(ConnectOptions {
+        routes: vec![Route::Socket(home.paths().path(Location::Socket))],
+        autostart: None,
+        name: "test".into(),
+    })
+    .await
+    .unwrap();
+    let command = CommandId::from_uuid(Uuid::now_v7());
+    let review = async || {
+        let PeerSend::Review(review) = client.review_peer_send(parent, command).await.unwrap()
+        else {
+            panic!("unexpected receipt")
+        };
+        assert!(review.summary().contains(&format!(
+            "AcceptResult: receiver enrollment {receiver} revision 7"
+        )));
+        review
+    };
+    let mut wrong_version = profile.clone();
+    wrong_version["version"] = json!(1);
+    let mut missing = plain.clone();
+    missing["version"] = json!(2);
+    let mut wrong_route = profile.clone();
+    wrong_route["result"]["bot"]["scope"]["bots"] = json!([]);
+    for invalid in [wrong_version, missing, wrong_route] {
+        write(&invalid);
+        assert!(client.review_peer_send(parent, command).await.is_err());
+    }
+    write(&profile);
+    let stale = review().await;
+    let mut changed = profile.clone();
+    changed["result"]["revision"] = json!(8);
+    write(&changed);
+    assert!(stale.send().await.is_err());
+    let journal = sender.join("outbox/outbox.json");
+    assert!(!journal.exists());
+    for field in ["link", "bot"] {
+        let mut expired = profile.clone();
+        expired["result"][field]["expires"] = json!(1);
+        write(&expired);
+        assert!(client.review_peer_send(parent, command).await.is_err());
+    }
+    write(&profile);
+    let sending = review().await.send();
+    tokio::pin!(sending);
+    let (socket, _) = tokio::select! {
+        result = &mut sending => panic!("delivery ended before connection: {result:?}"),
+        incoming = timeout(held::PATIENCE, listener.accept()) => incoming.unwrap().unwrap()
+    };
+    let bytes = fs::read(&journal).unwrap();
+    let saved: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        saved["entries"][0]["return_path"],
+        json!({
+            "enrollment": receiver, "revision": 7, "reservation": null
+        })
+    );
+    drop(socket);
+    assert!(timeout(held::PATIENCE, sending).await.unwrap().is_err());
+    let mut local_change = profile.clone();
+    local_change["revision"] = json!(2);
+    let mut rebound = profile.clone();
+    rebound["result"]["enrollment"] = json!(Uuid::now_v7());
+    for refused in [&changed, &plain, &local_change, &rebound] {
+        write(refused);
+        assert!(client.review_peer_send(parent, command).await.is_err());
+    }
+    write(&profile);
+    assert!(review().await.summary().contains("Reauthorize"));
+    assert_eq!(bytes, fs::read(&journal).unwrap());
+    held::stop(served).await;
+}

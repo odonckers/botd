@@ -56,6 +56,35 @@ pub(super) fn check_accept(policy: &Policy, a: &Attempt<'_>) -> io::Result<()> {
 }
 
 impl Outbox {
+    pub(in crate::links) fn check_dispatch(
+        &self,
+        policy: &Policy,
+        attempt: &Attempt<'_>,
+        receiver: Option<Version>,
+    ) -> io::Result<()> {
+        if receiver.is_some() {
+            check_accept(policy, attempt)?;
+        }
+        if let Some(entry) = self
+            .entries()?
+            .iter()
+            .find(|e| e.command == attempt.command)
+        {
+            let original = entry.return_path.as_ref().map(|path| Version {
+                enrollment: path.enrollment,
+                revision: path.revision,
+            });
+            if original != receiver
+                || (original.is_some()
+                    && (entry.enrollment != attempt.enrollment
+                        || entry.revision != attempt.revision))
+            {
+                return Err(invalid("pending result route changed"));
+            }
+        }
+        Ok(())
+    }
+
     /// The trusted operator pins the receiver version separately from the
     /// sender's local policy. This must happen before the first transmission.
     pub fn enqueue_for_result(
