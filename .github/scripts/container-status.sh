@@ -12,12 +12,11 @@ botd-mem serve &
 memory=$!
 botd serve &
 daemon=$!
-cleanup() {
+trap '
     kill -TERM "$daemon" "$memory" 2>/dev/null || true
     wait "$daemon" || true
     wait "$memory" || true
-}
-trap cleanup EXIT
+' EXIT
 
 for _ in {1..60}; do
     kill -0 "$daemon" "$memory"
