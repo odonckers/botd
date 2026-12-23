@@ -173,6 +173,35 @@ fn a_reply_cites_only_refs_the_priming_offered() {
 }
 
 #[test]
+fn a_mention_in_prose_or_an_earlier_line_is_not_a_citation() {
+    let offered = priming(&["0193a1b2"]);
+    for text in [
+        "Memories used: 0193a1b2\nThat was an example.",
+        "> Memories used: 0193a1b2",
+        "Do not write Memories used: 0193a1b2",
+        "Example: `Memories used: 0193a1b2`",
+        "Memories used: 0193a1b2 was not relevant",
+        "Memories used: 0193a1b2,",
+        "Memories used: 0193a1b2,,0193a1b2",
+        "Memories used: 0193a1b2/other",
+        "Memories used: 0193a1b2\nMemories used: 12345678",
+    ] {
+        assert!(cited(text, Some(&offered)).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_final_list_matches_whole_refs_in_first_use_order() {
+    let offered = priming(&["0193a1b2", "0193a1b304", "0193a1b305"]);
+    let text = "Answer.\r\nMemories used: 0193a1b305, 0193a1b3 0193a1b2, 0193a1b305.\r\n \n";
+    assert_eq!(cited(text, Some(&offered)), ["0193a1b305", "0193a1b2"]);
+    assert_eq!(
+        cited("Done. Memories used: 0193a1b304", Some(&offered)),
+        ["0193a1b304"]
+    );
+}
+
+#[test]
 fn a_turn_that_was_not_primed_cites_nothing() {
     assert_eq!(
         cited("Done. Memories used: 0193a1b2", None),

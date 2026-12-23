@@ -225,6 +225,8 @@ A server may know more source types. One it does not know is refused with `400`.
 
 - Before each turn of a bot's thread, botd asks for a priming as the bot and puts its texts ahead of the prompt, as Priming says a harness must.
 - After the turn, botd records it with `remember` as an `episode`, `source_type = "conversation"`, with the priming's `decision_id` and the cited refs in `payload`.
+- A reply that uses memory should end with a line such as `Memories used: 0193a1b2, 0193a1b304`. Copy each complete ref from the current priming. A ref can be longer than eight characters. Omit the line when no memory informed the answer.
+- botd reads this list only at the end of the last assistant message. It also accepts a list after a completed sentence on the final line. The list contains lowercase hexadecimal refs separated by commas or spaces, with an optional final period. Earlier mentions, quoted examples and malformed lists do not count. Only exact matches in this turn's priming count, once each in citation order. Sending an item to the model does not establish that the answer used it.
 - `botd memory` sends curation calls through botd, which passes them to the memory server as the named bot. botd never reads a memory server's files.
 - botd reads `memory.server` once at start. See [Configuration](../configuration.md).
 

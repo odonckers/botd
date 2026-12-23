@@ -281,6 +281,49 @@ async fn a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_progress_message_survives_without_crediting_an_unused_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let socket = dir.path().join("memory.sock");
+    let fake = FakeMemoryServer::start(&socket, &["prime", "remember"]);
+    fake.insert_pinned("chief", "fact", "The gate is green.");
+    let mut setup = memory_setup(&socket, BotsConfig::default());
+    setup.script = "
+started
+say Checking. Memories used: 01938a6e
+say The sum is four.
+complete
+"
+    .to_owned();
+    let (engine, _) = env.start_setup(setup).await;
+    let bot = chief(dir.path());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let thread = standing_of(&engine, bot.id).await.unwrap();
+
+    send_on(&engine, thread, command(1), 0, "Add two and two.").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    wait_no_pending_effects(&engine).await;
+    let state: ThreadStream = engine.read(move |r| r.load(thread)).await.unwrap();
+    let turn = state.thread().unwrap().turn(turn(0)).unwrap();
+    assert_eq!(turn.priming().unwrap().refs, ["01938a6e"]);
+
+    let episode = fake
+        .memories("chief")
+        .into_iter()
+        .find(|m| m.kind == "episode")
+        .unwrap();
+    assert!(
+        episode
+            .content
+            .contains("Checking. Memories used: 01938a6e")
+    );
+    assert!(episode.content.contains("The sum is four."));
+    assert_eq!(episode.payload["prime"], "d1");
+    assert_eq!(episode.payload["cited"], serde_json::json!([]));
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_steps_of_a_bots_thread_are_the_bots_by_id_and_its_threads_by_session() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
