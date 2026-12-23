@@ -36,7 +36,7 @@ COPY rust-toolchain.toml .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     rustup toolchain install \
     && cargo install --locked --root /out \
-        --git https://github.com/odonckers/botd-mem --rev 9384b0622912c66ce29a56624f559f9234c2c32c botd-mem
+        --git https://github.com/odonckers/botd-mem --rev 8db6e5b0c4679a0fc700726d7c51b6de881ec492 botd-mem
 
 FROM scratch AS prebuilt
 ARG TARGETARCH
