@@ -8,7 +8,7 @@ impl Trial {
         let owner = self.engine.identity().local_origin();
         let review = self
             .pair
-            .receive(&build_request())
+            .receive(&self.work)
             .await
             .returning_worker_review(
                 &self.engine,
@@ -238,3 +238,6 @@ async fn malformed_or_reused_release_records_cannot_reopen() {
     }
     t.engine.shutdown().await;
 }
+
+#[path = "intake.rs"]
+mod intake;

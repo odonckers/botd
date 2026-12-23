@@ -178,3 +178,33 @@ impl WorkerRelease {
             .inspect_err(|reason| tracing::warn!(%task,%id,?reason,"peer result release failed"))
     }
 }
+
+impl WorkerRelease {
+    /// Join trusted local adapters without accepting caller-constructed evidence.
+    /// Display as inert data immediately. Never persist, execute or retry it.
+    pub async fn deliver_to_parent(
+        self,
+        engine: &Engine,
+        by: &Origin,
+        mut intake: crate::links::outbox::ResultIntake<'_>,
+        show: impl FnOnce(WorkerSummary<'_>) -> Result<(), PeerError>,
+    ) -> Result<(), PeerError> {
+        let task = self.0.worker.task;
+        let id = self.0.id;
+        let attempt = async {
+            self.0.refresh(engine, by).await?;
+            let request = self.0.worker.current()?;
+            let generation = intake.reserve(request, self.0.worker.id, id).await?;
+            tracing::info!(%task,%id,"peer result intake reserved");
+            self.0.refresh(engine, by).await?;
+            intake
+                .display(request.delivery.command, generation, || {
+                    show(self.0.preview(by)?)
+                })
+                .await
+        };
+        attempt
+            .await
+            .inspect_err(|reason| tracing::warn!(%task,%id,?reason,"peer result intake failed"))
+    }
+}

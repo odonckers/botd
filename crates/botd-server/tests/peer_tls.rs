@@ -447,14 +447,36 @@ fn builder_decl(root: &std::path::Path) -> botd_engine::BotDecl {
     }
 }
 
+#[test]
+fn fake_harness() {
+    support::fake_harness();
+}
+
 async fn boot_receiver(
     root: &std::path::Path,
     db: &botd_engine::testing::TestDatabase,
     receiver: &Authority,
 ) -> botd_engine::Engine {
+    boot_peer(
+        root,
+        db,
+        botd_engine::Identity::new(receiver.name.clone(), "owen"),
+        builder_decl(root),
+        None,
+    )
+    .await
+}
+
+async fn boot_peer(
+    root: &std::path::Path,
+    db: &botd_engine::testing::TestDatabase,
+    identity: botd_engine::Identity,
+    declaration: botd_engine::BotDecl,
+    log: Option<std::path::PathBuf>,
+) -> botd_engine::Engine {
     use botd_engine::{
-        ActivityConfig, BotsConfig, Durability, Engine, EngineConfig, Identity, NoCheckpoints,
-        ProcessLedger, ServerInstanceId,
+        ActivityConfig, BotsConfig, Durability, Engine, EngineConfig, NoCheckpoints, ProcessLedger,
+        ServerInstanceId,
     };
 
     let ledger = tokio::time::timeout(Duration::from_secs(10), async {
@@ -469,13 +491,12 @@ async fn boot_receiver(
     })
     .await
     .expect("the first engine released its process ledger");
-    let builder = builder_decl(root);
     let (engine, boot) = Engine::start(EngineConfig {
-        identity: Identity::new(receiver.name.clone(), "owen"),
+        identity,
         database: db.target().clone(),
         legacy_database: None,
         durability: Durability::Normal,
-        drivers: vec![support::fake_driver(&ledger, None)],
+        drivers: vec![support::fake_driver(&ledger, log)],
         ledger,
         checkpoints: Arc::new(NoCheckpoints),
         workdir: root.to_owned(),
@@ -486,7 +507,7 @@ async fn boot_receiver(
         max_sessions: std::collections::BTreeMap::new(),
         memory: Err("no memory server".into()),
         bots: Some(BotsConfig {
-            declared: vec![builder],
+            declared: vec![declaration],
             max_hops: Hops::new(1),
             ..BotsConfig::default()
         }),
