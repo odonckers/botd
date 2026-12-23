@@ -76,13 +76,23 @@ impl Review {
 pub(super) struct Reviews {
     pending: HashMap<ThreadId, Review>,
     answered: HashMap<ThreadId, (Review, Decision)>,
+    // An interrupt may produce a single declined item before the turn ends.
+    cancelling: HashMap<ThreadId, Option<Review>>,
     // The JSON-RPC response carries only the id, even across threads.
     seen: HashSet<RpcId>,
 }
 
 impl Reviews {
+    pub(super) fn interrupt(&mut self, thread: ThreadId, events: &mut VecDeque<HarnessEvent>) {
+        if let Some(review) = self.pending.remove(&thread) {
+            events.push_back(review.withdrawn());
+            self.cancelling.insert(thread, Some(review));
+        }
+    }
+
     pub(super) fn withdraw_all(&mut self, events: &mut VecDeque<HarnessEvent>) {
         self.answered.clear();
+        self.cancelling.clear();
         events.extend(self.pending.drain().map(|(_, r)| r.withdrawn()));
     }
 
@@ -122,7 +132,8 @@ impl Routes {
                 return Err(invalid());
             }
         }
-        if self.commands.pending.contains_key(&thread)
+        if self.commands.cancelling.contains_key(&thread)
+            || self.commands.pending.contains_key(&thread)
             || self.commands.seen.len() >= 1024
             || !self.commands.seen.insert(prompt.id.clone())
         {
@@ -261,3 +272,6 @@ impl Profile {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

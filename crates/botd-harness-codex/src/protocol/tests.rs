@@ -301,3 +301,69 @@ fn explicit_choices_restrict_the_answer_and_require_local_scope() {
         assert!(connect().receive(&rejected.to_string()).is_none());
     }
 }
+
+fn workspace_reply() -> Value {
+    let mut reply = value(1);
+    reply["result"]["runtimeWorkspaceRoots"] = json!(["/fixture"]);
+    reply["result"]["thread"]["environments"] =
+        json!([{"environmentId":"local","cwd":"/fixture","runtimeWorkspaceRoots":["/fixture"]}]);
+    reply
+}
+
+fn pinned(reply: &Value) -> Option<Connection> {
+    let (resume, _) = Resume::request(1, "thread-a")?;
+    resume.finish_at(&reply.to_string(), Some("/fixture"))
+}
+
+#[test]
+fn command_workspace_is_exact_on_create_and_resume() {
+    let reply = workspace_reply();
+    assert!(pinned(&reply).is_some());
+    for (path, drift) in [
+        ("/result/cwd", json!("/another")),
+        ("/result/runtimeWorkspaceRoots", json!(["/another"])),
+        ("/result/thread/cwd", json!("/another")),
+        ("/result/thread/environments", json!([])),
+        (
+            "/result/thread/environments/0/environmentId",
+            json!("remote"),
+        ),
+        ("/result/thread/environments/0/cwd", json!("/other")),
+        (
+            "/result/thread/environments/0/runtimeWorkspaceRoots",
+            json!(["/fixture", "/other"]),
+        ),
+        ("/result/approvalPolicy", json!("on-request")),
+        ("/result/sandbox/networkAccess", json!(true)),
+    ] {
+        for bad in [drift, Value::Null] {
+            let mut wrong = reply.clone();
+            *wrong.pointer_mut(path).unwrap() = bad;
+            assert!(pinned(&wrong).is_none(), "{path}");
+        }
+    }
+}
+
+#[test]
+fn a_bound_command_rejects_missing_or_substituted_workspace_evidence() {
+    let mut prompt = value(2);
+    prompt["params"]["environmentId"] = json!("local");
+    prompt["params"]["availableDecisions"] = json!(["accept", "cancel"]);
+    let receive = |attempt: &Value| {
+        let mut connection = pinned(&workspace_reply()).unwrap();
+        assert!(connection.start_turn("turn-a"));
+        connection.receive(&attempt.to_string()).is_some()
+    };
+    assert!(receive(&prompt));
+    assert!(!receive(&value(2)));
+    for (key, value) in [
+        ("cwd", json!("/fixture/other")),
+        ("cwd", Value::Null),
+        ("environmentId", json!("remote")),
+        ("environmentId", Value::Null),
+    ] {
+        let mut other = prompt.clone();
+        other["params"][key] = value;
+        assert!(!receive(&other));
+    }
+}
