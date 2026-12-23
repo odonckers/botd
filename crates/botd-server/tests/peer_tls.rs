@@ -2093,3 +2093,6 @@ fn receiver_profile_requires_private_files_current_grants_and_matching_identity(
     fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
     drop(open().unwrap());
 }
+
+#[path = "peer_tls/worker.rs"]
+mod worker;

@@ -19,7 +19,7 @@ use super::{Binding, Registry, Session};
 mod handoff;
 mod ingress;
 pub(super) use handoff::now;
-pub use handoff::{Handoff, Incoming, Pending, PreparedReply, Review};
+pub use handoff::{Handoff, Incoming, Pending, PreparedReply, Review, WorkerReview};
 pub use ingress::{Ingress, ReceiptEvent};
 
 const PROTOCOL: &[u8] = b"botd-peer/1";

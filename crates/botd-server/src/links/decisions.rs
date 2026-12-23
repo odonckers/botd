@@ -1,5 +1,8 @@
 //! Final local owner decisions on verified peer submissions. This is a
 //! blocking, private journal. A recorded approval cannot dispatch work.
+mod worker;
+pub use worker::{WorkerJob, WorkerOffer, WorkerStart};
+
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read as _};
@@ -35,6 +38,8 @@ struct Entry {
     at: Timestamp,
     approved: bool,
     review: CommandId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start: Option<worker::Reservation>,
 }
 
 fn work_digest(request: &PeerTask) -> io::Result<[u8; 32]> {
@@ -69,6 +74,12 @@ impl Entry {
             || self.owner.daemon_name() != &local.name
             || self.at.0 < 0
             || self.review.as_uuid().is_nil()
+            || self.start.as_ref().is_some_and(|r| {
+                !self.approved
+                    || self.parent.is_none()
+                    || r.id.as_uuid().is_nil()
+                    || r.at.0 < self.at.0
+            })
         {
             return Err(invalid("invalid peer decision"));
         }
@@ -93,7 +104,13 @@ impl State {
         let mut reviews = HashSet::new();
         for entry in &self.entries {
             entry.validate(local)?;
-            if !tasks.insert(entry.task) || !reviews.insert(entry.review) {
+            if !tasks.insert(entry.task)
+                || !reviews.insert(entry.review)
+                || entry
+                    .start
+                    .as_ref()
+                    .is_some_and(|start| !reviews.insert(start.id))
+            {
                 return Err(invalid("duplicate peer decision"));
             }
         }
@@ -104,6 +121,7 @@ impl State {
 /// One writer per dedicated directory. Reopen after an uncertain write.
 pub struct Decisions {
     directory: File,
+    instance: std::sync::Arc<()>,
     state: State,
     healthy: bool,
     pub(super) history_only: bool,
@@ -211,6 +229,7 @@ impl Decisions {
             directory,
             state,
             healthy: true,
+            instance: std::sync::Arc::default(),
             history_only,
         })
     }
@@ -238,11 +257,9 @@ impl Decisions {
         let request = staged.request().map_err(|_| refused())?;
         let at = now()?;
         let task = request.task_id();
-        if self
-            .entries()?
-            .iter()
-            .any(|e| e.task == task || e.review == review)
-        {
+        if self.entries()?.iter().any(|e| {
+            e.task == task || e.review == review || e.start.as_ref().is_some_and(|s| s.id == review)
+        }) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         let work = Handoff {
@@ -265,10 +282,21 @@ impl Decisions {
             at,
             approved,
             review,
+            start: None,
         };
         entry.validate(&self.state.local)?;
         let mut next = self.state.clone();
         next.entries.push(entry);
+        self.persist(next, staged, until)
+    }
+
+    fn persist(
+        &mut self,
+        next: State,
+        staged: &Review,
+        until: std::time::Instant,
+    ) -> io::Result<()> {
+        let refused = || io::Error::from(io::ErrorKind::PermissionDenied);
         let bytes = serde_json::to_vec(&next)?;
         if bytes.len() > LIMIT {
             return Err(invalid("peer decision journal full"));
@@ -286,6 +314,12 @@ impl Decisions {
                     Ok(())
                 })
                 .map_err(|_| refused())?
+        })
+        .inspect_err(|_| {
+            if !self.healthy {
+                // An uncertain directory sync invalidates outstanding starts.
+                self.instance = std::sync::Arc::default();
+            }
         })?;
         self.state = next;
         self.healthy = true;
@@ -302,6 +336,18 @@ impl Decisions {
         task: TaskId,
         decision: CommandId,
         review: Review,
+    ) -> Result<(), PeerError> {
+        self.match_approval(engine, by, task, decision, &review)
+            .await
+    }
+
+    async fn match_approval(
+        &self,
+        engine: &Engine,
+        by: &Origin,
+        task: TaskId,
+        decision: CommandId,
+        review: &Review,
     ) -> Result<(), PeerError> {
         let check = async {
             if self.history_only {

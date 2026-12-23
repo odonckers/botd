@@ -143,6 +143,8 @@ impl Frame {
 /// Admit under the same guards as the subsequent acceptance decision.
 /// Never queue a pending frame across a policy reload.
 pub struct Pending {
+    // Set only by the trusted local service, never by a wire field.
+    require_worker: bool,
     frame: Frame,
     session: Session,
     version: Version,
@@ -217,7 +219,31 @@ impl Review {
     }
 }
 
+/// A queue review that also checks the separate worker grant on every use.
+pub struct WorkerReview(Review);
+
+impl WorkerReview {
+    pub(in crate::links) fn into_review(self) -> Review {
+        self.0
+    }
+}
+
 impl Pending {
+    /// Require both grants on a fresh frame. This cannot create a task or
+    /// replace the owner's two decisions.
+    pub async fn worker_review(
+        mut self,
+        engine: &botd_engine::Engine,
+        links: Arc<Mutex<Registry>>,
+        policy: Arc<Mutex<Policy>>,
+    ) -> Result<WorkerReview, botd_engine::PeerError> {
+        if !matches!(self.frame.kind, Kind::Handoff) || self.frame.work.parent.is_none() {
+            return Err(botd_engine::PeerError::Conflict);
+        }
+        self.require_worker = true;
+        self.review(engine, links, policy).await.map(WorkerReview)
+    }
+
     /// Compare a new authenticated frame to durable work without submitting it.
     pub async fn review(
         self,
@@ -299,6 +325,20 @@ impl Pending {
             hops: self.frame.hops,
         };
         let delivery = registry.receive(&self.session, policy, &attempt)?;
+        if self.require_worker {
+            let worker = Scope {
+                action: Action::StartWorker,
+                ..scope.clone()
+            };
+            registry.receive(
+                &self.session,
+                policy,
+                &Attempt {
+                    scope: &worker,
+                    ..attempt
+                },
+            )?;
+        }
         Ok((delivery, scope, &self.frame.work))
     }
 }
@@ -466,6 +506,7 @@ impl Endpoint {
             let (frame, digest) = Frame::read(&mut stream).await?;
             Ok((
                 Pending {
+                    require_worker: false,
                     frame,
                     session,
                     version,

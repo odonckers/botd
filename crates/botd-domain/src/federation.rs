@@ -57,6 +57,8 @@ pub enum Action {
     Message,
     HandOff,
     Escalate,
+    /// Receiver-local permission, never an inbound wire operation.
+    StartWorker,
 }
 
 /// Exact scope. The sender is the last bot in the ordered path.
