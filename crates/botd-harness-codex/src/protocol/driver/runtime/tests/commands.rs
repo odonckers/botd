@@ -419,3 +419,134 @@ read -r eof"#).await;
     assert_eq!(p.routes.events.len(), 2);
     assert!(p.routes.threads.is_empty());
 }
+
+async fn parallel_decisions() {
+    // The scripted peer waits for both answers before it emits any output.
+    // Neither an acceptance nor a denial may be reused for the other turn.
+    let (_home,mut p) = profile(r#"set -eu
+echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"id":"7","method":"item/commandExecution/requestApproval","params":{"threadId":"second","turnId":"active","itemId":"b","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+read -r first
+test "$first" = '{"id":7,"result":{"decision":"decline"}}'
+read -r second
+test "$second" = '{"id":"7","result":{"decision":"accept"}}'
+echo '{"method":"item/completed","params":{"threadId":"second","turnId":"active","item":{"type":"commandExecution","id":"b","command":"pwd","cwd":"/fixture","status":"completed","exitCode":0,"aggregatedOutput":"/fixture"}}}'
+echo '{"method":"turn/completed","params":{"threadId":"second","turn":{"id":"active","status":"completed"}}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"completed"}}}'
+read -r eof"#).await;
+    let first = opened(&mut p, FIRST).await;
+    let second = opened(&mut p, SECOND).await;
+    let (tx, rx) = mpsc::unbounded_channel();
+    let worker = tokio::spawn(run(p, rx));
+    let mut a = open(&tx, FIRST).await;
+    let mut b = open(&tx, SECOND).await;
+    let (denied, allowed) = tokio::join!(biased;
+        a.runtime.answer(FIRST,first,choose("decline")),
+        b.runtime.answer(SECOND,second,choose("accept"))
+    );
+    denied.unwrap();
+    allowed.unwrap();
+    assert!(matches!(
+        b.events.recv().await,
+        Some(HarnessEvent::Item {
+            thread: SECOND,
+            outcome: Some(ItemOutcome {
+                status: ClosedStatus::Completed,
+                ..
+            }),
+            ..
+        })
+    ));
+    for (thread, session) in [(FIRST, &mut a), (SECOND, &mut b)] {
+        assert!(
+            matches!(session.events.recv().await,Some(HarnessEvent::TurnEnded{
+            thread:actual,outcome:TurnOutcome::Completed,..
+        }) if actual==thread)
+        );
+        session.runtime.close().await;
+    }
+    worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_answers_for_independent_reviews_reach_the_right_threads() {
+    timeout(Duration::from_secs(8), parallel_decisions())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_conflicting_choice_behind_an_independent_answer_prevents_both_grants() {
+    let (_home,mut p) = profile(r#"echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"id":8,"method":"item/commandExecution/requestApproval","params":{"threadId":"second","turnId":"active","itemId":"b","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+read -r eof"#).await;
+    let first = opened(&mut p, FIRST).await;
+    let second = opened(&mut p, SECOND).await;
+    let (tx, rx) = mpsc::unbounded_channel();
+    let worker = tokio::spawn(run(p, rx));
+    let mut a = open(&tx, FIRST).await;
+    let mut b = open(&tx, SECOND).await;
+    let (one, two, conflict) = tokio::join!(biased;
+        a.runtime.answer(FIRST,first,choose("accept")),
+        b.runtime.answer(SECOND,second,choose("accept")),
+        a.runtime.answer(FIRST,first,choose("decline"))
+    );
+    assert!(one.is_err() && two.is_err() && conflict.is_err());
+    for (request, session) in [(first, &mut a), (second, &mut b)] {
+        assert!(
+            matches!(session.events.recv().await,Some(HarnessEvent::RequestWithdrawn{request:id,..}) if id==request)
+        );
+        assert!(matches!(
+            session.events.recv().await,
+            Some(HarnessEvent::TurnEnded {
+                outcome: TurnOutcome::Failed { .. },
+                ..
+            })
+        ));
+        assert!(session.events.recv().await.is_none());
+    }
+    worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn only_live_distinct_decisions_can_wait_behind_an_approval() {
+    let (_home,mut p) = profile(r#"echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"second","turnId":"active","itemId":"b","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+read -r eof"#).await;
+    let id = opened(&mut p, SECOND).await;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut queued = VecDeque::new();
+    for (option, live, independent) in [
+        ("accept", true, true),
+        ("decline", true, true),
+        ("cancel", true, false),
+        ("acceptForSession", true, false),
+        ("accept", false, false),
+    ] {
+        let (reply, mut waiter) = oneshot::channel();
+        if !live {
+            waiter.close();
+        }
+        assert!(
+            tx.send(Command::Answer(SECOND, id, choose(option), reply))
+                .is_ok()
+        );
+        assert_eq!(
+            independent_answers(&p, FIRST, &mut rx, &mut queued),
+            independent
+        );
+        assert_eq!(queued.len(), 1);
+        queued.clear();
+    }
+    let stale = botd_harness::ids::request(SECOND, TurnId::from_u128(2), "stale");
+    let (reply, _waiter) = oneshot::channel();
+    assert!(
+        tx.send(Command::Answer(SECOND, stale, choose("accept"), reply))
+            .is_ok()
+    );
+    assert!(!independent_answers(&p, FIRST, &mut rx, &mut queued));
+    queued.clear();
+    let (reply, _waiter) = oneshot::channel();
+    assert!(tx.send(Command::Close(SECOND, reply)).is_ok());
+    assert!(!independent_answers(&p, FIRST, &mut rx, &mut queued));
+    p.retire().await;
+}
