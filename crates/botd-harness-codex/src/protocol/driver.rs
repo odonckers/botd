@@ -300,9 +300,28 @@ impl Profile {
         self.id += 1;
         let rpc = async {
             self.transport.send(&frame.to_string()).await?;
+            let interrupt = self
+                .restriction
+                .command_limit
+                .filter(|_| frame["method"] == "turn/interrupt");
             loop {
-                let raw = self.transport.receive().await?;
+                let raw = if interrupt.is_some() {
+                    self.transport.receive_interrupt().await?
+                } else {
+                    self.transport.receive().await?
+                };
                 let msg: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+                // Server requests and our interrupt can use the same numeric
+                // id. A request cannot acknowledge the interrupt.
+                if let Some(limit) = interrupt
+                    && msg.get("id").is_some()
+                    && msg.get("method").is_some()
+                {
+                    let target = identity(&frame["params"]["threadId"])?;
+                    self.routes
+                        .review_during_interrupt(&raw, &msg, limit, target)?;
+                    continue;
+                }
                 if msg.get("id").is_some() {
                     if msg["id"] != self.id
                         || !msg["result"].is_object()
@@ -458,14 +477,14 @@ impl Profile {
         Ok(())
     }
 
-    async fn pump(&mut self) -> Result<()> {
+    async fn pump(&mut self, interrupting: Option<&str>) -> Result<()> {
         if self.restriction.sample.is_some()
             && self.routes.threads.values().any(|r| r.running.is_some())
         {
             return self.read_next().await;
         }
         if let Some(limit) = self.restriction.command_limit {
-            return self.receive_command(limit).await;
+            return self.receive_command(limit, interrupting).await;
         }
         let raw = self.transport.receive().await?;
         let msg = serde_json::from_str(&raw).map_err(|_| invalid())?;
@@ -477,7 +496,7 @@ impl Profile {
             if let Some(event) = self.routes.events.pop_front() {
                 return Ok(event);
             }
-            if self.pump().await.is_err() {
+            if self.pump(None).await.is_err() {
                 self.retire().await;
                 return self
                     .routes
@@ -506,7 +525,7 @@ impl Profile {
         let stop = async {
             self.call("turn/interrupt", params).await?;
             while self.routes.threads[native].running.is_some() {
-                self.pump().await?;
+                self.pump(Some(native)).await?;
                 if self.routes.events.len() >= SESSION_EVENT_BUFFER {
                     return Err(invalid());
                 }

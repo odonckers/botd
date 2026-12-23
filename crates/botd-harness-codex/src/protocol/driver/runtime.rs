@@ -10,7 +10,7 @@ use botd_harness::{
     },
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -281,8 +281,43 @@ async fn deliver(sessions: &HashMap<ThreadId, Events>, event: HarnessEvent) {
     }
 }
 
+// Keep the conservative refusal for a cancellation, a second choice for
+// one request, or an uncertain queue. Distinct pending command reviews may
+// proceed in order. Each still goes through the normal live checks at send.
+fn independent_answers(
+    profile: &Profile,
+    current: ThreadId,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+    queued: &mut VecDeque<Command>,
+) -> bool {
+    let waiting = commands.len();
+    if waiting == 0 && queued.is_empty() {
+        return true;
+    }
+    if profile.pending.is_some() || waiting > SESSION_EVENT_BUFFER.saturating_sub(queued.len()) {
+        return false;
+    }
+    for _ in 0..waiting {
+        let Ok(next) = commands.try_recv() else {
+            return false;
+        };
+        queued.push_back(next);
+    }
+    let mut seen = HashSet::from([current]);
+    queued.iter().all(|command| {
+        matches!(command,
+            Command::Answer(thread, id, RequestAnswer::Choose { option }, tx)
+                if !tx.is_closed()
+                    && matches!(option.as_str(), "accept" | "decline")
+                    && seen.insert(*thread)
+                    && profile.routes.commands.awaiting(*thread, *id)
+        )
+    }) && commands.is_empty()
+}
+
 async fn run(mut profile: Profile, mut commands: mpsc::UnboundedReceiver<Command>) {
     let mut sessions = HashMap::<ThreadId, Events>::new();
+    let mut queued = VecDeque::new();
     loop {
         while let Some(event) = profile.routes.events.pop_front() {
             deliver(&sessions, event).await;
@@ -293,7 +328,12 @@ async fn run(mut profile: Profile, mut commands: mpsc::UnboundedReceiver<Command
                 Ok(e)=>{deliver(&sessions,e).await;continue;},
                 Err(_)=>break
             },
-            command=commands.recv()=>match command{Some(command)=>command,None=>break},
+            command = async {
+                match queued.pop_front() {
+                    Some(next) => Some(next),
+                    None => commands.recv().await,
+                }
+            } => match command { Some(command) => command, None => break },
         };
         match command {
             Command::Open(id, sender, reply) => {
@@ -321,7 +361,9 @@ async fn run(mut profile: Profile, mut commands: mpsc::UnboundedReceiver<Command
             Command::Answer(thread, id, answer, tx) => {
                 // A queued cancellation or conflicting answer must never turn
                 // an earlier refusal into a grant.
-                if tx.is_closed() || !commands.is_empty() {
+                if tx.is_closed()
+                    || !independent_answers(&profile, thread, &mut commands, &mut queued)
+                {
                     if profile.pending.is_some() || profile.routes.commands.awaiting(thread, id) {
                         profile.retire().await;
                     }
