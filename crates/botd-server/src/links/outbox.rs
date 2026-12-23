@@ -1,10 +1,13 @@
 //! Durable owner-side handoffs. Opening, enqueueing and authorizing perform
 //! blocking file operations. Keep the live policy stable through dispatch.
+mod intake;
 use super::transport::{Endpoint, Handoff, Remote, now};
 use super::{Binding, invalid, private, replace_private};
 use botd_domain::federation::{Action, Attempt, Authority, Delivery, Policy, Route, Scope};
 use botd_domain::{CommandId, Hops, TaskId};
 use botd_engine::PeerTask;
+pub use intake::ResultIntake;
+use intake::ReturnPath;
 use rustix::fs::{Mode, OFlags, open, openat};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,6 +35,8 @@ struct Entry {
     hops: Hops,
     work: Handoff,
     confirmed: Option<TaskId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    return_path: Option<ReturnPath>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -52,7 +57,15 @@ impl State {
             .filter(|e| e.confirmed.is_none())
             .count()
             * 34;
-        if bytes.len() + reserve > LIMIT {
+        // Two quoted UUIDs and field names replace a null reservation.
+        let results = self
+            .entries
+            .iter()
+            .filter_map(|e| e.return_path.as_ref())
+            .filter(|path| path.reservation.is_none())
+            .count()
+            * 128;
+        if bytes.len() + reserve + results > LIMIT {
             return Err(invalid("outbox full"));
         }
         Ok(bytes)
@@ -63,7 +76,11 @@ impl State {
             return Err(invalid("wrong outbox identity or format"));
         }
         let mut seen = HashSet::new();
+        let mut reservations = HashSet::new();
         for e in &self.entries {
+            if let Some(path) = &e.return_path {
+                path.validate(e, &mut reservations)?;
+            }
             let route = Route {
                 from: local.authority(),
                 to: e.to.authority(),
@@ -220,7 +237,7 @@ impl Outbox {
     }
 
     pub fn enqueue(&mut self, policy: &Policy, a: &Attempt<'_>, work: &Handoff) -> io::Result<()> {
-        self.approve(policy, a, work, false)
+        self.approve(policy, a, work, false, None)
     }
 
     pub fn reauthorize(
@@ -229,7 +246,7 @@ impl Outbox {
         a: &Attempt<'_>,
         work: &Handoff,
     ) -> io::Result<()> {
-        self.approve(policy, a, work, true)
+        self.approve(policy, a, work, true, None)
     }
 
     fn approve(
@@ -238,6 +255,7 @@ impl Outbox {
         a: &Attempt<'_>,
         work: &Handoff,
         renew: bool,
+        return_path: Option<ReturnPath>,
     ) -> io::Result<()> {
         if !self.healthy
             || Binding::from(&a.route.from) != self.state.local
@@ -265,6 +283,12 @@ impl Outbox {
                     && e.generation != a.generation
                     && e.revision <= a.revision =>
             {
+                if e.return_path.is_some() {
+                    if e.revision != a.revision {
+                        return Err(invalid("result route revision changed"));
+                    }
+                    intake::check_accept(policy, a)?;
+                }
                 e.generation = a.generation;
                 e.revision = a.revision;
             }
@@ -278,6 +302,7 @@ impl Outbox {
                 hops: a.hops,
                 work: work.clone(),
                 confirmed: None,
+                return_path,
             }),
             _ => return Err(invalid("outbox command conflict")),
         }
@@ -322,6 +347,9 @@ impl Outbox {
             hops: e.hops,
             now: now()?,
         };
+        if e.return_path.is_some() {
+            intake::check_accept(policy, &attempt)?;
+        }
         let id = endpoint
             .request_handoff(socket, receiver, token, policy, &attempt, &e.work)
             .await?;

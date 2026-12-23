@@ -61,6 +61,8 @@ pub enum Action {
     StartWorker,
     /// Release only a reviewed summary to the original remote parent.
     ReturnResult,
+    /// Sender-local permission to receive one reviewed result for its parent.
+    AcceptResult,
 }
 
 /// Exact scope. The sender is the last bot in the ordered path.

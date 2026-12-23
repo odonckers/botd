@@ -28,6 +28,7 @@ fn configure(pair: &mut LinkPair, grant_in_registry: bool, returning: bool) {
 }
 
 struct Trial {
+    work: Handoff,
     engine: Engine,
     journal: Decisions,
     path: TempDir,
@@ -45,6 +46,10 @@ impl Trial {
     }
 
     async fn setup(approved: bool, grant: bool, returning: bool) -> Self {
+        Self::setup_for(approved, grant, returning, build_request()).await
+    }
+
+    async fn setup_for(approved: bool, grant: bool, returning: bool, work: Handoff) -> Self {
         let registry = tempfile::tempdir().unwrap();
         let mut pair = LinkPair::new(&registry);
         configure(&mut pair, grant, returning);
@@ -54,7 +59,6 @@ impl Trial {
         let mut journal = Decisions::open(path.path(), &pair.nas.authority).unwrap();
         let db = TestDatabase::new();
         let engine = boot_receiver(root.path(), &db, &pair.nas.authority).await;
-        let work = build_request();
         let task = pair
             .submit(&engine, pair.receive(&work).await)
             .await
@@ -72,6 +76,7 @@ impl Trial {
             )
             .unwrap();
         Self {
+            work,
             engine,
             journal,
             path,
