@@ -199,14 +199,14 @@ fn check_reservation(
 }
 
 async fn run(case: Case) {
-    let root = tempfile::tempdir().unwrap();
-    let db = TestDatabase::new();
-    let mut sender = chief(&root, &db).await;
-    let owner = sender.identity().local_origin();
-    let parent = sender
+    exercise(case, false).await;
+}
+
+async fn parent_task(sender: &Engine) -> TaskId {
+    sender
         .submit_task(
             CommandId::from_u128(981),
-            owner.clone(),
+            sender.identity().local_origin(),
             TaskRequest {
                 bot: "chief".parse().unwrap(),
                 prompt: "Inspect the build".into(),
@@ -217,7 +217,15 @@ async fn run(case: Case) {
         )
         .await
         .unwrap()
-        .task;
+        .task
+}
+
+async fn exercise(case: Case, network: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let db = TestDatabase::new();
+    let mut sender = chief(&root, &db).await;
+    let owner = sender.identity().local_origin();
+    let parent = parent_task(&sender).await;
     let mut work = build_request();
     if case != Case::WrongParent {
         work.parent = Some(parent);
@@ -256,19 +264,45 @@ async fn run(case: Case) {
         policy: Arc::new(Mutex::new(policy)),
     };
     let mut calls = 0;
-    let result = release
-        .deliver_to_parent(&t.engine, &by, intake, |summary| {
-            calls += 1;
-            assert_eq!(summary.parent, parent);
-            assert_eq!(summary.task, t.task);
-            assert_eq!(summary.text, SUMMARY);
-            assert_eq!(summary.release, id);
-            if case == Case::DisplayFailed {
-                return Err(PeerError::Unavailable);
-            }
-            Ok(())
-        })
-        .await;
+    let show = |summary: botd_server::links::decisions::WorkerSummary<'_>| {
+        calls += 1;
+        assert_eq!(summary.parent, parent);
+        assert_eq!(summary.task, t.task);
+        assert_eq!(summary.text, SUMMARY);
+        assert_eq!(summary.release, id);
+        if case == Case::DisplayFailed {
+            return Err(PeerError::Unavailable);
+        }
+        Ok(())
+    };
+    let result = if network {
+        let (client, server) = sockets().await;
+        let pair = &t.pair;
+        let (mac, remote) = (pair.mac.endpoint(), pair.nas.endpoint());
+        let (from, to) = (pair.mac.remote(), pair.nas.remote());
+        let (result, sent) = tokio::join!(
+            intake.receive_once(
+                pair.attempt().command,
+                client,
+                &mac,
+                &to,
+                pair.token.expose(),
+                show
+            ),
+            release.send_once(&t.engine, &by, server, &remote, &from)
+        );
+        assert_eq!(
+            sent.is_ok(),
+            matches!(case, Case::Success | Case::DisplayFailed),
+            "{case:?} {sent:?}"
+        );
+        assert_eq!(t.journal.release_reservation(t.task).unwrap(), Some(id));
+        result
+    } else {
+        release
+            .deliver_to_parent(&t.engine, &by, intake, show)
+            .await
+    };
     assert_eq!(result.is_ok(), case == Case::Success, "{case:?} {result:?}");
     let spent = matches!(case, Case::Success | Case::DisplayFailed);
     assert_eq!(calls, usize::from(spent), "{case:?} {result:?}");
@@ -321,3 +355,39 @@ async fn a_changed_assignment_or_previously_spent_return_is_inert() {
 async fn an_uncertain_write_blocks_display_and_further_outbox_use() {
     run(Case::WriteFailed).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_summary_only_reaches_the_original_parent_once_after_restart() {
+    for case in [Case::Success, Case::DisplayFailed, Case::PreviouslySpent] {
+        exercise(case, true).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_summary_requires_sender_grants_owner_and_durable_intake() {
+    for case in [
+        Case::Revoked,
+        Case::OtherOwner,
+        Case::WrongParent,
+        Case::NoOptIn,
+        Case::MissingReceipt,
+        Case::WriteFailed,
+    ] {
+        exercise(case, true).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_summary_cannot_cross_assignments_or_enrollments() {
+    for case in [
+        Case::WrongEnrollment,
+        Case::WrongRevision,
+        Case::ChangedWork,
+        Case::MovedKey,
+    ] {
+        exercise(case, true).await;
+    }
+}
+
+#[path = "channel.rs"]
+mod channel;

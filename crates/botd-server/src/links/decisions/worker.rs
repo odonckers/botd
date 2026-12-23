@@ -1,6 +1,7 @@
 //! One receiver-local start. The reservation survives a crash, the right to
 //! invoke the adapter does not. Never retry an uncertain invocation.
 mod release;
+pub(in crate::links) use release::check_summary;
 pub use release::{ResultOffer, WorkerRelease, WorkerSummary};
 
 use std::sync::{Arc, Weak};
@@ -32,7 +33,7 @@ pub(super) struct ReleaseRecord {
 pub struct WorkerOffer {
     journal: Weak<()>,
     review: Review,
-    can_return: bool,
+    returns: Option<Arc<std::sync::Mutex<crate::links::Registry>>>,
     owner: Origin,
     decision: CommandId,
     id: CommandId,
@@ -89,7 +90,7 @@ impl Decisions {
         decision: CommandId,
         worker: WorkerReview,
     ) -> Result<WorkerOffer, PeerError> {
-        let (review, can_return) = worker.into_parts();
+        let (review, returns) = worker.into_parts();
         let task = review.request()?.task_id();
         self.match_approval(engine, by, task, decision, &review)
             .await?;
@@ -99,7 +100,7 @@ impl Decisions {
         Ok(WorkerOffer {
             journal: Arc::downgrade(&self.instance),
             review,
-            can_return,
+            returns,
             owner: by.clone(),
             decision,
             id: CommandId::from_uuid(Uuid::now_v7()),

@@ -220,7 +220,7 @@ impl Review {
 }
 
 /// A queue review that also checks the separate worker grant on every use.
-pub struct WorkerReview(Review, WorkerMode);
+pub struct WorkerReview(Review, Option<Arc<Mutex<Registry>>>);
 
 #[derive(Clone, Copy)]
 enum WorkerMode {
@@ -229,8 +229,8 @@ enum WorkerMode {
 }
 
 impl WorkerReview {
-    pub(in crate::links) fn into_parts(self) -> (Review, bool) {
-        (self.0, matches!(self.1, WorkerMode::WithReturn))
+    pub(in crate::links) fn into_parts(self) -> (Review, Option<Arc<Mutex<Registry>>>) {
+        (self.0, self.1)
     }
 }
 
@@ -267,10 +267,11 @@ impl Pending {
         if !matches!(self.frame.kind, Kind::Handoff) || self.frame.work.parent.is_none() {
             return Err(botd_engine::PeerError::Conflict);
         }
+        let returns = matches!(mode, WorkerMode::WithReturn).then(|| links.clone());
         self.worker = Some(mode);
         self.review(engine, links, policy)
             .await
-            .map(|review| WorkerReview(review, mode))
+            .map(|review| WorkerReview(review, returns))
     }
 
     /// Compare a new authenticated frame to durable work without submitting it.

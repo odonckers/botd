@@ -165,11 +165,55 @@ impl ResultIntake<'_> {
         .map_err(|_| PeerError::Unavailable)?
     }
 
+    /// Reconstruct from the confirmed outbox, never from a peer's claims.
+    pub(in crate::links) async fn target(
+        &self,
+        command: CommandId,
+    ) -> Result<(PeerTask, Uuid), PeerError> {
+        let local = &self.outbox.state.local;
+        let entry = self
+            .outbox
+            .entries()
+            .map_err(|_| PeerError::Unavailable)?
+            .iter()
+            .find(|e| e.command == command)
+            .ok_or(PeerError::Conflict)?;
+        let path = entry.return_path.as_ref().ok_or(Denial::LinkAccess)?;
+        let request = PeerTask {
+            binding: Some(PeerBinding {
+                sender_key: local.key,
+                receiver_key: entry.to.key,
+                enrollment: path.enrollment,
+                revision: path.revision,
+            }),
+            delivery: botd_domain::federation::Delivery {
+                issuer: local.issuer,
+                command,
+            },
+            scope: entry.scope.clone(),
+            parent: entry.work.parent,
+            title: entry.work.title.clone(),
+            brief: entry.work.brief.clone(),
+        };
+        entry.match_request(local, &request)?;
+        let generation = {
+            let policy = self.policy.try_lock().map_err(|_| PeerError::Unavailable)?;
+            let generation = policy.generation;
+            entry.authorize_result(local, &policy, generation)?;
+            generation
+        };
+        self.parent(entry).await?;
+        let policy = self.policy.try_lock().map_err(|_| PeerError::Unavailable)?;
+        entry.authorize_result(local, &policy, generation)?;
+        Ok((request, generation))
+    }
+
     pub(in crate::links) async fn reserve(
         &mut self,
         request: &PeerTask,
         start: CommandId,
         release: CommandId,
+        expected: Option<Uuid>,
     ) -> Result<Uuid, PeerError> {
         let index = self
             .outbox
@@ -183,7 +227,7 @@ impl ResultIntake<'_> {
         entry.match_request(&state.local, request)?;
         let generation = {
             let policy = self.policy.try_lock().map_err(|_| PeerError::Unavailable)?;
-            entry.authorize_result(&state.local, &policy, policy.generation)?;
+            entry.authorize_result(&state.local, &policy, expected.unwrap_or(policy.generation))?;
             policy.generation
         };
         self.parent(entry).await?;
@@ -221,11 +265,10 @@ impl ResultIntake<'_> {
         Ok(generation)
     }
 
-    pub(in crate::links) async fn display(
-        self,
+    pub(in crate::links) async fn confirm(
+        &self,
         command: CommandId,
         generation: Uuid,
-        show: impl FnOnce() -> Result<(), PeerError>,
     ) -> Result<(), PeerError> {
         let entry = self
             .outbox
@@ -237,7 +280,16 @@ impl ResultIntake<'_> {
         self.parent(entry).await?;
         let policy = self.policy.try_lock().map_err(|_| PeerError::Unavailable)?;
         entry.authorize_result(&self.outbox.state.local, &policy, generation)?;
-        drop(policy);
+        Ok(())
+    }
+
+    pub(in crate::links) async fn display(
+        self,
+        command: CommandId,
+        generation: Uuid,
+        show: impl FnOnce() -> Result<(), PeerError>,
+    ) -> Result<(), PeerError> {
+        self.confirm(command, generation).await?;
         show()
     }
 }
