@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/codex-macos.yml
       - crates/botd-harness-codex/**
+      - crates/botd/tests/codex_offline.rs
       - crates/botd-harness/**
       - rust-toolchain.toml
       - Cargo.lock
@@ -32,6 +33,9 @@ jobs:
             digest: 284f2bc9c57035c21502ccbec64ffee0f3b10f869f84c639b2cfaf636c9bfb60
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     defaults:
       run:
         shell: bash
@@ -72,3 +76,26 @@ jobs:
             protocol::driver::tests::loopback --test-threads=1 \
             | tee "$RUNNER_TEMP/loopback.log"
           grep -E 'test result: ok\. (9|[1-9][0-9]+) passed; 0 failed;' "$RUNNER_TEMP/loopback.log"
+      - name: Verify a second client can deny and approve through the daemon
+        run: |
+          # Use a fresh managed cluster with a short Unix socket path.
+          test -z "${BOTD_TEST_DATABASE_URL+x}"
+          TMPDIR="$(mktemp -d /private/tmp/botd.XXXXXX)"
+          export TMPDIR
+          prefix="$(brew --prefix)"
+          for version in 17 16 18; do
+            bin="$prefix/opt/postgresql@$version/bin"
+            if [[ -x "$bin/initdb" && -x "$bin/postgres" ]]; then
+              export PATH="$bin:$PATH"
+              break
+            fi
+          done
+          if ! command -v initdb || ! command -v postgres; then
+            brew install postgresql@17
+            export PATH="$prefix/opt/postgresql@17/bin:$PATH"
+          fi
+          postgres --version
+          cargo test --locked -p botd --features offline-codex --test codex_offline -- \
+            --ignored --exact second_client_answers_the_two_requests \
+            | tee "$RUNNER_TEMP/daemon.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/daemon.log"
