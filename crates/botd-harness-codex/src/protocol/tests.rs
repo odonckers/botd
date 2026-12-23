@@ -272,3 +272,32 @@ fn request_ids_cannot_be_recycled_across_turns() {
 }
 
 mod restart;
+
+#[test]
+fn explicit_choices_restrict_the_answer_and_require_local_scope() {
+    let mut msg = value(2);
+    msg["params"]["environmentId"] = json!("local");
+    msg["params"]["availableDecisions"] = json!(["decline", "cancel"]);
+    let mut connection = connect();
+    let prompt = connection.receive(&msg.to_string()).unwrap();
+    assert!(connection.answer(&prompt, Decision::Accept).is_none());
+    assert_eq!(
+        connection.answer(&prompt, Decision::Decline).unwrap()["result"]["decision"],
+        "decline"
+    );
+    for (key, bad) in [
+        ("environmentId", json!("remote")),
+        ("availableDecisions", json!(["accept"])),
+        ("availableDecisions", json!(["accept", "accept", "cancel"])),
+        (
+            "availableDecisions",
+            json!(["cancel", "approveUnknownScope"]),
+        ),
+        ("proposedExecpolicyAmendment", json!(["different"])),
+        ("additionalPermissions", json!({"network":{"enabled":true}})),
+    ] {
+        let mut rejected = msg.clone();
+        rejected["params"][key] = bad;
+        assert!(connect().receive(&rejected.to_string()).is_none());
+    }
+}

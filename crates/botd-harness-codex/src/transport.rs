@@ -25,6 +25,13 @@ enum Frame {
         #[serde(rename = "params")]
         _params: Option<Payload>,
     },
+    TextRequest {
+        #[serde(rename = "id")]
+        _id: String,
+        method: String,
+        #[serde(rename = "params")]
+        _params: Payload,
+    },
     Notification {
         #[serde(rename = "emittedAtMs", default)]
         _timestamp: i64,
@@ -57,6 +64,7 @@ fn parse(line: &str) -> Result<Frame, HarnessError> {
 
 enum Mode<'a> {
     Ordinary,
+    Commands,
     Fixture(&'a str, &'a str),
     Pending,
 }
@@ -122,6 +130,10 @@ impl Session {
             {
                 self.waiting = false;
             }
+            Frame::Request { method, .. } | Frame::TextRequest { method, .. }
+                if matches!(context, Mode::Commands)
+                    && !self.waiting
+                    && method == "item/commandExecution/requestApproval" => {}
             Frame::Request { .. } if !self.waiting => {
                 let Mode::Fixture(thread, turn) = context else {
                     return Err(invalid());
@@ -196,6 +208,10 @@ impl Transport {
         self.receive_frame(Mode::Ordinary).await
     }
 
+    pub(crate) async fn receive_command(&mut self) -> Result<String, HarnessError> {
+        self.receive_frame(Mode::Commands).await
+    }
+
     pub(crate) async fn receive_pending(&mut self) -> Result<String, HarnessError> {
         self.receive_frame(Mode::Pending).await
     }
@@ -220,20 +236,33 @@ impl Transport {
         result
     }
 
-    pub(crate) async fn answer_fixture(
-        &mut self,
-        prompt: Prompt,
-        decision: Decision,
-        read: impl FnOnce(&str) -> std::io::Result<String>,
-    ) -> Result<(), HarnessError> {
+    // A queued withdrawal, even a partial one, takes precedence over a decision.
+    fn answering(&mut self) -> Result<Session, HarnessError> {
         let mut session = self.0.take().ok_or(HarnessError::SessionStopped)?;
-        // A cancelled monitor may have consumed part of a withdrawal.
         if !session.partial.is_empty()
             || !session.output.buffer().is_empty()
             || !matches!(session.process.child_mut().try_wait(), Ok(None))
         {
             return Err(HarnessError::SessionStopped);
         }
+        Ok(session)
+    }
+
+    pub(crate) async fn answer_command(&mut self, reply: &str) -> Result<(), HarnessError> {
+        let session = self.answering()?;
+        if session.waiting || session.callbacks.pending() {
+            return Err(invalid());
+        }
+        self.write(session, reply).await
+    }
+
+    pub(crate) async fn answer_fixture(
+        &mut self,
+        prompt: Prompt,
+        decision: Decision,
+        read: impl FnOnce(&str) -> std::io::Result<String>,
+    ) -> Result<(), HarnessError> {
+        let mut session = self.answering()?;
         let frame = session.callbacks.resolve(&prompt, &decision, read)?;
         self.write(session, &frame).await
     }

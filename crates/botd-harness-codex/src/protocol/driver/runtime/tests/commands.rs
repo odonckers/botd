@@ -1,0 +1,312 @@
+//! Scripted JSON-RPC peer. Commands are inert strings and are never evaluated.
+use super::*;
+use botd_harness::domain::{ApprovalAction, ClosedStatus, ItemOutcome, ItemResult, RequestDetails};
+
+const FIRST: ThreadId = ThreadId::from_u128(1);
+const SECOND: ThreadId = ThreadId::from_u128(3);
+
+async fn profile(script: &'static str) -> (tempfile::TempDir, Profile) {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = ProcessLedger::open(home.path(), ServerInstanceId::random()).unwrap();
+    let restriction = Arc::new(Restricted::scripted(ledger, home.path().to_owned(), script));
+    let profile = Profile {
+        transport: restriction.spawn().await.unwrap(),
+        restriction,
+        id: 0,
+        routes: super::super::super::tests::running(),
+        pending: None,
+    };
+    (home, profile)
+}
+
+fn choose(option: &str) -> RequestAnswer {
+    RequestAnswer::Choose {
+        option: option.into(),
+    }
+}
+
+async fn opened(p: &mut Profile, expected: ThreadId) -> RequestId {
+    let HarnessEvent::RequestOpened {
+        thread,
+        request,
+        details:
+            RequestDetails::Approval {
+                action: ApprovalAction::Command,
+                summary,
+                options,
+            },
+        ..
+    } = p.next().await.unwrap()
+    else {
+        panic!("expected command review")
+    };
+    assert_eq!(thread, expected);
+    assert!(summary.contains("pwd") && summary.contains("/fixture"));
+    assert_eq!(
+        options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(),
+        ["accept", "decline", "cancel"]
+    );
+    request
+}
+
+#[tokio::test]
+async fn independent_decisions_reach_only_the_matching_rpc() {
+    let (_home, mut p) = profile(r#"set -eu
+echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"id":"7","method":"item/commandExecution/requestApproval","params":{"threadId":"second","turnId":"active","itemId":"b","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+read -r reply
+test "$reply" = '{"id":"7","result":{"decision":"decline"}}'
+read -r reply
+test "$reply" = '{"id":7,"result":{"decision":"accept"}}'
+echo '{"method":"item/completed","params":{"threadId":"second","turnId":"active","item":{"type":"commandExecution","id":"b","command":"pwd","cwd":"/fixture","status":"declined","exitCode":null,"aggregatedOutput":null}}}'
+echo '{"method":"item/completed","params":{"threadId":"first","turnId":"active","item":{"type":"commandExecution","id":"a","command":"pwd","cwd":"/fixture","status":"completed","exitCode":0,"aggregatedOutput":"/fixture"}}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"completed"}}}'
+read -r eof"#).await;
+    let a = opened(&mut p, FIRST).await;
+    let b = opened(&mut p, SECOND).await;
+    assert_ne!(a, b);
+    assert!(p.answer(SECOND, a, choose("accept")).await.is_err());
+    assert!(
+        p.answer(FIRST, a, choose("acceptForSession"))
+            .await
+            .is_err()
+    );
+    p.answer(SECOND, b, choose("decline")).await.unwrap();
+    assert!(p.answer(SECOND, b, choose("accept")).await.is_err());
+    p.answer(FIRST, a, choose("accept")).await.unwrap();
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::Item {
+            thread: SECOND,
+            outcome: Some(ItemOutcome {
+                status: ClosedStatus::Failed,
+                result: None
+            }),
+            ..
+        }
+    ));
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::Item{thread:FIRST,outcome:Some(ItemOutcome{status:ClosedStatus::Completed,result:Some(ItemResult::Command{output,exit_code:Some(0)})}),..} if output=="/fixture")
+    );
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            thread: FIRST,
+            outcome: TurnOutcome::Completed,
+            ..
+        }
+    ));
+    p.retire().await;
+}
+
+#[tokio::test]
+async fn withdrawal_is_final_and_sandbox_retry_is_a_new_decision() {
+    let (_home,mut p) = profile(r#"set -eu
+echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"method":"serverRequest/resolved","params":{"threadId":"first","requestId":7}}'
+echo '{"id":"7","method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","approvalId":"retry","startedAtMs":12,"command":"pwd","cwd":"/fixture","reason":"retry"}}'
+read -r reply
+test "$reply" = '{"id":"7","result":{"decision":"decline"}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"completed"}}}'
+read -r eof"#).await;
+    let first = opened(&mut p, FIRST).await;
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::RequestWithdrawn{request,..} if request==first)
+    );
+    let next = opened(&mut p, FIRST).await;
+    assert_ne!(first, next);
+    assert!(p.answer(FIRST, first, choose("accept")).await.is_err());
+    p.answer(FIRST, next, choose("decline")).await.unwrap();
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            thread: FIRST,
+            outcome: TurnOutcome::Completed,
+            ..
+        }
+    ));
+    p.retire().await;
+}
+
+#[tokio::test]
+async fn cancel_interrupts_only_the_reviewed_parent() {
+    let (_home,mut p) = profile(r#"set -eu
+echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+read -r reply
+case "$reply" in
+    *'"turn/interrupt"'*'"threadId":"first"'*'"turnId":"active"'*) ;;
+    *) exit 1 ;;
+esac
+echo '{"method":"serverRequest/resolved","params":{"threadId":"first","requestId":7}}'
+echo '{"id":1,"result":{}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"interrupted"}}}'
+echo '{"method":"turn/completed","params":{"threadId":"second","turn":{"id":"active","status":"completed"}}}'
+read -r eof"#).await;
+    let first = opened(&mut p, FIRST).await;
+    p.answer(FIRST, first, choose("cancel")).await.unwrap();
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::RequestWithdrawn{request,..} if request==first)
+    );
+    assert!(p.answer(FIRST, first, choose("accept")).await.is_err());
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            thread: FIRST,
+            outcome: TurnOutcome::Interrupted,
+            ..
+        }
+    ));
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            thread: SECOND,
+            outcome: TurnOutcome::Completed,
+            ..
+        }
+    ));
+    p.retire().await;
+}
+
+#[tokio::test]
+async fn reused_rpc_id_in_a_sibling_retires_the_process() {
+    let (_home,mut p) = profile(r#"set -eu
+echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"second","turnId":"active","itemId":"b","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+read -r eof"#).await;
+    let first = opened(&mut p, FIRST).await;
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::RequestWithdrawn{request,..} if request==first)
+    );
+    assert!(p.answer(FIRST, first, choose("accept")).await.is_err());
+    assert!(p.routes.threads.is_empty());
+}
+
+#[tokio::test]
+async fn late_decision_withdraws_without_a_grant() {
+    let (_home,mut p) = profile(r#"echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+read -r eof"#).await;
+    Arc::get_mut(&mut p.restriction).unwrap().command_limit = Some(Duration::ZERO);
+    let first = opened(&mut p, FIRST).await;
+    assert!(p.answer(FIRST, first, choose("accept")).await.is_err());
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::RequestWithdrawn{request,..} if request==first)
+    );
+    assert!(p.routes.threads.is_empty());
+}
+
+#[tokio::test]
+async fn sample_profile_never_exposes_a_command_choice() {
+    let (_home,mut p) = profile(r#"echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+read -r eof"#).await;
+    Arc::get_mut(&mut p.restriction).unwrap().command_limit = None;
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            disposition: ThreadDisposition::Broken,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn partial_withdrawal_blocks_an_allow() {
+    let (_home,mut p) = profile(r#"printf '%s\n%s' '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}' '{"method":"serverRequest/resolved"'
+read -r eof"#).await;
+    let request = opened(&mut p, FIRST).await;
+    assert!(timeout(Duration::from_millis(100), p.next()).await.is_err());
+    assert!(p.answer(FIRST, request, choose("accept")).await.is_err());
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::RequestWithdrawn{request:id,..} if id==request)
+    );
+    assert!(p.routes.threads.is_empty());
+}
+
+#[tokio::test]
+async fn completed_turn_withdraws_before_ending() {
+    let (_home,mut p) = profile(r#"echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"interrupted"}}}'
+read -r eof"#).await;
+    let request = opened(&mut p, FIRST).await;
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::RequestWithdrawn{request:id,..} if id==request)
+    );
+    assert!(p.answer(FIRST, request, choose("accept")).await.is_err());
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            thread: FIRST,
+            outcome: TurnOutcome::Interrupted,
+            ..
+        }
+    ));
+    p.retire().await;
+}
+
+// App Server 0.179.0 with a scripted provider. Keep the native choice list
+// but replace generated ids and timestamps with stable values.
+#[tokio::test]
+async fn local_command_never_offers_or_sends_a_persistent_grant() {
+    let (_home,mut p) = profile(r#"set -eu
+echo '{"method":"item/commandExecution/requestApproval","id":0,"params":{"kind":"command","threadId":"first","turnId":"active","itemId":"call_1","startedAtMs":11,"environmentId":"local","command":"/bin/sh -lc printf","cwd":"/tmp/project","commandActions":[{"type":"unknown","command":"printf"}],"proposedExecpolicyAmendment":["printf"],"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["printf"]}},"cancel"]}}'
+read -r reply
+case "$reply" in
+    *'"turn/interrupt"'*'"threadId":"first"'*'"turnId":"active"'*) ;;
+    *) exit 1 ;;
+esac
+echo '{"id":1,"result":{}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"interrupted"}},"emittedAtMs":15}'
+read -r eof"#).await;
+    let HarnessEvent::RequestOpened {
+        thread: FIRST,
+        request,
+        details: RequestDetails::Approval {
+            summary, options, ..
+        },
+        ..
+    } = p.next().await.unwrap()
+    else {
+        panic!("missing local review")
+    };
+    assert!(summary.contains("/bin/sh -lc printf") && summary.contains("/tmp/project"));
+    assert_eq!(
+        options.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+        ["accept", "cancel"]
+    );
+    for option in [
+        "decline",
+        "acceptForSession",
+        "acceptWithExecpolicyAmendment",
+    ] {
+        assert!(p.answer(FIRST, request, choose(option)).await.is_err());
+    }
+    p.answer(FIRST, request, choose("cancel")).await.unwrap();
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::RequestWithdrawn{request:id,..} if id==request)
+    );
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            thread: FIRST,
+            outcome: TurnOutcome::Interrupted,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn a_refusal_cannot_be_reported_as_executed() {
+    let (_home,mut p) = profile(r#"echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"a","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+read -r reply
+echo '{"method":"item/completed","params":{"threadId":"first","turnId":"active","item":{"type":"commandExecution","id":"a","command":"pwd","cwd":"/fixture","status":"completed","exitCode":0,"aggregatedOutput":"not trusted"}}}'
+read -r eof"#).await;
+    let request = opened(&mut p, FIRST).await;
+    p.answer(FIRST, request, choose("decline")).await.unwrap();
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            disposition: ThreadDisposition::Broken,
+            ..
+        }
+    ));
+    assert!(p.routes.threads.is_empty());
+}

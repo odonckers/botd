@@ -19,6 +19,7 @@ use std::{
 use tokio::time::timeout;
 
 mod approval;
+mod commands;
 #[cfg(all(feature = "offline-codex", target_os = "macos"))]
 pub(crate) mod offline;
 mod restricted;
@@ -52,6 +53,7 @@ struct Thread {
 struct Routes {
     threads: HashMap<String, Thread>,
     events: VecDeque<HarnessEvent>,
+    commands: commands::Reviews,
     expected_read: Option<(String, bool, String)>,
 }
 
@@ -181,6 +183,11 @@ impl Routes {
                 let item = &p["item"];
                 match identity(&item["type"])? {
                     "userMessage" | "reasoning" => return Ok(()),
+                    "commandExecution" => {
+                        let event = self.commands.result(thread, turn, item)?;
+                        self.events.push_back(event);
+                        return Ok(());
+                    }
                     "dynamicToolCall" => return self.finish_read(thread, turn, item),
                     "agentMessage" => {}
                     _ => return Err(invalid()),
@@ -210,6 +217,7 @@ impl Routes {
                     },
                     _ => return Err(invalid()),
                 };
+                self.commands.end(thread, &outcome)?;
                 route.connection.end_turn();
                 route.running = None;
                 HarnessEvent::TurnEnded {
@@ -226,6 +234,7 @@ impl Routes {
     }
 
     fn retire(&mut self) {
+        self.commands.withdraw_all(&mut self.events);
         for (_, thread) in self.threads.drain() {
             if let Some(turn) = thread.running {
                 self.events.push_back(HarnessEvent::TurnEnded {
@@ -302,6 +311,9 @@ impl Profile {
                         return Err(invalid());
                     }
                     return Ok(raw);
+                }
+                if self.restriction.command_limit.is_some() {
+                    self.routes.observe_review(&raw, &msg)?;
                 }
                 self.routes.notify_during_call(&frame, &msg)?;
             }
@@ -425,6 +437,9 @@ impl Profile {
             && self.routes.threads.values().any(|r| r.running.is_some())
         {
             return self.read_next().await;
+        }
+        if let Some(limit) = self.restriction.command_limit {
+            return self.receive_command(limit).await;
         }
         let raw = self.transport.receive().await?;
         let msg = serde_json::from_str(&raw).map_err(|_| invalid())?;
