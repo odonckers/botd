@@ -31,6 +31,23 @@ fn spool() -> TempDir {
     spool
 }
 
+// A concurrent child can inherit the last directory handle until exec.
+// Only retry opening this test's private spool after dropping its writer.
+fn reopen(dir: &TempDir, pair: &LinkPair) -> std::io::Result<Outbox> {
+    use std::io::ErrorKind;
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        match Outbox::open(dir.path(), &pair.mac.authority) {
+            Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            result => return result,
+        }
+    }
+}
+
 async fn confirm(t: &Trial, outbox: &mut Outbox) {
     let pair = &t.pair;
     let (sender, receiver) = (pair.mac.endpoint(), pair.nas.endpoint());
@@ -93,8 +110,12 @@ fn opt_in_requires_both_sender_grants_and_a_parent_before_dispatch() {
     pair.outbound.bot.push(bot);
     assert_eq!(queue.pending().unwrap(), Vec::<CommandId>::new());
     enqueue(&mut queue, &pair, &work).unwrap();
+    assert!(matches!(
+        Outbox::open(dir.path(), &pair.mac.authority),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+    ));
     drop(queue);
-    let mut queue = Outbox::open(dir.path(), &pair.mac.authority).unwrap();
+    let mut queue = reopen(&dir, &pair).unwrap();
     pair.outbound.generation = Uuid::now_v7();
     pair.outbound.revision = pair.outbound.revision.checked_add(1).unwrap();
     assert!(
@@ -156,7 +177,7 @@ async fn prepare_queue(case: Case, t: &Trial, dir: &TempDir) -> Outbox {
         }
         std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
     }
-    let queue = Outbox::open(dir.path(), &t.pair.mac.authority).unwrap();
+    let queue = reopen(dir, &t.pair).unwrap();
     if case == Case::WriteFailed {
         std::fs::rename(&file, dir.path().join("saved")).unwrap();
         std::fs::create_dir(&file).unwrap();
@@ -179,7 +200,7 @@ fn check_reservation(
     }
     let previous = (case == Case::PreviouslySpent).then_some(CommandId::from_u128(99));
     drop(queue);
-    let queue = Outbox::open(dir.path(), &t.pair.mac.authority).unwrap();
+    let queue = reopen(dir, &t.pair).unwrap();
     assert_eq!(
         queue.result_reservation(command).unwrap(),
         spent.then_some(id).or(previous),
@@ -194,7 +215,10 @@ fn check_reservation(
         let reservation = &mut json["entries"][0]["return_path"]["reservation"];
         reservation["start"] = reservation["release"].clone();
         std::fs::write(file, serde_json::to_vec(&json).unwrap()).unwrap();
-        assert!(Outbox::open(dir.path(), &t.pair.mac.authority).is_err());
+        assert!(matches!(
+            reopen(dir, &t.pair),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData
+        ));
     }
 }
 

@@ -107,6 +107,12 @@ Two terminals can review different tasks at the same time. The daemon takes turn
 
 If the parent closes during delivery, a refusal does not establish whether the receiver queued the task. Preserve the outbox and reconcile with the receiver owner before taking further action. Never resubmit under a new command or switch to standalone sending to bypass a refusal. Use the receiver review procedure above. This lab stops at recording a decision.
 
+### Pin a return path before sending
+
+For a new parent-bound command only, you can prepare for [a reviewed result](./specs/peer.md#preparing-for-a-reviewed-result). Verify the receiver's enrollment and grant revision with its owner. In sender.json set `version` to 2 and add a `result` object with those values in `enrollment` and `revision`. Keep the sender's own values at the top level. Add separately authorized `link` and `bot` grants inside `result`. Each uses the original actors and recipient with action `AcceptResult` and its own expiry.
+
+Run the same peer-dispatch command. Check the extra AcceptResult line against the receiver's records before confirming. Keep the profile and both revisions unchanged for a pending retry. If a permission has been withdrawn, stop and check the original receipt with the other owner. Do not restore a revoked grant to retry. Standalone peer-send rejects version 2. This step records the approved destination only. The CLI still stops at local review.
+
 ## Recover a pending review after a restart
 
 The receiver keeps a pending review for up to five minutes. A restart clears it. The task and receipt remain durable. If the receiver already answered, use `botd peer-review "$TASK" --status` to reconcile the recorded review UUID. An unavailable status does not prove denial or even that an answer exists.

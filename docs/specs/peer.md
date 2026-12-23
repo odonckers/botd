@@ -232,6 +232,12 @@ The owner may opt into one sender profile with `botd serve --peer-sender DIRECTO
 
 Require an exact match with the reviewed profile and request before persisting the operation. Check the parent again after TLS authentication immediately before the application write. Revocation cannot recall bytes already released. No grant to execute, follow a result, access memory or delegate further is implied.
 
+### Preparing for a reviewed result
+
+Version 1 senders queue work only. For a parent-bound dispatch the owner may instead set version 2 in sender.json and add a required `result` object. It contains the independently verified receiver `enrollment` UUID and positive `revision`, and separate `link` and `bot` grants. Both must authorize `AcceptResult` for exactly the same person, bot chain and recipient as the ordinary `HandOff` grants. Require both pairs to be live. Reject this profile for standalone sends. Neither profile version accepts fields from the other version.
+
+Present both sides' enrollment and revision and the limited result permission in the local review. Bind the entire profile to the one-use confirmation. Record the receiver version on the original outbox entry before connecting. A pending retry must retain the original mode, receiver version and, for a result, sender enrollment and revision. A receipt or refresh request cannot opt into results retroactively. This prepares the outbox only. No worker starts and no result is requested, displayed or stored by dispatch.
+
 ## Live receiver revocation
 
 A trusted operator may use `botd peer-revoke` on the receiver's local Unix socket. Require the independently verified names, issuer UUIDs and key fingerprints of both authorities, the exact enrollment UUID and the current grant revision. Confirm on a trusted terminal. The connected daemon must already hold the active receiver profile. Never start a daemon automatically or fall back to offline administration.
