@@ -310,3 +310,112 @@ read -r eof"#).await;
     ));
     assert!(p.routes.threads.is_empty());
 }
+
+#[tokio::test]
+async fn sibling_review_survives_an_interrupt_with_the_same_rpc_number() {
+    // Request numbers are independent in the two directions. The second
+    // thread still needs a fresh human decision after the first one stops.
+    let (_home,mut p) = profile(r#"set -eu
+read -r interrupt
+case "$interrupt" in
+    *'"id":1'*'"turn/interrupt"'*'"threadId":"first"'*) ;;
+    *) exit 1 ;;
+esac
+echo '{"id":1,"method":"item/commandExecution/requestApproval","params":{"threadId":"second","turnId":"active","itemId":"b","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"id":1,"result":{}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"interrupted"}}}'
+read -r reply
+test "$reply" = '{"id":1,"result":{"decision":"decline"}}'
+echo '{"method":"turn/completed","params":{"threadId":"second","turn":{"id":"active","status":"completed"}}}'
+read -r eof"#).await;
+    p.stop_thread(FIRST).await.unwrap();
+    let id = opened(&mut p, SECOND).await;
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            thread: FIRST,
+            outcome: TurnOutcome::Interrupted,
+            ..
+        }
+    ));
+    assert!(p.answer(FIRST, id, choose("accept")).await.is_err());
+    p.answer(SECOND, id, choose("decline")).await.unwrap();
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            thread: SECOND,
+            outcome: TurnOutcome::Completed,
+            ..
+        }
+    ));
+    p.retire().await;
+}
+
+#[tokio::test]
+async fn sibling_withdrawal_before_interrupt_reply_prevents_late_approval() {
+    let (_home,mut p) = profile(r#"read -r interrupt
+echo '{"id":"s","method":"item/commandExecution/requestApproval","params":{"threadId":"second","turnId":"active","itemId":"b","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"method":"serverRequest/resolved","params":{"threadId":"second","requestId":"s"}}'
+echo '{"id":1,"result":{}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"interrupted"}}}'
+read -r eof"#).await;
+    p.stop_thread(FIRST).await.unwrap();
+    let id = opened(&mut p, SECOND).await;
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::RequestWithdrawn{thread:SECOND,request,..} if request==id)
+    );
+    assert!(p.answer(SECOND, id, choose("accept")).await.is_err());
+    assert!(matches!(
+        p.next().await.unwrap(),
+        HarnessEvent::TurnEnded {
+            thread: FIRST,
+            outcome: TurnOutcome::Interrupted,
+            ..
+        }
+    ));
+    p.retire().await;
+}
+
+#[tokio::test]
+async fn interrupt_target_cannot_open_a_review_before_or_after_acknowledgement() {
+    for script in [
+        r#"read -r interrupt
+echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"x","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"id":1,"result":{}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"interrupted"}}}'
+read -r eof"#,
+        r#"read -r interrupt
+echo '{"id":1,"result":{}}'
+echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"first","turnId":"active","itemId":"x","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"interrupted"}}}'
+read -r eof"#,
+    ] {
+        let (_home, mut p) = profile(script).await;
+        assert!(p.stop_thread(FIRST).await.is_err());
+        assert_eq!(p.routes.events.len(), 2);
+        assert!(p.routes.events.iter().all(|event| matches!(
+            event,
+            HarnessEvent::TurnEnded {
+                outcome: TurnOutcome::Failed { .. },
+                ..
+            }
+        )));
+    }
+}
+
+#[tokio::test]
+async fn wrong_interrupt_acknowledgement_withdraws_the_sibling_review() {
+    let (_home,mut p) = profile(r#"read -r interrupt
+echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"second","turnId":"active","itemId":"b","startedAtMs":10,"command":"pwd","cwd":"/fixture"}}'
+echo '{"id":7,"result":{}}'
+echo '{"method":"turn/completed","params":{"threadId":"first","turn":{"id":"active","status":"interrupted"}}}'
+read -r eof"#).await;
+    assert!(p.stop_thread(FIRST).await.is_err());
+    let id = opened(&mut p, SECOND).await;
+    assert!(
+        matches!(p.next().await.unwrap(),HarnessEvent::RequestWithdrawn{thread:SECOND,request,..} if request==id)
+    );
+    assert!(p.answer(SECOND, id, choose("accept")).await.is_err());
+    assert_eq!(p.routes.events.len(), 2);
+    assert!(p.routes.threads.is_empty());
+}

@@ -1,0 +1,74 @@
+name: Offline Codex on macOS
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/codex-macos.yml
+      - crates/botd-harness-codex/**
+      - crates/botd-harness/**
+      - rust-toolchain.toml
+      - Cargo.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native:
+    name: Native Codex (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            digest: f5fc19594f8154963cb3f38eb9fd1f98c2f5288a6c7f2b3a6ae5b76aab0011ff
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            digest: 284f2bc9c57035c21502ccbec64ffee0f3b10f869f84c639b2cfaf636c9bfb60
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify and install the pinned fixture on this disposable runner
+        env:
+          TARGET: ${{ matrix.target }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          test -x /usr/bin/sandbox-exec
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 \
+            "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-$TARGET.tar.gz" \
+            -o codex.tar.gz
+          echo "$DIGEST  codex.tar.gz" | shasum -a 256 -c -
+          tar -xzf codex.tar.gz "codex-$TARGET"
+          codesign --verify --strict "codex-$TARGET"
+          # Match the fixed path in isolation.rs. Never replace an installation.
+          root=/opt/homebrew/Caskroom/codex/0.179.0
+          sudo -n mkdir -p "$root"
+          sudo -n mkdir "$root/bin"
+          sudo -n install -m 755 "codex-$TARGET" "$root/bin/codex"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Check the adapter including concurrent command reviews
+        run: cargo test --locked -p botd-harness-codex --lib
+      - name: Verify sandbox confinement before exercising the adapter
+        run: |
+          cargo test --locked -p botd-harness-codex --lib -- --ignored --exact \
+            isolation::tests::app_server_cannot_spawn_or_edit_the_project \
+            | tee "$RUNNER_TEMP/confinement.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/confinement.log"
+      - name: Check local streaming, approvals, interruption and resume
+        run: |
+          cargo test --locked -p botd-harness-codex --lib -- --ignored \
+            protocol::driver::tests::loopback --test-threads=1 \
+            | tee "$RUNNER_TEMP/loopback.log"
+          grep -E 'test result: ok\. (9|[1-9][0-9]+) passed; 0 failed;' "$RUNNER_TEMP/loopback.log"

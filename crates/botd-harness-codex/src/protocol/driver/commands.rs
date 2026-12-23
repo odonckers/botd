@@ -153,6 +153,21 @@ impl Routes {
         Ok(())
     }
 
+    pub(super) fn review_during_interrupt(
+        &mut self,
+        raw: &str,
+        msg: &Value,
+        limit: Duration,
+        target: &str,
+    ) -> Result<()> {
+        if identity(&msg["params"]["threadId"])? == target
+            || self.events.len() >= super::SESSION_EVENT_BUFFER - 1
+        {
+            return Err(invalid());
+        }
+        self.command(raw, msg, limit)
+    }
+
     pub(super) fn observe_review(&mut self, raw: &str, msg: &Value) -> Result<()> {
         if self.commands.pending.is_empty() {
             return Ok(());
@@ -191,7 +206,11 @@ impl Routes {
 }
 
 impl Profile {
-    pub(super) async fn receive_command(&mut self, limit: Duration) -> Result<()> {
+    pub(super) async fn receive_command(
+        &mut self,
+        limit: Duration,
+        interrupting: Option<&str>,
+    ) -> Result<()> {
         let read = self.transport.receive_command();
         let raw = if let Some(at) = self.routes.commands.deadline() {
             if at <= Instant::now() {
@@ -203,7 +222,12 @@ impl Profile {
         };
         let msg: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
         if msg.get("id").is_some() {
-            return self.routes.command(&raw, &msg, limit);
+            return match interrupting {
+                Some(target) => self
+                    .routes
+                    .review_during_interrupt(&raw, &msg, limit, target),
+                None => self.routes.command(&raw, &msg, limit),
+            };
         }
         self.routes.observe_review(&raw, &msg)?;
         self.routes.notify(&msg)
