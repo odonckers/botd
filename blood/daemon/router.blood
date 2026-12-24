@@ -1,0 +1,62 @@
+namespace daemon
+
+struct State { log: str, high: i64, projection: engine.Engine }
+
+fn restore(s: botd_store.Store) -> State needs { botd_store.Pg } fails { Invalid, botd_store.Error } {
+    let head = s.head()?
+    let empty: Option<engine.Engine> = try engine.restore([])
+    let .Some(projection) = empty else { fail Invalid {} }
+    let at = 0i64
+    while at < head.high_water {
+        let rows = s.replay(head.log_id, at, 512)?
+        if rows.is_empty() { fail Invalid {} }
+        let applied: Option<()> = try projection.apply(rows)
+        if applied.is_none() { fail Invalid {} }
+        at += rows.len().to_i64()
+    }
+    if at != head.high_water { fail Invalid {} }
+    State { log: head.log_id, high: at, projection }
+}
+
+fn reject(mut c: Client, code: str) fails { Invalid } {
+    frame(mut c.output, "{\"type\":\"error\",\"code\":\"$code\",\"message\":\"Wire v1 connection refused.\"}")?
+    c.closing = true
+}
+
+fn error_reply(mut c: Client, id: u64, code: str) fails { Invalid } {
+    frame(mut c.output, "{\"type\":\"error\",\"id\":$id,\"code\":\"$code\",\"message\":\"Request failed ($code).\"}")?
+}
+
+fn reply(mut c: Client, id: u64, body: str) fails { Invalid } {
+    frame(mut c.output, "{\"type\":\"response\",\"id\":$id,\"body\":$body}")?
+}
+
+fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
+        needs { botd_store.Pg } fails { Invalid, std.json.Bad, botd_store.Error } {
+    if !c.ready {
+        let code = handshake(json)
+        if code != "" { reject(mut c, code)?; return }
+        let head = s.head()?
+        if head.log_id != state.log || head.high_water != state.high { reject(mut c, "not_ready")?; return }
+        let high = state.high
+        let cursor = if high == 0 { "" } else { ",\"high_water\":$high" }
+        let log = state.log.clone()
+        frame(mut c.output, "{\"type\":\"hello\",\"protocol\":1,\"server\":\"botd\",\"role\":\"operator\",\"heartbeat_ms\":10000,\"log_id\":\"$log\"$cursor}")?
+        c.ready = true
+        return
+    }
+    validate(json)?
+    let doc = std.json.Cursor.new(json)
+    let kind = doc.field("type")?.as_str()?
+    if kind == "heartbeat" { return }
+    if kind != "request" { reject(mut c, "malformed")?; return }
+    let id = doc.field("id")?.as_u64()?
+    let body = doc.field("body")?
+    let method = body.field("method")?.as_str()?
+    let head = s.head()?
+    if head.log_id != state.log || head.high_water != state.high { error_reply(mut c, id, "unavailable")?; return }
+    match method {
+        "describe_server" => reply(mut c, id, r#"{"kind":"server","name":"botd","profiles":[],"defaults":{"model":{"model":""},"permission_mode":"approval_required"},"asks":""}"#)?,
+        _ => error_reply(mut c, id, "unknown_method")?,
+    }
+}

@@ -1,5 +1,11 @@
 Package {
   name: "daemon"
+  entry: "daemon.main"
   toolchain: "0.0.22"
   ffi: .Some { value: Ffi { symbols: [] } }
+  deps: [
+    Dep { name: "botd_store", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "cbc26d42aff18c18f873edd9694adf82e1a07c11", path: "blood/store" }, allow_ffi: true },
+    Dep { name: "auth", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "b0e4071b3927fa480640384eb492c3f136ed83f9", path: "blood/auth" }, caps: [.Fs, .Env], allow_ffi: true },
+    Dep { name: "engine", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "c1b633641278d5f1eb33bc6f97a0a420f3e32a32", path: "blood/engine" } }
+  ]
 }

@@ -1,0 +1,72 @@
+namespace daemon
+
+fn cleanup(path: str, inode: u64) needs { std.os.Libc } {
+    if (try std.os.lstat(path)) is .Ok(st) {
+        if std.sys.stat_ino(st) == inode { std.os.unlink_quiet(path) }
+    }
+}
+
+fn clear_stale(path: str) needs { std.os.Libc } fails { Invalid, std.os.Errno } {
+    let st = try { std.os.lstat(path)? } catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return }
+            fail Invalid {}
+        }
+    }
+    if std.sys.stat_mode(st) & 0o170000 != 0o140000 ||
+        std.os.current_euid() != .Some(std.sys.stat_uid(st)) { fail Invalid {} }
+    try {
+        let active = std.os.unix_connect_nonblocking(path)?
+        std.os.close_quiet(move active)
+        fail Invalid {}
+    } catch {
+        std.os.Errno { code } => {
+            if code != std.os.ECONNREFUSED { fail Invalid {} }
+            cleanup(path, std.sys.stat_ino(st))
+        },
+        _ => ?
+    }
+}
+
+fn peer_pid(fd: std.os.Fd) -> i32 needs { std.os.Libc } fails { Invalid, std.os.Errno } {
+    let peer = std.os.unix_peer(fd)?
+    if std.os.current_euid() != .Some(peer.uid()) { fail Invalid {} }
+    // Darwin getpeereid supplies UID and GID only. SOL_LOCAL / LOCAL_PEERPID.
+    let pid = if std.os.target() is .MacOs { darwin_pid(fd)? } else { peer.pid() ?? 0 }
+    if pid <= 0 { fail Invalid {} }
+    pid
+}
+
+struct Client {
+    raw: i32
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    output: std.bytes.Bytes = std.bytes.Bytes.new()
+    ready: bool = false
+    closing: bool = false
+    received: u64
+    sent: u64
+    subscriptions: Map<u64,str> = Map.new<u64,str>()
+}
+
+fn receive(fd: std.os.Fd, mut data: std.bytes.Bytes) needs { std.os.Libc }
+        fails { Invalid, std.os.Errno } {
+    let buf: [u8; 16384] = [0; 16384]
+    let count = std.os.recv(fd, mut buf)?
+    if count == 0 { fail Invalid {} }
+    data.push_bytes(buf[0..count])
+}
+
+fn authorized(fd: std.os.Fd) -> bool needs { std.os.Libc, auth.Darwin, std.sys.Fs, std.sys.Env } {
+    let pid: Option<i32> = try peer_pid(fd)
+    let .Some(id) = pid else { return false }
+    let .Some(uid) = std.os.current_euid() else { return false }
+    auth.operator(id, uid)
+}
+
+fn darwin_pid(fd: std.os.Fd) -> i32 needs { std.os.Libc } fails { Invalid, std.os.Errno } {
+    let value = std.os.SockValue { bytes: [0; 128] }
+    let length = std.os.SockLen { len: 4 }
+    std.os.Libc.getsockopt(fd.borrow().raw_fd(), 0, 2, mut value, mut length)?
+    if length.len != 4 { fail Invalid {} }
+    std.os.SockValue.load_u32_le(value, 0).to_i32()
+}
