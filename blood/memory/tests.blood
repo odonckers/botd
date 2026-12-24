@@ -1,0 +1,27 @@
+namespace memory_preview
+
+test "daemon reads must use the scoped bot id on the declared socket" {
+  let agent = "bot-01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"
+  let auth = "Memory-Agent: $agent\r\nAuthorization: Bearer synthetic"
+  let route = Endpoint { agent: agent.clone(), socket: "/unused", incoming: "synthetic" }
+  let page = "GET /v1/memories?limit=50 HTTP/1.1\r\nHost: localhost\r\n$auth"
+  assert route.target(page)? == "/v1/memories?limit=50"
+  assert (try route.target(page.replace(agent, "scout"))).is_err()
+  assert (try route.target(page.replace("synthetic", "wrong"))).is_err()
+  assert (try route.target("$page\r\n$auth")).is_err()
+  assert (try route.target(page.replace("GET", "DELETE"))).is_err()
+  assert (try route.target(page.replace(agent, "$agent\n"))).is_err()
+}
+
+test "the adapter admits discovery and canonical read targets only" {
+  let endpoint = Endpoint { agent: "bot-test", socket: "/unused", incoming: "synthetic" }
+  assert endpoint.target("GET /v1/capabilities HTTP/1.1")? == "/v1/capabilities"
+  let auth = "Memory-Agent: bot-test\r\nAuthorization: Bearer synthetic"
+  let path = "/v1/memories/01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"
+  assert endpoint.target("GET $path HTTP/1.1\r\n$auth")? == path
+  for bad in ["/v1/export", "/v1/memories/", "$path/pin", "/v1/memories?x=\n"] {
+    assert (try endpoint.target("GET $bad HTTP/1.1\r\n$auth")).is_err()
+  }
+  assert (try endpoint.target("GET $path HTTP/1.1")).is_err()
+  assert (try endpoint.target("GET $path HTTP/1.1\r\n$auth\r\nTransfer-Encoding: chunked")).is_err()
+}

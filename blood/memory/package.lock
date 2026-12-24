@@ -1,0 +1,13 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "memlib"
+      url: "https://github.com/odonckers/memlib.git"
+      version: "0.1.0"
+      commit: "15eea5d7e0e118b1c6e65a66495ed8d8cc629109"
+      hash: "blake3:41faed9846a56b3432b6a37df61155ab8fa727c49d27699b82b34dc741f6e5f6"
+      path: "blood"
+      allow_ffi: true
+    }
+  ]
+}
