@@ -7,12 +7,12 @@ const TURN: TurnId = TurnId::from_u128(2);
 fn sign_in_is_never_started_automatically() {
     let frame = json!({"id":2,"result":{"requiresOpenaiAuth":true,"account":null}});
     assert!(matches!(
-        check_account(&frame.to_string(), 2),
+        check_account(&frame.to_string(), 2, AccountMode::Offline),
         Err(HarnessError::SignInRequired)
     ));
     let unexpected =
         json!({"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}});
-    assert!(check_account(&unexpected.to_string(), 2).is_err());
+    assert!(check_account(&unexpected.to_string(), 2, AccountMode::Offline).is_err());
 }
 
 pub(super) fn running() -> Routes {
@@ -150,4 +150,20 @@ fn only_a_user_echo_can_complete_before_the_turn_start_reply() {
         thread, outcome: TurnOutcome::Completed, ..
     }) if thread == ThreadId::from_u128(3))
     );
+}
+
+mod owner;
+
+#[test]
+fn live_account_mode_refuses_offline_and_api_key_backends() {
+    for (required, account) in [
+        (false, json!(null)),
+        (true, json!({"type":"apiKey"})),
+        (true, json!(null)),
+    ] {
+        let reply = json!({"id":2,"result":{"requiresOpenaiAuth":required,"account":account}});
+        assert!(check_account(&reply.to_string(), 2, AccountMode::Owner).is_err());
+    }
+    let reply = json!({"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}});
+    assert!(check_account(&reply.to_string(), 2, AccountMode::Owner).is_ok());
 }

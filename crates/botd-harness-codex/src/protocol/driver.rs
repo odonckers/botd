@@ -35,10 +35,19 @@ fn identity(value: &Value) -> Result<&str> {
     value.as_str().filter(|s| known(s)).ok_or_else(invalid)
 }
 
-fn check_account(frame: &str, id: i64) -> Result<()> {
-    match account::status(frame, id)? {
-        account::Status::NotRequired => Ok(()),
-        account::Status::SignedOut => Err(HarnessError::SignInRequired),
+#[derive(Clone, Copy)]
+enum AccountMode {
+    Offline,
+    #[cfg(test)]
+    Owner,
+}
+
+fn check_account(frame: &str, id: i64, expected: AccountMode) -> Result<()> {
+    match (expected, account::status(frame, id)?) {
+        (AccountMode::Offline, account::Status::NotRequired) => Ok(()),
+        #[cfg(test)]
+        (AccountMode::Owner, account::Status::ChatGpt) => Ok(()),
+        (_, account::Status::SignedOut) => Err(HarnessError::SignInRequired),
         _ => Err(invalid()),
     }
 }
@@ -261,6 +270,10 @@ struct Profile {
 
 impl Profile {
     async fn launch(restriction: Arc<Restricted>) -> Result<Self> {
+        Self::connect(restriction, AccountMode::Offline).await
+    }
+
+    async fn connect(restriction: Arc<Restricted>, expected: AccountMode) -> Result<Self> {
         let transport = restriction.spawn().await?;
         let mut profile = Self {
             transport,
@@ -269,7 +282,7 @@ impl Profile {
             routes: Routes::default(),
             pending: None,
         };
-        profile
+        let hello = profile
             .call(
                 "initialize",
                 json!({
@@ -278,13 +291,28 @@ impl Profile {
                 }),
             )
             .await?;
+        #[cfg(test)]
+        if matches!(expected, AccountMode::Owner)
+            && !hello["result"]["userAgent"].as_str().is_some_and(|agent| {
+                agent
+                    .split_whitespace()
+                    .any(|part| part.ends_with("/0.179.0"))
+            })
+        {
+            profile.retire().await;
+            return Err(HarnessError::Failed("expected Codex 0.179.0".into()));
+        }
+        drop(hello);
         profile
             .transport
             .send(r#"{"method":"initialized"}"#)
             .await?;
         let id = profile.id + 1;
         let raw = profile.exchange(account::request(id)).await?;
-        check_account(&raw, id)?;
+        if let Err(error) = check_account(&raw, id, expected) {
+            profile.retire().await;
+            return Err(error);
+        }
         Ok(profile)
     }
 

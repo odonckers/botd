@@ -112,3 +112,47 @@ impl Restricted {
         fixture
     }
 }
+
+#[cfg(test)]
+impl Restricted {
+    pub(super) fn owner(
+        ledger: Arc<ProcessLedger>,
+        program: std::path::PathBuf,
+        cwd: std::path::PathBuf,
+        home: std::path::PathBuf,
+        codex_home: std::path::PathBuf,
+    ) -> Self {
+        Self {
+            command_limit: None,
+            sample: None,
+            ledger,
+            home: cwd.to_str().unwrap().to_owned(),
+            spec: Box::new(move || ProgramSpec {
+                program: program.clone(),
+                args: [
+                    "app-server",
+                    "--disable",
+                    "shell_tool",
+                    "--disable",
+                    "multi_agent",
+                    "-c",
+                    "model_provider=\"openai\"",
+                    "-c",
+                    "web_search=\"disabled\"",
+                    "-c",
+                    "analytics.enabled=false",
+                ]
+                .map(Into::into)
+                .into(),
+                env: vec![
+                    ("HOME".into(), home.clone().into_os_string()),
+                    ("CODEX_HOME".into(), codex_home.clone().into_os_string()),
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                ],
+                cwd: cwd.clone(),
+                thread: None,
+                stderr: botd_harness::Stderr::Discarded,
+            }),
+        }
+    }
+}
