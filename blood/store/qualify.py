@@ -183,6 +183,13 @@ def recovery(work, socket, rows):
     assert sql("select active_turn is null from rm_threads") == "t"
     assert sql("select phase from rm_turns order by ordinal") == "completed\ncancelled"
     assert sql("select resolution::json->>'kind' from rm_requests") == "answered"
+    # A Wire session may omit both defaulted fields.
+    minimal = dict(GOLDEN[5]["payload"])
+    del minimal["tools"], minimal["origin"]
+    stream = "thread:" + str(uuid.UUID(int=900))
+    run(work / "writer", socket, stream, str(uuid.UUID(int=901)), "0", "", "return", json.dumps(minimal))
+    assert sql("select origin from rm_threads where thread_id like '%0384'") == "session"
+    assert json.loads(sql("select tools from rm_threads where thread_id like '%0384'")) == ["web", "read", "edit", "shell"]
     print("PASS all seven read-model tables across project, bot, thread and turn changes")
     print("PASS nonempty refusal, invalid archive rollback, restore, prefix equality, next write")
 

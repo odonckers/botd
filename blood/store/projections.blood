@@ -50,8 +50,8 @@ fn project(s: Store, stream: str, at: i64, payload: str, name: str) needs { Pg }
             permission_mode,archived,created_at,last_activity_at,turn_count,queued_turns,item_count,
             tools,origin,bot_id,opened_by)
             SELECT id,p->>'project',p->>'title',p->>'profile',(p->'model')::text,
-            p->>'permission_mode',false,stamp,stamp,0,0,0,coalesce((p->'tools')::text,'[]'),
-            p->>'origin',p->'role'->>'bot',p->>'opened_by' FROM e")?
+            p->>'permission_mode',false,stamp,stamp,0,0,0,coalesce((p->'tools')::text,json_build_array('web','read','edit','shell')::text),
+            coalesce(p->>'origin','session'),p->'role'->>'bot',p->>'opened_by' FROM e")?
         return
     }
     let update = match name {
