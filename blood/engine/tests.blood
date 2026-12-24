@@ -159,3 +159,35 @@ test "ACP dispatch requires a committed start and uses the matching profile bind
     assert bound.resume == "test-session"
     assert state.fact(id, bind.rows[0])?.rows.is_empty()
 }
+
+test "question answers match every offered field and stale reordering is a no-op" {
+    let rows = waiting()
+    let prefix: Vec<str> = []
+    for i in 0..4 { prefix.push(rows[i].clone()) }
+    let state = restore(prefix)?
+    let id = state.runnable()[0].clone()
+    let open = state.fact(id, r#"{"type":"request_opened","turn":"00000000-0000-4000-8000-000000000002","request":"00000000-0000-4000-8000-000000000004","details":{"kind":"question","questions":[{"id":"a","prompt":"Pick","options":[{"id":"yes","label":"Yes"}]},{"id":"b","prompt":"Why","free_text":true}]}}"#)?
+    state.apply(envelopes(open.rows, 4))?
+    let incomplete = session_command(r#"{"type":"answer_request","request":"00000000-0000-4000-8000-000000000004","answer":{"kind":"answers","answers":{"a":{"selected":["yes"]}}}}"#)
+    assert state.plan(incomplete)?.rejection.contains("answer_does_not_fit")
+    let full = session_command(r#"{"type":"answer_request","request":"00000000-0000-4000-8000-000000000004","answer":{"kind":"answers","answers":{"a":{"selected":["yes"]},"b":{"text":"ok"}}}}"#)
+    let accepted = state.plan(full)?
+    assert accepted.rows.len() == 1
+    state.apply(envelopes(accepted.rows, 5))?
+    let again = session_command(r#"{"type":"answer_request","request":"00000000-0000-4000-8000-000000000004","answer":{"kind":"answers","answers":{"b":{"text":"ok"},"a":{"selected":["yes"]}}}}"#)
+    let retry = state.plan(again)?
+    assert retry.rows.is_empty() && retry.rejection.is_empty()
+    assert state.plan(incomplete)?.rejection.contains("request_not_open")
+}
+
+test "answered request owes exactly one stable effect and expiry owes none" {
+    let state = restore(waiting())?
+    let plan = state.plan(answer("once"))?
+    let owed = plan.effects()?
+    assert owed.len() == 1 && owed[0].kind == "harness.answer"
+    assert owed[0].command_id == state.plan(answer("once"))?.effects()?[0].command_id
+    assert state.recover(state.runnable()[0])?.effects()?.is_empty()
+    state.apply(envelopes(plan.rows, 5))?
+    assert state.plan(answer("no"))?.effects()?.is_empty()
+    assert state.plan(answer("once"))?.effects()?.is_empty()
+}

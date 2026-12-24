@@ -86,6 +86,11 @@ fn Plan.accept(mut plan: Plan, sequence: u64) {
 
 fn normalized(answer: std.json.Cursor) -> str fails { Invalid, std.json.Bad } {
     let kind = answer.field("kind")?.as_str()?
+    if kind == "answers" {
+        expect(answer.get_field("text")?.is_none() && answer.get_field("option")?.is_none(), "conflicting answer")?
+        let replies = answer.field("answers")?.decode<Map<str,Response>>()?
+        return "{\"kind\":\"answers\",\"answers\":${std.json.encode(replies)}}"
+    }
     expect(answer.get_field("answers")?.is_none(), "conflicting answer")?
     if kind == "choose" {
         expect(answer.get_field("text")?.is_none(), "conflicting answer")?
@@ -132,12 +137,12 @@ fn Plan.request(mut plan: Plan, log: Log, command: std.json.Cursor) fails { Inva
     for d in log.decisions {
         if !d.request || d.id != id || d.thread != plan.stream { continue }
         if d.status != "pending" {
-            if d.answer != encoded {
+            if !d.matches(answer, encoded)? {
                 plan.reject("{\"type\":\"request_not_open\",\"request\":\"$id\"}")
             }
             return
         }
-        if answer.field("kind")?.as_str()? != "choose" || !d.options.contains(answer.field("option")?.as_str()?) {
+        if !d.accepts(answer)? {
             plan.reject("{\"type\":\"answer_does_not_fit\",\"request\":\"$id\"}")
             return
         }

@@ -1,7 +1,7 @@
 namespace engine
 
 @derive(std.Json)
-struct Choice { id: str }
+struct Choice { id: str, label: str }
 
 fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     log.track(thread, kind, event)?
@@ -110,6 +110,11 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mu
         }
         let how = answer.field("kind")?.as_str()?
         d.answer = normalized(answer)?
+        if request {
+            expect(d.accepts(answer)?, "request answer does not fit")?
+            d.status = "answered"
+            return
+        }
         if how == "choose" {
             expect(answer.get_field("text")?.is_none() && answer.get_field("answers")?.is_none(), "conflicting answer")?
         } else { expect(answer.get_field("option")?.is_none(), "conflicting answer")? }
@@ -140,8 +145,18 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mu
         expect(running, "request outside running turn")?
         let details = event.field("details")?
         d.details = raw(details)?
-        expect(details.field("kind")?.as_str()? == "approval", "unsupported request")?
-        for option in details.field("options")?.decode<Vec<Choice>>()? { d.options.push(option.id.clone()) }
+        let category = details.field("kind")?.as_str()?
+        if category == "approval" {
+            let _ = details.field("summary")?.as_str()?
+            let action = details.field("action")?.as_str()?
+            expect(action == "command" || action == "file_change" || action == "file_read" || action == "tool" || action == "other", "invalid action")?
+            for option in details.field("options")?.decode<Vec<Choice>>()? { d.options.push(option.id.clone()) }
+        } else {
+            expect(category == "question", "unsupported request")?
+            let questions = details.field("questions")?.decode<Vec<Question>>()?
+            let seen = Set.new<str>()
+            for q in questions { expect(seen.insert(q.id.clone()), "duplicate question")? }
+        }
     } else {
         expect(kind == "decision_raised", "unknown decision")?
         d.task = canonical(event.str_or("task", "")?)

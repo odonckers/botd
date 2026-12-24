@@ -181,3 +181,40 @@ pub fn Engine.follow_up(state: Engine) -> Option<Plan> fails { Invalid, std.json
     }
     .None
 }
+
+pub struct Effect {
+    command_id: str
+    target: str
+    kind: str
+    schema_version: i32 = 1
+    payload: str
+}
+
+// The store commits these with the source events. The daemon adds the
+// authenticated origin and claims each before calling the live adapter.
+pub fn Plan.effects(plan: Plan) -> Vec<Effect> fails { Invalid, std.json.Bad, std.Malformed } {
+    let effects: Vec<Effect> = []
+    if !plan.rejection.is_empty() || !plan.stream.starts_with("thread:") { return effects }
+    let thread = plan.stream[7..plan.stream.len()].clone()
+    for row in plan.rows {
+        let event = std.json.Cursor.new(row)
+        let kind = match event.field("type")?.as_str()? {
+            "turn_starting" => "harness.start_turn",
+            "interrupt_requested" => "harness.interrupt",
+            "request_resolved" => {
+                if event.field("resolution")?.field("kind")?.as_str()? != "answered" { continue }
+                "harness.answer"
+            },
+            _ => continue
+        }
+        let key = if kind == "harness.answer" { "request" } else { "turn" }
+        let id = uuid(event, key)?
+        effects.push(Effect {
+            command_id: derived(kind, thread, id)?
+            target: plan.stream.clone()
+            kind: kind.clone()
+            payload: "{\"$key\":\"$id\"}"
+        })
+    }
+    effects
+}
