@@ -57,10 +57,10 @@ Cargo installs executables into `~/.cargo/bin` by default. [cargo-binstall](http
 
 ## Install the memory server
 
-Bots remember through a memory server. The default is [botd-mem](https://github.com/odonckers/botd-mem), which has its own repository and installs apart from botd. For current source, install it separately. Skip this step on the bundled v0.2.0 release.
+Bots remember through a memory server. The default is [memd](https://github.com/odonckers/memd), which has its own repository and installs apart from botd. For current source, install it separately. Skip this step on the bundled v0.2.0 release.
 
 ```sh
-cargo install --locked --git https://github.com/odonckers/botd-mem botd-mem
+cargo install --locked --git https://github.com/odonckers/memd botd-mem
 ```
 
 Without botd-mem on your `PATH`, botd works without memory and `botd status` says the memory server does not answer. To use another server, or none, see [`[memory]`](./configuration.md#memory).

@@ -11,13 +11,13 @@ botd is our attempt at that service. It is a daemon, not an app, for the same re
 
 When an agent lives inside one app, only that app can use it. You cannot start a task in your terminal, check on it from a launcher and hand it to another agent, because each of those is a different silo with its own copy of the agent.
 
-botd turns that around. One daemon per machine owns your bots, their tasks and their sessions, and keeps working when nothing is attached. It runs as a user service, through launchd or systemd, like any other part of the system. Front ends come and go: the [botui](https://github.com/odonckers/botd-tui) TUI, a one-line `botd ask`, the [Raycast extension](https://github.com/odonckers/botd-raycast), a script, or another agent. They all see the same bots and the same work, and several can attach at once.
+botd turns that around. One daemon per machine owns your bots, their tasks and their sessions, and keeps working when nothing is attached. It runs as a user service, through launchd or systemd, like any other part of the system. Front ends come and go: the [botui](https://github.com/odonckers/botui) TUI, a one-line `botd ask`, the [Raycast extension](https://github.com/odonckers/raybot), a script, or another agent. They all see the same bots and the same work, and several can attach at once.
 
 ## Your own inference, your own system
 
 A service you rely on should not depend on one vendor's app. So botd runs the agent loop itself. It sends the conversation to an inference provider you choose, with your own API key, runs the tools the model asks for, and asks you before it acts. The provider can be Mistral, Fireworks AI, any OpenAI-compatible API, or a model on a server in your own house. Changing it is one line of config, and your bots, their memory and their history stay where they are.
 
-That is what makes botd a system you can own rather than a front end to someone else's. Every request the loop sends is to a `base_url` you wrote. Every tool call is in a log you can read. The loop is small and open, and it is becoming a library, [botd-loop](https://github.com/odonckers/botd-loop), that any program can use.
+That is what makes botd a system you can own rather than a front end to someone else's. Every request the loop sends is to a `base_url` you wrote. Every tool call is in a log you can read. The loop is small and open, and it is becoming a library, [bitloop](https://github.com/odonckers/bitloop), that any program can use.
 
 botd can also drive any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com), such as Mistral Vibe, Gemini CLI or Goose. It reaches them only through the protocol, so you can swap one for another. Claude Code and Codex do not speak ACP, so botd falls back to driving them through their own protocols, on their vendor's sign-in. A plan login serves only the person who signed in, so we suggest them for one person on their own machine. [Harnesses](./harnesses.md) has all three.
 
@@ -45,12 +45,12 @@ An agent's memory is often the most personal thing about it: what you asked, wha
 
 In botd, memory is its own service, reached only through the open memory protocol:
 
-- **You can read it.** [botd-mem](https://github.com/odonckers/botd-mem), the memory server botd uses by default, keeps each memory as a plain Markdown file under `$XDG_DATA_HOME/botd-mem/minds/`. Open it in any editor, search it with `grep`, or back it up with the rest of your files.
+- **You can read it.** [memd](https://github.com/odonckers/memd), the memory server botd uses by default, keeps each memory as a plain Markdown file under `$XDG_DATA_HOME/botd-mem/minds/`. Open it in any editor, search it with `grep`, or back it up with the rest of your files.
 - **Anyone you allow can use it.** Any program that speaks the memory protocol, not only botd, can list, search, edit, pin and forget memories, with a token for each agent.
 - **You can take it with you.** Export a mind, import it elsewhere, or swap botd-mem for another memory server by changing one line of config. botd keeps working, because it knows memory only through the protocol.
 - **An organization keeps its own.** A team runs its own daemon and memory server, so the memory of shared bots stays with the team that owns the data, not with a vendor and not on one person's laptop. See [Working across machines](https://github.com/odonckers/botd/blob/main/plans/machines.md).
 
-[botd-mem](https://github.com/odonckers/botd-mem) is the server botd uses by default, and [`botd memory`](./commands.md#botd-memory) how to see or fix what a bot remembers.
+[memd](https://github.com/odonckers/memd) is the server botd uses by default, and [`botd memory`](./commands.md#botd-memory) how to see or fix what a bot remembers.
 
 ## What this asks of botd
 

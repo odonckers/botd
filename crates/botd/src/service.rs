@@ -122,7 +122,7 @@ fn install_botd_mem() -> Result<(), Failed> {
         .status()
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
-                "botd-mem is not on PATH; install it (https://github.com/odonckers/botd-mem), \
+                "botd-mem is not on PATH; install it (https://github.com/odonckers/memd), \
                  or set memory.server to another memory server"
                     .to_owned()
             } else {

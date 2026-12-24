@@ -5,7 +5,7 @@ description: "Every command the botd binary takes: what each one does, the optio
 
 > These commands follow current source. For the bundled v0.2.0 CLI use [the versioned command reference](https://github.com/odonckers/botd/blob/v0.2.0/docs/commands.md). [Check your version](./install.md) before following an example.
 
-Current source installs one program. `botd serve` runs the daemon, and every other command on this page is a client of it. The terminal UI is a program of its own, [botui](https://github.com/odonckers/botd-tui), and the memory server, [botd-mem](https://github.com/odonckers/botd-mem), has its own repository and its own commands.
+Current source installs one program. `botd serve` runs the daemon, and every other command on this page is a client of it. The terminal UI is a program of its own, [botui](https://github.com/odonckers/botui), and the memory server, [memd](https://github.com/odonckers/memd), has its own repository and its own commands.
 
 A few rules hold for every command:
 
@@ -227,7 +227,7 @@ botd memory pin scout 01938a6e         # it stands in every priming
 botd memory export scout ./scout-memory
 ```
 
-Sees and fixes what a bot remembers, through the memory server that [`memory.server`](./configuration.md#memory) names, [botd-mem](https://github.com/odonckers/botd-mem) by default. A call the server does not offer is reported, not faked. Add `--person` to any of them to work on your own mind, which every bot reads.
+Sees and fixes what a bot remembers, through the memory server that [`memory.server`](./configuration.md#memory) names, [memd](https://github.com/odonckers/memd) by default. A call the server does not offer is reported, not faked. Add `--person` to any of them to work on your own mind, which every bot reads.
 
 | Command | What it does |
 | --- | --- |

@@ -13,7 +13,7 @@ The framing behind it: agents should be a part of the operating system, not shut
 - **Memory.** Bots remember through a memory server, botd-mem by default, reached with Priming and the memory protocol. Both are specified in `docs/specs/`, and souls in `docs/souls.md`, so a bot's declaration, its soul and its memory are all defined here.
 - **Protocols.** The wire protocol and the agent tool endpoint are open specifications. A change a front end or another server could observe is written into the specification first.
 - **Command line.** `botd` is one binary: `botd serve` runs the daemon, and every other subcommand is a client of it, built on `botd-client`. A bare `botd` prints help.
-- **TUI.** `botui`, the ratatui client, lives in [odonckers/botd-tui](https://github.com/odonckers/botd-tui) and is built only on `botd-client`. This repository holds no front end.
+- **TUI.** `botui`, the ratatui client, lives in [odonckers/botui](https://github.com/odonckers/botui) and is built only on `botd-client`. This repository holds no front end.
 - **Storage and config.** XDG directories under the name `botd`. The store format is botd's own. Every config key is documented in the config spec.
 
 ## Rules

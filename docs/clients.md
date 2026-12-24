@@ -12,7 +12,7 @@ Using **v0.2.0**? Run `bot` for its bundled terminal UI or `bot --help` for the 
 With [botd installed](./install.md#build-from-source) and the pinned Rust toolchain available, install the standalone terminal client from source.
 
 ```sh
-cargo install --locked --git https://github.com/odonckers/botd-tui botd-tui
+cargo install --locked --git https://github.com/odonckers/botui botd-tui
 botui
 ```
 
@@ -26,15 +26,25 @@ To work on another daemon, use `botui --host nas` with a configured host named `
 
 If the connection drops, reopen the contact after reconnecting. An older daemon may lack the directory. See [contact identity and visibility](./specs/wire/contacts.md).
 
+### Switch conversations in a terminal
+
+Press **Ctrl+X** then **p** to open the Command Center. Search for a session
+and press **Ctrl+T** to keep both conversations open. In a standard terminal,
+click a title or press **Ctrl+X** then **[** or **]** to switch tabs.
+Each thread keeps its own unsent draft. An exclamation mark flags a pending
+decision. Press **Ctrl+X** then **c** to close one of several tabs.
+The task keeps running on the daemon. Tabs and drafts stay in the current
+client process.
+
 ### Read tool output
 
 **Ctrl+O** expands the available previews and folds them again. For a body marked **output omitted**, press **o**, select an item with **[** or **]**, then press **Enter** to fetch it. Scrolling alone does not fetch anything. The detail view displays up to 16 KiB of text. The result can be unavailable or refused. **Esc** closes the view.
 
-Press **?** for keys. In `~/.config/botui/config.toml`, the `[tui]` setting `avatars = "animate"` opts into motion on supported Kitty terminals. Use `"text"` for initials. The [botui repository](https://github.com/odonckers/botd-tui) lists the settings and tool shortcuts.
+Press **?** for keys. In `~/.config/botui/config.toml`, the `[tui]` setting `avatars = "animate"` opts into motion on supported Kitty terminals. Use `"text"` for initials. The [botui repository](https://github.com/odonckers/botui) lists the settings and tool shortcuts.
 
 ## raybot
 
-The [Raycast extension source](https://github.com/odonckers/botd-raycast) offers **Sessions**, **New Session**, **Decisions** and **botd Status**. Start a local daemon first. If Raycast uses a different environment from your shell, copy the socket path shown by `botd status` into **Socket Path**. Use only a socket you trust.
+The [Raycast extension source](https://github.com/odonckers/raybot) offers **Sessions**, **New Session**, **Decisions** and **botd Status**. Start a local daemon first. If Raycast uses a different environment from your shell, copy the socket path shown by `botd status` into **Socket Path**. Use only a socket you trust.
 
 ## Botline
 

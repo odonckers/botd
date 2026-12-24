@@ -3,7 +3,7 @@ title: botd-tui, botd-mem, botd-loop and one botd command
 description: "The plan to move the TUI, the memory server and botd's own agent loop into their own repos, each built only on a published botd package, to fold the bot command into botd, and to give each repo its own docs site at <project>.botd.sh."
 ---
 
-> **Planned.** This page describes a change that starts after the 0.2.0 release. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
+> **Historical plan.** The [current component map](../docs/architecture.md#repositories) lists the repositories, commands and distribution status. The earlier names and proposed steps below describe the original plan.
 
 botd ships its own agent loop, Bitloop, as crates in its workspace, and three binaries: `botd`, which runs the daemon, `bot`, the command line and the TUI in one, and `botmemd`, the memory server. That puts a front end and a memory server inside the daemon's repo and gives the daemon's tools two names. This plan splits them along the lines that matter:
 

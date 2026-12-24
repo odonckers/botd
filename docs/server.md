@@ -103,7 +103,7 @@ If disconnected, inspect the record on the server. A run with no finish time has
 
 ## Memory
 
-The standalone [memd](./architecture.md#memd) program is named `botd-mem`. Run `botd-mem paths` to locate the Markdown files, priming log, search index and socket. Its own `[priming]` settings control ranking and how much context a bot gets. See [Priming](./specs/priming.md) and the [memory server settings](https://github.com/odonckers/botd-mem#configuration).
+The standalone [memd](./architecture.md#memd) program is named `botd-mem`. Run `botd-mem paths` to locate the Markdown files, priming log, search index and socket. Its own `[priming]` settings control ranking and how much context a bot gets. See [Priming](./specs/priming.md) and the [memory server settings](https://github.com/odonckers/memd#configuration).
 
 ### Scoped memory credentials
 

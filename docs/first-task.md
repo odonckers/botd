@@ -7,7 +7,7 @@ In this tutorial you talk to chief, the bot botd starts with, hand it a small ta
 
 ## What you need
 
-- botd installed, as [Install botd](./install.md) says, and [botui](https://github.com/odonckers/botd-tui) for the terminal UI.
+- botd installed, as [Install botd](./install.md) says, and [botui](https://github.com/odonckers/botui) for the terminal UI.
 - An inference [provider](./harnesses.md#providers) and a profile for it in `config.toml`, or, on your own machine, [Claude Code](https://code.claude.com) installed and signed in.
 - A folder with a few files in it, such as a repository you know.
 
@@ -19,7 +19,7 @@ Open a terminal and run:
 botui
 ```
 
-The TUI, [botui](https://github.com/odonckers/botd-tui), opens on chief's standing thread. Write `hello, what can you do?` and press enter. chief's answer streams into the middle of the screen. This thread is where you talk to chief from now on, and it keeps its history when you close `botui`.
+The TUI, [botui](https://github.com/odonckers/botui), opens on chief's standing thread. Write `hello, what can you do?` and press enter. chief's answer streams into the middle of the screen. This thread is where you talk to chief from now on, and it keeps its history when you close `botui`.
 
 Press `^x ?` to see every key, then `^x q` to quit `botui`. chief keeps running in the daemon.
 

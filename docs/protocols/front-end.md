@@ -147,5 +147,5 @@ A front end that speaks the wire protocol: framing, the hello, a request with a 
 
 - [Wire frames](../specs/wire/frames.md): every request, response and change, and the thread subscription that streams a conversation.
 - [Wire framing](../specs/wire/framing.md#compatibility): how to stay compatible as the protocol grows.
-- The [Raycast extension](https://github.com/odonckers/botd-raycast): a full front end in TypeScript.
+- The [Raycast extension](https://github.com/odonckers/raybot): a full front end in TypeScript.
 - [Client packages](https://github.com/odonckers/botd/blob/main/plans/sdks.md): planned packages in Rust, TypeScript, Python and Go that do this work for you.

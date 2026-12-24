@@ -10,12 +10,17 @@ A client needs a running daemon. [Learn how a session and a thread differ](./con
 | Language | Package and examples | Connection |
 | --- | --- | --- |
 | Rust | [`botd-client`](https://github.com/odonckers/botd/tree/main/crates/botd-client) | Local socket, bridge or paired TCP |
-| TypeScript | [`@botd/client`](https://github.com/odonckers/botd-sdk/tree/main/typescript) | Socket or bridge |
-| Python | [`botd`](https://github.com/odonckers/botd-sdk/tree/main/python) | Socket or bridge |
-| Go | [`github.com/odonckers/botd-sdk/go`](https://github.com/odonckers/botd-sdk/tree/main/go) | Socket or bridge |
-| Swift | [`BotdClient`](https://github.com/odonckers/botd-sdk/tree/main/swift) | Explicit trusted socket on macOS or paired TLS on Apple platforms |
+| TypeScript | [`@botd/client`](https://github.com/odonckers/botlib/tree/main/typescript) | Socket or bridge |
+| Python | [`botd`](https://github.com/odonckers/botlib/tree/main/python) | Socket or bridge |
+| Go | [`github.com/odonckers/botlib/go`](https://github.com/odonckers/botlib/tree/main/go) | Socket or bridge |
+| Swift | [`BotdClient`](https://github.com/odonckers/botlib/tree/main/swift) | Explicit trusted socket on macOS or paired TLS on Apple platforms |
 
-The TypeScript name `@botd/client` identifies the source package. It is unavailable on the public npm registry. The four non-Rust clients live in [botlib](./architecture.md#botlib). Use the source tree and check its [schema revision](https://github.com/odonckers/botd-sdk/blob/main/protocol/SOURCE) against the target server. A newer feature may be unavailable even when the wire version matches.
+The TypeScript name `@botd/client` identifies the source package. It is unavailable on the public npm registry. The four non-Rust clients live in [botlib](./architecture.md#botlib). Use the source tree and check its [schema revision](https://github.com/odonckers/botlib/blob/main/protocol/SOURCE) against the target server. A newer feature may be unavailable even when the wire version matches.
+
+For the Go client, use the module path declared by your checkout. When
+updating from the previous repository, change imports from
+`github.com/odonckers/botd-sdk/go` to `github.com/odonckers/botlib/go`
+together and run `go mod tidy`.
 
 ## Read a snapshot
 

@@ -365,7 +365,7 @@ autostart = false
 
 ### Tables that moved to botui
 
-The terminal client [botui](https://github.com/odonckers/botd-tui) reads `~/.config/botui/config.toml`. Move `[tui]`, `[tools]` and `[notifications]` there and remove `[keys]`. botd rejects all four tables in its config file and in `-c` flags. It also rejects `ask.mode = "tui"`. Run `botui --session <id>` to open an ask's session in the TUI.
+The terminal client [botui](https://github.com/odonckers/botui) reads `~/.config/botui/config.toml`. Move `[tui]`, `[tools]` and `[notifications]` there and remove `[keys]`. botd rejects all four tables in its config file and in `-c` flags. It also rejects `ask.mode = "tui"`. Run `botui --session <id>` to open an ask's session in the TUI.
 
 ### `[notify]`
 
@@ -474,7 +474,7 @@ tools = ["web", "read"]
 
 ### `[memory]`
 
-Read by the server at start. Which memory server bots use. The default, [botd-mem](https://github.com/odonckers/botd-mem), reads its own `$XDG_CONFIG_HOME/botd-mem/config.toml`, where its `[priming]` table lives. See [`botd memory`](./commands.md#botd-memory).
+Read by the server at start. Which memory server bots use. The default, [memd](https://github.com/odonckers/memd), reads its own `$XDG_CONFIG_HOME/botd-mem/config.toml`, where its `[priming]` table lives. See [`botd memory`](./commands.md#botd-memory).
 
 <!-- generated from the schema: config.memory -->
 
