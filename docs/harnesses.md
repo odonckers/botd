@@ -1,9 +1,9 @@
 ---
 title: Harnesses
-description: "The two ways botd runs a model, its own loop on a provider's API and any Agent Client Protocol agent, and Claude Code and Codex as fallbacks."
+description: "Choose a model provider, an ACP agent, Claude Code or pi. Check which harnesses the daemon can run and how each one signs in."
 ---
 
-> **Partly built.** The botd harness, on Mistral or any OpenAI-compatible provider, works today, and so do the Claude Code and ACP harnesses (Mistral Vibe among them). The `codex` harness comes in milestone 8, and `pi` in milestone 13. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+> **Check availability.** Run `botd status` to see which profiles the local daemon registered. The configuration accepts `codex`, but `botd serve` skips the [native Codex profile](#codex) in this build.
 
 botd attaches a bot to a **harness**, the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts.
 
@@ -12,9 +12,9 @@ botd runs a model two ways, and we suggest both:
 - **Directly, through an API.** The botd harness runs the agent loop itself, [bitloop](https://github.com/odonckers/bitloop), and calls an inference **provider** you choose with your own API key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. Nothing sits between you and the model but botd, which you can read, configure and log. See [The botd harness](#the-botd-harness).
 - **Through ACP.** The `acp` harness drives any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), an open standard that editors such as Zed and JetBrains IDEs use too. Mistral Vibe, OpenCode, Gemini CLI and Goose speak it, and Claude Code and Codex can through adapters. botd talks to the agent only through the protocol, so any ACP agent is a full peer of botd's own loop. See [ACP agents](#acp-agents).
 
-When neither fits, botd falls back to Claude Code and Codex. Neither speaks ACP itself today, so botd drives each through its own protocol, on its vendor's sign-in, which suits one person on their own machine. pi is a fallback too. See [Fallbacks](#fallbacks).
+Claude Code and pi are [fallbacks](#fallbacks) for one person on their own machine. Each uses its own protocol and sign-in.
 
-A **profile** is one setup of one harness, configured as a `[profiles.<profile>]` table in `config.toml`. A bot or a preset names a model as `profile/model`, so the same bot can run on Mistral at home and on another provider at work. When nothing names a model, a thread takes the first profile on the botd harness, then an ACP agent, pi, Claude Code and Codex, in that order. The [glossary](./glossary.md#where-a-bots-thinking-comes-from) has a picture of the three words.
+A **profile** is one setup of one harness, configured as a `[profiles.<profile>]` table in `config.toml`. A bot or a preset names a model as `profile/model`, so the same bot can run on Mistral at home and on another provider at work. When nothing names a model, a thread takes the first registered profile in this order — the botd harness, an ACP agent, pi, then Claude Code. The [glossary](./glossary.md#where-a-bots-thinking-comes-from) has a picture of the three words.
 
 Whichever harness runs the turn, it reaches botd's data and tools the same way: through MCP. botd serves its [agent tool endpoint](./specs/agent-tools.md) to each harness as an MCP server named `botd` (pi, which loads no MCP, gets the same tools through a small extension), so a bot on OpenCode or Vibe hands off tasks, reads its memory and reports to you exactly as a bot on the botd harness does.
 
@@ -40,7 +40,6 @@ flowchart LR
   iface --> acp[acp: any ACP agent]
   acp --> agents[Mistral Vibe, Gemini CLI, Goose, OpenCode]
   iface -. fallback .-> claude[claude: Claude Code]
-  iface -. fallback .-> codex[codex: codex app-server]
   iface -. fallback .-> pi[pi: pi --mode rpc]
 ```
 
@@ -51,7 +50,7 @@ flowchart LR
 | `harness` | Runs | Signs in with | First models |
 | --- | --- | --- | --- |
 | `claude` | `claude`, stream-json | Claude Code's own sign-in, or an API key | Claude |
-| `codex` | `codex app-server` | Codex's own sign-in, or an API key | OpenAI |
+| `codex` | [App Server tests only](#codex) | Unavailable in the daemon | — |
 | `pi` | `pi --mode rpc` | pi's own sign-in, or an API key | Every model pi supports |
 | `acp` | Any [Agent Client Protocol](https://agentclientprotocol.com) agent | The agent's own sign-in, or an API key | Mistral Vibe |
 | `botd` | Nothing: botd is the harness | A [provider](#providers), with your API key or none for a local server | Mistral, then any OpenAI-compatible server |
@@ -68,7 +67,7 @@ botd hands every agent it runs a built-in `botd` skill, built for the session wh
 | `botd` | In the system prompt, as a `<skill name="…">` block after the tool list. |
 | `acp` | As the first text block of the first prompt of a new session. The protocol has no system prompt, so a resumed session is not given it again. A prompt the agent does not accept does not use it up: it goes ahead of the next one. |
 | `pi` | In the first prompt of a new session, ahead of your message. A resumed session already has it, but a resume that finds pi's session file gone starts a new session, and that one is given it. |
-| `codex` | Not built: the harness is not built yet. It arrives with the Codex harness in milestone 8, through Codex's own instructions mechanism outside your project. |
+| `codex` | Unavailable in the daemon. |
 
 A harness with no way to hand a skill over is given none, and botd never falls back to writing a file into your project. An agent without the skill still has `botd help --agent`, which holds the same rules.
 
@@ -223,7 +222,7 @@ For the Mistral API itself, with no CLI, use the botd harness: see [Providers](#
 
 ## Fallbacks
 
-Claude Code, Codex and pi bring their own loop, their own tools and their own sign-in. botd drives each one unmodified, through the protocol it ships, and maps it to the same threads, approvals and events.
+Claude Code and pi bring their own loop, their own tools and their own sign-in. botd drives each one unmodified, through the protocol it ships, and maps it to the same threads, approvals and events.
 
 Neither Claude Code nor Codex speaks ACP itself today. Adapters do exist: [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp), built on the Claude Agent SDK, and [codex-acp](https://github.com/agentclientprotocol/codex-acp), built on the Codex App Server. Both began at Zed and now live in the Agent Client Protocol project. The `acp` harness runs either one as a full ACP agent, like any other:
 

@@ -6,7 +6,13 @@ on:
       - .github/workflows/container.yml
       - .github/scripts/container-status.sh
       - .dockerignore
+      - .github/scripts/check-build-context.sh
       - docker/Dockerfile
+      - docker/check-memory.sh
+      - docker/compose.yaml
+      - docker/routing.yaml
+      - docker/test-routing.sh
+      - crates/botd-client/examples/docker_routing.rs
       - docker/entrypoint.sh
       - rust-toolchain.toml
       - Cargo.lock
@@ -37,6 +43,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Check source and prebuilt context boundaries
+        run: bash .github/scripts/check-build-context.sh
       - name: Build from source and extract the native binary
         shell: bash
         run: |
@@ -60,3 +68,15 @@ jobs:
           timeout 120 docker run --rm --network none --hostname fixture --init -i \
             -e PUID=1500 -e PGID=1500 -e BOTD_USER=lab \
             botd-prebuilt:check bash -s < .github/scripts/container-status.sh
+      - name: Check Compose memory persistence and mind isolation
+        shell: bash
+        run: |
+          shellcheck docker/check-memory.sh
+          timeout 180 bash docker/check-memory.sh botd-prebuilt:check
+
+      - name: Reconnect to both Compose daemons with the original credentials
+        shell: bash
+        run: |
+          shellcheck docker/test-routing.sh
+          rustup toolchain install
+          timeout 1000 bash docker/test-routing.sh botd-prebuilt:check
