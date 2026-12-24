@@ -222,8 +222,9 @@ impl Review {
 /// A queue review that also checks the separate worker grant on every use.
 pub struct WorkerReview(Review, Option<Arc<Mutex<Registry>>>);
 
-#[derive(Clone, Copy)]
-enum WorkerMode {
+/// Chosen by the trusted local service before presenting the start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkerMode {
     Local,
     WithReturn,
 }
@@ -243,7 +244,8 @@ impl Pending {
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<WorkerReview, botd_engine::PeerError> {
-        self.worker(engine, links, policy, WorkerMode::Local).await
+        self.worker(engine, links, policy, WorkerMode::Local, None)
+            .await
     }
 
     /// Opt in before starting. An ordinary worker cannot be upgraded later.
@@ -253,23 +255,24 @@ impl Pending {
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<WorkerReview, botd_engine::PeerError> {
-        self.worker(engine, links, policy, WorkerMode::WithReturn)
+        self.worker(engine, links, policy, WorkerMode::WithReturn, None)
             .await
     }
 
-    async fn worker(
+    pub(super) async fn worker(
         mut self,
         engine: &botd_engine::Engine,
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
         mode: WorkerMode,
+        listener: Option<std::sync::Weak<()>>,
     ) -> Result<WorkerReview, botd_engine::PeerError> {
         if !matches!(self.frame.kind, Kind::Handoff) || self.frame.work.parent.is_none() {
             return Err(botd_engine::PeerError::Conflict);
         }
         let returns = matches!(mode, WorkerMode::WithReturn).then(|| links.clone());
         self.worker = Some(mode);
-        self.review(engine, links, policy)
+        self.review_on(engine, links, policy, listener)
             .await
             .map(|review| WorkerReview(review, returns))
     }
@@ -281,10 +284,20 @@ impl Pending {
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<Review, botd_engine::PeerError> {
+        self.review_on(engine, links, policy, None).await
+    }
+
+    async fn review_on(
+        self,
+        engine: &botd_engine::Engine,
+        links: Arc<Mutex<Registry>>,
+        policy: Arc<Mutex<Policy>>,
+        listener: Option<std::sync::Weak<()>>,
+    ) -> Result<Review, botd_engine::PeerError> {
         let command = self.frame.command;
         engine
             .review_peer(Receiver {
-                listener: None,
+                listener,
                 frame: Arc::new(self),
                 links,
                 policy,
