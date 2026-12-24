@@ -141,7 +141,9 @@ main() {
 
   want="$(cut -d ' ' -f 1 < "$tmp/$archive.sha256")"
   got="$(sha256 "$tmp/$archive")"
-  [ "${#want}" -eq 64 ] && [ "$want" = "$got" ] || fail "checksum mismatch for $archive: expected $want, got $got"
+  if [ "${#want}" -ne 64 ] || [ "$want" != "$got" ]; then
+    fail "checksum mismatch for $archive: expected $want, got $got"
+  fi
 
   mkdir -p "$tmp/out"
   tar -xzf "$tmp/$archive" -C "$tmp/out"
@@ -158,11 +160,14 @@ main() {
   stage=$(mktemp -d "$dir/.botd.XXXXXXXX")
   for cmd in $commands; do
     src="$tmp/out/$cmd"
-    [ -f "$src" ] && [ -s "$src" ] && [ ! -L "$src" ] || fail "$archive needs a regular $cmd"
+    if [ ! -f "$src" ] || [ ! -s "$src" ] || [ -L "$src" ]; then
+      fail "$archive needs a regular $cmd"
+    fi
     check_destination "$dir/$cmd"
     if [ "$cmd" != botd ] && [ -f "$dir/$cmd" ]; then
-      cmp -s "$src" "$dir/$cmd" && [ -x "$dir/$cmd" ] ||
+      if ! cmp -s "$src" "$dir/$cmd" || [ ! -x "$dir/$cmd" ]; then
         fail "$dir/$cmd already exists. Choose a separate BOTD_INSTALL_DIR."
+      fi
     fi
     cp "$src" "$stage/$cmd"
     chmod 755 "$stage/$cmd"
@@ -178,7 +183,9 @@ main() {
     mkdir -p "$man_dir/man1"
     pages=$(mktemp -d "$man_dir/man1/.botd.XXXXXXXX")
     for page in "$tmp/out/man/man1/"*.1; do
-      [ -f "$page" ] && [ ! -L "$page" ] || fail "invalid manual page in $archive"
+      if [ ! -f "$page" ] || [ -L "$page" ]; then
+        fail "invalid manual page in $archive"
+      fi
       case "${page##*/}" in
         botd.1 | botd-*.1) ;;
         *) fail "unexpected manual page in $archive: ${page##*/}" ;;
