@@ -1,0 +1,175 @@
+namespace botd_cli
+
+struct Invalid {}
+
+fn exchange(mut link: botlib.local.Link, request: std.bytes.Bytes, id: u64) -> std.json.Value
+        needs { std.os.Libc } fails { Invalid } {
+    if !link.write(request.view_of(), 5000) { fail Invalid {} }
+    let reader = botlib.Reader.new()
+    let snapshot = std.json.Value.Null
+    let end = std.perf.now_ns() + 5000000000
+    while std.perf.now_ns() < end {
+        let .Data(data) = link.read(5000) else { fail Invalid {} }
+        let frames = reader.read(data.view_of())
+        if reader.failed { fail Invalid {} }
+        for f in frames {
+            if f.kind == "heartbeat" || f.kind == "event" { continue }
+            if id == 0 {
+                if f.kind != "hello" || botlib.text(f.value, "role") != "operator" ||
+                    botlib.field(f.value, "protocol").as_u64() != .Some(1) { fail Invalid {} }
+                return f.value.clone()
+            }
+            let body = botlib.field(f.value, "body")
+            if id == 1 && f.kind == "snapshot" && botlib.field(f.value, "subscription").as_u64() == .Some(1) {
+                if botlib.text(body, "kind") != "shell" || !snapshot.is_null() { fail Invalid {} }
+                snapshot = body.clone()
+                continue
+            }
+            if botlib.field(f.value, "id").as_u64() != .Some(id) { fail Invalid {} }
+            if f.kind == "error" && id == 3 && botlib.text(f.value, "code") == "unknown_method" { return .Null }
+            if f.kind != "response" { fail Invalid {} }
+            if id != 1 { return body }
+            if botlib.text(body, "kind") != "subscribed" || !botlib.field(snapshot, "threads").is_array() { fail Invalid {} }
+            return snapshot
+        }
+    }
+    fail Invalid {}
+}
+
+fn age(seconds: i64) -> str {
+    if seconds < 0 { return "0s" }
+    if seconds < 60 { return "${seconds}s" }
+    if seconds < 3600 { return "${seconds / 60}m" }
+    if seconds < 86400 { return "${seconds / 3600}h" }
+    "${seconds / 86400}d"
+}
+
+fn stamp(row: std.json.Value) -> i64 {
+    botlib.field(row, "last_activity_at").as_i64() ?? 0
+}
+
+fn plain(value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        out.push_byte(if b < 32 || b == 127 { 32 } else { b })
+    }
+    out.to_str_range(0, out.len()) ?? ""
+}
+
+fn sessions(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock } {
+    let json = args.contains("--json")
+    let archived = args.contains("--archived")
+    let asks = args.contains("--asks")
+    let inspect = args.len() == 3 && args[1] == "--inspect" && !args[2].is_empty()
+    if !inspect {
+        for i in 1..args.len() {
+            if args[i] != "--json" && args[i] != "--archived" && args[i] != "--asks" {
+                std.sys.Stdio.eprintln("botd: invalid sessions arguments")
+                return 2
+            }
+        }
+    }
+    let .Some(link) = botlib.local.open(socket) else {
+        std.sys.Stdio.eprintln("botd: no botd server at $socket")
+        return 1
+    }
+    defer botlib.local.Link.close(move link)
+    try {
+        let _ = exchange(mut link, botlib.hello(), 0)?
+        let shell = exchange(mut link, botlib.frame(r#"{"type":"request","id":1,"body":{"method":"subscribe","subscription":1,"target":{"kind":"shell"}}}"#), 1)?
+        let threads = botlib.field(shell, "threads")
+        let rows: Vec<std.json.Value> = []
+        for i in 0..threads.len() {
+            let row = threads.at(i) ?? .Null
+            let id = botlib.text(row, "id")
+            if !botlib.field(row, "bot").is_null() { continue }
+            if std.Uuid.parse(id)?.text() != id { fail Invalid {} }
+            if inspect {
+                if !id.starts_with(args[2]) { continue }
+            } else {
+                if !archived && (botlib.field(row, "archived").as_bool() ?? false) { continue }
+                if asks && botlib.text(row, "origin") != "ask" { continue }
+            }
+            rows.push(row.clone())
+        }
+        if inspect {
+            if rows.len() != 1 {
+                std.sys.Stdio.eprintln(if rows.is_empty() { "botd: no session has the id ${args[2]}" } else { "botd: ambiguous session id" })
+                return 1
+            }
+            let row = rows[0]
+            let id = botlib.text(row, "id")
+            let server = exchange(mut link, botlib.frame(r#"{"type":"request","id":2,"body":{"method":"describe_server"}}"#), 2)?
+            let profiles = botlib.field(server, "profiles")
+            let adapter = r#"{"unavailable":"the session profile is no longer registered"}"#
+            for i in 0..profiles.len() {
+                let profile = profiles.at(i) ?? .Null
+                if botlib.text(profile, "profile") == botlib.text(row, "profile") {
+                    let caps = std.json.encode(botlib.field(profile, "capabilities"))
+                    adapter = "{\"advertised\":$caps}"
+                }
+            }
+            let info = exchange(mut link, botlib.frame("{\"type\":\"request\",\"id\":3,\"body\":{\"method\":\"inspect_turn\",\"thread\":\"$id\"}}"), 3)?
+            let effective = if info.is_null() { r#"{"unavailable":"negotiation read failed"}"# } else { r#"{"unavailable":"no current negotiation evidence"}"# }
+            let decisions = botlib.field(shell, "decisions")
+            let result = botlib.field(info, "result")
+            let turn = botlib.text(result, "turn")
+            let current = botlib.text(info, "thread") == id && botlib.text(result, "status") == "observed"
+            let requests: Vec<str> = []
+            for i in 0..decisions.len() {
+                let decision = decisions.at(i) ?? .Null
+                if botlib.text(decision, "thread") != id { continue }
+                if botlib.text(decision, "turn") != turn { current = false }
+                if botlib.text(botlib.field(decision, "details"), "kind") == "approval" {
+                    requests.push(botlib.text(decision, "request"))
+                }
+            }
+            if current && !turn.is_empty() {
+                let observation = std.json.encode(botlib.field(result, "observation"))
+                let key = std.json.encode(turn)
+                effective = "{\"turn\":$key,\"observation\":$observation}"
+            }
+            let fields = "\"id\":\"$id\""
+            for key in ["profile", "model", "permission_mode", "tools"] {
+                let value = std.json.encode(botlib.field(row, key))
+                fields.push(",\"$key\":$value")
+            }
+            let client = r#"{"answer_approval":{"unavailable":"no pending harness approval"}}"#
+            if !requests.is_empty() {
+                let ids = std.json.encode(requests)
+                client = "{\"answer_approval\":{\"command\":\"botd decide <request> <answer>\",\"requests\":$ids}}"
+            }
+            std.sys.Stdio.write_out("{\"client\":$client,\"recorded\":{$fields},\"adapter\":$adapter,\"effective\":$effective}\n")?
+            return 0
+        }
+        rows.sort_by { a, b => if stamp(a) == stamp(b) { botlib.text(b, "id").cmp(botlib.text(a, "id")) } else { stamp(b).cmp(stamp(a)) } }
+        if json {
+            std.sys.Stdio.write_out("${std.json.encode(rows)}\n")?
+            return 0
+        }
+        if rows.is_empty() { std.sys.Stdio.eprintln("no sessions") }
+        let projects = botlib.field(shell, "projects")
+        for row in rows {
+            let id = botlib.text(row, "id")
+            let title = plain(botlib.text(row, "title"))
+            let project = "?"
+            for i in 0..projects.len() {
+                let p = projects.at(i) ?? .Null
+                if botlib.text(p, "id") == botlib.text(row, "project") { project = plain(botlib.text(p, "title")) }
+            }
+            let origin = if botlib.text(row, "origin") == "ask" { "ask    " } else { "session" }
+            let time = age((std.time.wall_ns() / 1000000 - stamp(row)) / 1000)
+            while time.len() < 4 { time = " $time" }
+            std.sys.Stdio.write_out("$id  $time  $origin  $project  $title\n")?
+        }
+        0
+    } catch {
+        _ => { std.sys.Stdio.eprintln("botd: session inventory unavailable"); 1 },
+    }
+}
+
+test "ages and terminal output" {
+    assert age(59) == "59s" && age(60) == "1m" && age(3600) == "1h" && age(86400) == "1d"
+    assert plain("a\nb") == "a b"
+}

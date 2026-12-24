@@ -32,7 +32,8 @@ fn relay(mut link: botlib.local.Link) -> u8 needs { std.os.Libc, Streams } {
 }
 
 /// Dispatch a subcommand on the caller's selected local socket.
-pub fn run(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, Streams } {
+pub fn run(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, Streams } {
+    if !args.is_empty() && args[0] == "sessions" { return sessions(args, socket) }
     if args.len() == 1 && args[0] == "bridge" {
         let .Some(link) = botlib.local.open(socket) else {
             std.sys.Stdio.eprintln("botd: no botd server at $socket")
@@ -45,10 +46,4 @@ pub fn run(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio
     }
     std.sys.Stdio.eprintln("botd: invalid command or arguments")
     2
-}
-
-pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Env } {
-    provide { Streams } {
-        run(std.os.args(), std.sys.Env.var("BOTD_CLI_SOCKET") ?? "")
-    }
 }
