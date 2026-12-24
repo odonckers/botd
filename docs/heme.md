@@ -1,6 +1,6 @@
 ---
 title: Heme
-description: Learn how a harness turns a message into model and tool calls, and why an approval and a successful result are separate events.
+description: Heme handles model turns and tool calls. Follow a request from a bot to a tool and learn where to check the result.
 mode: custom
 ---
 
@@ -8,9 +8,11 @@ mode: custom
 
 ## How a turn runs
 
-Heme is an experimental [harness](./harnesses.md) based on the [OpenCode runner](https://github.com/odonckers/opencode). A harness sends your message to a model and handles its tool calls.
+Heme is a [harness](./harnesses.md). It sends your message to a model and handles the tool calls the model requests.
 
 When a tool asks for permission, [botd](./botd.md) records your decision. Check the tool result to see whether the action succeeded.
+
+Heme is experimental and based on the [OpenCode runner](https://github.com/odonckers/opencode).
 
 [Follow a turn](./turn-lifecycle.md) · [All guides](./index.md)
 

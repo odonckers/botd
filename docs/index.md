@@ -32,9 +32,9 @@ Connect a client to a running daemon. Start with a read-only [Wire](./wire.md) e
 
 ## Explore the Highlands
 
-[botd](./botd.md) keeps the work running. [Pulse](./pulse.md) puts the conversation in your terminal. [Oxi](./oxi.md) shows how a review could continue on another device.
+[botd](./botd.md) keeps the work running. [Pulse](./pulse.md) puts the conversation in your terminal. The [Oxi](./oxi.md) preview shows a thread on your Mac.
 
-[Heme](./heme.md) is the experimental harness for model turns. [memd](./memd.md) supplies memory. [Wire](./wire.md) carries requests and results between clients and the daemon.
+[Heme](./heme.md) handles model turns and tool calls. [memd](./memd.md) supplies memory. [Wire](./wire.md) carries requests and results between clients and the daemon.
 
 [Follow a request through the system](./ecosystem.md)
 

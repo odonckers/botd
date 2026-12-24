@@ -1,6 +1,6 @@
 ---
 title: Oxi
-description: See how a request could move from a terminal to a second device. Check which clients can connect to your server.
+description: Follow a botd thread on a Mac with Oxi. Try a sample permission request in the browser and choose a client for daily work.
 mode: custom
 ---
 
@@ -8,11 +8,13 @@ mode: custom
 
 <a id="follow-the-oxi-plans"></a>
 
+## Follow a thread on Mac
+
+Oxi is a native Mac client for [botd](./botd.md). Its unpublished preview can display a [thread](./concepts.md#tasks-and-threads). For daily work, [choose a terminal client](./clients.md).
+
 ## Review an edit on another device
 
-A bot asks to edit a file as you leave your desk. Select **Approve once** to see how you could answer from another device. This demo grants no access.
-
-Oxi is planned. The existing desktop preview is called Rune. [Check which clients can connect](./clients.md#oxi) before [pairing a device](./server.md#remote-access).
+Select **Approve once** in the browser demo to see how a review could move between devices. The demo grants no access.
 
 [All guides](./index.md)
 
