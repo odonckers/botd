@@ -112,11 +112,22 @@ impl AccountMode {
         match self {
             #[cfg(feature = "local-codex")]
             Self::Local {
-                mode: local::LocalProfile::Review,
+                mode: local::LocalProfile::Review | local::LocalProfile::Create,
                 ..
             } => true,
             _ => false,
         }
+    }
+
+    #[cfg(feature = "local-codex")]
+    fn creates_source(&self) -> bool {
+        matches!(
+            self,
+            Self::Local {
+                mode: local::LocalProfile::Create,
+                ..
+            }
+        )
     }
 
     fn retains_history(&self) -> bool {
@@ -165,7 +176,7 @@ struct Routes {
     threads: HashMap<String, Thread>,
     events: VecDeque<HarnessEvent>,
     commands: commands::Reviews,
-    expected_read: Option<approval::ReadResult>,
+    expected_file: Option<approval::FileResult>,
 }
 
 impl Routes {
@@ -199,28 +210,38 @@ impl Routes {
         Ok(())
     }
 
-    fn finish_read(&mut self, thread: ThreadId, turn: TurnId, item: &Value) -> Result<()> {
-        let approval::ReadResult {
+    fn finish_file(&mut self, thread: ThreadId, turn: TurnId, item: &Value) -> Result<()> {
+        let approval::FileResult {
             id,
             path,
+            content,
             success,
             text,
-        } = self.expected_read.take().ok_or_else(invalid)?;
+        } = self.expected_file.take().ok_or_else(invalid)?;
+        let (name, args) = match &content {
+            None => ("botd_read", json!({"path":path})),
+            Some(text) => ("botd_create", json!({"path":path,"content":text})),
+        };
         if item["id"] != id
-            || item["tool"] != "botd_read"
-            || item["arguments"] != json!({"path":path})
+            || item["tool"] != name
+            || item["arguments"] != args
             || item["success"] != success
             || !item["namespace"].is_null()
         {
             return Err(invalid());
+        }
+        // Successful creation is a local fact, emitted even if the CLI
+        // disconnects before acknowledging the result.
+        if success && content.is_some() {
+            return Ok(());
         }
         self.events.push_back(HarnessEvent::Item {
             thread,
             turn,
             item: ids::item(thread, turn, &id),
             content: HarnessContent::Tool {
-                name: "botd_read".into(),
-                input: item["arguments"].clone(),
+                name: name.into(),
+                input: json!({"path":path}),
             },
             outcome: Some(ItemOutcome {
                 status: if success {
@@ -304,7 +325,7 @@ impl Routes {
                             .extend(self.commands.result(thread, turn, item)?);
                         return Ok(());
                     }
-                    "dynamicToolCall" => return self.finish_read(thread, turn, item),
+                    "dynamicToolCall" => return self.finish_file(thread, turn, item),
                     "agentMessage" => {}
                     _ => return Err(invalid()),
                 }
@@ -322,7 +343,7 @@ impl Routes {
                 }
             }
             _ => {
-                if self.expected_read.is_some() {
+                if self.expected_file.is_some() {
                     return Err(invalid());
                 }
                 let outcome = match identity(&p["turn"]["status"])? {
@@ -554,7 +575,7 @@ impl Profile {
 
     async fn bind_new(&mut self, id: ThreadId, params: Value) -> Result<String> {
         #[cfg(feature = "local-codex")]
-        let params = if self.routes.owner.project.is_some() {
+        let params = if let Some(project) = &self.routes.owner.project {
             let mut params = params;
             if params["ephemeral"] != true
                 || self.command_root().is_some()
@@ -562,7 +583,11 @@ impl Profile {
             {
                 return Err(invalid());
             }
-            params["dynamicTools"] = json!([project::tool()]);
+            params["dynamicTools"] = if project.can_create {
+                json!([project::tool(), project::create_tool()])
+            } else {
+                json!([project::tool()])
+            };
             params
         } else {
             params
@@ -667,10 +692,10 @@ impl Profile {
     }
 
     async fn pump(&mut self, interrupting: Option<&str>) -> Result<()> {
-        if let Some((policy, limit)) = self.read_policy()
+        if let Some((policy, limit)) = self.file_policy()
             && self.routes.threads.values().any(|r| r.running.is_some())
         {
-            return self.read_next(policy, limit).await;
+            return self.next_file_event(policy, limit).await;
         }
         if let Some(limit) = self.restriction.command_limit {
             return self.receive_command(limit, interrupting).await;
@@ -705,7 +730,7 @@ impl Profile {
             return Err(invalid());
         }
         if self.pending.is_some() {
-            return self.cancel_read(route.id, turn).await;
+            return self.cancel_file(route.id, turn).await;
         }
         let params = json!({"threadId":native,"turnId":actual});
         self.routes

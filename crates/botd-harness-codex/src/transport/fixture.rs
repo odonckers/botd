@@ -1,5 +1,5 @@
-//! One private dynamic tool. Only an explicit decision on the original
-//! prompt can call the supplied reader. No content is kept between calls.
+//! Private dynamic file tools. Only an explicit decision on the original
+//! prompt can call the supplied handler. No content is kept between calls.
 use super::{HarnessError, Transport, invalid};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -38,32 +38,59 @@ struct Params {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Arguments {
-    path: String,
+#[serde(untagged, deny_unknown_fields)]
+enum Arguments {
+    Read {
+        path: String,
+    },
+    #[cfg(feature = "local-codex")]
+    Create {
+        path: String,
+        content: String,
+    },
+}
+
+impl Arguments {
+    fn path(&self) -> &str {
+        match self {
+            Self::Read { path } => path,
+            #[cfg(feature = "local-codex")]
+            Self::Create { path, .. } => path,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ReadPolicy {
+pub(crate) enum FilePolicy {
     Sample,
     #[cfg(feature = "local-codex")]
     Source,
+    #[cfg(feature = "local-codex")]
+    Create,
 }
 
-impl ReadPolicy {
+impl FilePolicy {
     pub(crate) fn limit(self) -> usize {
         match self {
             Self::Sample => 4096,
             #[cfg(feature = "local-codex")]
-            Self::Source => 32 * 1024,
+            Self::Source | Self::Create => 32 * 1024,
         }
     }
 
-    fn permits(self, path: &str) -> bool {
+    fn permits(self, p: &Params) -> bool {
+        let path = p.arguments.path();
+        match (&p.arguments, p.tool.as_str()) {
+            (Arguments::Read { .. }, "botd_read") => {}
+            #[cfg(feature = "local-codex")]
+            (Arguments::Create { content, .. }, "botd_create")
+                if matches!(self, Self::Create) && content.len() <= 4096 => {}
+            _ => return false,
+        }
         match self {
             Self::Sample => path == "sample",
             #[cfg(feature = "local-codex")]
-            Self::Source => {
+            Self::Source | Self::Create => {
                 !path.is_empty() && path.len() <= 128 && !path.chars().any(char::is_control)
             }
         }
@@ -71,7 +98,7 @@ impl ReadPolicy {
 }
 
 pub(crate) struct Prompt {
-    policy: ReadPolicy,
+    policy: FilePolicy,
     token: Arc<()>,
     request: Request,
 }
@@ -81,7 +108,15 @@ impl Prompt {
         &self.request.params.call_id
     }
     pub(crate) fn path(&self) -> &str {
-        &self.request.params.arguments.path
+        self.request.params.arguments.path()
+    }
+
+    pub(crate) fn content(&self) -> Option<&str> {
+        match &self.request.params.arguments {
+            Arguments::Read { .. } => None,
+            #[cfg(feature = "local-codex")]
+            Arguments::Create { content, .. } => Some(content),
+        }
     }
 }
 
@@ -106,7 +141,7 @@ impl Calls {
         line: &str,
         thread: &str,
         turn: &str,
-        policy: ReadPolicy,
+        policy: FilePolicy,
     ) -> Result<Incoming, HarnessError> {
         // Struct decoding can also accept positional arrays.
         let wire: Value = serde_json::from_str(line).map_err(|_| invalid())?;
@@ -119,8 +154,7 @@ impl Calls {
             || p.thread_id != thread
             || p.turn_id != turn
             || ![thread, turn, &p.call_id].into_iter().all(valid_id)
-            || p.tool != "botd_read"
-            || !policy.permits(&p.arguments.path)
+            || !policy.permits(p)
             || p.supported_result_format != "structuredContent"
             || self.ids.len() >= 1024
             || !self.ids.insert(request.id)
@@ -139,13 +173,13 @@ impl Calls {
 }
 
 impl Transport {
-    pub(crate) async fn receive_read(
+    pub(crate) async fn receive_file(
         &mut self,
         thread: &str,
         turn: &str,
-        policy: ReadPolicy,
+        policy: FilePolicy,
     ) -> Result<Incoming, HarnessError> {
-        self.next(super::Mode::Read(thread, turn, policy)).await
+        self.next(super::Mode::File(thread, turn, policy)).await
     }
 }
 
@@ -154,15 +188,16 @@ impl Calls {
         &mut self,
         prompt: &Prompt,
         decision: &Decision,
-        read: impl FnOnce(&str) -> io::Result<String>,
+        perform: impl FnOnce(&str) -> io::Result<String>,
     ) -> Result<String, HarnessError> {
         let token = self.pending.take().ok_or_else(invalid)?;
         if !Arc::ptr_eq(&token, &prompt.token) {
             return Err(invalid());
         }
         let (success, text) = match decision {
-            Decision::Accept => match read(prompt.path()) {
+            Decision::Accept => match perform(prompt.path()) {
                 Ok(text) if text.len() <= prompt.policy.limit() => (true, text),
+                _ if prompt.content().is_some() => (false, "create failed".into()),
                 _ => (false, "read failed".into()),
             },
             Decision::Decline | Decision::Cancel => (false, "denied".into()),

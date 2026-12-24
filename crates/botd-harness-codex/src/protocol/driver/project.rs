@@ -1,11 +1,11 @@
-//! Owner-approved source reads. The CLI never receives the project directory.
+//! Owner-approved source reads and exclusive file creation. The CLI never receives the project directory.
 //! Inspect metadata for review. Only open the file after a one-shot approval.
-use crate::transport::ReadPolicy;
+use crate::transport::FilePolicy;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, statat};
 use serde_json::{Value, json};
 use std::{
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -23,6 +23,25 @@ pub(super) fn tool() -> Value {
         "inputSchema":{"type":"object","additionalProperties":false,"required":["path"],
             "properties":{"path":{"type":"string","maxLength":128}}}
     })
+}
+
+pub(super) fn create_tool() -> Value {
+    json!({
+        "type":"function", "name":"botd_create",
+        "description":format!("Propose one NEW file in the trusted project root. No subdirectories, hidden names or overwrites. Start the filename with a letter or digit. Use ASCII letters, digits, dot, underscore or hyphen. Extensions: {EXTENSIONS}. The owner reviews all content. Never include secrets."),
+        "inputSchema":{"type":"object","additionalProperties":false,"required":["path","content"],
+            "properties":{"path":{"type":"string","maxLength":128},"content":{"type":"string","description":"Printable ASCII, tabs and LF only","minLength":1,"maxLength":4096}}}
+    })
+}
+
+pub(super) fn proposal(path: &str, content: &str) -> bool {
+    allowed(path)
+        && !path.contains('/')
+        && path.as_bytes()[0].is_ascii_alphanumeric()
+        && (1..=4096).contains(&content.len())
+        && content
+            .bytes()
+            .all(|b| matches!(b, b' '..=b'~' | b'\t' | b'\n'))
 }
 
 fn denied() -> io::Error {
@@ -46,6 +65,7 @@ pub(super) fn allowed(path: &str) -> bool {
 pub(super) struct Project {
     root: File,
     path: PathBuf,
+    pub(super) can_create: bool,
 }
 
 pub(super) struct Ticket(Stat);
@@ -73,7 +93,7 @@ impl Ticket {
 }
 
 impl Project {
-    pub(super) fn open(path: &Path) -> io::Result<Self> {
+    pub(super) fn open(path: &Path, can_create: bool) -> io::Result<Self> {
         if !path.is_absolute() || path.parent().is_none() || path.canonicalize()? != path {
             return Err(denied());
         }
@@ -81,6 +101,7 @@ impl Project {
         Ok(Self {
             root,
             path: path.to_owned(),
+            can_create,
         })
     }
 
@@ -107,13 +128,47 @@ impl Project {
         Ok((directory, name))
     }
 
+    // Resolve the name directly against the pinned root. A path that
+    // existed at review time stays ineligible even if someone removes it.
+    pub(super) fn vacant(&self, path: &str) -> bool {
+        if path.contains('/') {
+            return false;
+        }
+        self.parent(path).is_ok_and(|(dir, name)| {
+            matches!(
+                statat(dir, name, AtFlags::SYMLINK_NOFOLLOW),
+                Err(rustix::io::Errno::NOENT)
+            )
+        })
+    }
+
+    pub(super) fn create(&self, path: &str, content: &str) -> io::Result<()> {
+        if !self.can_create || !proposal(path, content) {
+            return Err(denied());
+        }
+        let (dir, name) = self.parent(path)?;
+        // EXCL closes the gap between reviewing an absent path and creation.
+        // On a write error never unlink by name: it may already be replaced.
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mut file = File::from(openat(&dir, name, flags, Mode::RUSR | Mode::WUSR)?);
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        let written = self.inspect(path)?;
+        written.check(&fstat(&file)?)?;
+        if usize::try_from(written.0.st_size).ok() != Some(content.len()) {
+            return Err(denied());
+        }
+        Ok(())
+    }
+
     pub(super) fn inspect(&self, path: &str) -> io::Result<Ticket> {
         let (directory, name) = self.parent(path)?;
         let info = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)?;
         if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
             || info.st_dev != fstat(&self.root)?.st_dev
             || info.st_nlink != 1
-            || usize::try_from(info.st_size).map_err(|_| denied())? > ReadPolicy::Source.limit()
+            || usize::try_from(info.st_size).map_err(|_| denied())? > FilePolicy::Source.limit()
         {
             return Err(denied());
         }
@@ -129,11 +184,11 @@ impl Project {
         ticket.check(&fstat(&file)?)?;
         let mut text = String::new();
         (&mut file)
-            .take(ReadPolicy::Source.limit() as u64 + 1)
+            .take(FilePolicy::Source.limit() as u64 + 1)
             .read_to_string(&mut text)?;
         ticket.check(&fstat(&file)?)?;
         ticket.check(&self.inspect(path)?.0)?;
-        if text.contains('\0') || text.len() > ReadPolicy::Source.limit() {
+        if text.contains('\0') || text.len() > FilePolicy::Source.limit() {
             return Err(denied());
         }
         Ok(text)
@@ -144,6 +199,63 @@ impl Project {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn create_never_opens_an_existing_name_or_writes_outside_the_project() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("project");
+        fs::create_dir(&root).unwrap();
+        let read_only = Project::open(&root, false).unwrap();
+        assert!(read_only.create("demo.rs", "no").is_err());
+        let p = Project::open(&root, true).unwrap();
+        for path in [
+            "../outside.rs",
+            "/x.rs",
+            ".private.rs",
+            "-q.rs",
+            "src/x.rs",
+            "config.toml",
+            "",
+        ] {
+            assert!(p.create(path, "hello").is_err());
+        }
+        for content in [
+            "",
+            "hi\0",
+            "\x1b[2J",
+            "\r",
+            "\u{202e}",
+            "\u{7f}",
+            &"x".repeat(4097),
+        ] {
+            assert!(p.create("demo.rs", content).is_err());
+        }
+        assert!(p.vacant("demo.rs"));
+        let original = "fn main() {}\n";
+        p.create("demo.rs", original).unwrap();
+        assert!(!p.vacant("demo.rs"));
+        assert!(p.create("demo.rs", "replacement").is_err());
+        assert_eq!(fs::read_to_string(root.join("demo.rs")).unwrap(), original);
+        assert_eq!(
+            fs::metadata(root.join("demo.rs"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o177,
+            0
+        );
+        let outside = dir.path().join("outside.rs");
+        symlink(&outside, root.join("link.rs")).unwrap();
+        assert!(!p.vacant("link.rs"));
+        assert!(p.create("link.rs", "no").is_err());
+        assert!(!outside.exists());
+        fs::rename(&root, dir.path().join("moved")).unwrap();
+        fs::create_dir(&root).unwrap();
+        assert!(p.create("other.rs", "no").is_err());
+        assert!(!root.join("other.rs").exists());
+        assert!(!dir.path().join("moved/other.rs").exists());
+    }
 
     #[test]
     fn source_paths_require_visible_relative_names() {
@@ -175,7 +287,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap().join("project");
         fs::create_dir_all(root.join("src")).unwrap();
-        let project = Project::open(&root).unwrap();
+        let project = Project::open(&root, false).unwrap();
         let name = "src/lib.rs";
         let file = root.join(name);
         fs::write(&file, "original").unwrap();
@@ -197,7 +309,7 @@ mod tests {
     fn aliases_links_and_non_source_bytes_cannot_supply_a_read() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let project = Project::open(&root).unwrap();
+        let project = Project::open(&root, false).unwrap();
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("src/lib.rs"), "text").unwrap();
         symlink("src", root.join("via")).unwrap();
@@ -212,7 +324,7 @@ mod tests {
         assert!(project.inspect("dir.rs").is_err());
         fs::write(
             root.join("huge.rs"),
-            vec![b'x'; ReadPolicy::Source.limit() + 1],
+            vec![b'x'; FilePolicy::Source.limit() + 1],
         )
         .unwrap();
         assert!(project.inspect("huge.rs").is_err());

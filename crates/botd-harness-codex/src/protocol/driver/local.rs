@@ -10,6 +10,7 @@ pub enum LocalProfile {
     Ephemeral,
     Retain,
     Review,
+    Create,
 }
 
 impl LocalProfile {
@@ -19,6 +20,7 @@ impl LocalProfile {
                 Self::Ephemeral => "codex",
                 Self::Retain => "codex-history",
                 Self::Review => "codex-review",
+                Self::Create => "codex-create",
             }
             .into(),
         )

@@ -17,6 +17,31 @@ case "$settings" in *'"config/read"'*'"includeLayers":false'*) ;; *) exit 1 ;; e
 echo '{"id":3,"result":{"config":{"features":{"shell_tool":false,"view_image":false,"goals":false,"image_generation":false,"multi_agent":false,"multi_agent_v2":false,"unified_exec":false,"apps":false,"plugins":false,"hooks":false,"computer_use":false,"skill_mcp_dependency_install":false,"remote_plugin":false,"code_mode":false,"code_mode_host":false,"external_agent_memory_import":false},"model_provider":"openai","web_search":"disabled","analytics":{"enabled":false},"mcp_servers":{},"model_providers":{},"openai_base_url":null,"notify":null}}}'
 read -r thread
 case "$thread" in
+  *'"name":"botd_create"'*)
+    for required in '"thread/start"' '"model":"gpt-5.4"' '"ephemeral":true' '"modelProvider":"openai"' '"environments":[]' '"selectedCapabilityRoots":[]' '"name":"botd_read"' '"sandbox":"read-only"' '"approvalPolicy":"untrusted"'; do
+      case "$thread" in *"$required"*) ;; *) exit 1 ;; esac
+    done
+    printf '{"id":4,"result":{"model":"gpt-5.4","modelProvider":"openai","cwd":"%s","thread":{"id":"create","ephemeral":true,"modelProvider":"openai","cwd":"%s","environments":[]},"sandbox":{"type":"readOnly","networkAccess":false},"approvalPolicy":"untrusted","approvalsReviewer":"user"}}\n' "$PWD" "$PWD"
+    read -r turn
+    case "$turn" in *'"turn/start"'*'"environments":[]'*'Create source'*) ;; *) exit 1 ;; esac
+    echo '{"id":5,"result":{"turn":{"id":"add","status":"inProgress"}}}'
+    for n in 1 2 3; do
+      case "$n" in 1|2) file=hello.rs ;; 3) file=occupied.rs ;; esac
+      args=$(printf '{"path":"%s","content":"fn main() {}\\n"}' "$file")
+      printf '{"id":%d,"method":"item/tool/call","params":{"supportedResultFormat":"structuredContent","threadId":"create","turnId":"add","callId":"create%d","namespace":null,"tool":"botd_create","arguments":%s}}\n' "$n" "$n" "$args"
+      read -r answer
+      case "$n:$answer" in
+        1:*'"id":1'*'"text":"denied"'*'"success":false'*) ok=false ;;
+        2:*'"id":2'*'"text":"created"'*'"success":true'*) ok=true ;;
+        3:*'"id":3'*'"text":"create failed"'*'"success":false'*) ok=false ;;
+        *) exit 1 ;;
+      esac
+      printf '{"method":"item/completed","params":{"threadId":"create","turnId":"add","item":{"type":"dynamicToolCall","id":"create%d","tool":"botd_create","arguments":%s,"success":%s,"contentItems":[]}}}\n' "$n" "$args" "$ok"
+    done
+    echo '{"method":"item/completed","params":{"threadId":"create","turnId":"add","item":{"type":"agentMessage","id":"reply","text":"Creation complete"}}}'
+    echo '{"method":"turn/completed","params":{"threadId":"create","turn":{"id":"add","status":"completed"}}}'
+    read -r _eof || exit 0
+    exit 1 ;;
   *'"dynamicTools":'*)
     for required in '"thread/start"' '"model":"gpt-5.4"' '"ephemeral":true' '"modelProvider":"openai"' '"environments":[]' '"selectedCapabilityRoots":[]' '"name":"botd_read"' '"sandbox":"read-only"' '"approvalPolicy":"untrusted"'; do
       case "$thread" in *"$required"*) ;; *) exit 1 ;; esac

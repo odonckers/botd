@@ -425,6 +425,19 @@ The request names the file. **Read once** sends its contents to Codex. Choose **
 
 The adapter accepts regular UTF-8 files up to 32 KiB with one link. Paths are limited to 128 ASCII characters using letters, digits, hyphens, underscores, dots and directory separators. Hidden components, symlinks and parent traversal are refused. Supported extensions are `rs`, `go`, `py`, `js`, `mjs`, `jsx`, `ts`, `tsx`, `swift`, `c`, `h`, `cpp`, `hpp`, `java`, `kt`, `rb`, `css`, `html`, `sql`, `sh` and `md`. If a file is replaced during review, request it again.
 
+### Create one source file with Codex
+
+The experimental `codex-create` profile adds the `botd_create` tool to the file review workflow. It uses the same temporary CLI thread and project trust check. Every read and every creation needs a new decision. To opt in, replace both occurrences of `codex-review` in the example above with `codex-create`, restart botd and start a new session in the trusted project.
+
+```sh
+session=$(botd new "Use botd_create to propose a new hello.rs with a minimal Rust greeting")
+botui attach --thread "$session"
+```
+
+Review the file name and the entire proposal before choosing **Create file**. Scroll up for long proposals. The preview uses a JSON string so you can see newlines, tabs and backslashes. The proposal becomes part of the transcript even if you choose **Deny**. Keep secrets out of proposals. Use **Cancel turn** to stop the turn. An unanswered request expires after two minutes.
+
+Only new files directly in the project root are eligible. The name must start with a letter or digit and follow the source file rules above. The content must be 1 to 4,096 bytes of printable ASCII, tabs or line feeds. The daemon creates a private file without granting execute permission. It will refuse an existing name, including a symlink or a file added while you were reviewing. If a write fails or the connection drops, inspect the destination before retrying. A partial or completed file may remain. The CLI cannot run the new code, replace existing files or remove them. Review generated code before building the project.
+
 ### Offline Codex tests
 
 The offline tests use a pinned Codex App Server with a disposable home and a local scripted provider. They do not require an account.

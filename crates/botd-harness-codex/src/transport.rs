@@ -10,7 +10,7 @@ use tokio::time::timeout;
 
 mod fixture;
 mod payload;
-pub(crate) use fixture::{Decision, Incoming, Prompt, ReadPolicy};
+pub(crate) use fixture::{Decision, FilePolicy, Incoming, Prompt};
 use payload::Payload;
 
 const MAX_FRAME: usize = 4 * 1024 * 1024;
@@ -66,7 +66,7 @@ enum Mode<'a> {
     Ordinary,
     Commands,
     Interrupt,
-    Read(&'a str, &'a str, ReadPolicy),
+    File(&'a str, &'a str, FilePolicy),
     Pending,
 }
 
@@ -137,7 +137,7 @@ impl Session {
                     (Mode::Commands, false) | (Mode::Interrupt, true)
                 ) && method == "item/commandExecution/requestApproval" => {}
             Frame::Request { .. } if !self.waiting => {
-                let Mode::Read(thread, turn, policy) = context else {
+                let Mode::File(thread, turn, policy) = context else {
                     return Err(invalid());
                 };
                 return self.callbacks.begin(&line, thread, turn, policy);
@@ -264,14 +264,14 @@ impl Transport {
         self.write(session, reply).await
     }
 
-    pub(crate) async fn answer_read(
+    pub(crate) async fn answer_file(
         &mut self,
         prompt: Prompt,
         decision: Decision,
-        read: impl FnOnce(&str) -> std::io::Result<String>,
+        perform: impl FnOnce(&str) -> std::io::Result<String>,
     ) -> Result<(), HarnessError> {
         let mut session = self.answering()?;
-        let frame = session.callbacks.resolve(&prompt, &decision, read)?;
+        let frame = session.callbacks.resolve(&prompt, &decision, perform)?;
         self.write(session, &frame).await
     }
 

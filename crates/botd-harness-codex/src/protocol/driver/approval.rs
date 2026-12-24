@@ -1,7 +1,7 @@
-//! One outstanding read per isolated session. No grant survives
+//! One outstanding file request per isolated session. No grant survives
 //! a turn, and the caller can choose only the options shown in the event.
 use super::{Profile, Result, State, invalid};
-use crate::transport::{Decision, Incoming, Prompt, ReadPolicy};
+use crate::transport::{Decision, FilePolicy, Incoming, Prompt};
 use botd_harness::{
     HarnessEvent, ThreadDisposition,
     domain::{
@@ -13,9 +13,10 @@ use botd_harness::{
 use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
-pub(super) struct ReadResult {
+pub(super) struct FileResult {
     pub(super) id: String,
     pub(super) path: String,
+    pub(super) content: Option<String>,
     pub(super) success: bool,
     pub(super) text: String,
 }
@@ -41,15 +42,20 @@ impl Pending {
     }
 
     fn opened(&self) -> HarnessEvent {
+        let (action, accept) = if self.prompt.content().is_some() {
+            (ApprovalAction::FileChange, "Create file")
+        } else {
+            (ApprovalAction::FileRead, "Read once")
+        };
         HarnessEvent::RequestOpened {
             thread: self.thread,
             turn: self.turn,
             request: self.request,
             details: RequestDetails::Approval {
-                action: ApprovalAction::FileRead,
+                action,
                 summary: self.summary.clone(),
                 options: [
-                    ("accept", "Read once"),
+                    ("accept", accept),
                     ("decline", "Deny"),
                     ("cancel", "Cancel turn"),
                 ]
@@ -66,20 +72,25 @@ impl Pending {
 }
 
 impl Profile {
-    pub(super) fn read_policy(&self) -> Option<(ReadPolicy, std::time::Duration)> {
+    pub(super) fn file_policy(&self) -> Option<(FilePolicy, std::time::Duration)> {
         #[cfg(feature = "local-codex")]
-        if self.routes.owner.project.is_some() {
-            return Some((ReadPolicy::Source, std::time::Duration::from_secs(120)));
+        if let Some(project) = &self.routes.owner.project {
+            let policy = if project.can_create {
+                FilePolicy::Create
+            } else {
+                FilePolicy::Source
+            };
+            return Some((policy, std::time::Duration::from_secs(120)));
         }
         self.restriction
             .sample
             .as_ref()
-            .map(|sample| (ReadPolicy::Sample, sample.limit))
+            .map(|sample| (FilePolicy::Sample, sample.limit))
     }
 
-    pub(super) async fn read_next(
+    pub(super) async fn next_file_event(
         &mut self,
-        policy: ReadPolicy,
+        policy: FilePolicy,
         limit: std::time::Duration,
     ) -> Result<()> {
         if let Some(pending) = &self.pending {
@@ -106,21 +117,35 @@ impl Profile {
         };
         let thread = route.id;
         let turn = route.running.ok_or_else(invalid)?;
-        match self.transport.receive_read(native, actual, policy).await? {
+        match self.transport.receive_file(native, actual, policy).await? {
             Incoming::Frame(raw) => {
                 let frame: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
                 self.routes.notify(&frame)?;
             }
             Incoming::Approval(prompt) => {
-                if self.routes.expected_read.is_some() {
+                if self.routes.expected_file.is_some() {
                     return Err(invalid());
                 }
                 let request =
                     ids::request(thread, turn, &format!("{}:{}", actual, prompt.call_id()));
                 let summary = match policy {
-                    ReadPolicy::Sample => "Read the synthetic file sample".into(),
+                    FilePolicy::Sample => "Read the synthetic file sample".into(),
                     #[cfg(feature = "local-codex")]
-                    ReadPolicy::Source => {
+                    FilePolicy::Create if prompt.content().is_some() => {
+                        let content = prompt.content().ok_or_else(invalid)?;
+                        let path = prompt.path();
+                        let project = self.routes.owner.project.as_ref().ok_or_else(invalid)?;
+                        if !super::project::proposal(path, content) || !project.vacant(path) {
+                            return Err(invalid());
+                        }
+                        let preview = serde_json::to_string(content).map_err(|_| invalid())?;
+                        format!(
+                            "New file {path} ({} bytes, JSON string)\n{preview}\nCreate {path} once? Review the full text above.",
+                            content.len()
+                        )
+                    }
+                    #[cfg(feature = "local-codex")]
+                    FilePolicy::Source | FilePolicy::Create => {
                         if !super::project::allowed(prompt.path()) {
                             return Err(invalid());
                         }
@@ -135,6 +160,7 @@ impl Profile {
                         .owner
                         .project
                         .as_ref()
+                        .filter(|_| prompt.content().is_none())
                         .and_then(|p| p.inspect(prompt.path()).ok()),
                     thread,
                     turn,
@@ -168,7 +194,7 @@ impl Profile {
         let decision = match option.as_str() {
             "accept" => Decision::Accept,
             "decline" => Decision::Decline,
-            "cancel" => return self.cancel_read(thread, pending.turn).await,
+            "cancel" => return self.cancel_file(thread, pending.turn).await,
             _ => return Err(invalid()),
         };
         let sample = self.restriction.sample.as_ref();
@@ -176,14 +202,22 @@ impl Profile {
         let withdrawn = pending.withdrawn();
         let call_id = pending.prompt.call_id().to_owned();
         let path = pending.prompt.path().to_owned();
+        let content = pending.prompt.content().map(str::to_owned);
         let mut output = "denied".to_owned();
         let mut success = false;
         let result = self
             .transport
-            .answer_read(pending.prompt, decision, |path| {
+            .answer_file(pending.prompt, decision, |path| {
                 "read failed".clone_into(&mut output);
                 #[cfg(feature = "local-codex")]
                 if let Some(project) = &self.routes.owner.project {
+                    if let Some(body) = &content {
+                        "create failed".clone_into(&mut output);
+                        project.create(path, body)?;
+                        "created".clone_into(&mut output);
+                        success = true;
+                        return Ok(output.clone());
+                    }
                     let ticket = pending.ticket.ok_or(std::io::ErrorKind::PermissionDenied)?;
                     let text = project.read(path, &ticket)?;
                     // Only the CLI receives the approved contents. Keep the
@@ -199,13 +233,34 @@ impl Profile {
                 Ok(text)
             })
             .await;
+        if success && content.is_some() {
+            use botd_harness::domain::{
+                ClosedStatus, FileChange, FileChangeKind, HarnessContent, ItemOutcome,
+            };
+            self.routes.events.push_back(HarnessEvent::Item {
+                thread,
+                turn: pending.turn,
+                item: ids::item(thread, pending.turn, &call_id),
+                content: HarnessContent::FileChange {
+                    files: vec![FileChange {
+                        path: path.clone(),
+                        change: FileChangeKind::Add,
+                    }],
+                },
+                outcome: Some(ItemOutcome {
+                    status: ClosedStatus::Completed,
+                    result: None,
+                }),
+            });
+        }
         if result.is_err() {
             self.routes.events.push_back(withdrawn);
             self.retire().await;
         } else {
-            self.routes.expected_read = Some(ReadResult {
+            self.routes.expected_file = Some(FileResult {
                 id: call_id,
                 path,
+                content,
                 success,
                 text: output,
             });
@@ -213,7 +268,7 @@ impl Profile {
         result
     }
 
-    pub(super) async fn cancel_read(&mut self, thread: ThreadId, turn: TurnId) -> Result<()> {
+    pub(super) async fn cancel_file(&mut self, thread: ThreadId, turn: TurnId) -> Result<()> {
         if self
             .pending
             .as_ref()

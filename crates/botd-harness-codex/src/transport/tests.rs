@@ -194,7 +194,7 @@ async fn callback(frame: &str) -> Fixture {
 
 async fn prompt(io: &mut Transport) -> super::Prompt {
     let super::Incoming::Approval(prompt) = io
-        .receive_read("t", "u", super::ReadPolicy::Sample)
+        .receive_file("t", "u", super::FilePolicy::Sample)
         .await
         .unwrap()
     else {
@@ -216,7 +216,7 @@ async fn only_one_matching_approval_can_read_the_fixture() {
         let mut f = callback(TOOL).await;
         let token = prompt(&mut f.io).await;
         let mut opened = false;
-        f.io.answer_read(token, decision, |path| {
+        f.io.answer_file(token, decision, |path| {
             assert_eq!(path, "sample");
             opened = true;
             Ok("original".into())
@@ -252,7 +252,7 @@ async fn ordinary_receives_and_unexpected_tool_calls_fail_closed() {
     ] {
         let mut f = callback(&bad).await;
         assert!(
-            f.io.receive_read("t", "u", super::ReadPolicy::Sample)
+            f.io.receive_file("t", "u", super::FilePolicy::Sample)
                 .await
                 .is_err()
         );
@@ -269,7 +269,7 @@ async fn prompt_cannot_cross_processes_or_recycle_an_id() {
     let mut b = callback(TOOL).await;
     let _current = prompt(&mut b.io).await;
     assert!(
-        b.io.answer_read(old, Accept, |_| panic!("stale"))
+        b.io.answer_file(old, Accept, |_| panic!("stale"))
             .await
             .is_err()
     );
@@ -283,11 +283,11 @@ async fn prompt_cannot_cross_processes_or_recycle_an_id() {
         ))
         .await;
         let token = prompt(&mut f.io).await;
-        f.io.answer_read(token, Decline, |_| panic!("declined"))
+        f.io.answer_file(token, Decline, |_| panic!("declined"))
             .await
             .unwrap();
         assert!(
-            f.io.receive_read("t", "u", super::ReadPolicy::Sample)
+            f.io.receive_file("t", "u", super::FilePolicy::Sample)
                 .await
                 .is_err()
         );
@@ -305,7 +305,7 @@ async fn prompt_from_an_exited_child_cannot_trigger_a_read() {
         .unwrap()
         .unwrap();
     assert!(
-        f.io.answer_read(token, super::Decision::Accept, |_| panic!("exited"))
+        f.io.answer_file(token, super::Decision::Accept, |_| panic!("exited"))
             .await
             .is_err()
     );
@@ -336,7 +336,7 @@ async fn pending_withdrawals_and_eof_disarm_the_reader() {
         assert!(f.io.receive_pending().await.is_err());
         f.stopped();
         assert!(
-            f.io.answer_read(token, super::Decision::Accept, |_| panic!("stale"))
+            f.io.answer_file(token, super::Decision::Accept, |_| panic!("stale"))
                 .await
                 .is_err()
         );
@@ -360,7 +360,7 @@ async fn pending_monitor_preserves_approval_only_after_complete_notifications() 
                 .is_err()
         );
         let result =
-            f.io.answer_read(token, super::Decision::Accept, |_| {
+            f.io.answer_file(token, super::Decision::Accept, |_| {
                 assert!(!partial);
                 Ok("original".to_owned())
             })
@@ -380,4 +380,29 @@ async fn killed_server_ends_the_pending_monitor() {
         .unwrap()
         .unwrap_err();
     f.stopped();
+}
+
+#[cfg(feature = "local-codex")]
+#[test]
+fn file_tools_require_the_matching_policy_and_exact_arguments() {
+    use super::{FilePolicy, fixture::Calls};
+    let begin = |frame: &str, policy| Calls::default().begin(frame, "t", "u", policy);
+    let create = TOOL.replace("botd_read", "botd_create").replace(
+        r#""path":"sample""#,
+        r#""path":"new.rs","content":"fn main() {}""#,
+    );
+    assert!(begin(&create, FilePolicy::Create).is_ok());
+    assert!(begin(&create, FilePolicy::Sample).is_err());
+    assert!(begin(&create, FilePolicy::Source).is_err());
+    for frame in [
+        create.replace("botd_create", "botd_read"),
+        create.replace("botd_create", "botd_write"),
+        TOOL.replace("botd_read", "botd_create"),
+        create.replace(r#""content":"fn main() {}""#, r#""content":null"#),
+        create.replace("fn main() {}", &"x".repeat(4097)),
+        create.replace(r#""path":"new.rs""#, r#""path":"a.rs","path":"new.rs""#),
+        create.replace(r#""path":"new.rs""#, r#""overwrite":true,"path":"new.rs""#),
+    ] {
+        assert!(begin(&frame, FilePolicy::Create).is_err());
+    }
 }

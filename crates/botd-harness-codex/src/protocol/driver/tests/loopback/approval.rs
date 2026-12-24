@@ -239,6 +239,18 @@ async fn conflicting_answers_never_read_the_sample() {
 #[tokio::test]
 #[ignore = "requires pinned macOS Codex and sandbox-exec"]
 async fn review_sends_only_the_approved_source_to_the_local_provider() {
+    file_operation(false).await;
+}
+
+#[cfg(feature = "local-codex")]
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn create_writes_only_after_a_second_explicit_request() {
+    file_operation(true).await;
+}
+
+#[cfg(feature = "local-codex")]
+async fn file_operation(create: bool) {
     use crate::protocol::driver::project::Project;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -249,11 +261,13 @@ async fn review_sends_only_the_approved_source_to_the_local_provider() {
     let root = project.path().canonicalize().unwrap();
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(root.join("src/lib.rs"), "original").unwrap();
-    let server = std::thread::spawn(move || read::serve_path(&listener, 3, "src/lib.rs"));
+    let path = if create { "hello.rs" } else { "src/lib.rs" };
+    let content = create.then_some("fn main() {}\n");
+    let server = std::thread::spawn(move || read::serve_file(&listener, 3, path, content));
     let mut profile = Profile::launch(Arc::new(Restricted::offline(ledger.clone(), isolation)))
         .await
         .unwrap();
-    profile.routes.owner.project = Some(Project::open(&root).unwrap());
+    profile.routes.owner.project = Some(Project::open(&root, create).unwrap());
     let native = profile.create(THREAD, true).await.unwrap();
     profile.start(&native, TURN, "Review source").await.unwrap();
     timeout(Duration::from_secs(25), async {
@@ -266,16 +280,21 @@ async fn review_sends_only_the_approved_source_to_the_local_provider() {
                 request,
                 details:
                     RequestDetails::Approval {
-                        summary,
-                        action: ApprovalAction::FileRead,
-                        ..
+                        summary, action, ..
                     },
                 ..
             } = profile.next().await.unwrap()
             else {
                 panic!("missing approval")
             };
-            assert!(summary.contains("src/lib.rs"));
+            assert!(summary.contains(path));
+            if create {
+                assert_eq!(action, ApprovalAction::FileChange);
+                assert!(summary.contains(r#""fn main() {}\n""#));
+                assert!(!root.join(path).exists());
+            } else {
+                assert_eq!(action, ApprovalAction::FileRead);
+            }
             profile
                 .answer(
                     THREAD,
@@ -293,6 +312,15 @@ async fn review_sends_only_the_approved_source_to_the_local_provider() {
             else {
                 panic!("missing read result")
             };
+            if create && option == "accept" {
+                assert_eq!(outcome.status, ClosedStatus::Completed);
+                assert!(outcome.result.is_none());
+                assert_eq!(
+                    std::fs::read_to_string(root.join(path)).unwrap(),
+                    content.unwrap()
+                );
+                continue;
+            }
             let Some(botd_harness::domain::ItemResult::Tool { output, .. }) = outcome.result else {
                 panic!("missing read output")
             };

@@ -215,8 +215,11 @@ impl HarnessDriver for Driver {
                         return Err(HarnessError::Unsupported);
                     }
                     Some(
-                        super::project::Project::open(&r.cwd)
-                            .map_err(|_| HarnessError::Unsupported)?,
+                        super::project::Project::open(
+                            &r.cwd,
+                            self.restriction.account.creates_source(),
+                        )
+                        .map_err(|_| HarnessError::Unsupported)?,
                     )
                 } else {
                     None

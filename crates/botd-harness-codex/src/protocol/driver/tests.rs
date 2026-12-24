@@ -78,9 +78,10 @@ mod loopback;
 #[test]
 fn denied_read_records_only_the_local_result() {
     let mut routes = running();
-    routes.expected_read = Some(approval::ReadResult {
+    routes.expected_file = Some(approval::FileResult {
         id: "call".into(),
         path: "sample".into(),
+        content: None,
         success: false,
         text: "denied".into(),
     });

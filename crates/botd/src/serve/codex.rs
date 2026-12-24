@@ -16,7 +16,12 @@ pub(super) fn local(
         "codex" => LocalProfile::Ephemeral,
         "codex-history" => LocalProfile::Retain,
         "codex-review" => LocalProfile::Review,
-        _ => return Err("use codex, codex-history or codex-review for local Codex".into()),
+        "codex-create" => LocalProfile::Create,
+        _ => {
+            return Err(
+                "use codex, codex-history, codex-review or codex-create for local Codex".into(),
+            );
+        }
     };
     if !configured.contains(name) || !config.server.listen.is_empty() {
         return Err(
