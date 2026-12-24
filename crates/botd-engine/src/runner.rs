@@ -382,7 +382,7 @@ impl Runner {
         } else {
             // Check before claiming an idle session, priming memory or opening
             // a child. A refused delivery cannot evict the owner's chat.
-            match self.admit(profile, role, turn, interrupts).await {
+            match self.admit(profile, role, &input, interrupts).await {
                 Step::Done(Err(reason)) => {
                     self.report(effect, Done::Started(Err(reason))).await;
                     return;
@@ -636,7 +636,9 @@ impl Runner {
                 });
         let started = steps::session_opened(whose, profile, &cwd);
         let decl = whose.bot().and_then(|bot| self.shared.bots.decl(bot));
-        let skill = if driver.requires_direct_owner() && (bot || whose.bot().is_some()) {
+        let skill = if driver.requires_owner_worker_approval() {
+            owner::worker_skill()
+        } else if driver.requires_direct_owner() && (bot || whose.bot().is_some()) {
             let bot = decl
                 .as_ref()
                 .ok_or("missing bot declaration for owner chat")?;

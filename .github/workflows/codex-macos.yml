@@ -11,6 +11,7 @@ on:
       - crates/botd/tests/support/codex-owner.sh
       - crates/botd/tests/support/codex-chat.rs
       - crates/botd/tests/support/codex-task.rs
+      - crates/botd/tests/support/codex-worker.rs
       - crates/botd/tests/support/codex-recovery.rs
       - crates/botd-engine/src/actor/owner_task.rs
       - crates/botd-engine/src/actor/decisions.rs
@@ -20,6 +21,8 @@ on:
       - crates/botd-engine/src/actor/inbox.rs
       - crates/botd-engine/src/runner.rs
       - crates/botd-engine/src/runner/**
+      - crates/botd-engine/src/tools/worker.rs
+      - crates/botd-engine/src/tools/gate.rs
       - crates/botd/src/serve/codex.rs
       - crates/botd-harness/**
       - crates/botd-server/src/links.rs
@@ -193,6 +196,7 @@ jobs:
             syntax_checks_require_trust_and_a_fresh_approval_for_each_snapshot
             chat::owner_chat_rechecks_the_origin_on_a_live_standing_thread
             task::owner_task_records_an_explicit_result_and_survives_restart
+            worker::approved_worker_only_runs_the_reviewed_first_turn
             only_a_locally_configured_owner_can_register
             owner_transcript_survives_daemon_restart
           )

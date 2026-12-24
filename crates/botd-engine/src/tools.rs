@@ -47,6 +47,7 @@ mod tests;
 
 pub(crate) use caller::Caller;
 use caller::open_tasks;
+pub(crate) use worker::worker_approval;
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d74_6f6c_7300_0000_0000_0001);
 

@@ -5,6 +5,8 @@ use botd_harness::Skill;
 use botd_store::EventRef;
 use tokio::sync::mpsc;
 
+mod worker;
+
 fn permits(identity: &Identity, role: ThreadRole, source: Option<&Origin>) -> bool {
     matches!(role, ThreadRole::Session | ThreadRole::Standing { .. })
         && source == Some(&identity.local_origin())
@@ -15,23 +17,33 @@ impl Runner {
         &self,
         profile: &ProfileId,
         role: ThreadRole,
-        turn: TurnId,
+        input: &botd_harness::TurnInput,
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
     ) -> Step<()> {
         let Some(driver) = self
             .shared
             .drivers
             .get(profile)
-            .filter(|d| d.requires_direct_owner())
+            .filter(|d| d.requires_direct_owner() || d.requires_owner_worker_approval())
         else {
             return Step::Done(Ok(()));
         };
-        let check = self.check_sender(role, turn, driver.answers_owner_tasks());
+        let worker = driver.requires_owner_worker_approval();
+        let check = async {
+            if worker {
+                Ok(driver.requires_direct_owner()
+                    && self.check_worker(profile, role, input).await?)
+            } else {
+                self.check_sender(role, input.turn, driver.answers_owner_tasks())
+                    .await
+            }
+        };
         tokio::select! {
             biased;
             interrupt = interrupts.recv() => Step::Cut(interrupt),
             source = tokio::time::timeout(self.shared.timeouts.call, check) => Step::Done(match source {
                 Ok(Ok(true)) => Ok(()),
+                Ok(Ok(false)) if worker => Err("this profile requires the local owner’s approval of one worker assignment".into()),
                 Ok(Ok(false)) => Err("this profile requires a direct message from the local owner".into()),
                 _ => Err("could not verify the owner of this turn".into()),
             })
@@ -97,6 +109,14 @@ impl Runner {
             .await
             .map_err(|_| crate::EngineError::Unavailable)?
             .map_err(crate::EngineError::Store)
+    }
+}
+
+pub(super) fn worker_skill() -> Skill {
+    Skill {
+        name: "botd".into(),
+        description: "One approved text assignment.".into(),
+        body: "Return one text reply to the requesting bot. No tools or project access are available. Do not claim to have taken actions.".into(),
     }
 }
 

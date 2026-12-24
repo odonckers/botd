@@ -71,6 +71,12 @@ When the worker's turn ends, botd tells the thread that started it, in a message
 
 A task has at most 32 worker threads in all, and a worker is at most 3 levels below the bot's standing thread: a worker the standing thread starts is at level 1, one that worker starts is at level 2. It refuses when the task is not one of the bot's, is finished, or the caller is a worker naming another task, when the task or a task above it [waits to start](#task-order) on a task that is not done, and names those tasks, when the task already has 32 workers or the new worker would be a fourth level down, when `permission_mode` is wider than the caller's, and when `preset` names no preset or one that would give the worker more than the caller has. A step that `ask_before` gates answers `waiting: true` and the `decision`, as [Steps that wait for the person](#steps-that-wait-for-the-person) says.
 
+#### Worker profiles that require the local owner
+
+A profile restricted to owner-approved workers accepts one text assignment from the current standing thread for a task submitted by the owner on the local socket. The task must be open, local and top-level. The caller must name a preset with no tools, no model options and permission mode `approval_required`. Each start requires the local owner's approval, including when the caller and worker name the same model. The decision identifies the profile, instructions, assignment and who receives the reply. An approval on another device cannot authorize this work.
+
+The worker gets no agent endpoint or project tools. The engine checks the original task sender and the recorded approval again before launching the worker. Only the first turn bound to that approval can run. The normal worker result returns to the parent. A later message cannot reuse the approval.
+
 #### Starting from a preset
 
 A preset is read once, from the file as it is when the call is made, and resolved to what the worker would run:

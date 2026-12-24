@@ -21,9 +21,10 @@ pub(super) fn local(
         "codex-check" => LocalProfile::Check,
         "codex-chat" => LocalProfile::Chat,
         "codex-task" => LocalProfile::Task,
+        "codex-worker" => LocalProfile::Worker,
         _ => {
             return Err(
-                "use codex, codex-history, codex-review, codex-create, codex-edit, codex-check, codex-chat or codex-task for local Codex".into(),
+                "use codex, codex-history, codex-review, codex-create, codex-edit, codex-check, codex-chat, codex-task or codex-worker for local Codex".into(),
             );
         }
     };
@@ -52,7 +53,9 @@ pub(super) fn local(
         .threads
         .default_model
         .parts()
-        .filter(|(id, _)| *id == name)
+        // A worker preset selects its own explicit model before the
+        // first thread RPC. Keep the usual default for plain sessions.
+        .filter(|(id, _)| *id == name || mode == LocalProfile::Worker)
         .ok_or_else(|| format!("set threads.default_model to {name}/<model>"))?;
     if !Path::new(&profile.binary).is_absolute() {
         return Err("set an absolute binary path to Codex 0.179.0".into());

@@ -87,7 +87,97 @@ pub(super) struct ReportTask {
     pub(super) text: String,
 }
 
+const OWNER_WORKER_REVIEW: &str =
+    "Use the owner's sign-in for one text reply. No project access, tools or follow-ups.\n";
+
+/// A release derives all three IDs from its decision. An ordinary worker,
+/// even one from an older deployment with the same profile name, cannot
+/// inherit permission from a different approval on the task.
+pub(crate) fn worker_approval(
+    parent: &botd_domain::Thread,
+    task: TaskId,
+    thread: ThreadId,
+    first: &FirstTurn,
+) -> Option<botd_domain::DecisionId> {
+    parent.decisions().iter().rev().find_map(|d| {
+        let key = super::caller::CallKey::Approved(d.id());
+        (d.approved()
+            && d.task() == Some(task)
+            && d.gate()
+                .is_some_and(|g| g.tool == botd_domain::GatedTool::StartWorker)
+            && d.question().starts_with(OWNER_WORKER_REVIEW)
+            && key.mint("worker") == thread.as_uuid()
+            && key.mint("turn") == first.turn.as_uuid()
+            && key.mint("prompt") == first.item.as_uuid())
+        .then_some(d.id())
+    })
+}
+
 impl Engine {
+    async fn worker_review(
+        &self,
+        caller: &Caller,
+        task: &botd_domain::Task,
+        plan: &ThreadPlan,
+        asked: &mut String,
+    ) -> Result<Verdict, ToolError> {
+        if !self
+            .shared
+            .drivers
+            .get(&plan.profile)
+            .is_some_and(|d| d.requires_owner_worker_approval())
+        {
+            return Ok(match plan.elsewhere(caller) {
+                Some(why) if plan.preset.is_some() => Verdict::Waits(why),
+                _ => Verdict::Free,
+            });
+        }
+        if plan.preset.is_none()
+            || plan.tools.iter().next().is_some()
+            || plan.permission_mode != PermissionMode::ApprovalRequired
+            || !plan.model.options.is_empty()
+        {
+            return refuse(
+                "Name a preset with tools = [], approval_required mode and no model options.",
+            );
+        }
+        let item = effects::inbox_id(caller.thread, "task", task.id().as_uuid());
+        let local = Some(self.shared.identity.local_origin());
+        if !matches!(caller.audience, Audience::Bot)
+            || task.parent().is_some()
+            || task.handed_from().is_some()
+            || task.peer_command().is_some()
+            || self
+                .shared
+                .origin_of(caller.thread, botd_store::EventRef::InboxQueued(item))
+                .await?
+                != local
+        {
+            return refuse(
+                "Only the standing bot can request this worker for a task submitted directly by the local owner.",
+            );
+        }
+        if let super::caller::CallKey::Approved(id) = caller.key
+            && self
+                .shared
+                .origin_of(caller.thread, botd_store::EventRef::DecisionAnswered(id))
+                .await?
+                != local
+        {
+            return refuse("This worker requires approval on the local owner's socket.");
+        }
+        asked.insert_str(
+            0,
+            &format!(
+                "{OWNER_WORKER_REVIEW}The answer returns to {}.\n",
+                caller.decl.name
+            ),
+        );
+        Ok(Verdict::Waits(
+            "this worker uses your signed-in profile".into(),
+        ))
+    }
+
     /// `plan` for a worker with no preset, of a bot whose file names no
     /// model, on the model the folder of its task's `project` gives it, as a
     /// session there would take. A task with no project runs in the bot's
@@ -161,10 +251,8 @@ impl Engine {
             "Start a worker thread for task {task} ({}):\n\n",
             found.title()
         );
-        let verdict = match plan.elsewhere(caller) {
-            Some(why) if plan.preset.is_some() => Verdict::Waits(why),
-            _ => Verdict::Free,
-        };
+        let plan = self.follow_folder(caller, plan, found.project()).await;
+        let verdict = self.worker_review(caller, found, &plan, &mut asked).await?;
         if plan.preset.is_some() {
             asked.push_str(&plan.shown());
             asked.push_str("\nPrompt:\n");
@@ -193,7 +281,6 @@ impl Engine {
             .title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| title_of(&call.prompt));
-        let plan = self.follow_folder(caller, plan, found.project()).await;
         let spec = plan.spec(found.project().unwrap_or(caller.view.project), title, None);
         let first = FirstTurn {
             turn: TurnId::from_uuid(caller.mint("turn")),

@@ -185,7 +185,9 @@ impl HarnessDriver for Driver {
         ) {
             return true;
         }
-        self.answers_owner_tasks() || !self.restriction.account.signed_in()
+        self.answers_owner_tasks()
+            || self.requires_owner_worker_approval()
+            || !self.restriction.account.signed_in()
     }
     fn answers_owner_tasks(&self) -> bool {
         #[cfg(feature = "local-codex")]
@@ -199,6 +201,9 @@ impl HarnessDriver for Driver {
             return true;
         }
         false
+    }
+    fn requires_owner_worker_approval(&self) -> bool {
+        self.restriction.account.worker_only()
     }
     fn requires_direct_owner(&self) -> bool {
         self.restriction.account.signed_in()
@@ -305,7 +310,12 @@ impl Profile {
     }
     async fn ensure(&mut self, r: EnsureThread) -> Result<NativeThreadRef> {
         check(&r.model, r.permission_mode)?;
-        if !r.tools.is_all() {
+        let valid_tools = if self.restriction.account.worker_only() {
+            r.tools.iter().next().is_none()
+        } else {
+            r.tools.is_all()
+        };
+        if !valid_tools {
             return Err(HarnessError::Unsupported);
         }
         // Local workers own exactly one session. Bind its model before issuing

@@ -229,6 +229,7 @@ max_sessions = 1
         let mut profiles = std::collections::BTreeSet::new();
         if explicit {
             profiles.insert("codex".to_owned());
+            profiles.insert("codex-worker".to_owned());
         }
         botd::serve::register(&config, &profiles, &ledger, home.path())
     };
@@ -237,6 +238,21 @@ max_sessions = 1
     assert!(!drivers[0].accepts_bot_sessions());
     assert!(drivers[0].requires_direct_owner());
     assert_eq!(register(&base, false).len(), 0);
+    let worker = base.replace("codex/gpt-5.4", "claude/another").replace(
+        "[profiles.codex]",
+        "[profiles.codex-worker]\nharness = \"codex\"",
+    );
+    assert!(register(&worker, false).is_empty());
+    let workers = register(&worker, true);
+    assert_eq!(workers.len(), 1);
+    assert!(workers[0].requires_owner_worker_approval() && workers[0].requires_direct_owner());
+    assert!(
+        register(
+            &format!("{worker}[server]\nlisten = [\"127.0.0.1:7443\"]\n"),
+            true
+        )
+        .is_empty()
+    );
     for other in [
         base.replace("/bin/sh", "codex"),
         base.replace("max_sessions = 1", "max_sessions = 2"),
@@ -565,3 +581,6 @@ mod chat;
 mod recovery;
 #[path = "support/codex-task.rs"]
 mod task;
+
+#[path = "support/codex-worker.rs"]
+mod worker;

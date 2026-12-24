@@ -151,6 +151,14 @@ impl AccountMode {
         }
     }
 
+    fn worker_only(&self) -> bool {
+        match self {
+            #[cfg(feature = "local-codex")]
+            Self::Local { mode, .. } => *mode == local::LocalProfile::Worker,
+            _ => false,
+        }
+    }
+
     fn retains_history(&self) -> bool {
         match self {
             #[cfg(feature = "local-codex")]

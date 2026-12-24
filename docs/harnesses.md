@@ -426,6 +426,31 @@ Each turn gets a fresh CLI session. The daemon verifies the original inbox sende
 
 For a completed turn, the daemon takes a final reply beginning with `DONE:` as the result and `FAILED:` as a failure. Missing, empty, oversized or malformed results fail the task. Interruption and failed execution also fail the task. A task with prerequisites is refused before inference. A successful text result records the model's answer. It provides no evidence of changes to a project.
 
+### Approve one text assignment for a Codex worker
+
+The experimental `codex-worker` profile lets a standing bot ask for one text reply from Codex. The parent needs a harness that can call `start_worker`. Neither `codex-chat` nor `codex-task` can act as that parent. Keep the parent's default model, set `threads.permission_mode` to `"approval_required"`, leave default model options empty and disable TCP listeners. Add the worker to the local daemon configuration.
+
+```toml
+[profiles.codex-worker]
+harness = "codex"
+binary = "/absolute/path/to/codex"
+home = "~/.codex"
+max_sessions = 1
+```
+
+Create `$XDG_CONFIG_HOME/botd/presets/review.toml` (by default `~/.config/botd/presets/review.toml`) and select a model available to your account.
+
+```toml
+model = "codex-worker/gpt-5.4"
+tools = []
+permission_mode = "approval_required"
+instructions = "Answer concisely."
+```
+
+Restart botd. Submit a new top-level task through the local socket and ask the standing bot to use the `review` preset. In the standing thread, read the recipient, model, instructions and prompt before approving. The parent can include sensitive information in the assignment. Approval sends that text to Codex and returns the reply to the requesting bot. Deny any unexpected request.
+
+Each assignment requires a separate local decision. An answer from another device or a change to the reviewed preset cannot release the assignment. The worker runs outside the project without tools, bot credentials or follow-up messages. The standing bot remains responsible for reporting the task result.
+
 ### Keep a Codex conversation across restarts
 
 To opt into native history, keep the server, memory and Claude settings above and replace the threads and Codex sections with these settings.

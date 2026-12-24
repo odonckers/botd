@@ -40,8 +40,8 @@ pub trait HarnessDriver: Send + Sync {
     }
 
     /// Require a fresh message directly from the daemon's local owner
-    /// on every turn, even when reusing a live session. No worker or
-    /// delegated delivery may run, and no agent token may be issued.
+    /// on each turn, except for the narrow opt-ins below. Never issue an
+    /// agent token, even for a worker the local owner approves.
     fn requires_direct_owner(&self) -> bool {
         false
     }
@@ -50,6 +50,12 @@ pub trait HarnessDriver: Send + Sync {
     /// per turn. The engine checks the original inbox sender, isolates the
     /// session and records only an explicit final outcome. Never enables tools.
     fn answers_owner_tasks(&self) -> bool {
+        false
+    }
+
+    /// Restrict this profile to the first turn of a worker the local owner
+    /// explicitly approved. Requires direct owner checks and no tools.
+    fn requires_owner_worker_approval(&self) -> bool {
         false
     }
 
