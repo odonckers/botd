@@ -7,7 +7,7 @@ description: Choose a published botd release or a source build, check your CLI v
 
 | Goal | Start here |
 | --- | --- |
-| Use the published release | [Homebrew](#install-with-homebrew), [Cargo](#install-with-cargo) or [Docker](./docker.md), then the [v0.2.0 guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start) |
+| Use the published release | [Script](#install-with-the-script), [Homebrew](#install-with-homebrew), [Cargo](#install-with-cargo) or [Docker](./docker.md), then the [v0.2.0 guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start) |
 | Follow the current source examples | [Build from source](#build-from-source), then [install the memory server](#install-the-memory-server) and [choose a client](./clients.md) |
 | Move an existing setup | [Review the changes](./upgrading.md) and [back up](./backup.md) first |
 
@@ -19,9 +19,23 @@ description: Choose a published botd release or a source build, check your CLI v
 
 ## Install with the script
 
-**For v0.2.0, use a complete release archive or [Homebrew](#install-with-homebrew) instead.** The current [install script](https://github.com/odonckers/botd/blob/main/site/public/install.sh) copies only `botd` and removes an existing `bot` in its destination. That leaves the v0.2.0 client out. Pinning the version changes the download, not which commands the script keeps.
+Read the [install script](https://github.com/odonckers/botd/blob/main/site/public/install.sh) first. From a checkout containing this version of the script, install the published Rust bundle in its own directory and check the commands without starting a service.
 
-The script targets releases that combine the CLI and daemon. It checks the archive checksum, installs in `$XDG_BIN_HOME` or `~/.local/bin` and requires glibc on Linux. `BOTD_VERSION` selects a release, `BOTD_INSTALL_DIR` overrides the destination and `BOTD_MAN_DIR` selects the parent of `man1` for any manual pages. Read the script before running it.
+```sh
+prefix="$HOME/.local/botd-0.2.0"
+BOTD_VERSION=0.2.0 BOTD_INSTALL_DIR="$prefix/bin" sh site/public/install.sh
+"$prefix/bin/botd" --version
+"$prefix/bin/bot" --help
+"$prefix/bin/botmemd" --version
+```
+
+To use it in this shell, run `export PATH="$prefix/bin:$PATH"` and follow the [v0.2.0 guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start). To switch back, open a new shell with your previous PATH. Keep each version in a separate directory and [back up your data](./backup.md) before changing services.
+
+The script checks the release SHA-256 and requires glibc on Linux. Without overrides it downloads the latest release, installs commands in `$XDG_BIN_HOME` or `~/.local/bin` and puts any manuals in the neighboring `share/man/man1`. Set `BOTD_MAN_DIR` to override the parent of `man1`.
+
+- A bundle must include all three commands. The installer stops if an existing `bot` or `botmemd` differs. Choose a fresh directory if a name is taken.
+- A single-binary archive must list `serve` in `botd --help`. It leaves existing companions in place. For that layout, [install memory separately](#install-the-memory-server).
+- The script can replace a regular `botd` and matching manual pages. It checks the commands before replacing the daemon. Each file is installed separately, so an interruption can leave some new files in place.
 
 ## Run it in Docker
 

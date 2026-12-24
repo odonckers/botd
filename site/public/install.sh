@@ -4,19 +4,18 @@
 #   curl -fsSL https://botd.sh/install.sh | sh
 #
 # It downloads the archive for this machine, checks it against the release's
-# SHA-256, and copies the command into $XDG_BIN_HOME, or ~/.local/bin
-# when that is unset, and its manual pages into share/man/man1 beside that
-# folder, where `man` looks for the command on PATH. It never uses sudo and
-# writes nothing else but to remove the `bot` command an earlier release put there.
+# SHA-256, and copies the commands into $XDG_BIN_HOME, or ~/.local/bin
+# when that is unset, and their manual pages into share/man/man1 beside that
+# folder, where `man` looks for the command on PATH. It never uses sudo.
 #
 # Settings, as environment variables:
-#   BOTD_VERSION      A release, such as 0.1.0. The latest when unset.
-#   BOTD_INSTALL_DIR  Where the command goes. Wins over XDG_BIN_HOME.
+#   BOTD_VERSION      A release, such as 0.2.0. The latest when unset.
+#   BOTD_INSTALL_DIR  Where the commands go. Wins over XDG_BIN_HOME.
 #   BOTD_MAN_DIR      Where the manual pages go, as a folder holding man1.
 #                     The share/man folder beside the command's when unset.
 #
 # Pass them to sh, not curl:
-#   curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
+#   curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.2.0 sh
 #
 # The source is site/public/install.sh in https://github.com/odonckers/botd.
 
@@ -26,7 +25,6 @@
 set -eu
 
 repo="https://github.com/odonckers/botd"
-commands="botd"
 
 say() {
   printf 'botd: %s\n' "$*"
@@ -93,6 +91,18 @@ sha256() {
   fi
 }
 
+check_destination() {
+  if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then
+    fail "refusing to replace $1: expected a regular file"
+  fi
+}
+
+cleanup() {
+  rm -rf "$tmp"
+  if [ -n "$stage" ]; then rm -rf "$stage"; fi
+  if [ -n "$pages" ]; then rm -rf "$pages"; fi
+}
+
 main() {
   need uname
   need tar
@@ -117,7 +127,10 @@ main() {
   fi
 
   tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT INT TERM
+  stage=
+  pages=
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
 
   archive="botd-$target.tar.gz"
   say "downloading ${version:-the latest release} for $target"
@@ -128,34 +141,66 @@ main() {
 
   want="$(cut -d ' ' -f 1 < "$tmp/$archive.sha256")"
   got="$(sha256 "$tmp/$archive")"
-  [ "$want" = "$got" ] || fail "checksum mismatch for $archive: expected $want, got $got"
+  [ "${#want}" -eq 64 ] && [ "$want" = "$got" ] || fail "checksum mismatch for $archive: expected $want, got $got"
 
   mkdir -p "$tmp/out"
   tar -xzf "$tmp/$archive" -C "$tmp/out"
 
-  mkdir -p "$dir"
-  for cmd in $commands; do
-    [ -f "$tmp/out/$cmd" ] || fail "$archive has no $cmd"
-    # Copy then rename, so a running botd keeps its old file.
-    cp "$tmp/out/$cmd" "$dir/.$cmd.new"
-    chmod 755 "$dir/.$cmd.new"
-    mv -f "$dir/.$cmd.new" "$dir/$cmd"
+  # Both layouts can report 0.2.0. A partial bundle is never a combined CLI.
+  commands=botd
+  for cmd in bot botmemd; do
+    if [ -e "$tmp/out/$cmd" ] || [ -L "$tmp/out/$cmd" ]; then
+      commands="botd bot botmemd"
+    fi
   done
 
-  # An earlier release installed the TUI and the command line as `bot`.
-  rm -f "$dir/bot"
+  mkdir -p "$dir"
+  stage=$(mktemp -d "$dir/.botd.XXXXXXXX")
+  for cmd in $commands; do
+    src="$tmp/out/$cmd"
+    [ -f "$src" ] && [ -s "$src" ] && [ ! -L "$src" ] || fail "$archive needs a regular $cmd"
+    check_destination "$dir/$cmd"
+    if [ "$cmd" != botd ] && [ -f "$dir/$cmd" ]; then
+      cmp -s "$src" "$dir/$cmd" && [ -x "$dir/$cmd" ] ||
+        fail "$dir/$cmd already exists. Choose a separate BOTD_INSTALL_DIR."
+    fi
+    cp "$src" "$stage/$cmd"
+    chmod 755 "$stage/$cmd"
+    "$stage/$cmd" --help > "$tmp/$cmd.help" || fail "cannot run $cmd --help"
+  done
+  if [ "$commands" = botd ]; then
+    grep -Eq '^[[:space:]]+serve([[:space:]]|$)' "$tmp/botd.help" ||
+      fail "$archive has neither a complete bundle nor a botd serve command"
+  fi
 
-  installed="$("$dir/botd" --version 2> /dev/null || true)"
-  say "installed ${installed:-botd}: $commands in $dir"
-
-  # Older releases carry no manual pages.
   if [ -d "$tmp/out/man/man1" ]; then
     man_dir="${BOTD_MAN_DIR:-$(dirname "$dir")/share/man}"
     mkdir -p "$man_dir/man1"
-    rm -f "$man_dir/man1/bot.1" "$man_dir/man1/"bot-*.1
-    cp "$tmp/out/man/man1/"*.1 "$man_dir/man1/"
-    say "installed the manual pages in $man_dir/man1: try 'man botd'"
+    pages=$(mktemp -d "$man_dir/man1/.botd.XXXXXXXX")
+    for page in "$tmp/out/man/man1/"*.1; do
+      [ -f "$page" ] && [ ! -L "$page" ] || fail "invalid manual page in $archive"
+      case "${page##*/}" in
+        botd.1 | botd-*.1) ;;
+        *) fail "unexpected manual page in $archive: ${page##*/}" ;;
+      esac
+      check_destination "$man_dir/man1/${page##*/}"
+      cp "$page" "$pages/"
+    done
+    mv -f "$pages/"*.1 "$man_dir/man1/"
+    say "installed the manual pages in $man_dir/man1"
   fi
+
+  # Publish companions first. Rename the daemon last so running copies survive.
+  if [ "$commands" != botd ]; then
+    for cmd in bot botmemd; do
+      if [ ! -f "$dir/$cmd" ]; then
+        ln "$stage/$cmd" "$dir/$cmd"
+      fi
+    done
+  fi
+  mv -f "$stage/botd" "$dir/botd"
+  installed="$("$dir/botd" --version 2> /dev/null || true)"
+  say "installed ${installed:-botd}: $commands in $dir"
 
   case ":${PATH:-}:" in
     *":$dir:"*)
@@ -173,14 +218,14 @@ main() {
       ;;
   esac
 
-  # botd-mem, the memory server, has its own repository and no releases yet.
-  if ! command -v botd-mem > /dev/null 2>&1; then
-    say "botd-mem, the memory server bots remember with, is installed separately until it has releases:"
-    say "  cargo install --locked --git https://github.com/odonckers/memd botd-mem"
+  if [ "$commands" = botd ]; then
+    if ! command -v botd-mem > /dev/null 2>&1; then
+      say "for memory, install botd-mem separately: https://botd.sh/install/#install-the-memory-server"
+    fi
+    say "next: run 'botd --help' or start the daemon with 'botd serve'"
+  else
+    say "next: run 'botd --help' and 'bot --help'. The memory server is botmemd."
   fi
-
-  say "if botd runs as a user service, run 'botd service restart' so it starts this version"
-  say "next: run 'botd serve', then 'botd ask hello'. The terminal UI is botui: https://github.com/odonckers/botui"
   say "Docs: https://botd.sh"
 }
 
