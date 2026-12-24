@@ -261,9 +261,18 @@ The server library may hand a verified, parent-bound assignment to one trusted l
 
 ### While the receiver is serving requests
 
-A trusted local service can take a worker handle from the receiver before running it. The handle works only while that listener is running. It cannot keep the listener alive. The service supplies a separate, connection-limited socket for a fresh authenticated handoff, the expected receiver task and decision IDs, the authenticated local owner and the choice of local work or a reviewed return. The socket carries only the original handoff. Never accept a review frame, submit work or send a receipt on this connection. The ordinary listener does not dispatch workers.
+A trusted local service can take a worker handle from the receiver before running it. The handle works only while that listener is running. It cannot keep the listener alive. The service supplies a separate, connection-limited socket for a fresh authenticated handoff, the expected receiver task and decision IDs, the authenticated local owner and the choice of local work or a reviewed return. Use the dedicated exchange below. Never accept a review frame, submit work or send a receipt on this connection. The ordinary listener does not dispatch workers.
 
 Use the listener's exact endpoint, peer, registry, policy generation, engine and journal. Check the durable queue before consulting the journal. Serialize reservations with decisions and revocation without holding the journal lock over network I/O, queue reads or adapter code. On listener cancellation or shutdown invalidate every outstanding offer, start and result, including during adapter execution. Keep committed reservations spent. Deliver a separately confirmed summary only on a fresh authenticated result connection to the original sender.
+
+### Presenting an existing assignment for a worker
+
+For an assignment with a pinned return path, a trusted sender may explicitly present its confirmed work again to the selected receiver service. Require a fresh local owner confirmation of the exact assignment and destination before each attempt. Use a new mutually authenticated connection with the enrolled token and a ten-second deadline. No automatic retry, result request, submission or receipt follows.
+
+1. Reconstruct the assignment only from the original healthy locked outbox. Match the requested command and receiver task, the confirmed receipt and an unspent return path. Require the original owner, open parent, authority pins, generation and both sender grants as for a result pull.
+2. After authentication the sender writes the eight ASCII bytes `worker/1`. The receiver service checks its live session and echoes exactly those bytes. Never echo a task, decision, grant or availability. The ordinary listener rejects the prefix as an oversized frame. A worker socket rejects an ordinary length or result prefix.
+3. After the echo, recheck the sender's parent, profile guard and both grants against the same generation. Send the 32-byte assignment digest defined for result delivery followed by the original length-prefixed v1 handoff. Do not accept replacement work from the caller. A completed write proves only that the attempt was sent.
+4. The receiver independently compares the digest with its verified queued assignment, including the original enrollment and revision. Apply the live worker checks above. A mismatch cannot yield an offer. Never use the digest as authority. No step changes the sender's receipt or reserves the result.
 
 ## Releasing one worker result to a local delivery adapter
 

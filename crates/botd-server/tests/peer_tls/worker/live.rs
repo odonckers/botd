@@ -24,16 +24,41 @@ struct Selection<'a> {
 }
 
 impl Selection<'_> {
-    async fn offer(&self) -> Result<WorkerOffer, PeerError> {
+    async fn offer(&self, intake: &ResultIntake<'_>) -> Result<WorkerOffer, PeerError> {
         let (client, server) = sockets().await;
         let pair = self.pair;
         let mac = pair.mac.endpoint();
         let remote = pair.nas.remote();
-        let attempt = pair.attempt();
+        let command = pair.attempt().command;
+        let task = intake.outbox.confirmed(command).unwrap().unwrap();
         let (sent, result) = tokio::join!(
+            intake.present_worker(command, task, client, &mac, &remote, pair.token.expose()),
+            self.desk
+                .offer(self.owner, self.task, self.decision, self.mode, server)
+        );
+        sent.unwrap();
+        result
+    }
+
+    async fn check_channel(&self, intake: &ResultIntake<'_>, addr: std::net::SocketAddr) {
+        let pair = self.pair;
+        let mac = pair.mac.endpoint();
+        let nas = pair.nas.remote();
+        let command = pair.attempt().command;
+        // Neither direction can mistake one channel for the other.
+        let socket = TcpStream::connect(addr).await.unwrap();
+        assert!(
+            intake
+                .present_worker(command, self.task, socket, &mac, &nas, pair.token.expose())
+                .await
+                .is_err()
+        );
+        let (client, server) = sockets().await;
+        let attempt = pair.attempt();
+        let (_, result) = tokio::join!(
             mac.send_handoff(
                 client,
-                &remote,
+                &nas,
                 pair.token.expose(),
                 &pair.outbound,
                 &attempt,
@@ -42,25 +67,49 @@ impl Selection<'_> {
             self.desk
                 .offer(self.owner, self.task, self.decision, self.mode, server)
         );
-        sent.unwrap();
-        result
+        assert!(result.is_err());
+
+        // A second outbox can confirm identical work even with the wrong
+        // receiver pin. Its presentation cannot obtain a start offer.
+        let dir = spool();
+        let mut other = Outbox::open(dir.path(), &pair.mac.authority).unwrap();
+        let mut stale = pair.version;
+        stale.revision = stale.revision.checked_add(1).unwrap();
+        other
+            .enqueue_for_result(&pair.outbound, &attempt, self.work, stale)
+            .unwrap();
+        assert_eq!(submit(&mut other, pair, addr).await, self.task);
+        let wrong = ResultIntake {
+            outbox: &mut other,
+            engine: intake.engine,
+            owner: intake.owner,
+            policy: intake.policy.clone(),
+        };
+        assert!(matches!(self.offer(&wrong).await, Err(PeerError::Conflict)));
+        assert_eq!(intake.outbox.confirmed(command).unwrap(), Some(self.task));
+        assert_eq!(intake.outbox.result_reservation(command).unwrap(), None);
     }
 
     async fn confirm_start(
         &mut self,
         running: &support::Running,
         identity: &Identity,
+        intake: &ResultIntake<'_>,
+        addr: std::net::SocketAddr,
     ) -> (WorkerStart, CommandId) {
         let (pair, work, workers, task, mode, owner) = (
             self.pair, self.work, self.desk, self.task, self.mode, self.owner,
         );
         let parent = work.parent.unwrap();
-        assert!(self.offer().await.is_err());
+        assert!(self.offer(intake).await.is_err());
         approve_on_original_connection(running, task, &pair.outbound.link[0].scope, work).await;
-        assert!(self.offer().await.is_err());
+        assert!(self.offer(intake).await.is_err());
         self.decision = recorded_approval(running, task).await.0;
+        if mode == WorkerMode::WithReturn {
+            self.check_channel(intake, addr).await;
+        }
         self.task = parent;
-        assert!(self.offer().await.is_err());
+        assert!(self.offer(intake).await.is_err());
         self.task = task;
         let phone = identity.device_origin(DeviceName::new("phone").unwrap());
         let (_client, socket) = sockets().await;
@@ -72,10 +121,10 @@ impl Selection<'_> {
         ));
         if mode == WorkerMode::Local {
             self.mode = WorkerMode::WithReturn;
-            assert!(self.offer().await.is_err());
+            assert!(self.offer(intake).await.is_err());
             self.mode = mode;
         }
-        let wrong = self.offer().await.unwrap();
+        let wrong = self.offer(intake).await.unwrap();
         assert_eq!(wrong.mode(), mode);
         assert!(
             workers
@@ -84,8 +133,8 @@ impl Selection<'_> {
                 .is_err()
         );
 
-        let first = self.offer().await.unwrap();
-        let second = self.offer().await.unwrap();
+        let first = self.offer(intake).await.unwrap();
+        let second = self.offer(intake).await.unwrap();
         let (a, b) = (first.id(), second.id());
         let (one, two) = tokio::join!(
             workers.reserve_worker(owner, first, a),
@@ -96,7 +145,7 @@ impl Selection<'_> {
             (Err(PeerError::Conflict), Ok(start)) => (start, b),
             _ => panic!("exactly one reservation expected"),
         };
-        assert!(self.offer().await.is_err());
+        assert!(self.offer(intake).await.is_err());
         (start, id)
     }
 
@@ -210,6 +259,14 @@ async fn submit(outbox: &mut Outbox, pair: &LinkPair, addr: std::net::SocketAddr
         .unwrap()
 }
 
+fn receiver_identity(pair: &LinkPair) -> Identity {
+    let account = ["USER", "LOGNAME"]
+        .iter()
+        .find_map(|key| std::env::var(key).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_default();
+    Identity::new(pair.nas.authority.name.clone(), &account)
+}
+
 async fn exercise_live(outcome: Outcome) {
     let sender_root = tempfile::tempdir().unwrap();
     let sender_db = TestDatabase::new();
@@ -242,11 +299,7 @@ async fn exercise_live(outcome: Outcome) {
     let listener = tokio::spawn(ingress.run(stopped));
     let command = pair.attempt().command;
     let task = submit(&mut outbox, &pair, addr).await;
-    let account = ["USER", "LOGNAME"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok().filter(|v| !v.is_empty()))
-        .unwrap_or_default();
-    let identity = Identity::new(pair.nas.authority.name.clone(), &account);
+    let identity = receiver_identity(&pair);
     let owner = identity.local_origin();
     let mut selected = Selection {
         pair: &pair,
@@ -257,7 +310,16 @@ async fn exercise_live(outcome: Outcome) {
         decision: CommandId::from_u128(13),
         mode,
     };
-    let (start, id) = selected.confirm_start(&running, &identity).await;
+    let by = sender.identity().local_origin();
+    let intake = ResultIntake {
+        outbox: &mut outbox,
+        engine: &sender,
+        owner: &by,
+        policy: Arc::new(Mutex::new(pair.outbound.clone())),
+    };
+    let (start, id) = selected
+        .confirm_start(&running, &identity, &intake, addr)
+        .await;
     let mut released = None;
     match outcome {
         Outcome::Cancel => {

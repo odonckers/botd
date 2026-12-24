@@ -43,9 +43,9 @@ impl WorkerDesk {
         socket: TcpStream,
     ) -> Result<WorkerOffer, PeerError> {
         let route = self.route(by)?;
-        let pending = route
+        let (pending, digest) = route
             .endpoint
-            .read_handoff(socket, &route.sender, &route.links, route.generation)
+            .read_worker(socket, &route.sender, &route.links, route.generation)
             .await
             .map_err(|_| PeerError::Unavailable)?;
         let live = route.live.get().ok_or(PeerError::Unavailable)?.clone();
@@ -61,6 +61,7 @@ impl WorkerDesk {
         )
         .await
         .map_err(|_| PeerError::Unavailable)??;
+        worker.check_assignment(&digest, &route.sender, &route.endpoint)?;
         route.desk.worker_offer(by, task, decision, worker)
     }
 

@@ -8,6 +8,7 @@ use botd_domain::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 mod reply;
+mod worker;
 pub use reply::{Incoming, PreparedReply};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -92,6 +93,32 @@ struct Frame {
     work: Handoff,
 }
 impl Frame {
+    fn encode(
+        kind: Kind,
+        command: CommandId,
+        scope: &Scope,
+        hops: Hops,
+        work: &Handoff,
+    ) -> io::Result<(u32, Vec<u8>)> {
+        work.validate()?;
+        let frame = Frame {
+            version: 1,
+            kind,
+            command,
+            person: Claim::of(&scope.person),
+            bots: scope.bots.iter().map(Claim::of).collect(),
+            recipient: Claim::of(&scope.recipient),
+            hops,
+            work: work.clone(),
+        };
+        let bytes = serde_json::to_vec(&frame).map_err(|_| malformed())?;
+        if bytes.len() > LIMIT {
+            return Err(malformed());
+        }
+        let size = u32::try_from(bytes.len()).map_err(|_| malformed())?;
+        Ok((size, bytes))
+    }
+
     fn matches(&self, scope: &Scope) -> bool {
         scope.action == Action::HandOff
             && self.person.matches(&scope.person)
@@ -480,23 +507,8 @@ impl Endpoint {
             Ok(())
         };
         authorize()?;
-        work.validate()?;
-        let scope = attempt.scope;
-        let frame = Frame {
-            version: 1,
-            kind,
-            command: attempt.command,
-            person: Claim::of(&scope.person),
-            bots: scope.bots.iter().map(Claim::of).collect(),
-            recipient: Claim::of(&scope.recipient),
-            hops: attempt.hops,
-            work: work.clone(),
-        };
-        let bytes = serde_json::to_vec(&frame).map_err(|_| malformed())?;
-        if bytes.len() > LIMIT {
-            return Err(malformed());
-        }
-        let size = u32::try_from(bytes.len()).map_err(|_| malformed())?;
+        let (size, bytes) =
+            Frame::encode(kind, attempt.command, attempt.scope, attempt.hops, work)?;
         let mut stream = self.connect(socket, receiver, token).await?;
         if let Some(guard) = &self.guard {
             timeout(DEADLINE, guard.verify(attempt.scope, work.parent))

@@ -172,3 +172,92 @@ async fn tls_summary_lost_or_withdrawn_after_reservation_stays_spent() {
         interrupt(fault).await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn presentation_requires_the_confirmed_task_and_live_grants_after_the_echo() {
+    let root = tempfile::tempdir().unwrap();
+    let db = TestDatabase::new();
+    let sender = chief(&root, &db).await;
+    let owner = sender.identity().local_origin();
+    let work = Handoff {
+        parent: Some(parent_task(&sender).await),
+        ..build_request()
+    };
+    let mut t = Trial::setup_for(true, true, true, work).await;
+    grant_intake(&mut t.pair);
+    let pair = &t.pair;
+    let (mac, nas) = (pair.mac.endpoint(), pair.nas.endpoint());
+    let (from, to) = (pair.mac.remote(), pair.nas.remote());
+    let command = pair.attempt().command;
+    for case in [
+        Case::NoOptIn,
+        Case::MissingReceipt,
+        Case::PreviouslySpent,
+        Case::OtherOwner,
+        Case::Success,
+    ] {
+        let dir = spool();
+        let mut outbox = prepare_queue(case, &t, &dir).await;
+        let phone = sender
+            .identity()
+            .device_origin(DeviceName::new("phone").unwrap());
+        let intake = ResultIntake {
+            outbox: &mut outbox,
+            engine: &sender,
+            owner: if case == Case::OtherOwner {
+                &phone
+            } else {
+                &owner
+            },
+            policy: Arc::new(Mutex::new(pair.outbound.clone())),
+        };
+        let (client, mut server) = sockets().await;
+        let expected = if case == Case::Success {
+            TaskId::from_u128(42)
+        } else {
+            t.task
+        };
+        assert!(
+            intake
+                .present_worker(command, expected, client, &mac, &to, pair.token.expose())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            server.read(&mut [0]).await.unwrap(),
+            0,
+            "no TLS before local validation"
+        );
+    }
+    let dir = spool();
+    let mut outbox = prepare_queue(Case::Success, &t, &dir).await;
+    let policy = Arc::new(Mutex::new(pair.outbound.clone()));
+    let intake = ResultIntake {
+        outbox: &mut outbox,
+        engine: &sender,
+        owner: &owner,
+        policy: policy.clone(),
+    };
+    let (client, server) = sockets().await;
+    let (sent, ()) = tokio::join!(
+        intake.present_worker(command, t.task, client, &mac, &to, pair.token.expose()),
+        async {
+            let (mut stream, _) = nas.accept(server, &from, &pair.links).await.unwrap();
+            let mut prefix = [0; 8];
+            stream.read_exact(&mut prefix).await.unwrap();
+            assert_eq!(&prefix, b"worker/1");
+            policy.lock().unwrap().bot.pop();
+            stream.write_all(&prefix).await.unwrap();
+            stream.flush().await.unwrap();
+            assert!(
+                stream.read_u8().await.is_err(),
+                "withhold digest and assignment"
+            );
+        }
+    );
+    assert!(sent.is_err());
+    assert_eq!(outbox.confirmed(command).unwrap(), Some(t.task));
+    assert_eq!(outbox.result_reservation(command).unwrap(), None);
+    sender.shutdown().await;
+    t.engine.shutdown().await;
+}
