@@ -6,6 +6,13 @@ BEGIN
        OR (SELECT value FROM public.meta WHERE key='event_schema_version') IS DISTINCT FROM '4'
        OR (SELECT value::uuid FROM public.meta WHERE key='log_id') IS NULL
        OR coalesce((SELECT value FROM public.meta WHERE key='read_model_version'),'') NOT IN ('0','6')
+       OR EXISTS (SELECT FROM unnest(ARRAY[
+           'botd_write_lock','events','command_receipts','pending_effects','peer_receipts',
+           'steps','botd_reach','botd_body_files','rm_projects','rm_bots','rm_threads',
+           'rm_items','rm_item_results','rm_turns','rm_requests','activity','spans']) AS name
+           WHERE to_regclass('public.' || name) IS NULL)
+       OR EXISTS (SELECT FROM public.events WHERE schema_version NOT BETWEEN 1 AND 4
+                  OR payload::json->>'type' IS DISTINCT FROM type)
        OR EXISTS (SELECT FROM public.events GROUP BY stream
                   HAVING min(version) <> 1 OR max(version) <> count(*))
        OR EXISTS (SELECT FROM public.events HAVING min(sequence) <> 1 OR max(sequence) <> count(*))

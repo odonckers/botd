@@ -10,6 +10,7 @@ pub extern service Pg {
     priv fn count(res: u64) -> i32 = "PQntuples";
     priv fn fields(res: u64) -> i32 = "PQnfields";
     priv fn value(res: u64, row: i32, col: i32) -> std.ffi.CStr = "PQgetvalue";
+    priv fn diagnostic(res: u64, field: i32) -> Option<std.ffi.CStr> = "PQresultErrorField";
     priv fn tag(res: u64) -> std.ffi.CStr = "PQcmdStatus";
 }
 
@@ -34,6 +35,8 @@ fn connect(info: str) -> Store needs { Pg } fails { Error } {
 pub enum Error { Connect, Sql, Conflict, Invalid, Taken, WrongLog, Busy, Unknown }
 
 fn query(s: Store, sql: str, args: Vec<str>) -> Vec<Vec<str>> needs { Pg } fails { Error } {
+    // PQexecParams copies text arguments synchronously. Keep their NUL-
+    // terminated storage alive through the call and copy results before PQclear.
     let res = provide { std.mem.Arena } {
         let values: Vec<u64> = []
         for a in args {
@@ -47,7 +50,14 @@ fn query(s: Store, sql: str, args: Vec<str>) -> Vec<Vec<str>> needs { Pg } fails
     if res == 0 { fail Error.Sql }
     defer { Pg.clear(res) }
     let status = Pg.status_of(res)
-    if status != 1 && status != 2 { fail Error.Sql }
+    if status != 1 && status != 2 {
+        // PG_DIAG_SQLSTATE ('C'). Never expose query arguments or server detail.
+        if Pg.diagnostic(res, 67) is .Some(value) {
+            let code = decode(value)?
+            if code == "55P03" || code == "40P01" || code == "40001" { fail Error.Busy }
+        }
+        fail Error.Sql
+    }
     if sql == "COMMIT" && decode(Pg.tag(res))? != "COMMIT" { fail Error.Unknown }
     let rows: Vec<Vec<str>> = []
     for i in 0..Pg.count(res) {

@@ -1,5 +1,17 @@
 -- Run once in an empty botd database. Keep the whole schema in one transaction.
 BEGIN;
+SET LOCAL search_path = public;
+DO $$
+BEGIN
+    IF current_setting('server_version_num')::int < 160000 OR current_setting('server_encoding') <> 'UTF8'
+       OR EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace)
+       OR EXISTS (SELECT FROM pg_proc WHERE pronamespace = 'public'::regnamespace)
+       OR EXISTS (SELECT FROM pg_type WHERE typnamespace = 'public'::regnamespace)
+    THEN
+        RAISE EXCEPTION 'initialize requires empty UTF8 PostgreSQL 16+';
+    END IF;
+END
+$$;
 CREATE TABLE botd_write_lock (locked boolean);
 REVOKE ALL ON botd_write_lock FROM PUBLIC;
 

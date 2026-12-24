@@ -26,3 +26,12 @@ test "guard foreign tasks and reject cyclic chains" {
     assert (try foreign_work(r#"{"author":"botd@lab","via":{"type":"daemon"},"on_behalf_of":["botd@lab"]}"#)).is_err()
     assert (try foreign_work("{}")).is_err()
 }
+
+test "upcast only top-level provider before schema four" {
+    let input = r#"{"type":"thread_created","provider":"local","model":{"provider":"untouched"}}"#
+    assert upgrade("4", input)? == input
+    for schema in ["1", "2", "3"] {
+        assert upgrade(schema, input)? == r#"{"type":"thread_created","profile":"local","model":{"provider":"untouched"}}"#
+    }
+    assert (try upgrade("5", input)).is_err()
+}

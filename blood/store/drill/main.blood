@@ -8,6 +8,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { botd_store.Erro
         let s = botd_store.open("host=${args[0]} dbname=lab connect_timeout=3")?
         defer { s.close() }
         let log = s.log_id()?
+        if args[1] == "rebuild" {
+            let count = s.rebuild(log)?
+            std.sys.Stdio.write_out("$count")?
+            return 0
+        }
         if args[1] == "read" {
             let rows = s.replay(log, 0, 4096)?
             for row in rows { std.sys.Stdio.write_out("$row\n")? }

@@ -1,4 +1,6 @@
 """Standalone acceptance on disposable local sockets, with no inherited PG settings."""
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -62,6 +64,12 @@ def drill(work, socket):
     assert sql("select current_setting('is_superuser'), has_function_privilege('pg_try_advisory_lock(integer,integer)','execute')") == "off|f"
     print("PASS non-superuser with session advisory locks denied")
     run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "lab", "-f", ROOT / "initialize.sql")
+    failure = sp.run([*writer, "read"], capture_output=True, text=True,
+                     env=dict(os.environ, PGPASSFILE=str(work / "absent")))
+    assert failure.returncode != 0 and "Connect" in failure.stderr
+    assert (work / "pw").read_text() not in failure.stderr
+    assert sp.run(["psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "lab",
+                   "-f", ROOT / "initialize.sql"], capture_output=True).returncode != 0
     reject("Conflict", *batch(1, 1, CREATE))
     assert sql("select count(*) from events") == "0"
     reject("WrongLog", "wrong")
@@ -107,6 +115,15 @@ def drill(work, socket):
         child.kill()
         child.communicate()
     assert run(*writer, *batch(2, 1, RENAME)) == "2 3 true"
+    locker = sp.Popen(["psql", "-XqAtw", "-d", "lab"], text=True, stdin=sp.PIPE, stdout=sp.PIPE)
+    try:
+        locker.stdin.write("BEGIN; LOCK botd_write_lock IN EXCLUSIVE MODE; SELECT 1;\n")
+        locker.stdin.flush()
+        assert locker.stdout.readline().strip() == "1"
+        reject("Busy", *batch(3, 0, START, stream=THREAD))
+    finally:
+        locker.communicate("ROLLBACK;\n", timeout=5)
+    print("PASS SCRAM refusal, initialization guard, bounded lock timeout")
     print("PASS writer exclusion, crash before commit, lost acknowledgement")
     assert run(*writer, *batch(3, 0, START, stream=THREAD)) == "3 4 false"
     assert run(*writer, *batch(4, 2)) == "4 4 false"
@@ -142,22 +159,46 @@ def recovery(work, socket, rows):
         assert (proc.returncode == 0) == ok, (proc.returncode, proc.stderr)
 
     def restore(db, name, archive, ok=False):
+        (work / name).mkdir(mode=0o700)
         admin(db, "restore", archive, work / name, ROOT / "admin", ok=ok)
 
     # Simulate a dump that contains the activity login cache.
     sql("insert into meta values ('log_login_password','fixture')")
-    admin("lab", "backup", work / "archive")
-    dump = work / "archive/store.dump"
-    admin("lab", "backup", work / "archive", ok=False)
+    data = work / "data"
+    files = data / "attachments"
+    files.mkdir(parents=True, mode=0o700)
+    fixture = bytes(range(256)) * 1300
+    name = hashlib.sha256(fixture).hexdigest()
+    (files / name).write_bytes(fixture)
+    with (data / "server.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        admin("lab", "backup", work / "locked", data, ok=False)
+        assert not (work / "locked").exists()
+    dump = work / "archive"
+    admin("lab", "backup", dump, data)
+    assert (dump / "database.dump").stat().st_mode & 0o777 == 0o600
+    assert (dump / "attachments" / name).read_bytes() == fixture
+    admin("lab", "backup", dump, data, ok=False)
     restore("lab", "busy", dump)
     assert run(work / "writer", socket, "read") == rows
     run("createdb", "fresh")
     run("createdb", "bad")
     sql("create table unrelated(id int)", "bad")
-    run("pg_dump", "-Fc", "-f", work / "bad.dump", "bad")
-    restore("fresh", "rollback", work / "bad.dump")
+    bad = work / "bad.dump"
+    (bad / "attachments").mkdir(parents=True)
+    run("pg_dump", "-Fc", "-f", bad / "database.dump", "bad")
+    restore("fresh", "rollback", bad)
+    run("pg_dump", "-Fc", "--exclude-table=rm_items", "-f", bad / "database.dump", "lab")
+    restore("fresh", "incomplete", bad)
+    (dump / "attachments" / name).write_bytes(b"wrong")
+    restore("fresh", "corrupt", dump)
+    assert not (work / "corrupt/attachments" / name).exists()
+    (dump / "attachments" / name).write_bytes(fixture)
     assert sql("select count(*) from pg_class where relnamespace='public'::regnamespace", "fresh") == "0"
     restore("fresh", "restore", dump, ok=True)
+    assert (work / "restore/attachments" / name).read_bytes() == fixture
+    assert not (work / "restore/.restore/restore.sql").exists()
+    print("PASS instance lock, private archive, SHA-256 attachment verification and corruption refusal")
     assert sql("select count(*) from meta where key='log_login_password'", "fresh") == "0"
     assert sql("select count(*) from pg_proc where proname='botd_make_reader' and proacl is not null", "fresh") == "1"
     assert sql("select count(*) from command_receipts", "fresh") == "8"
@@ -190,8 +231,48 @@ def recovery(work, socket, rows):
     run(work / "writer", socket, stream, str(uuid.UUID(int=901)), "0", "", "return", json.dumps(minimal))
     assert sql("select origin from rm_threads where thread_id like '%0384'") == "session"
     assert json.loads(sql("select tools from rm_threads where thread_id like '%0384'")) == ["web", "read", "edit", "shell"]
+    def projections():
+        return [sql(f"select row_to_json(t)::text from rm_{table} t order by 1") for table in
+                ("projects", "bots", "threads", "turns", "items", "item_results", "requests")]
+
+    expected = projections()
+    history = run(work / "writer", socket, "read")
+    sql("update rm_projects set title='stale'; update meta set value='0' where key='read_model_version'")
+    assert run(work / "writer", socket, "rebuild") == str(len(history.splitlines()))
+    assert projections() == expected and run(work / "writer", socket, "read") == history
     print("PASS all seven read-model tables across project, bot, thread and turn changes")
     print("PASS nonempty refusal, invalid archive rollback, restore, prefix equality, next write")
+
+
+def old_rows(work, socket):
+    # A copied historical event has no origin column value and uses provider.
+    event = json.loads(FIXTURES.with_name("events-v1.json").read_text())[3]
+    payload = json.dumps(event["payload"])
+    stream = "thread:" + str(uuid.UUID(int=990))
+    cmd = str(uuid.UUID(int=991))
+    run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "lab", input=f"""
+        BEGIN;
+        LOCK TABLE botd_write_lock IN EXCLUSIVE MODE;
+        INSERT INTO events(sequence,stream,version,command_id,recorded_at,schema_version,type,payload)
+        SELECT max(sequence)+1,'{stream}',1,'{cmd}',1,1,'thread_created',$fixture${payload}$fixture$ FROM events;
+        INSERT INTO command_receipts(command_id,stream,recorded_at,first_sequence,end_sequence)
+        SELECT '{cmd}','{stream}',1,max(sequence),max(sequence)+1 FROM events;
+        COMMIT;
+    """)
+    last = json.loads(run(work / "writer", socket, "read").splitlines()[-1])
+    assert last["payload"]["profile"] == event["payload"]["provider"]
+    assert "provider" not in last["payload"] and last["schema_version"] == 4 and last["origin"] is None
+    run(work / "writer", socket, "rebuild")
+    assert sql("select payload from events where schema_version=1") == payload
+    assert sql(f"select profile from rm_threads where thread_id='{uuid.UUID(int=990)}'") == "claude"
+    old = sql("select count(*) from rm_threads")
+    sql(f"""insert into events(sequence,stream,version,command_id,recorded_at,schema_version,type,payload)
+        select max(sequence)+1,'{stream}',3,'{uuid.UUID(int=992)}',2,4,'thread_renamed','{{}}' from events""")
+    for action in ("read", "rebuild"):
+        result = sp.run([work / "writer", socket, action], capture_output=True, text=True)
+        assert result.returncode != 0 and "Invalid" in result.stderr
+    assert sql("select count(*) from rm_threads") == old
+    print("PASS old event replay, unchanged payload, stream gap refusal and rebuild rollback")
 
 
 def main():
@@ -228,6 +309,7 @@ def main():
             assert run(work / "writer", socket, "read") == rows
             print("PASS WAL recovery after immediate server stop")
             recovery(work, socket, rows)
+            old_rows(work, socket)
         finally:
             run(*control, "-m", "fast", "stop")
 

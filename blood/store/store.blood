@@ -71,24 +71,6 @@ pub fn Store.log_id(s: Store) -> str needs { Pg } fails { Error } {
     s.head()?.log_id
 }
 
-pub fn Store.replay(s: Store, log: str, after: i64, limit: i64) -> Vec<str> needs { Pg } fails { Error } {
-    if after < 0 || limit < 1 || limit > 4096 { fail Error.Invalid }
-    let head = s.head()?
-    if log != head.log_id || after > head.high_water { fail Error.WrongLog }
-    let rows = query(s, r"SELECT sequence, json_build_object('log_id',$1::text,
-        'sequence',sequence,'stream',stream,'version',version,'command_id',command_id,
-        'recorded_at',recorded_at,'schema_version',schema_version,'origin',origin,
-        'payload',payload::json) FROM public.events WHERE sequence > $2 AND sequence <= $3
-        ORDER BY sequence LIMIT $4", [log.clone(), "$after", "${head.high_water}", "$limit"])?
-    let out: Vec<str> = []
-    for row in rows {
-        if number(row[0])? != after + out.len().to_i64() + 1 { fail Error.Invalid }
-        out.push(row[1].clone())
-    }
-    if out.len().to_i64() < limit && after + out.len().to_i64() != head.high_water { fail Error.Invalid }
-    out
-}
-
 pub fn Store.commit(mut s: Store, log: str, batch: Batch) -> Receipt needs { Pg } fails { Error } {
     query(s, "BEGIN ISOLATION LEVEL READ COMMITTED", [])?
     errdefer { let _ = try query(s, "ROLLBACK", []) }
@@ -137,10 +119,11 @@ fn append(s: Store, high: i64, b: Batch) -> Receipt needs { Pg } fails { Error }
         end = first
         let foreign = foreign_work(b.origin)?
         let current = query(s, "SELECT value FROM public.meta WHERE key='read_model_version'", [])?
+        if current[0][0] != "6" { fail Error.Invalid }
         for event in b.events {
             let event_type = kind(event)?
             if foreign && event_type == "task_submitted" { fail Error.Invalid }
-            if current[0][0] == "6" { project(s, b.stream, b.recorded_at, event, event_type)? }
+            project(s, b.stream, b.recorded_at, event, event_type)?
             let version = b.expected + (end - first) + 1
             query(s, r"INSERT INTO public.events(sequence,stream,version,command_id,recorded_at,schema_version,type,payload,origin)
                 VALUES($1,$2,$3,$4,$5,4,$6,$7,$8::jsonb)", ["$end", b.stream.clone(), "$version",

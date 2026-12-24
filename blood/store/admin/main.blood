@@ -1,7 +1,7 @@
 namespace store_admin
 
 @derive(Copy)
-enum Problem { Arguments, Database }
+enum Problem { Arguments, Database, Attachment }
 
 // Use PostgreSQL's own connection environment. No URLs or passwords in argv.
 // Never forward child diagnostics containing connection or row data.
@@ -18,24 +18,37 @@ fn psql(sql: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoEr
     tool("psql", ["-XqwAt", "-v", "ON_ERROR_STOP=1", "-c", sql.clone()])?
 }
 
-fn backup(directory: str) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+fn backup(directory: str, data: str) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let log = psql("SELECT value FROM public.meta WHERE key='log_id'
         AND (SELECT value FROM public.meta WHERE key='schema_version')='5'
         AND (SELECT value FROM public.meta WHERE key='event_schema_version')='4'")?
     if (try std.Uuid.parse(log)).is_err() { fail Problem.Database }
-    std.sys.Fs.create_dir_mode(directory, 448)?
+    std.sys.Fs.create_dir_mode(directory, 0o700)?
     let file = "$directory/incomplete"
+    let reserved = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .CreateNew, 0o600)?
+    std.sys.Fs.close(move reserved)?
     tool("pg_dump", ["--no-password", "--format=custom", "--no-owner", "--no-acl", "--file", file.clone()])?
     tool("pg_restore", ["--list", "--", file.clone()])?
-    std.sys.Fs.rename(file, "$directory/store.dump")?
+    let dump = std.sys.Fs.open(file, .ReadWriteNoFollow)?
+    defer { let _ = try std.sys.Fs.close(move dump) }
+    std.sys.Fs.sync(dump, .Ordered)?
+    attachments("$data/attachments", "$directory/attachments")?
+    std.sys.Fs.rename(file, "$directory/database.dump")?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(directory))?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(directory) ?? "."))?
 }
 
-fn restore(archive: str, work: str, scripts: str) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+fn restore(archive: str, data: str, scripts: str) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     // A private, newly created staging directory. The SQL contains all rows.
-    std.sys.Fs.create_dir_mode(work, 448)?
+    tool("psql", ["-Xqw", "-v", "ON_ERROR_STOP=1", "-f", "$scripts/empty.sql"])?
+    let work = "$data/.restore"
+    std.sys.Fs.create_dir_mode(work, 0o700)?
+    defer { let _ = try std.sys.Fs.remove(work) }
     let file = "$work/restore.sql"
     defer { let _ = try std.sys.Fs.remove(file) }
-    tool("pg_restore", ["--no-owner", "--no-acl", "--exit-on-error", "--file", file.clone(), "--", archive.clone()])?
+    tool("pg_restore", ["--no-owner", "--no-acl", "--exit-on-error", "--file", file.clone(), "--", "$archive/database.dump"])?
+    if !std.sys.Fs.exists("$archive/attachments")? { fail Problem.Attachment }
+    attachments("$archive/attachments", "$data/attachments")?
     // One backend and one transaction, including both guards and ACL repair.
     let _ = tool("psql", ["-Xqw", "-v", "ON_ERROR_STOP=1", "--single-transaction",
         "-f", "$scripts/empty.sql", "-f", file.clone(), "-f", "$scripts/check.sql"])?
@@ -46,8 +59,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { P
     if (std.os.env("PGDATABASE") ?? "") == "" || (std.os.env("PGHOST") ?? "") == "" {
         fail Problem.Arguments
     }
-    if args.len() == 2 && args[0] == "backup" {
-        backup(args[1])?
+    if args.len() < 3 || !args[1].starts_with("/") || !args[2].starts_with("/") { fail Problem.Arguments }
+    let lock = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("${args[2]}/server.lock"), .ReadWriteCreateNoFollow, 0o600)?
+    defer { let _ = try std.sys.Fs.close(move lock) }
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    if args.len() == 3 && args[0] == "backup" {
+        backup(args[1], args[2])?
     } else if args.len() == 4 && args[0] == "restore" {
         restore(args[1], args[2], args[3])?
     } else {
