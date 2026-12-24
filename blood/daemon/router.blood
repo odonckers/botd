@@ -1,8 +1,8 @@
 namespace daemon
 
-struct State { log: str, high: i64, projection: engine.Engine }
+struct State { server: str, origin: str, changes: Vec<Change> = [], log: str, high: i64, projection: engine.Engine }
 
-fn restore(s: botd_store.Store) -> State needs { botd_store.Pg } fails { Invalid, botd_store.Error } {
+fn restore(s: botd_store.Store) -> State needs { botd_store.Pg, Host, std.sys.Env } fails { Invalid, botd_store.Error } {
     let head = s.head()?
     let empty: Option<engine.Engine> = try engine.restore([])
     let .Some(projection) = empty else { fail Invalid {} }
@@ -15,7 +15,8 @@ fn restore(s: botd_store.Store) -> State needs { botd_store.Pg } fails { Invalid
         at += rows.len().to_i64()
     }
     if at != head.high_water { fail Invalid {} }
-    State { log: head.log_id, high: at, projection }
+    let server = hostname()?
+    State { server: server.clone(), origin: origin(server), log: head.log_id, high: at, projection }
 }
 
 fn reject(mut c: Client, code: str) fails { Invalid } {
@@ -32,7 +33,7 @@ fn reply(mut c: Client, id: u64, body: str) fails { Invalid } {
 }
 
 fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
-        needs { botd_store.Pg } fails { Invalid, std.json.Bad, botd_store.Error } {
+        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     if !c.ready {
         let code = handshake(json)
         if code != "" { reject(mut c, code)?; return }
@@ -41,7 +42,7 @@ fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
         let high = state.high
         let cursor = if high == 0 { "" } else { ",\"high_water\":$high" }
         let log = state.log.clone()
-        frame(mut c.output, "{\"type\":\"hello\",\"protocol\":1,\"server\":\"botd\",\"role\":\"operator\",\"heartbeat_ms\":10000,\"log_id\":\"$log\"$cursor}")?
+        frame(mut c.output, "{\"type\":\"hello\",\"protocol\":1,\"server\":\"${state.server}\",\"role\":\"operator\",\"heartbeat_ms\":10000,\"log_id\":\"$log\"$cursor}")?
         c.ready = true
         return
     }
@@ -56,7 +57,9 @@ fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
     let head = s.head()?
     if head.log_id != state.log || head.high_water != state.high { error_reply(mut c, id, "unavailable")?; return }
     match method {
-        "describe_server" => reply(mut c, id, r#"{"kind":"server","name":"botd","profiles":[],"defaults":{"model":{"model":""},"permission_mode":"approval_required"},"asks":""}"#)?,
+        "subscribe" | "subscribe_management" | "unsubscribe" => subscribe(mut c, s, state, id, body, method)?,
+        "thread_command" | "project_command" => command(mut c, mut s, mut state, id, body)?,
+        "describe_server" => reply(mut c, id, "{\"kind\":\"server\",\"name\":\"${state.server}\",\"profiles\":[],\"defaults\":{\"model\":{\"model\":\"\"},\"permission_mode\":\"approval_required\"},\"asks\":\"\"}")?,
         _ => error_reply(mut c, id, "unknown_method")?,
     }
 }

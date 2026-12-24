@@ -1,0 +1,43 @@
+namespace daemon
+
+fn committed(mut state: State, s: botd_store.Store, through: i64)
+        needs { botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    while state.high < through {
+        let rows = s.replay(state.log, state.high, 512)?
+        if rows.is_empty() { fail Invalid {} }
+        for row in rows {
+            let ok: Option<()> = try state.projection.apply([row.clone()])
+            if ok.is_none() { fail Invalid {} }
+            let shell: Option<str> = try state.projection.event(row)
+            let .Some(body) = shell else { fail Invalid {} }
+            state.changes.push(change(row, body)?)
+            state.high += 1
+        }
+    }
+    if state.high != through { fail Invalid {} }
+}
+
+fn command(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    let key = std.Uuid.parse(body.field("command_id")?.as_str()?)?
+    if key.version() == 5 { error_reply(mut c, id, "reserved_command_id")?; return }
+    let json = std.text.from_utf8_slice(body.raw()?)?
+    let plan: Option<engine.Plan> = try state.projection.plan(json)
+    let .Some(p) = plan else { error_reply(mut c, id, "malformed")?; return }
+    let request = batch(p, key.text(), state.origin)
+    let receipt = try { s.commit(state.log, request)? } catch {
+        botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
+        _ => { error_reply(mut c, id, "unavailable")?; return }
+    }
+    if !receipt.rejection.is_empty() {
+        reply(mut c, id, "{\"kind\":\"outcome\",\"result\":\"rejected\",\"rejection\":${receipt.rejection}}")?
+        return
+    }
+    let count = receipt.end_sequence - receipt.first_sequence
+    let through = receipt.end_sequence - 1
+    if !receipt.duplicate && count > 0 {
+        committed(mut state, s, through)?
+    }
+    let cursor = if through == 0 { "" } else { ",\"through\":$through" }
+    reply(mut c, id, "{\"kind\":\"outcome\",\"result\":\"accepted\",\"events\":$count$cursor}")?
+}

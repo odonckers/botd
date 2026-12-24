@@ -1,0 +1,46 @@
+namespace daemon
+
+extern service Host {
+    fn name(mut buffer: [u8]) -> i32 = "gethostname"
+}
+
+fn tidy(input: str, fallback: str) -> str {
+    let lower = std.text.ascii_lower_str(input)
+    let text = std.bytes.Bytes.new()
+    let end = 0u64
+    let start = 0u64
+    for i in 0..lower.len() {
+        let b = lower.byte(i)
+        if b >= 128 && b < 192 { continue }
+        if text.len() == 64 { break }
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) {
+            text.push_byte(b)
+            end = text.len()
+        } else {
+            text.push_byte(45)
+            if end == 0 { start += 1 }
+        }
+    }
+    if end == 0 { return fallback.clone() }
+    let .Ok(result) = try text.to_str_range(start, end) else { return fallback.clone() }
+    result
+}
+
+fn hostname() -> str needs { Host } fails { Invalid } {
+    let bytes = std.bytes.Bytes.zeroed(256)
+    if Host.name(mut bytes.slice_mut(0, 256)) != 0 { fail Invalid {} }
+    for i in 0..256u64 {
+        if bytes.byte(i) == 0 || bytes.byte(i) == 46 {
+            let .Ok(name) = try bytes.to_str_range(0, i) else { fail Invalid {} }
+            return tidy(name, "localhost")
+        }
+    }
+    fail Invalid {}
+}
+
+fn origin(server: str) -> str needs { std.sys.Env } {
+    let account = std.sys.Env.var_non_empty("USER") ?? (std.sys.Env.var_non_empty("LOGNAME") ?? "")
+    let owner = tidy(account, "owner")
+    if owner == "botd" { owner = "owner" }
+    "{\"author\":\"$owner@$server\",\"via\":{\"type\":\"device\",\"device\":\"local\"},\"on_behalf_of\":[]}"
+}

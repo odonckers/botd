@@ -1,0 +1,46 @@
+namespace daemon
+
+fn subscribe(mut c: Client, s: botd_store.Store, state: State, id: u64, body: std.json.Cursor, method: str)
+        needs { botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    let key = body.field("subscription")?.as_u64()?
+    for i in 0..c.subscriptions.len() {
+        if c.subscriptions[i].id != key { continue }
+        if method == "unsubscribe" {
+            let _ = try c.subscriptions.swap_remove(i)
+            reply(mut c, id, r#"{"kind":"unsubscribed"}"#)?
+        } else { error_reply(mut c, id, "subscription_exists")? }
+        return
+    }
+    if method == "unsubscribe" { error_reply(mut c, id, "unknown_subscription")?; return }
+    if c.subscriptions.len() >= 256 { error_reply(mut c, id, "too_large")?; return }
+    let thread = ""
+    if method == "subscribe" {
+        let target = body.field("target")?
+        match target.field("kind")?.as_str()? {
+            "thread" => { thread = std.Uuid.parse(target.field("thread")?.as_str()?)?.text() },
+            "shell" => {},
+            _ => fail Invalid {}
+        }
+    }
+    let after = body.i64_or("after", 0)?
+    if after < 0 || (after == 0 && body.get_field("after")?.is_some()) { fail Invalid {} }
+    let resumed = thread != "" && after > 0 && after <= state.high && state.high - after <= 512
+    let sub = Subscription { id: key, thread: thread.clone(), last: state.high }
+    if resumed {
+        sub.last = after
+        let rows = s.replay(state.log, after, 512)?
+        for row in rows {
+            let update = change(row, "")?
+            deliver(mut c.output, mut sub, update)?
+        }
+    } else {
+        let snapshot: Option<str> = try state.projection.snapshot(thread)
+        let .Some(data) = snapshot else { error_reply(mut c, id, "unavailable")?; return }
+        let seq = if state.high == 0 { "" } else { ",\"sequence\":${state.high}" }
+        let json = "{\"type\":\"snapshot\",\"subscription\":$key$seq,\"body\":$data}"
+        if json.len() > MAX_FRAME { error_reply(mut c, id, "too_large")?; return }
+        frame(mut c.output, json)?
+    }
+    c.subscriptions.push(move sub)
+    reply(mut c, id, "{\"kind\":\"subscribed\",\"resumed\":$resumed}")?
+}

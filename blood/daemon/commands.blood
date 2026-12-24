@@ -1,0 +1,9 @@
+namespace daemon
+
+fn batch(plan: engine.Plan, id: str, origin: str) -> botd_store.Batch needs { std.sys.Clock } {
+    botd_store.Batch {
+        stream: plan.stream.clone(), expected: plan.expected, command_id: id.clone(),
+        recorded_at: std.time.wall_ns() / 1000000, origin: origin.clone(),
+        events: plan.rows.clone(), rejection: plan.rejection.clone()
+    }
+}

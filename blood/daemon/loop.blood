@@ -52,6 +52,10 @@ fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State)
         let i = 0u64
         while i < clients.len() {
             let live: Option<bool> = try tick(mut clients[i], mut store, mut state)
+            if !state.changes.is_empty() {
+                broadcast(mut clients, state.changes)
+                state.changes.clear()
+            }
             if live == .Some(true) { i += 1; continue }
             let .Ok(dead) = try clients.swap_remove(i) else { fail Invalid {} }
             std.os.close_quiet(std.os.from_raw(dead.raw))

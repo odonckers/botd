@@ -45,7 +45,7 @@ struct Client {
     closing: bool = false
     received: u64
     sent: u64
-    subscriptions: Map<u64,str> = Map.new<u64,str>()
+    subscriptions: Vec<Subscription> = []
 }
 
 fn receive(fd: std.os.Fd, mut data: std.bytes.Bytes) needs { std.os.Libc }

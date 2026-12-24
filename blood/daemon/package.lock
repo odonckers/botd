@@ -23,8 +23,8 @@ Lock {
       name: "engine"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "c1b633641278d5f1eb33bc6f97a0a420f3e32a32"
-      hash: "blake3:c0c164789781713381b80af88a0183a2864f013807af74ff14862c97a694246f"
+      commit: "b172a6b31697c501e7ee5f71ec214e652ea7a07e"
+      hash: "blake3:0a060ee7710daeef72eed7c6aef21aafa9cc327d849ef585bcbb9ca2983d5b8a"
       path: "blood/engine"
     }
   ]

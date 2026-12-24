@@ -25,7 +25,7 @@ fn private_dir(path: str) needs { std.os.Libc } fails { Invalid, std.os.Errno } 
         std.sys.stat_mode(st) & 0o170022 != 0o040000 { fail Invalid {} }
 }
 
-fn serve(p: Paths) needs { std.sys.Clock, std.sys.Fs, auth.Darwin, std.os.Libc, std.sys.Env, botd_store.Pg }
+fn serve(p: Paths) needs { Host, std.sys.Clock, std.sys.Fs, auth.Darwin, std.os.Libc, std.sys.Env, botd_store.Pg }
         fails { Invalid, std.os.Errno, botd_store.Error } {
     private_dir(p.data)?
     private_dir(p.runtime)?
@@ -53,7 +53,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdi
         let _ = try std.sys.Stdio.write_out("Usage: botd serve | status\n")
         return 0
     }
-    provide { auth.Darwin, botd_store.Pg } {
+    provide { Host, auth.Darwin, botd_store.Pg } {
         try {
             let p = paths()?
             if args.len() != 1 { fail Invalid {} }
