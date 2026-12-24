@@ -21,7 +21,7 @@ const jetbrainsMono = {
 
 export default defineConfig({
   title: "botd",
-  description: "Agents as a service of your operating system: a daemon anyone can attach to, defined by open protocols, with memory you own.",
+  description: "Run bots on your own server and build clients with open protocols.",
   logo: { image: "/logo.svg", text: "" },
   content: { root: "../docs" },
   github: { owner: "odonckers", repo: "botd", branch: "main", dir: "docs" },
@@ -37,9 +37,14 @@ export default defineConfig({
   // verb ("Install botd"); every other page with a noun ("Commands").
   // Status, plans and the brand live in the repository.
   navigation: {
+    actions: [
+      { label: "Guides", href: "/basics" },
+      { label: "Ecosystem", href: "/ecosystem" },
+      { label: "Protocols", href: "/protocols" },
+    ],
     sidebar: [
       { label: "Basics", root: "/basics", items: ["/install", "/first-task", "/clients", "/working-with-bots", "/server", "/docker", "/setup", "/backup", "/upgrading"] },
-      { label: "Architecture", root: "/concepts", items: ["/why", "/household", "/architecture", "/turn-lifecycle"] },
+      { label: "Architecture", root: "/concepts", items: ["/ecosystem", "/why", "/household", "/architecture", "/turn-lifecycle"] },
       { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses"] },
       {
         label: "Protocols",

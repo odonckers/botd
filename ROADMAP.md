@@ -14,15 +14,19 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 ### Blood migration
 
-The [rewrite tracker](https://github.com/odonckers/botd/issues/192) orders the ports separately from the feature milestones below. The [repository moves](https://github.com/odonckers/botd/issues/194) and [pinned compiler test](https://github.com/odonckers/botd/issues/195) are complete. Keep the Rust fallback until each replacement passes parity, recovery and rollback tests.
+The [rewrite tracker](https://github.com/odonckers/botd/issues/192) orders the work. The goal is a Blood implementation across the stack, with SDKs in other languages. Rust still handles hosting, authentication and distribution. Keep each Rust fallback until its replacement passes parity, recovery and rollback checks.
 
-1. Move memory access to botd → memlib → memd. Keep `botd-mem` compatible when `memd` becomes the command.
-2. Evaluate Heme (`heme`) against OpenCode, then port the daemon. Keep the published Rust loop packages available.
-3. Build the SDK and a separate shared client in botlib, then Pulse (`pulse`), Oxi desktop and Oxi iOS. The path is Pulse/Oxi → shared client → botlib → Wire → botd. Only botd schedules work and commits decisions.
+| Component | What you can try | Evidence |
+| --- | --- | --- |
+| Pulse and botlib | Build the [Pulse source preview](./docs/clients.md#try-pulse). Its Blood SDK and shared client use Wire through a trusted bridge. | [Thread state](https://github.com/odonckers/botlib/pull/15) and [SSH routes](https://github.com/odonckers/botlib/pull/16) |
+| memlib and memd | Test a subset of memory and Priming with disposable data. Keep the Rust store and server for existing memories. | [Protocol fixtures](https://github.com/odonckers/botd/pull/220) and [scoped reads](https://github.com/odonckers/botd/pull/224) |
+| botd | Exercise offline replay and store recovery separately. Rust still runs the daemon. | [Worker replay](https://github.com/odonckers/botd/pull/222) and [PostgreSQL recovery](https://github.com/odonckers/botd/pull/223) |
+| Heme | Experimental OpenCode port. Full runner parity remains unverified. | [Step and stream work](https://github.com/odonckers/heme/pull/9) |
+| Oxi | Native Blood desktop and iOS clients are planned. Existing clients retain their identities. | [Component map](./docs/ecosystem.md) |
 
 ### What works today
 
-[Published Rust v0.2.0](./docs/install.md) bundles `botd`, `bot` and `botmemd`. The table describes Rust main, where `botd serve` starts the daemon and `botui` and `botd-mem` install separately.
+[Published Rust v0.2.0](./docs/install.md) bundles `botd`, `bot` and `botmemd`. The [installer](https://github.com/odonckers/botd/pull/221) checks which commands the archive contains. The table describes Rust main, where `botd serve` starts the daemon and `botui` and `botd-mem` install separately.
 
 | Feature | Notes | Docs |
 | --- | --- | --- |

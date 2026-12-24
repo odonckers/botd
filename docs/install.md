@@ -70,7 +70,7 @@ Cargo installs executables into `~/.cargo/bin` by default. [cargo-binstall](http
 
 ## Install the memory server
 
-Bots remember through a memory server. The default is [memd](https://github.com/odonckers/memd), which has its own repository and installs apart from botd. For current source, install it separately. The [planned Blood executable](./architecture.md#repositories) is `memd`. Skip this step on v0.2.0, which [bundles its own server](./upgrading.md#what-changed).
+Bots remember through a memory server. The default is [memd](https://github.com/odonckers/memd), which has its own repository and installs apart from botd. For current source, install it separately. The [Blood memory preview](./ecosystem.md#memory) is for disposable tests. Skip this step on v0.2.0, which [bundles its own server](./upgrading.md#what-changed).
 
 ```sh
 cargo install --locked --git https://github.com/odonckers/memd botd-mem

@@ -1,19 +1,49 @@
 ---
 title: Protocols
-description: "The open protocols botd is defined by, and how to build your own front end, daemon or memory server on them that works with botd's."
+description: Connect a client to botd without a source checkout. Find the guides and specifications for Wire, agent tools, memory and Priming.
 ---
 
-botd is defined by open protocols, so you can build your own part of it: a front end in another language, a server that stands in for `botd`, or a memory server that replaces botd-mem. This section is for you if you are building one: it has two walkthroughs and the specifications. If you want to use botd, start at [Install botd](../install.md) instead.
+Choose a [project guide](#what-you-can-build) or go straight to the [specifications](#specifications).
 
-You need two things from the rest of the docs. [Architecture](../concepts.md) defines bots, tasks, threads and sessions, which every protocol carries. [Layers and protocols](../architecture.md) shows where each protocol sits.
+## Connect a client
 
-Start with [client libraries](../libraries.md) for a working example or the [component map](../architecture.md#repositories) to find the implementation.
+You can implement [Wire v1](../specs/wire/index.md) in any language without checking out botd. Try a read-only handshake first. You need Python 3 and a running local daemon under your account. Use the socket path printed by `botd status` on [current source](../install.md#build-from-source).
+
+Run this in a terminal after replacing the example path. It sends one [hello](../specs/wire/framing.md#hello) and prints the server name and your role. It starts no task.
+
+```sh
+python3 - /path/to/server.sock <<'PY'
+import json, socket, sys
+
+with socket.socket(socket.AF_UNIX) as conn:
+    conn.settimeout(5)
+    conn.connect(sys.argv[1])
+    hello = b'{"type":"hello","protocol":1,"client":"example 1"}'
+    conn.sendall(len(hello).to_bytes(4, "big") + hello)
+    with conn.makefile("rb") as stream:
+        header = stream.read(4)
+        size = int.from_bytes(header, "big")
+        if len(header) != 4 or not 0 < size <= 16 * 1024 * 1024:
+            sys.exit("Invalid frame length")
+        data = stream.read(size)
+        if len(data) != size:
+            sys.exit("Incomplete frame")
+        reply = json.loads(data)
+        if reply.get("type") != "hello" or reply.get("protocol") != 1:
+            sys.exit("Wire handshake failed")
+        print(reply["server"], reply["role"])
+PY
+```
+
+To stay connected, handle [heartbeats](../specs/wire/framing.md#heartbeats). Subscribe to the state you need and apply events after the snapshot. For another machine, follow [Wire over TCP](../specs/wire/tcp.md) or use a [trusted bridge](../commands.md#botd-bridge).
+
+Choose a [client library](../libraries.md) if you prefer an SDK. See the [ecosystem](../ecosystem.md) for how the components fit together.
 
 ## What you can build
 
 | You are building | It speaks | Start with |
 | --- | --- | --- |
-| A front end: a GUI, an editor plugin, a launcher, a script | The [wire protocol](../specs/wire/index.md), as a client | [Write a front end](./front-end.md) |
+| A front end such as an editor plugin or a script | The [wire protocol](../specs/wire/index.md), as a client | [Write a front end](./front-end.md) |
 | A daemon that botd's front ends can attach to | The [wire protocol](../specs/wire/index.md), as a server, and the [agent tool endpoint](../specs/agent-tools.md) for its agents | The [wire protocol](../specs/wire/index.md), then [Wire frames](../specs/wire/frames.md) |
 | A memory server that bots remember through | [Priming](../specs/priming.md) and the [memory protocol](../specs/memory.md) | [Write a memory server](./memory-server.md) |
 | A tool or agent that reads what a bot remembers | The [memory protocol](../specs/memory.md), as a client | The [memory protocol](../specs/memory.md) |
@@ -36,4 +66,4 @@ Each protocol is specified beside the code that implements it, so you can build 
 | [Memory protocol](../specs/memory.md) | Anyone and a memory server | 0.1, draft | botd-mem and the `botd-memory` crate |
 | [Conversation files](https://github.com/odonckers/heme/blob/main/docs/conversation.md) | Any program that runs botd-loop, and a person reading the file | 1, draft | The `botd-loop` crate |
 
-Every specification is a draft until botd's first release, and can change before then. Within one version of the wire protocol, fields, frames and methods are only added, and a receiver skips what it does not know, as [Wire framing](../specs/wire/framing.md#compatibility) says. A change that another implementation could notice goes into the specification before the code. Daemon links and shared bots get specifications of their own in milestone 10; see [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status).
+Check the version of each draft against the server you target. [Wire compatibility](../specs/wire/framing.md#compatibility) explains how to handle additions within a version.
