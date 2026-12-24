@@ -11,13 +11,38 @@ fn leader(raw: [u8]) -> i32 fails { Unknown, std.json.Bad, std.Malformed } {
     }
     let group = row.field("pgid")?.as_i64()?
     if group <= 1 || group > 2147483647 || group != row.field("pid")?.as_i64()? { fail Unknown {} }
-    let server = std.Uuid.parse(row.field("server")?.as_str()?)?
+    let _server = std.Uuid.parse(row.field("server")?.as_str()?)?
     if row.field("program")?.as_str()?.is_empty() || row.field("start_time")?.as_str()?.is_empty() { fail Unknown {} }
     if row.opt_str("thread")? is .Some(thread) {
-        let id = std.Uuid.parse(thread)?
+        let _id = std.Uuid.parse(thread)?
     }
     if !input.at_end() { fail Unknown {} }
     group.to_i32()
+}
+
+// Only owner-controlled directories and single-link regular files.
+// S_IFMT plus group/world write bits. Check the open file to avoid trusting a path
+// resolved before the open.
+fn controlled(st: std.sys.CStat, owner: u32, kind: u16) -> bool {
+    std.sys.stat_uid(st) == owner && (std.sys.stat_mode(st) & 0xf012) == kind
+}
+
+fn unchanged(a: std.sys.CStat, b: std.sys.CStat) -> bool {
+    let first = std.sys.stat_ctime(a)
+    let last = std.sys.stat_ctime(b)
+    std.sys.stat_dev(a) == std.sys.stat_dev(b) &&
+        std.sys.stat_ino(a) == std.sys.stat_ino(b) &&
+        first.sec == last.sec && first.nsec == last.nsec
+}
+
+fn read_leader(path: str, owner: u32) -> i32 needs { std.sys.Fs, std.os.Libc } fails { Unknown, std.sys.IoError, std.Malformed, std.os.Errno, std.json.Bad } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = fd.fstat()?
+    if !controlled(st, owner, 0x8000) || std.sys.stat_nlink(st) != 1 { fail Unknown {} }
+    let raw = std.sys.Fs.read_regular_bounded_fd(fd, 65536)?
+    if !unchanged(st, fd.fstat()?) { fail Unknown {} }
+    leader(raw.view_of())?
 }
 
 fn clear_ledger(owner: u32, ids: Vec<i32>, group: i32) -> bool needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Unknown, std.sys.IoError, std.Malformed, std.os.Errno, std.json.Bad } {
@@ -29,17 +54,13 @@ fn clear_ledger(owner: u32, ids: Vec<i32>, group: i32) -> bool needs { std.sys.F
     }
     let path = "$state/botd/processes"
     let before = std.os.lstat(path)?
-    if std.sys.stat_uid(before) != owner || (std.sys.stat_mode(before) & 61458) != 16384 { return false }
+    if !controlled(before, owner, 0x4000) { return false }
     for file in std.sys.Fs.list(path)? {
         if file.name.ends_with(".json") || file.name.ends_with(".tmp") {
             if !(file.kind is .File) { return false }
-            let raw = std.sys.Fs.read_regular_bounded_nofollow("$path/${file.name}", 65536)?
-            let pgid = leader(raw.view_of())?
+            let pgid = read_leader("$path/${file.name}", owner)?
             if pgid == group || ids.contains(pgid) { return false }
         }
     }
-    let after = std.os.lstat(path)?
-    let a = std.sys.stat_ctime(before)
-    let b = std.sys.stat_ctime(after)
-    std.sys.stat_ino(before) == std.sys.stat_ino(after) && a.sec == b.sec && a.nsec == b.nsec
+    unchanged(before, std.os.lstat(path)?)
 }

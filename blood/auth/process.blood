@@ -72,7 +72,14 @@ fn unmarked(pid: i32) -> bool needs { Darwin, std.sys.Fs } fails { std.sys.IoErr
     }
     if std.os.target() is .MacOs {
         let mib: [i32; 3] = [1, 49, pid]
-        let size: [u64; 1] = [262148]
+        // Query KERN_ARGMAX. A smaller buffer can silently drop a prefix.
+        let query: [i32; 2] = [1, 8]
+        let limit: [u8; 4] = [0, 0, 0, 0]
+        let size: [u64; 1] = [4]
+        if Darwin.args(query, 2, mut limit, mut size, 0, 0) != 0 || size[0] != 4 { return false }
+        let max = std.bytes.load_u32_le(limit, 0)
+        if max == 0 || max > 1048576 { return false }
+        size[0] = max.to_u64() + 4
         let buf = std.bytes.Bytes.zeroed(size[0])
         defer buf.zeroize()
         if Darwin.args(mib, 3, mut buf.slice_mut(0, buf.len()), mut size, 0, 0) != 0 || size[0] > buf.len() { return false }

@@ -16,3 +16,25 @@ test "Linux comm can contain closing parentheses" {
     let value = linux_stat("42 (a ) b) S 7 8 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 987 0", 42)?
     assert(value.parent == 7 && value.group == 8 && value.started == 987)
 }
+
+test "Darwin hides the environment of some processes" {
+    assert(!clean_args("\x01\0\0\0/exe\0\0arg\0"))
+    assert(!clean_args("\0\0\0\0/exe\0\0arg\0BOTD_AGENT=1\0"))
+}
+
+test "dead and incomplete Linux identities fail closed" {
+    let zombie: Option<Identity> = try linux_stat("42 (a) Z 7 8 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 987 0", 42)
+    let short: Option<Identity> = try linux_stat("42 (a) S 7 8", 42)
+    assert(zombie is .None && short is .None)
+}
+
+test "ledger checks decoded keys, ids and complete records" {
+    let prefix = "{\"pid\":42,\"pgid\":42,\"start_time\":\"synthetic\",\"program\":\"fixture\",\"server\":\"00000000-0000-4000-8000-000000000001\""
+    let legacy = "${prefix}}"
+    assert(leader(legacy)? == 42)
+    assert(leader("${prefix},\"thread\":\"00000000-0000-4000-8000-000000000002\"}")? == 42)
+    for extra in [",\"p\\u0067id\":77}", ",\"thread\":false}", "}{}", ",\"pid\":0}"] {
+        let result: Option<i32> = try leader("${prefix}${extra}")
+        assert(result is .None)
+    }
+}

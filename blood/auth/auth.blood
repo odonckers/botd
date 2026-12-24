@@ -5,10 +5,14 @@ pub extern service Darwin {
     fn args(@ptr mib: [i32], count: u32, @ptr mut bytes: [u8], @ptr mut size: [u64], newp: u64, len: u64) -> i32 = "sysctl"
 }
 
+/// Call with kernel credentials before hello and every protected request.
+/// All unavailable evidence denies access without logging environment bytes.
 pub fn operator(pid: i32, uid: u32) -> bool needs { Darwin, std.sys.Fs, std.sys.Env, std.os.Libc } {
-    try { authorize(pid, uid)? } catch { _ => false }
+    let decision: Option<bool> = try authorize(pid, uid)
+    decision ?? false
 }
 
+@derive(Copy)
 struct Unknown {}
 
 @derive(Copy, Eq)

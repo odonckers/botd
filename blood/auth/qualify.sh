@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+blood check
+blood test --engine vm
+blood test --engine native
+work=$(mktemp -d "$PWD/.blood/probe.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+cp ./*.blood "$work/"
+cp tests/probe.blood.in "$work/probe.blood"
+(cd "$work" && blood build probe.main --release -o probe)
+python3 tests/live.py "$work/probe"
