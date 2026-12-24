@@ -27,6 +27,8 @@ pub(crate) mod local;
 #[cfg(all(feature = "offline-codex", target_os = "macos"))]
 pub(crate) mod offline;
 pub(crate) mod owner;
+#[cfg(feature = "local-codex")]
+mod project;
 mod restricted;
 mod runtime;
 
@@ -75,7 +77,7 @@ enum AccountMode {
     #[cfg(feature = "local-codex")]
     Local {
         model: ModelId,
-        history: local::LocalHistory,
+        mode: local::LocalProfile,
         _scratch: tempfile::TempDir,
     },
 }
@@ -106,10 +108,21 @@ impl AccountMode {
         }
     }
 
+    fn reviews_source(&self) -> bool {
+        match self {
+            #[cfg(feature = "local-codex")]
+            Self::Local {
+                mode: local::LocalProfile::Review,
+                ..
+            } => true,
+            _ => false,
+        }
+    }
+
     fn retains_history(&self) -> bool {
         match self {
             #[cfg(feature = "local-codex")]
-            Self::Local { history, .. } => *history == local::LocalHistory::Retain,
+            Self::Local { mode, .. } => *mode == local::LocalProfile::Retain,
             _ => false,
         }
     }
@@ -139,13 +152,20 @@ struct Thread {
 }
 
 #[derive(Default)]
+struct OwnerSession {
+    skill: Option<String>,
+    #[cfg(feature = "local-codex")]
+    project: Option<project::Project>,
+}
+
+#[derive(Default)]
 struct Routes {
     // Signed-in profiles admit only one session and retire on its close.
-    owner_skill: Option<String>,
+    owner: OwnerSession,
     threads: HashMap<String, Thread>,
     events: VecDeque<HarnessEvent>,
     commands: commands::Reviews,
-    expected_read: Option<(String, bool, String)>,
+    expected_read: Option<approval::ReadResult>,
 }
 
 impl Routes {
@@ -180,10 +200,15 @@ impl Routes {
     }
 
     fn finish_read(&mut self, thread: ThreadId, turn: TurnId, item: &Value) -> Result<()> {
-        let (id, success, text) = self.expected_read.take().ok_or_else(invalid)?;
+        let approval::ReadResult {
+            id,
+            path,
+            success,
+            text,
+        } = self.expected_read.take().ok_or_else(invalid)?;
         if item["id"] != id
             || item["tool"] != "botd_read"
-            || item["arguments"] != json!({"path":"sample"})
+            || item["arguments"] != json!({"path":path})
             || item["success"] != success
             || !item["namespace"].is_null()
         {
@@ -480,7 +505,7 @@ impl Profile {
             // Preserve the CLI's vendor instructions. Never install fixture tools.
             let mut params = self.settings(ephemeral);
             params["modelProvider"] = json!("openai");
-            if let Some(skill) = &self.routes.owner_skill {
+            if let Some(skill) = &self.routes.owner.skill {
                 params["developerInstructions"] = json!(skill);
             }
             params["selectedCapabilityRoots"] = json!([]);
@@ -528,6 +553,20 @@ impl Profile {
     }
 
     async fn bind_new(&mut self, id: ThreadId, params: Value) -> Result<String> {
+        #[cfg(feature = "local-codex")]
+        let params = if self.routes.owner.project.is_some() {
+            let mut params = params;
+            if params["ephemeral"] != true
+                || self.command_root().is_some()
+                || self.restriction.sample.is_some()
+            {
+                return Err(invalid());
+            }
+            params["dynamicTools"] = json!([project::tool()]);
+            params
+        } else {
+            params
+        };
         let request_id = self.id + 1;
         let raw = self
             .exchange(json!({"id":request_id,"method":"thread/start","params":params}))
@@ -628,10 +667,10 @@ impl Profile {
     }
 
     async fn pump(&mut self, interrupting: Option<&str>) -> Result<()> {
-        if self.restriction.sample.is_some()
+        if let Some((policy, limit)) = self.read_policy()
             && self.routes.threads.values().any(|r| r.running.is_some())
         {
-            return self.read_next().await;
+            return self.read_next(policy, limit).await;
         }
         if let Some(limit) = self.restriction.command_limit {
             return self.receive_command(limit, interrupting).await;

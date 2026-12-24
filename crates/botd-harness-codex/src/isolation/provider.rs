@@ -63,6 +63,10 @@ pub(crate) fn request_with_body(listener: &TcpListener) -> (TcpStream, Value) {
 }
 
 pub(crate) fn serve_reads(listener: &TcpListener, responses: usize) {
+    serve_path(listener, responses, "sample");
+}
+
+pub(crate) fn serve_path(listener: &TcpListener, responses: usize, path: &str) {
     for (index, expected) in [None, Some("denied"), Some("original")]
         .into_iter()
         .take(responses)
@@ -87,7 +91,7 @@ pub(crate) fn serve_reads(listener: &TcpListener, responses: usize) {
         let n = index + 1;
         let item = if n < 3 {
             json!({"type":"function_call","name":"botd_read","id":format!("fc_{n}"),
-                "call_id":format!("call_{n}"),"arguments":json!({"path":"sample"}).to_string()})
+                "call_id":format!("call_{n}"),"arguments":json!({"path":path}).to_string()})
         } else {
             json!({"type":"message","id":"msg","role":"assistant",
                 "content":[{"type":"output_text","text":"Done"}]})

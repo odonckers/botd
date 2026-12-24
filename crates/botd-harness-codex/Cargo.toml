@@ -9,11 +9,12 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
-local-codex = ["dep:tempfile"]
+local-codex = ["dep:tempfile", "dep:rustix"]
 owner-check = []
 offline-codex = ["dep:tempfile"]
 
 [dependencies]
+rustix = { version = "1.1.6", features = ["fs"], optional = true }
 tempfile = { version = "3.27.0", optional = true }
 botd-harness.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }

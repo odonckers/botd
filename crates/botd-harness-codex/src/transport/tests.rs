@@ -193,7 +193,11 @@ async fn callback(frame: &str) -> Fixture {
 }
 
 async fn prompt(io: &mut Transport) -> super::Prompt {
-    let super::Incoming::Approval(prompt) = io.receive_fixture("t", "u").await.unwrap() else {
+    let super::Incoming::Approval(prompt) = io
+        .receive_read("t", "u", super::ReadPolicy::Sample)
+        .await
+        .unwrap()
+    else {
         panic!("expected approval")
     };
     assert_eq!(prompt.call_id(), "c");
@@ -212,7 +216,7 @@ async fn only_one_matching_approval_can_read_the_fixture() {
         let mut f = callback(TOOL).await;
         let token = prompt(&mut f.io).await;
         let mut opened = false;
-        f.io.answer_fixture(token, decision, |path| {
+        f.io.answer_read(token, decision, |path| {
             assert_eq!(path, "sample");
             opened = true;
             Ok("original".into())
@@ -247,7 +251,11 @@ async fn ordinary_receives_and_unexpected_tool_calls_fail_closed() {
         TOOL.replace("\"path\"", "\"persist\":true,\"path\""),
     ] {
         let mut f = callback(&bad).await;
-        assert!(f.io.receive_fixture("t", "u").await.is_err());
+        assert!(
+            f.io.receive_read("t", "u", super::ReadPolicy::Sample)
+                .await
+                .is_err()
+        );
         f.stopped();
     }
 }
@@ -261,7 +269,7 @@ async fn prompt_cannot_cross_processes_or_recycle_an_id() {
     let mut b = callback(TOOL).await;
     let _current = prompt(&mut b.io).await;
     assert!(
-        b.io.answer_fixture(old, Accept, |_| panic!("stale"))
+        b.io.answer_read(old, Accept, |_| panic!("stale"))
             .await
             .is_err()
     );
@@ -275,10 +283,14 @@ async fn prompt_cannot_cross_processes_or_recycle_an_id() {
         ))
         .await;
         let token = prompt(&mut f.io).await;
-        f.io.answer_fixture(token, Decline, |_| panic!("declined"))
+        f.io.answer_read(token, Decline, |_| panic!("declined"))
             .await
             .unwrap();
-        assert!(f.io.receive_fixture("t", "u").await.is_err());
+        assert!(
+            f.io.receive_read("t", "u", super::ReadPolicy::Sample)
+                .await
+                .is_err()
+        );
         f.stopped();
     }
 }
@@ -293,7 +305,7 @@ async fn prompt_from_an_exited_child_cannot_trigger_a_read() {
         .unwrap()
         .unwrap();
     assert!(
-        f.io.answer_fixture(token, super::Decision::Accept, |_| panic!("exited"))
+        f.io.answer_read(token, super::Decision::Accept, |_| panic!("exited"))
             .await
             .is_err()
     );
@@ -324,7 +336,7 @@ async fn pending_withdrawals_and_eof_disarm_the_reader() {
         assert!(f.io.receive_pending().await.is_err());
         f.stopped();
         assert!(
-            f.io.answer_fixture(token, super::Decision::Accept, |_| panic!("stale"))
+            f.io.answer_read(token, super::Decision::Accept, |_| panic!("stale"))
                 .await
                 .is_err()
         );
@@ -348,7 +360,7 @@ async fn pending_monitor_preserves_approval_only_after_complete_notifications() 
                 .is_err()
         );
         let result =
-            f.io.answer_fixture(token, super::Decision::Accept, |_| {
+            f.io.answer_read(token, super::Decision::Accept, |_| {
                 assert!(!partial);
                 Ok("original".to_owned())
             })

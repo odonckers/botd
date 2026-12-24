@@ -17,6 +17,32 @@ case "$settings" in *'"config/read"'*'"includeLayers":false'*) ;; *) exit 1 ;; e
 echo '{"id":3,"result":{"config":{"features":{"shell_tool":false,"view_image":false,"goals":false,"image_generation":false,"multi_agent":false,"multi_agent_v2":false,"unified_exec":false,"apps":false,"plugins":false,"hooks":false,"computer_use":false,"skill_mcp_dependency_install":false,"remote_plugin":false,"code_mode":false,"code_mode_host":false,"external_agent_memory_import":false},"model_provider":"openai","web_search":"disabled","analytics":{"enabled":false},"mcp_servers":{},"model_providers":{},"openai_base_url":null,"notify":null}}}'
 read -r thread
 case "$thread" in
+  *'"dynamicTools":'*)
+    for required in '"thread/start"' '"model":"gpt-5.4"' '"ephemeral":true' '"modelProvider":"openai"' '"environments":[]' '"selectedCapabilityRoots":[]' '"name":"botd_read"' '"sandbox":"read-only"' '"approvalPolicy":"untrusted"'; do
+      case "$thread" in *"$required"*) ;; *) exit 1 ;; esac
+    done
+    case "$thread" in *baseInstructions*|*private-project-marker*) exit 1 ;; esac
+    printf '{"id":4,"result":{"model":"gpt-5.4","modelProvider":"openai","cwd":"%s","thread":{"id":"review","ephemeral":true,"modelProvider":"openai","cwd":"%s","environments":[]},"sandbox":{"type":"readOnly","networkAccess":false},"approvalPolicy":"untrusted","approvalsReviewer":"user"}}\n' "$PWD" "$PWD"
+    read -r turn
+    case "$turn" in *'"turn/start"'*'"environments":[]'*'Review source'*) ;; *) exit 1 ;; esac
+    echo '{"id":5,"result":{"turn":{"id":"rev","status":"inProgress"}}}'
+    for n in 1 2 3; do
+      printf '{"id":%d,"method":"item/tool/call","params":{"supportedResultFormat":"structuredContent","threadId":"review","turnId":"rev","callId":"read%d","namespace":null,"tool":"botd_read","arguments":{"path":"src/lib.rs"}}}\n' "$n" "$n"
+      read -r answer
+      case "$n:$answer" in
+        1:*'"id":1'*'"text":"denied"'*'"success":false'*) ok=false ;;
+        2:*'"id":2'*'"text":"approved source"'*'"success":true'*) ok=true ;;
+        3:*'"id":3'*'"text":"read failed"'*'"success":false'*) ok=false ;;
+        *) exit 1 ;;
+      esac
+      printf '{"method":"item/completed","params":{"threadId":"review","turnId":"rev","item":{"type":"dynamicToolCall","id":"read%d","tool":"botd_read","arguments":{"path":"src/lib.rs"},"success":%s,"contentItems":[{"type":"inputText","text":"unverified output"}]}}}\n' "$n" "$ok"
+    done
+    echo '{"method":"item/completed","params":{"threadId":"review","turnId":"rev","item":{"type":"agentMessage","id":"reply","text":"Review complete"}}}'
+    echo '{"method":"turn/completed","params":{"threadId":"review","turn":{"id":"rev","status":"completed"}}}'
+    read -r _eof || exit 0
+    exit 1 ;;
+esac
+case "$thread" in
   *baseInstructions*|*dynamicTools*) exit 1 ;;
   *developerInstructions*"You run as a plain session"*) ;;
   *) exit 1 ;;

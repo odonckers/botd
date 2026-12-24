@@ -290,7 +290,7 @@ async fn local_driver_opens_outside_the_project() {
         home,
         codex_home,
         ModelId("gpt-5.4".into()),
-        super::super::local::LocalHistory::Ephemeral,
+        super::super::local::LocalProfile::Ephemeral,
     )
     .unwrap();
     assert!(!driver.accepts_bot_sessions());

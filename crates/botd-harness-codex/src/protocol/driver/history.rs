@@ -121,7 +121,7 @@ impl Profile {
         params["model"] = json!(self.restriction.account.model());
         params["modelProvider"] = json!(provider);
         params["excludeTurns"] = json!(true);
-        if let Some(skill) = &self.routes.owner_skill {
+        if let Some(skill) = &self.routes.owner.skill {
             params["developerInstructions"] = json!(skill);
         }
         let raw = self.exchange(frame).await?;

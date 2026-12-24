@@ -1,22 +1,24 @@
-//! Signed-in text sessions only. Keep the CLI outside the selected project,
+//! Single-owner sessions. Keep the CLI outside the selected project,
 //! including for a trusted project. Never expose project hooks or an MCP token.
 use super::{AccountMode, ModelId, Restricted, Result, runtime::Driver};
 use botd_harness::{HarnessDriver, HarnessError, ProcessLedger, domain::ProfileId};
 use std::{path::PathBuf, sync::Arc};
 
-/// Native history is independent of the daemon's own transcript.
+/// Explicit opt-ins. The review profile does not retain CLI history.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LocalHistory {
+pub enum LocalProfile {
     Ephemeral,
     Retain,
+    Review,
 }
 
-impl LocalHistory {
+impl LocalProfile {
     fn profile(self) -> ProfileId {
         ProfileId(
             match self {
                 Self::Ephemeral => "codex",
                 Self::Retain => "codex-history",
+                Self::Review => "codex-review",
             }
             .into(),
         )
@@ -31,7 +33,7 @@ pub fn local_driver(
     home: PathBuf,
     codex_home: PathBuf,
     model: ModelId,
-    history: LocalHistory,
+    mode: LocalProfile,
 ) -> Result<Arc<dyn HarnessDriver>> {
     if [&program, &home, &codex_home]
         .iter()
@@ -51,8 +53,8 @@ pub fn local_driver(
     let mut launcher = Restricted::owner(ledger, program, cwd, home, codex_home, model.clone());
     launcher.account = AccountMode::Local {
         model,
-        history,
+        mode,
         _scratch: scratch,
     };
-    Ok(Arc::new(Driver::new(history.profile(), Arc::new(launcher))))
+    Ok(Arc::new(Driver::new(mode.profile(), Arc::new(launcher))))
 }

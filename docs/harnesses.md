@@ -393,6 +393,38 @@ Start a new session. Existing temporary threads cannot be converted. Codex now a
 
 After a restart, reopen the same botd session and send a follow-up. The driver asks Codex for the saved thread by ID in a fresh temporary directory. It checks the returned identity, model, provider and workspace restrictions before sending the follow-up. If restoration fails, the driver reports an error and leaves the conversation in place. It never silently starts a replacement thread. Recovery has been exercised with an offline provider. Live account recovery still needs verification.
 
+### Review a file with Codex
+
+The experimental `codex-review` profile lets a local owner send a source file to Codex after reviewing a request in botui. It uses temporary Codex threads. The CLI stays in a scratch directory with shell commands, project hooks and edits disabled. The daemon handles the file request.
+
+First register the project with a plain session. Inspect the directory and its configuration before running [botd project trust](./commands.md#botd-project). This trust setting applies to other harnesses too. Replace the threads and Codex sections from the first example with the following and restart the daemon.
+
+```toml
+[threads]
+default_model = "codex-review/gpt-5.4"
+permission_mode = "approval_required"
+
+[profiles.codex]
+enabled = false
+
+[profiles.codex-review]
+harness = "codex"
+binary = "/absolute/path/to/codex"
+home = "~/.codex"
+max_sessions = 1
+```
+
+From the trusted project, try a new session with a relative path.
+
+```sh
+session=$(botd new "Use botd_read to review src/lib.rs for missing error handling")
+botui attach --thread "$session"
+```
+
+The request names the file. **Read once** sends its contents to Codex. Choose **Deny** to withhold it or **Cancel turn** to stop. An unanswered request expires after two minutes. Each new read needs a separate decision. Keep secrets out of files you approve. The tool result in botd records the path and outcome. The assistant can quote source in its reply, which is part of the transcript.
+
+The adapter accepts regular UTF-8 files up to 32 KiB with one link. Paths are limited to 128 ASCII characters using letters, digits, hyphens, underscores, dots and directory separators. Hidden components, symlinks and parent traversal are refused. Supported extensions are `rs`, `go`, `py`, `js`, `mjs`, `jsx`, `ts`, `tsx`, `swift`, `c`, `h`, `cpp`, `hpp`, `java`, `kt`, `rb`, `css`, `html`, `sql`, `sh` and `md`. If a file is replaced during review, request it again.
+
 ### Offline Codex tests
 
 The offline tests use a pinned Codex App Server with a disposable home and a local scripted provider. They do not require an account.

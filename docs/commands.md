@@ -408,6 +408,8 @@ botd project untrust
 
 Trusts a project, or takes trust back. Until you trust it, a session runs Claude Code with only your own settings in `~/.claude`, so a cloned repository cannot run code as you before you have read it. botd passes `--setting-sources user`, and Claude Code skips what the project supplies: `.claude/settings.json` and `settings.local.json` with their hooks, `env` and helpers; the MCP servers in `.mcp.json`; `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`; and the project's skills, commands and subagents.
 
+The experimental [Codex review profile](./harnesses.md#review-a-file-with-codex) requires a trusted project and an individual approval for each source file sent to Codex.
+
 Every project starts untrusted. The project must already exist on the server, so start a session in it first. A change applies from each session's next turn.
 
 > **Not built yet.** botd does not ask you in the decision queue when an untrusted project has its own settings.

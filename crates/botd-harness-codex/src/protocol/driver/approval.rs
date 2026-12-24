@@ -1,7 +1,7 @@
-//! A single outstanding read on the sealed sample profile. No grant survives
+//! One outstanding read per isolated session. No grant survives
 //! a turn, and the caller can choose only the options shown in the event.
 use super::{Profile, Result, State, invalid};
-use crate::transport::{Decision, Incoming, Prompt};
+use crate::transport::{Decision, Incoming, Prompt, ReadPolicy};
 use botd_harness::{
     HarnessEvent, ThreadDisposition,
     domain::{
@@ -13,7 +13,17 @@ use botd_harness::{
 use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
+pub(super) struct ReadResult {
+    pub(super) id: String,
+    pub(super) path: String,
+    pub(super) success: bool,
+    pub(super) text: String,
+}
+
 pub(super) struct Pending {
+    summary: String,
+    #[cfg(feature = "local-codex")]
+    ticket: Option<super::project::Ticket>,
     thread: ThreadId,
     turn: TurnId,
     request: RequestId,
@@ -37,7 +47,7 @@ impl Pending {
             request: self.request,
             details: RequestDetails::Approval {
                 action: ApprovalAction::FileRead,
-                summary: "Read the synthetic file sample".into(),
+                summary: self.summary.clone(),
                 options: [
                     ("accept", "Read once"),
                     ("decline", "Deny"),
@@ -56,10 +66,22 @@ impl Pending {
 }
 
 impl Profile {
-    pub(super) async fn read_next(&mut self) -> Result<()> {
-        let Some(sample) = self.restriction.sample.as_ref() else {
-            return Err(invalid());
-        };
+    pub(super) fn read_policy(&self) -> Option<(ReadPolicy, std::time::Duration)> {
+        #[cfg(feature = "local-codex")]
+        if self.routes.owner.project.is_some() {
+            return Some((ReadPolicy::Source, std::time::Duration::from_secs(120)));
+        }
+        self.restriction
+            .sample
+            .as_ref()
+            .map(|sample| (ReadPolicy::Sample, sample.limit))
+    }
+
+    pub(super) async fn read_next(
+        &mut self,
+        policy: ReadPolicy,
+        limit: std::time::Duration,
+    ) -> Result<()> {
         if let Some(pending) = &self.pending {
             if pending.expires <= Instant::now() {
                 return Err(invalid());
@@ -84,7 +106,7 @@ impl Profile {
         };
         let thread = route.id;
         let turn = route.running.ok_or_else(invalid)?;
-        match self.transport.receive_fixture(native, actual).await? {
+        match self.transport.receive_read(native, actual, policy).await? {
             Incoming::Frame(raw) => {
                 let frame: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
                 self.routes.notify(&frame)?;
@@ -95,12 +117,30 @@ impl Profile {
                 }
                 let request =
                     ids::request(thread, turn, &format!("{}:{}", actual, prompt.call_id()));
+                let summary = match policy {
+                    ReadPolicy::Sample => "Read the synthetic file sample".into(),
+                    #[cfg(feature = "local-codex")]
+                    ReadPolicy::Source => {
+                        if !super::project::allowed(prompt.path()) {
+                            return Err(invalid());
+                        }
+                        format!("Send {} from this project to Codex once?", prompt.path())
+                    }
+                };
                 let pending = Pending {
+                    summary,
+                    #[cfg(feature = "local-codex")]
+                    ticket: self
+                        .routes
+                        .owner
+                        .project
+                        .as_ref()
+                        .and_then(|p| p.inspect(prompt.path()).ok()),
                     thread,
                     turn,
                     request,
                     prompt,
-                    expires: Instant::now() + sample.limit,
+                    expires: Instant::now() + limit,
                 };
                 self.routes.events.push_back(pending.opened());
                 self.pending = Some(pending);
@@ -131,16 +171,28 @@ impl Profile {
             "cancel" => return self.cancel_read(thread, pending.turn).await,
             _ => return Err(invalid()),
         };
-        let sample = self.restriction.sample.as_ref().ok_or_else(invalid)?;
+        let sample = self.restriction.sample.as_ref();
         let pending = self.pending.take().ok_or_else(invalid)?;
         let withdrawn = pending.withdrawn();
         let call_id = pending.prompt.call_id().to_owned();
+        let path = pending.prompt.path().to_owned();
         let mut output = "denied".to_owned();
         let mut success = false;
         let result = self
             .transport
-            .answer_fixture(pending.prompt, decision, |path| {
+            .answer_read(pending.prompt, decision, |path| {
                 "read failed".clone_into(&mut output);
+                #[cfg(feature = "local-codex")]
+                if let Some(project) = &self.routes.owner.project {
+                    let ticket = pending.ticket.ok_or(std::io::ErrorKind::PermissionDenied)?;
+                    let text = project.read(path, &ticket)?;
+                    // Only the CLI receives the approved contents. Keep the
+                    // approval and outcome in botd without duplicating the file.
+                    "Sent to Codex once".clone_into(&mut output);
+                    success = true;
+                    return Ok(text);
+                }
+                let sample = sample.ok_or(std::io::ErrorKind::PermissionDenied)?;
                 let text = (sample.read)(path)?;
                 output.clone_from(&text);
                 success = true;
@@ -151,7 +203,12 @@ impl Profile {
             self.routes.events.push_back(withdrawn);
             self.retire().await;
         } else {
-            self.routes.expected_read = Some((call_id, success, output));
+            self.routes.expected_read = Some(ReadResult {
+                id: call_id,
+                path,
+                success,
+                text: output,
+            });
         }
         result
     }

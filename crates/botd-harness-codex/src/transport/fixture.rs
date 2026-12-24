@@ -43,7 +43,35 @@ struct Arguments {
     path: String,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ReadPolicy {
+    Sample,
+    #[cfg(feature = "local-codex")]
+    Source,
+}
+
+impl ReadPolicy {
+    pub(crate) fn limit(self) -> usize {
+        match self {
+            Self::Sample => 4096,
+            #[cfg(feature = "local-codex")]
+            Self::Source => 32 * 1024,
+        }
+    }
+
+    fn permits(self, path: &str) -> bool {
+        match self {
+            Self::Sample => path == "sample",
+            #[cfg(feature = "local-codex")]
+            Self::Source => {
+                !path.is_empty() && path.len() <= 128 && !path.chars().any(char::is_control)
+            }
+        }
+    }
+}
+
 pub(crate) struct Prompt {
+    policy: ReadPolicy,
     token: Arc<()>,
     request: Request,
 }
@@ -78,6 +106,7 @@ impl Calls {
         line: &str,
         thread: &str,
         turn: &str,
+        policy: ReadPolicy,
     ) -> Result<Incoming, HarnessError> {
         // Struct decoding can also accept positional arrays.
         let wire: Value = serde_json::from_str(line).map_err(|_| invalid())?;
@@ -91,7 +120,7 @@ impl Calls {
             || p.turn_id != turn
             || ![thread, turn, &p.call_id].into_iter().all(valid_id)
             || p.tool != "botd_read"
-            || p.arguments.path != "sample"
+            || !policy.permits(&p.arguments.path)
             || p.supported_result_format != "structuredContent"
             || self.ids.len() >= 1024
             || !self.ids.insert(request.id)
@@ -101,17 +130,22 @@ impl Calls {
         }
         let token = Arc::new(());
         self.pending = Some(token.clone());
-        Ok(Incoming::Approval(Prompt { token, request }))
+        Ok(Incoming::Approval(Prompt {
+            policy,
+            token,
+            request,
+        }))
     }
 }
 
 impl Transport {
-    pub(crate) async fn receive_fixture(
+    pub(crate) async fn receive_read(
         &mut self,
         thread: &str,
         turn: &str,
+        policy: ReadPolicy,
     ) -> Result<Incoming, HarnessError> {
-        self.next(super::Mode::Fixture(thread, turn)).await
+        self.next(super::Mode::Read(thread, turn, policy)).await
     }
 }
 
@@ -128,7 +162,7 @@ impl Calls {
         }
         let (success, text) = match decision {
             Decision::Accept => match read(prompt.path()) {
-                Ok(text) if text.len() <= 4096 => (true, text),
+                Ok(text) if text.len() <= prompt.policy.limit() => (true, text),
                 _ => (false, "read failed".into()),
             },
             Decision::Decline | Decision::Cancel => (false, "denied".into()),

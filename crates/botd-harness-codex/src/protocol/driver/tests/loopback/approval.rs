@@ -234,3 +234,84 @@ async fn conflicting_answers_never_read_the_sample() {
         exercise(Scenario::Conflict(a, b)).await;
     }
 }
+
+#[cfg(feature = "local-codex")]
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn review_sends_only_the_approved_source_to_the_local_provider() {
+    use crate::protocol::driver::project::Project;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let isolation = Isolation::new(listener.local_addr().unwrap().port()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/lib.rs"), "original").unwrap();
+    let server = std::thread::spawn(move || read::serve_path(&listener, 3, "src/lib.rs"));
+    let mut profile = Profile::launch(Arc::new(Restricted::offline(ledger.clone(), isolation)))
+        .await
+        .unwrap();
+    profile.routes.owner.project = Some(Project::open(&root).unwrap());
+    let native = profile.create(THREAD, true).await.unwrap();
+    profile.start(&native, TURN, "Review source").await.unwrap();
+    timeout(Duration::from_secs(25), async {
+        assert!(matches!(
+            profile.next().await.unwrap(),
+            HarnessEvent::TurnStarted { .. }
+        ));
+        for (option, expected) in [("decline", "denied"), ("accept", "Sent to Codex once")] {
+            let HarnessEvent::RequestOpened {
+                request,
+                details:
+                    RequestDetails::Approval {
+                        summary,
+                        action: ApprovalAction::FileRead,
+                        ..
+                    },
+                ..
+            } = profile.next().await.unwrap()
+            else {
+                panic!("missing approval")
+            };
+            assert!(summary.contains("src/lib.rs"));
+            profile
+                .answer(
+                    THREAD,
+                    request,
+                    RequestAnswer::Choose {
+                        option: option.into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let HarnessEvent::Item {
+                outcome: Some(outcome),
+                ..
+            } = profile.next().await.unwrap()
+            else {
+                panic!("missing read result")
+            };
+            let Some(botd_harness::domain::ItemResult::Tool { output, .. }) = outcome.result else {
+                panic!("missing read output")
+            };
+            assert_eq!(output, json!([{"type":"inputText","text":expected}]));
+        }
+        loop {
+            match profile.next().await.unwrap() {
+                HarnessEvent::TurnEnded {
+                    outcome: TurnOutcome::Completed,
+                    ..
+                } => break,
+                HarnessEvent::Delta(_) | HarnessEvent::Item { .. } => {}
+                _ => panic!("unexpected review event"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    profile.retire().await;
+    server.join().unwrap();
+    assert_eq!(ledger.entries().unwrap().len(), 0);
+}

@@ -157,10 +157,13 @@ max_sessions = 1
         home.path().display()
     ));
     let mut child = botd(&home).arg("serve").spawn().unwrap();
-    let result = timeout(
-        Duration::from_secs(55),
-        conversation(&home, &mut child, restart),
-    )
+    let result = timeout(Duration::from_secs(55), async {
+        if profile == "codex-review" {
+            review(&home).await;
+        } else {
+            conversation(&home, &mut child, restart).await;
+        }
+    })
     .await;
     stop(&mut child).await;
     result.unwrap();
@@ -222,4 +225,150 @@ max_sessions = 1
         assert_eq!(register(&other, true).len(), 0);
     }
     assert_eq!(ledger.entries().unwrap().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn review_requires_trust_and_a_new_approval_for_each_read() {
+    exercise("codex-review", false).await;
+}
+
+async fn review(home: &Home) {
+    use botd_client::domain::ItemResult;
+    let socket = home.paths().path(Location::Socket);
+    while !socket.exists() {
+        sleep(Duration::from_millis(50)).await;
+    }
+    let project = home.path().join("review");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("private-project-marker"), "").unwrap();
+    let source = project.join("src/lib.rs");
+    std::fs::write(&source, "approved source").unwrap();
+    let client = Client::connect(ConnectOptions {
+        routes: vec![Route::Socket(socket)],
+        autostart: None,
+        name: "operator".into(),
+    })
+    .await
+    .unwrap();
+    for trusted in [false, true] {
+        if trusted {
+            let grant = botd(home)
+                .args(["project", "trust"])
+                .arg(&project)
+                .output()
+                .await
+                .unwrap();
+            assert!(grant.status.success());
+        }
+        let created = botd(home)
+            .args(["new", "--project"])
+            .arg(&project)
+            .arg("Review source")
+            .output()
+            .await
+            .unwrap();
+        assert!(created.status.success());
+        let id: ThreadId = String::from_utf8(created.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut transcript = client.subscribe_thread(id);
+        if trusted {
+            decide_reads(&client, id, &project, &source).await;
+        }
+        let view = transcript
+            .wait_for(|v| {
+                v.mirror
+                    .as_ref()
+                    .and_then(|m| m.stream.thread())
+                    .and_then(|t| t.turns().first())
+                    .is_some_and(|turn| turn.phase().is_terminal())
+            })
+            .await
+            .unwrap();
+        let state = view.mirror.as_ref().unwrap().stream.thread().unwrap();
+        if trusted {
+            assert_eq!(state.turns()[0].phase(), TurnPhase::Completed);
+            assert_eq!(state.requests().len(), 3);
+            let results: Vec<_> = state
+                .items()
+                .iter()
+                .filter_map(|i| {
+                    let ItemResult::Tool { output, is_error } = i.result()? else {
+                        return None;
+                    };
+                    Some((output[0]["text"].as_str().unwrap(), *is_error))
+                })
+                .collect();
+            assert_eq!(
+                results,
+                [
+                    ("denied", true),
+                    ("Sent to Codex once", false),
+                    ("read failed", true)
+                ]
+            );
+        } else {
+            assert_eq!(state.turns()[0].phase(), TurnPhase::Failed);
+            assert_eq!(state.requests().len(), 0);
+        }
+    }
+}
+
+async fn decide_reads(
+    client: &Client,
+    id: ThreadId,
+    project: &std::path::Path,
+    source: &std::path::Path,
+) {
+    use botd_client::domain::{ApprovalAction, RequestAnswer, RequestDetails};
+    let mut shell = client.subscribe_shell();
+    let mut previous = None;
+    for (index, option) in ["decline", "accept", "accept"].into_iter().enumerate() {
+        let view = shell
+            .wait_for(|v| {
+                v.mirror.as_ref().is_some_and(|m| {
+                    m.shell
+                        .decisions
+                        .first()
+                        .is_some_and(|d| d.thread == id && Some(d.request) != previous)
+                })
+            })
+            .await
+            .unwrap();
+        let decision = &view.mirror.as_ref().unwrap().shell.decisions[0];
+        let RequestDetails::Approval {
+            action: ApprovalAction::FileRead,
+            summary,
+            options,
+        } = &decision.details
+        else {
+            panic!("expected read approval")
+        };
+        assert!(summary.contains("src/lib.rs") && summary.contains("Codex"));
+        assert_eq!(options.len(), 3);
+        let request = decision.request;
+        drop(view);
+        if index == 2 {
+            std::fs::rename(source, project.join("prior.rs")).unwrap();
+            std::fs::write(source, "changed source").unwrap();
+        }
+        let answer = RequestAnswer::Choose {
+            option: option.into(),
+        };
+        let result = client
+            .thread_command(
+                id,
+                botd_client::command_id(),
+                ThreadCommand::AnswerRequest { request, answer },
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(result, CommandOutcome::Accepted { .. }),
+            "{result:?}"
+        );
+        previous = Some(request);
+    }
 }

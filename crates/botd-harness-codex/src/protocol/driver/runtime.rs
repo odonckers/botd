@@ -24,7 +24,7 @@ type Reply<T> = oneshot::Sender<Result<T>>;
 type Commands = mpsc::UnboundedSender<Command>;
 
 enum Command {
-    Open(ThreadId, Commands, Option<String>, Reply<Session>),
+    Open(ThreadId, Commands, super::OwnerSession, Reply<Session>),
     Ensure(EnsureThread, Reply<NativeThreadRef>),
     Start(TurnInput, Reply<()>),
     Interrupt(ThreadId, TurnId, Duration, Reply<()>),
@@ -136,6 +136,7 @@ impl Driver {
 
     pub(super) fn new(id: ProfileId, restriction: Arc<Restricted>) -> Self {
         let single = restriction.single_thread();
+        let reviews_source = restriction.account.reviews_source();
         let mut features = std::collections::BTreeSet::from([Feature::Interrupt]);
         if !restriction.account.ephemeral() {
             features.insert(Feature::Resume);
@@ -146,7 +147,11 @@ impl Driver {
             commands: Mutex::new(None),
             capabilities: HarnessCapabilities {
                 permission_modes: [PermissionMode::ApprovalRequired].into(),
-                enforcement: Enforcement::Native,
+                enforcement: if reviews_source {
+                    Enforcement::ClientBoundary
+                } else {
+                    Enforcement::Native
+                },
                 threads_per_session: if single {
                     ThreadsPerSession::One
                 } else {
@@ -202,6 +207,21 @@ impl HarnessDriver for Driver {
             } else {
                 None
             };
+            let owner = super::OwnerSession {
+                skill,
+                #[cfg(feature = "local-codex")]
+                project: if self.restriction.account.reviews_source() {
+                    if !r.trusted {
+                        return Err(HarnessError::Unsupported);
+                    }
+                    Some(
+                        super::project::Project::open(&r.cwd)
+                            .map_err(|_| HarnessError::Unsupported)?,
+                    )
+                } else {
+                    None
+                },
+            };
             let mut pool = self.commands.lock().await;
             let commands = if let Some(sender) = pool.as_ref().filter(|s| !s.is_closed()) {
                 sender.clone()
@@ -216,7 +236,7 @@ impl HarnessDriver for Driver {
             };
             let (tx, rx) = oneshot::channel();
             commands
-                .send(Command::Open(r.thread, commands.clone(), skill, tx))
+                .send(Command::Open(r.thread, commands.clone(), owner, tx))
                 .map_err(|_| HarnessError::SessionStopped)?;
             rx.await.map_err(|_| HarnessError::SessionStopped)?
         })
@@ -369,13 +389,13 @@ async fn run(mut profile: Profile, mut commands: mpsc::UnboundedReceiver<Command
             } => match command { Some(command) => command, None => break },
         };
         match command {
-            Command::Open(id, sender, skill, reply) => {
+            Command::Open(id, sender, owner, reply) => {
                 if profile.restriction.single_thread() && !sessions.is_empty() {
                     let _ = reply.send(Err(HarnessError::ThreadInUse));
                 } else if let std::collections::hash_map::Entry::Vacant(slot) = sessions.entry(id) {
                     let (sink, events) = mpsc::channel(SESSION_EVENT_BUFFER);
                     slot.insert(sink);
-                    profile.routes.owner_skill = skill;
+                    profile.routes.owner = owner;
                     let runtime = Box::new(Runtime {
                         thread: id,
                         commands: sender,

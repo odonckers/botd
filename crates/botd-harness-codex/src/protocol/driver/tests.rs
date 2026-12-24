@@ -78,7 +78,12 @@ mod loopback;
 #[test]
 fn denied_read_records_only_the_local_result() {
     let mut routes = running();
-    routes.expected_read = Some(("call".into(), false, "denied".into()));
+    routes.expected_read = Some(approval::ReadResult {
+        id: "call".into(),
+        path: "sample".into(),
+        success: false,
+        text: "denied".into(),
+    });
     let frame = json!({"method":"item/completed","params":{
         "threadId":"first","turnId":"active",
         "item":{"type":"dynamicToolCall","id":"call","tool":"botd_read",

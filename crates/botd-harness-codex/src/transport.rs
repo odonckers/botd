@@ -10,7 +10,7 @@ use tokio::time::timeout;
 
 mod fixture;
 mod payload;
-pub(crate) use fixture::{Decision, Incoming, Prompt};
+pub(crate) use fixture::{Decision, Incoming, Prompt, ReadPolicy};
 use payload::Payload;
 
 const MAX_FRAME: usize = 4 * 1024 * 1024;
@@ -66,7 +66,7 @@ enum Mode<'a> {
     Ordinary,
     Commands,
     Interrupt,
-    Fixture(&'a str, &'a str),
+    Read(&'a str, &'a str, ReadPolicy),
     Pending,
 }
 
@@ -137,10 +137,10 @@ impl Session {
                     (Mode::Commands, false) | (Mode::Interrupt, true)
                 ) && method == "item/commandExecution/requestApproval" => {}
             Frame::Request { .. } if !self.waiting => {
-                let Mode::Fixture(thread, turn) = context else {
+                let Mode::Read(thread, turn, policy) = context else {
                     return Err(invalid());
                 };
-                return self.callbacks.begin(&line, thread, turn);
+                return self.callbacks.begin(&line, thread, turn, policy);
             }
             _ => return Err(invalid()),
         }
@@ -264,7 +264,7 @@ impl Transport {
         self.write(session, reply).await
     }
 
-    pub(crate) async fn answer_fixture(
+    pub(crate) async fn answer_read(
         &mut self,
         prompt: Prompt,
         decision: Decision,

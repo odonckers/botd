@@ -1,4 +1,4 @@
-//! Explicit single-owner text sessions. A configured profile must not turn
+//! Explicit single-owner sessions. A configured profile must not turn
 //! into a shared plan login just because a TCP listener was enabled.
 use super::{Config, HarnessDriver, ProcessLedger, Profile, executable, home};
 use botd_client::domain::ModelId;
@@ -11,11 +11,12 @@ pub(super) fn local(
     config: &Config,
     configured: &BTreeSet<String>,
 ) -> Result<Arc<dyn HarnessDriver>, String> {
-    use botd_harness_codex::LocalHistory;
-    let history = match name {
-        "codex" => LocalHistory::Ephemeral,
-        "codex-history" => LocalHistory::Retain,
-        _ => return Err("use the codex or codex-history profile for local Codex".into()),
+    use botd_harness_codex::LocalProfile;
+    let mode = match name {
+        "codex" => LocalProfile::Ephemeral,
+        "codex-history" => LocalProfile::Retain,
+        "codex-review" => LocalProfile::Review,
+        _ => return Err("use codex, codex-history or codex-review for local Codex".into()),
     };
     if !configured.contains(name) || !config.server.listen.is_empty() {
         return Err(
@@ -59,7 +60,7 @@ pub(super) fn local(
         user.into(),
         dir,
         ModelId(model.to_owned()),
-        history,
+        mode,
     )
     .map_err(|_| "could not initialize the local Codex profile".into())
 }

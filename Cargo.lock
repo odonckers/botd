@@ -349,6 +349,7 @@ name = "botd-harness-codex"
 version = "0.2.0"
 dependencies = [
  "botd-harness",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

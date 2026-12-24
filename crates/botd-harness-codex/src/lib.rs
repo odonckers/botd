@@ -33,4 +33,4 @@ pub use protocol::driver::offline::Fixture;
 pub use protocol::driver::owner::owner_check;
 
 #[cfg(feature = "local-codex")]
-pub use protocol::driver::local::{LocalHistory, local_driver};
+pub use protocol::driver::local::{LocalProfile, local_driver};

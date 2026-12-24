@@ -6,7 +6,12 @@ async fn open(commands: &Commands, thread: ThreadId) -> Session {
     let (tx, rx) = oneshot::channel();
     assert!(
         commands
-            .send(Command::Open(thread, commands.clone(), None, tx))
+            .send(Command::Open(
+                thread,
+                commands.clone(),
+                super::super::OwnerSession::default(),
+                tx
+            ))
             .is_ok()
     );
     rx.await.unwrap().unwrap()
