@@ -1,0 +1,35 @@
+namespace engine
+
+fn waiting() -> Vec<str> {
+    let events: Vec<str> = [
+        r#"{"type":"thread_created","title":"Lab","profile":"local","model":{"model":"lab"},"permission_mode":"approval_required"}"#,
+        r#"{"type":"turn_queued","turn":"00000000-0000-4000-8000-000000000002","item":"00000000-0000-4000-8000-000000000003","message":{"text":"test"}}"#,
+        r#"{"type":"turn_starting","turn":"00000000-0000-4000-8000-000000000002","profile":"local"}"#,
+        r#"{"type":"turn_running","turn":"00000000-0000-4000-8000-000000000002"}"#,
+        r#"{"type":"request_opened","turn":"00000000-0000-4000-8000-000000000002","request":"00000000-0000-4000-8000-000000000004","details":{"kind":"approval","action":"tool","summary":"Check","options":[{"id":"once","label":"Once"},{"id":"no","label":"No"}]}}"#
+    ]
+    envelopes(events, 0)
+}
+
+fn envelopes(events: Vec<str>, start: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    for i in 0..events.len() {
+        let n = start + i + 1
+        rows.push("{\"sequence\":$n,\"version\":$n,\"schema_version\":4,\"stream\":\"thread:00000000-0000-4000-8000-000000000001\",\"payload\":${events[i]}}")
+    }
+    rows
+}
+
+fn answer(choice: str) -> str {
+    "{\"method\":\"thread_command\",\"thread\":\"00000000-0000-4000-8000-000000000001\",\"command_id\":\"00000000-0000-4000-8000-000000000005\",\"command\":{\"type\":\"answer_request\",\"request\":\"00000000-0000-4000-8000-000000000004\",\"answer\":{\"kind\":\"choose\",\"option\":\"$choice\"}}}"
+}
+
+test "restart preserves denial and emits no second effect" {
+    let history = waiting()
+    history.push(envelopes([r#"{"type":"request_resolved","turn":"00000000-0000-4000-8000-000000000002","request":"00000000-0000-4000-8000-000000000004","resolution":{"kind":"answered","answer":{"kind":"choose","option":"no"}}}"#], 5)[0].clone())
+    let state = restore(history)?
+    let stale = state.plan(answer("once"))?
+    assert stale.rows.is_empty()
+    assert stale.rejection == r#"{"type":"request_not_open","request":"00000000-0000-4000-8000-000000000004"}"#
+    assert state.plan(answer("no"))?.rows.is_empty()
+}

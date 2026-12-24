@@ -1,0 +1,80 @@
+namespace engine
+
+// The fixture has flat tasks. A failed or cancelled predecessor is not done.
+fn Log.ready(log: Log, task: str, finishing: bool) -> bool {
+    for link in log.orders {
+        if link.task != task || (!finishing && link.kind == "finish_after") { continue }
+        let done = false
+        for other in log.tasks {
+            if other.id == link.after && other.phase == "done" { done = true }
+        }
+        if !done { return false }
+    }
+    true
+}
+
+fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
+    match kind {
+        "bot_registered" | "bot_described" | "standing_thread_opened" | "bot_removed" => return,
+        "task_submitted" => {
+            let id = canonical(event.field("task")?.as_str()?)
+            for task in log.tasks { expect(task.id != id, "duplicate task")? }
+            proof.titles.insert(id.clone(), event.str_or("title", "")?)
+            log.tasks.push(Task { bot: bot.clone(), id })
+            return
+        },
+        _ => {}
+    }
+    let id = canonical(event.field("task")?.as_str()?)
+    let index = log.tasks.len()
+    for i in 0..log.tasks.len() {
+        if log.tasks[i].id == id && log.tasks[i].bot == bot { index = i }
+    }
+    expect(index < log.tasks.len(), "unknown task or bot")?
+    let phase = log.tasks[index].phase.clone()
+    expect(phase == "queued" || phase == "working", "task already closed")?
+    match kind {
+        "task_ordered" => {
+            let after = canonical(event.field("after")?.as_str()?)
+            let order = event.field("kind")?.as_str()?
+            expect(order == "start_after" || order == "finish_after", "unknown task order")?
+            let found = false
+            for task in log.tasks {
+                if task.id == after && task.bot == bot && after != id { found = true }
+            }
+            expect(found, "invalid predecessor")?
+            log.orders.push(Order { task: id, after, kind: order })
+        },
+        "task_started" => {
+            expect(phase == "queued", "duplicate start")?
+            log.tasks[index].phase = "working"
+        },
+        "task_cancelled" => { log.tasks[index].phase = "cancelled" },
+        "task_finished" => {
+            let result = event.field("outcome")?.field("result")?.as_str()?
+            expect(result == "failed" || (result == "done" && log.ready(id, true)), "invalid task result")?
+            log.tasks[index].phase = result
+        },
+        "worker_started" => {
+            expect(log.ready(id, false), "task waiting on predecessor")?
+            let parent = canonical(event.field("parent")?.as_str()?)
+            let worker = canonical(event.field("thread")?.as_str()?)
+            let turn = canonical(event.field("first")?.field("turn")?.as_str()?)
+            expect((log.routes.get("thread:$parent") ?? "") == bot, "wrong parent")?
+            expect(!log.routes.contains("thread:$worker"), "worker thread already exists")?
+            for d in mut log.decisions {
+                if d.status == "approved" && d.task == id && d.thread == "thread:$parent" && d.tool == "start_worker" {
+                    if minted(d.id, "worker")? == worker && minted(d.id, "turn")? == turn {
+                        proof.dispatch(d.id, worker, event.field("first")?)?
+                        d.status = "dispatched"
+                        d.worker = worker.clone()
+                        d.turn = turn.clone()
+                        return
+                    }
+                }
+            }
+            fail Invalid { reason: "worker without unused grant" }
+        },
+        _ => fail Invalid { reason: "unsupported bot event" }
+    }
+}

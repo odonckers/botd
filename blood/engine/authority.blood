@@ -1,0 +1,90 @@
+namespace engine
+
+// UUID spelling must not create a second identity. Other opaque keys
+// (including host labels and option IDs) are compared byte for byte.
+fn canonical(id: str) -> str {
+    let parsed: Option<std.Uuid> = try std.Uuid.parse(id)
+    if parsed is .Some(uuid) { uuid.text() } else { id.clone() }
+}
+
+fn stream_key(raw: str) -> str fails { Invalid } {
+    let parts = raw.split(":")
+    expect(parts.len() == 2, "invalid stream")?
+    expect(!parts[1].is_empty(), "empty stream id")?
+    "${parts[0]}:${canonical(parts[1])}"
+}
+
+// Cursor.field returns the first occurrence. Reject ambiguity before looking up
+// any field, including differently escaped spellings of the same key.
+fn unique_fields(value: std.json.Cursor) fails { Invalid, std.json.Bad } {
+    let input = value
+    match value.kind()? {
+        .Object => {
+            let seen = Set.new<str>()
+            loop {
+                let .Some(field) = input.next_field()? else { break }
+                expect(seen.insert(field.key_str()?), "duplicate JSON key")?
+                unique_fields(field.value)?
+            }
+        },
+        .Array => {
+            loop {
+                let .Some(child) = input.next_elem()? else { break }
+                unique_fields(child)?
+            }
+        },
+        _ => {}
+    }
+}
+
+// Scratch data belongs to a single log. Do not copy prompt text to the report.
+struct Evidence {
+    titles: Map<str,str> = Map.new<str,str>()
+    prompts: Map<str,str> = Map.new<str,str>()
+    workers: Map<str,str> = Map.new<str,str>()
+    turns: Set<str> = Set.new<str>()
+    items: Set<str> = Set.new<str>()
+    queued: Set<str> = Set.new<str>()
+}
+
+fn Evidence.hold(mut proof: Evidence, event: std.json.Cursor, d: Decision) fails { Invalid, std.json.Bad } {
+    let args = event.field("gate")?.field("arguments")?
+    let task = canonical(args.field("task")?.as_str()?)
+    let prompt = args.field("prompt")?.as_str()?
+    expect(task == d.task && !prompt.trim().is_empty(), "gate task or prompt mismatch")?
+    expect(args.opt_str("preset")?.is_none(), "preset worker is outside the fixture")?
+    let .Some(title) = proof.titles.lookup(task) else { fail Invalid { reason: "unknown gate task" } }
+    let question = event.field("question")?.as_str()?
+    expect(question == "Start a worker thread for task $task ($title):\n\n$prompt", "gate question mismatch")?
+    expect(!proof.prompts.contains(d.id), "duplicate worker gate")?
+    proof.prompts.insert(d.id.clone(), prompt)
+}
+
+fn Evidence.message(proof: Evidence, id: str, event: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    let .Some(prompt) = proof.prompts.lookup(id) else { fail Invalid { reason: "worker missing gate" } }
+    expect(event.field("message")?.field("text")?.as_str()? == prompt, "different worker prompt")?
+    expect(canonical(event.field("item")?.as_str()?) == minted(id, "prompt")?, "different worker item")?
+    expect(canonical(event.field("turn")?.as_str()?) == minted(id, "turn")?, "different first turn")?
+}
+
+fn Evidence.dispatch(mut proof: Evidence, id: str, worker: str, first: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    proof.message(id, first)?
+    let stream = "thread:$worker"
+    expect(!proof.workers.contains(stream), "worker already dispatched")?
+    expect(proof.turns.insert(canonical(first.field("turn")?.as_str()?)), "turn already dispatched")?
+    proof.workers.insert(stream, id.clone())
+}
+
+fn Evidence.first_turn(mut proof: Evidence, thread: str, event: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    if proof.queued.contains(thread) { return }
+    if proof.workers.lookup(thread) is .Some(id) {
+        proof.message(id, event)?
+        let _ = proof.queued.insert(thread.clone())
+    }
+}
+
+// Rust stores user prompts and harness output together for the thread lifetime.
+fn Evidence.consume_item(mut proof: Evidence, thread: str, event: std.json.Cursor) fails { Invalid, std.json.Bad } {
+    let item = canonical(event.field("item")?.as_str()?)
+    expect(!item.is_empty() && proof.items.insert("$thread:$item"), "invalid or duplicate thread item")?
+}
