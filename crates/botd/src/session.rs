@@ -35,6 +35,10 @@ pub struct New {
     /// The session's title. Defaults to the start of the prompt.
     #[arg(long)]
     title: Option<String>,
+    /// Use profile/model for this session only. A different profile or model
+    /// starts without default model options. Requires an operator.
+    #[arg(long, value_name = "PROFILE/MODEL")]
+    model: Option<botd_client::SessionModel>,
     /// The first message. Read from standard input when it is not a
     /// terminal and no words are given.
     prompt: Vec<String>,
@@ -327,6 +331,9 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
         Err(e) => return fail(e).0,
     };
     run_configured(flags, async move |client, paths, config| {
+        if args.model.is_some() && client.role() != Role::Operator {
+            return Err(fail("--model requires an operator"));
+        }
         if client.role() == Role::Agent {
             return crate::agent_session::new(&client, &root, args.title, prompt).await;
         }
@@ -339,10 +346,15 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
             }))
             .await
             .map_err(fail)?;
-        let profile = info
-            .defaults
-            .profile
-            .ok_or_else(|| fail("the server has no profile to run a session on"))?;
+        let (profile, model) = if let Some(choice) = args.model {
+            choice.resolve(&info).map_err(fail)?
+        } else {
+            let profile = info
+                .defaults
+                .profile
+                .ok_or_else(|| fail("the server has no profile to run a session on"))?;
+            (profile, info.defaults.model)
+        };
         let shell = shell(&client).await?;
         let project = ensure_project(&client, &shell, &root).await?;
         let thread = ThreadId::from_uuid(new_id());
@@ -355,7 +367,7 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
                 project,
                 title,
                 profile,
-                model: info.defaults.model.clone(),
+                model,
                 permission_mode: info.defaults.permission_mode,
                 tools: botd_client::domain::Tools::all(),
                 origin: botd_client::domain::ThreadOrigin::Session,

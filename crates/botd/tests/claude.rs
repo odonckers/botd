@@ -540,11 +540,7 @@ async fn a_quick_ask_here_runs_in_this_folder_and_may_read_it() {
     server.stop();
 }
 
-/// What an agent runs from inside its harness process: `botd log` as the
-/// session it serves, and the things it must not be able to do. The
-/// answers go to `agent/<pid>.*` files.
-fn agent_reads(home: &Home) -> String {
-    let dir = home.path().join("agent");
+fn agent_environment(home: &Home) -> String {
     let mut exports = String::new();
     for (name, value) in home.vars() {
         exports.push_str("export ");
@@ -553,6 +549,15 @@ fn agent_reads(home: &Home) -> String {
         exports.push_str(&value.display().to_string());
         exports.push_str("'\n");
     }
+    exports
+}
+
+/// What an agent runs from inside its harness process: `botd log` as the
+/// session it serves, and the things it must not be able to do. The
+/// answers go to `agent/<pid>.*` files.
+fn agent_reads(home: &Home) -> String {
+    let dir = home.path().join("agent");
+    let exports = agent_environment(home);
     let bot = env!("CARGO_BIN_EXE_botd");
     let run = |name: &str, args: &str| {
         format!(
@@ -669,4 +674,54 @@ async fn an_agent_reads_only_the_log_of_its_own_session() {
     assert!(output.status.success(), "{err}");
     assert_eq!(out.lines().nth(1), Some("2"), "{out}");
     let _ = server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_cannot_choose_a_different_model_when_opening_a_session() {
+    let home = Home::with_claude_running(|home| {
+        let exports = agent_environment(home);
+        let bot = env!("CARGO_BIN_EXE_botd");
+        let result = home.path().join("model-choice");
+        format!(
+            "{exports}'{bot}' new --model claude/different hello </dev/null >'{path}' 2>&1\necho $? >'{path}.status'\n",
+            path = result.display()
+        )
+    });
+    let server = home.serve(&[]).await;
+    server.settled(home.new_session("first")).await;
+    let output = std::fs::read_to_string(home.path().join("model-choice")).unwrap();
+    let status = std::fs::read_to_string(home.path().join("model-choice.status")).unwrap();
+    server.stop();
+    assert_ne!(status.trim(), "0");
+    assert!(output.contains("--model requires an operator"), "{output}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn selecting_another_profile_passes_the_model_to_its_process() {
+    let home = Home::with_claude();
+    home.write_config(
+        "[threads]\ndefault_model='claude/claude-opus-5-5'\ndefault_model_options={effort='low'}\n\
+        [profiles.work]\nharness='claude'\nbinary='claude'\nenv={FIXTURE_PROFILE='work'}\n",
+    );
+    let server = home.serve(&[]).await;
+    let new = home.bot(&["new", "--model", "work/claude-opus-5-5", "hello"]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    let id = text(&new).0.trim().to_owned();
+    let replies = server.settled(id.parse().unwrap()).await;
+    let info = home.bot(&["sessions", "--inspect", &id]);
+    server.stop();
+    assert_eq!(replies, [REPLY]);
+    assert_eq!(set(&home.env(), "FIXTURE_PROFILE").as_deref(), Some("work"));
+    assert!(
+        home.args()
+            .windows(2)
+            .any(|w| w == ["--model", "claude-opus-5-5"])
+    );
+    assert!(info.status.success(), "{}", text(&info).1);
+    let data: Value = serde_json::from_slice(&info.stdout).unwrap();
+    assert_eq!(data["recorded"]["profile"], "work");
+    assert_eq!(
+        data["recorded"]["model"],
+        serde_json::json!({"model":"claude-opus-5-5"})
+    );
 }
