@@ -66,7 +66,7 @@ const product = products[index];
         <h2 set:html={product.title} />
         <p>{product.copy}</p>
         <div class="controls">
-          <button id="run" aria-describedby="demo status">
+          <button id="run" hidden aria-describedby="demo status">
             {product.action}<span aria-hidden="true">→</span>
           </button>
         </div>
@@ -200,7 +200,7 @@ p {
 #run span {
   margin-left: 12px;
 }
-#pause[hidden] { display: none; }
+#run[hidden], #pause[hidden] { display: none; }
 #pause {
   display: flex;
   align-items: center;

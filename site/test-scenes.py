@@ -73,6 +73,21 @@ def pixels(page):
     return page.locator("highlands-scene canvas").evaluate("c => c.toDataURL()")
 
 
+def check_fallback(browser):
+    for javascript in (False, True):
+        page = browser.new_page(java_script_enabled=javascript, service_workers="block")
+        page.route("**/*", serve)
+        if javascript:
+            page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null")
+        page.goto(f"{origin}/pulse")
+        assert page.locator("botd-relay #run").is_hidden()
+        assert page.locator("botd-relay #pause").is_hidden()
+        assert page.locator("highlands-scene img").is_visible()
+        assert page.locator("botd-relay .guide a").get_attribute("href") == "/clients#try-pulse"
+        page.close()
+    print("PASS static fallback without JavaScript or canvas", flush=True)
+
+
 def check(page):
     page.route("**/*", serve)
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -105,7 +120,7 @@ def check(page):
     page.goto(origin)
     ready(page, "botd")
     page.locator("#pause").click()
-    page.locator('nav a[href="/pulse"]').click()
+    page.locator('botd-relay nav a[href="/pulse"]').click()
     ready(page, "Pulse")
     assert page.locator("#pause").inner_text() == "Resume motion"
     page.locator(".guide a").click()
@@ -115,7 +130,7 @@ def check(page):
     assert page.locator("#pause").inner_text() == "Resume motion"
     page.go_back()
     page.wait_for_selector("botd-relay #run")
-    page.locator('nav a[href="/oxi"]').click()
+    page.locator('botd-relay nav a[href="/oxi"]').click()
     ready(page, "Oxi")
     page.locator("#pause").click()
     before = pixels(page)
@@ -149,5 +164,6 @@ def check(page):
 if __name__ == "__main__":
     with sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=which("chromium"))
+        check_fallback(browser)
         check(browser.new_page(service_workers="block"))
         browser.close()

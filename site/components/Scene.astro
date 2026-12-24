@@ -152,6 +152,7 @@ const relay = name === "botd";
         sync();
         this.setAttribute("data-ready", "");
         pause.hidden = false;
+        if (run) run.hidden = false;
       });
     }
 
