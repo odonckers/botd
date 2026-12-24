@@ -2,7 +2,7 @@
 const { home = false } = Astro.props;
 ---
 <a href={home ? "/basics" : "/"} aria-label={home ? "botd guides" : "botd home"}>
-  <span><img src="/highlands/header.png" width="192" height="192" alt="" /></span>
+  <span><img src="/highlands/header.png" width="627" height="627" alt="" /></span>
 </a>
 <style>
   a {
@@ -32,7 +32,7 @@ const { home = false } = Astro.props;
     height: 100%;
     transform: scale(1.66);
   }
-  /* Cover only the two rows of the wink. The artwork itself never moves. */
+  /* Lighten the wink in two steps. The surrounding ivory is already lighter. */
   @media (prefers-reduced-motion: no-preference) {
     span::after {
       content: "";
@@ -40,12 +40,13 @@ const { home = false } = Astro.props;
       left: 18px;
       top: 20px;
       width: 8px;
-      height: var(--relay-lid, 0px);
-      background: #fff5eb;
+      height: calc(var(--relay-lid, 0px) * 1.4);
+      background: #f6e3d9;
+      mix-blend-mode: lighten;
     }
   }
   @media (max-width: 760px) {
-    span::after { left: 14px; top: 17px; width: 7px; }
+    span::after { left: 14px; top: 16px; width: 7px; height: var(--relay-lid, 0px); }
     a { width: 82px; }
   }
 </style>

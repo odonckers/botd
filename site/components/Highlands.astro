@@ -85,6 +85,7 @@ const scene = scenes[route];
       const guide = this.querySelector("footer a")!;
       let mode = 0, playing = !motion.matches, elapsed = 200, last = performance.now(), request = 0;
 
+      let awaitingApproval = false;
       let lid = 0;
       const draw = () => {
         const t = (elapsed % 8000) / 8000;
@@ -97,13 +98,18 @@ const scene = scenes[route];
           lid = rows;
         }
         const stage = t < .38 ? 0 : t < .58 ? 1 : t < .96 ? 2 : 3;
-        const next = products[mode].stages[stage];
+        const next = awaitingApproval ? "Waiting for approval" : products[mode].stages[stage];
         if (status.textContent !== next) status.textContent = next;
       };
 
       function tick(now: number) {
         elapsed += Math.min(60, now - last);
         last = now;
+        if (mode === 2 && elapsed >= 7900) {
+          elapsed = 7900;
+          play(false);
+          return;
+        }
         if (mode === 1 && elapsed >= 4400) {
           elapsed = 4400;
           play(false);
@@ -135,15 +141,30 @@ const scene = scenes[route];
           run.firstChild!.textContent = product.action;
           guide.textContent = product.guide;
           guide.setAttribute("href", product.url);
+          awaitingApproval = i === 2;
+          pause.hidden = awaitingApproval;
+          if (awaitingApproval) {
+            elapsed = 4400;
+            play(false);
+            return;
+          }
           elapsed = playing ? 200 : i === 1 ? 3900 : 7900;
           draw();
         };
       });
       pause.onclick = () => {
-        if (mode === 1 && elapsed >= 4400) elapsed = 0;
+        if (awaitingApproval) return;
+        if ((mode === 1 && elapsed >= 4400) || (mode === 2 && elapsed >= 7900)) elapsed = 0;
         play(!playing);
       };
       run.onclick = () => {
+        if (mode === 2) {
+          awaitingApproval = false;
+          pause.hidden = false;
+          elapsed = motion.matches ? 7900 : 0;
+          play(!motion.matches);
+          return;
+        }
         if (motion.matches && !playing) {
           elapsed = elapsed < 3000 ? 3900 : mode === 1 ? 300 : elapsed < 5500 ? 7900 : 300;
           draw();
@@ -302,6 +323,7 @@ p {
 #run span {
   margin-left: 12px;
 }
+#pause[hidden] { display: none; }
 #pause {
   display: flex;
   align-items: center;
