@@ -141,7 +141,12 @@ async fn history_profile_recovers_the_same_native_thread_after_restart() {
 async fn exercise(profile: &str, restart: bool) {
     let home = Home::new();
     let cli = home.path().join("codex");
-    std::fs::write(&cli, include_str!("support/codex-owner.sh")).unwrap();
+    let script = if profile == "codex-chat" {
+        chat::script()
+    } else {
+        include_str!("support/codex-owner.sh").to_owned()
+    };
+    std::fs::write(&cli, script).unwrap();
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
     // The scripted CLI accepts only gpt-5.4 on both start and resume.
     let default = if restart { "other" } else { "gpt-5.4" };
@@ -165,7 +170,9 @@ max_sessions = 1
     ));
     let mut child = botd(&home).arg("serve").spawn().unwrap();
     let result = timeout(Duration::from_secs(55), async {
-        if matches!(
+        if profile == "codex-chat" {
+            chat::run(&home).await;
+        } else if matches!(
             profile,
             "codex-review" | "codex-create" | "codex-edit" | "codex-check"
         ) {
@@ -221,6 +228,7 @@ max_sessions = 1
     let drivers = register(&base, true);
     assert_eq!(drivers.len(), 1);
     assert!(!drivers[0].accepts_bot_sessions());
+    assert!(drivers[0].requires_direct_owner());
     assert_eq!(register(&base, false).len(), 0);
     for other in [
         base.replace("/bin/sh", "codex"),
@@ -543,3 +551,6 @@ fn verify_edit_proposal(project: &std::path::Path, index: usize, summary: &str) 
         std::fs::write(path, "concurrent work").unwrap();
     }
 }
+
+#[path = "support/codex-chat.rs"]
+mod chat;

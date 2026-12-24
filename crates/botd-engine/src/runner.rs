@@ -47,6 +47,8 @@ use crate::sessions::Slot;
 use crate::steps::{self, ModelWait, WaitEnd, Whose};
 use crate::tools::ToolGrant;
 
+mod owner;
+
 /// Harness calls carried out in order.
 pub(crate) enum Job {
     StartTurn {
@@ -169,8 +171,8 @@ struct Place {
     tools: Tools,
     /// Whether the user trusts the thread's project.
     trusted: bool,
-    /// Whether the thread belongs to a bot, and so gets the agent tool
-    /// endpoint.
+    /// Whether the thread belongs to a bot. Direct owner profiles never
+    /// receive the agent tool endpoint, even on a standing thread.
     bot: bool,
 }
 
@@ -378,9 +380,20 @@ impl Runner {
         let step = if self.interrupted == Some(turn) {
             Step::Done(Err("interrupted before the harness got the turn".to_owned()))
         } else {
-            let whose = Whose::new(self.thread, role, effect.origin.clone());
-            self.try_start(profile, role, whose, input, native, interrupts)
-                .await
+            // Check before claiming an idle session, priming memory or opening
+            // a child. A refused delivery cannot evict the owner's chat.
+            match self.admit(profile, role, turn, interrupts).await {
+                Step::Done(Err(reason)) => {
+                    self.report(effect, Done::Started(Err(reason))).await;
+                    return;
+                }
+                Step::Cut(next) => Step::Cut(next),
+                Step::Done(Ok(())) => {
+                    let whose = Whose::new(self.thread, role, effect.origin.clone());
+                    self.try_start(profile, role, whose, input, native, interrupts)
+                        .await
+                }
+            }
         };
         let (result, next) = match step {
             Step::Done(result) => (result, None),
@@ -605,7 +618,7 @@ impl Runner {
         let slot = self.shared.sessions.acquire(profile).await;
         // A bot's thread may call the agent tool endpoint, with a token of
         // its own that works for as long as this session is open.
-        let grant = (bot && self.shared.tool_endpoint.is_some())
+        let grant = (bot && !driver.requires_direct_owner() && self.shared.tool_endpoint.is_some())
             .then(|| self.shared.tokens.grant(self.thread));
         let tools_endpoint =
             self.shared
@@ -618,8 +631,16 @@ impl Runner {
                 });
         let started = steps::session_opened(whose, profile, &cwd);
         let decl = whose.bot().and_then(|bot| self.shared.bots.decl(bot));
+        let skill = if driver.requires_direct_owner() && (bot || whose.bot().is_some()) {
+            let bot = decl
+                .as_ref()
+                .ok_or("missing bot declaration for owner chat")?;
+            owner::chat_skill(bot)
+        } else {
+            crate::skill::botd(decl.as_ref(), whose.is_worker())
+        };
         let open = driver.open_session(OpenSession {
-            skills: vec![crate::skill::botd(decl.as_ref(), whose.is_worker())],
+            skills: vec![skill],
             cwd,
             trusted,
             thread: self.thread,

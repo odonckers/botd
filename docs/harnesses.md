@@ -370,7 +370,32 @@ Start `target/debug/botd serve` and check `target/debug/botd status` in a second
 
 Set a default model for the local profile. To choose another for a new conversation, run `botd new --model codex/gpt-5.4 "Explain this error"` or use the [botui model picker](./clients.md#choose-a-model-for-a-new-session). Substitute your enabled profile name and a model your account can use. The adapter checks that Codex confirms the requested model before sending the prompt. The choice stays fixed for the thread, including when resuming native history. Model options and mid-thread switches are unsupported.
 
-The CLI works in a temporary directory, outside the selected project. The local profile excludes bots, project commands and external tools. You can interrupt a turn and reconnect a client to the running session. With the configuration above, botd keeps its transcript and the native Codex thread ends when the session closes. Start a fresh thread after a daemon restart.
+The CLI works in a temporary directory, outside the selected project. The default local profile excludes bots, project commands and external tools. You can interrupt a turn and reconnect a client to the running session. With the configuration above, botd keeps its transcript and the native Codex thread ends when the session closes. Start a fresh thread after a daemon restart.
+
+### Talk directly to a standing bot
+
+The experimental `codex-chat` profile accepts direct messages from the owner on the local Unix socket. Each turn checks the recorded sender before opening or reusing a session. The profile can also serve a plain session. It cannot run workers, take inbox deliveries, handle tasks submitted with `botd run` or call agent tools. Use a separate test configuration with no queued work. If you accidentally submit a task, the first delivery fails and the task stays pending. Cancel it with `botd task <id> --cancel`. Changing a bot's profile can replace its standing thread.
+
+Keep the server, memory and Claude settings from the Codex example. Replace the threads and Codex sections with the following settings.
+
+```toml
+[threads]
+default_model = "codex-chat/gpt-5.4"
+permission_mode = "approval_required"
+
+[profiles.codex]
+enabled = false
+
+[profiles.codex-chat]
+harness = "codex"
+binary = "/absolute/path/to/codex"
+home = "~/.codex"
+max_sessions = 1
+```
+
+Restart botd. Run `botd bots` and find the standing thread ID of a bot using this profile, such as chief in a new installation. Open `botui attach --thread <id>` and send a message. The CLI stays in a temporary directory without project tools or an agent token.
+
+The bot's soul and instructions go to Codex with the message. With memory off, botd retains the transcript locally and starts a fresh CLI context when the old session ends. To test durable recall, start `botd-mem serve` under the same OS account, set `server = "botd-mem"` in the memory section and restart botd. Memory can include private information. Enable it only if you intend to send the selected memories to Codex. Use [botd memory](./commands.md#botd-memory) to inspect stored episodes.
 
 ### Keep a Codex conversation across restarts
 

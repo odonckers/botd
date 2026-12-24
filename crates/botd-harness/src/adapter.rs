@@ -39,6 +39,13 @@ pub trait HarnessDriver: Send + Sync {
         true
     }
 
+    /// Require a fresh message directly from the daemon's local owner
+    /// on every turn, even when reusing a live session. No worker or
+    /// delegated delivery may run, and no agent token may be issued.
+    fn requires_direct_owner(&self) -> bool {
+        false
+    }
+
     /// Starts a native process or connection.
     ///
     /// Bounded by the engine's call deadline, like the session calls (see

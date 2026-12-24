@@ -93,6 +93,17 @@ impl Actor {
             };
         }
         if tried > 0 {
+            // A direct-owner profile will refuse every inbox turn. Preserve
+            // the pending item for cancellation or a change of profile, but
+            // avoid recording the same failed delivery on every wake.
+            if self
+                .shared
+                .drivers
+                .get(thread.profile())
+                .is_some_and(|driver| driver.requires_direct_owner())
+            {
+                return Ok(false);
+            }
             let now = Instant::now();
             if let Some(at) = self.redelivery.not_before.filter(|at| *at > now) {
                 self.wake_at(at);

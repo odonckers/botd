@@ -175,7 +175,20 @@ impl HarnessDriver for Driver {
         &self.capabilities
     }
     fn accepts_bot_sessions(&self) -> bool {
+        #[cfg(feature = "local-codex")]
+        if matches!(
+            self.restriction.account,
+            super::AccountMode::Local {
+                mode: super::local::LocalProfile::Chat,
+                ..
+            }
+        ) {
+            return true;
+        }
         !self.restriction.account.signed_in()
+    }
+    fn requires_direct_owner(&self) -> bool {
+        self.restriction.account.signed_in()
     }
     fn probe(&self) -> BoxFuture<'_, Probe> {
         Box::pin(async move {
