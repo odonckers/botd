@@ -5,6 +5,7 @@
 !Cargo.lock
 !rust-toolchain.toml
 !crates/*/Cargo.toml
+!crates/*/benches/**/*.rs
 !crates/*/src/**/*.rs
 !crates/botd-harness-pi/src/tools_extension.mjs
 !crates/botd-harness-codex/src/isolation/child.sb
