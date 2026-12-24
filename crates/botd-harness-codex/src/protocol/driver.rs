@@ -36,6 +36,35 @@ fn identity(value: &Value) -> Result<&str> {
     value.as_str().filter(|s| known(s)).ok_or_else(invalid)
 }
 
+// Only a failed terminal turn settles the attempt. Intermediate errors
+// can be retried by Codex. Never record free-form vendor diagnostics.
+fn failure(info: &Value) -> &'static str {
+    if let Some(object) = info.as_object()
+        && object.len() == 1
+    {
+        for key in [
+            "httpConnectionFailed",
+            "responseStreamConnectionFailed",
+            "responseStreamDisconnected",
+            "responseTooManyFailedAttempts",
+        ] {
+            if info[key].is_object() {
+                return if info[key]["httpStatusCode"] == 401 {
+                    "Codex authorization failed"
+                } else {
+                    "Codex connection failed"
+                };
+            }
+        }
+    }
+    match info.as_str() {
+        Some("unauthorized") => "Codex authorization failed",
+        Some("modelNotFound") => "Codex could not find the requested model",
+        Some("rateLimitExceeded" | "usageLimitExceeded") => "Codex usage limit reached",
+        _ => "Codex turn failed",
+    }
+}
+
 enum AccountMode {
     Offline,
     Owner(ModelId),
@@ -233,7 +262,7 @@ impl Routes {
                     "completed" => TurnOutcome::Completed,
                     "interrupted" => TurnOutcome::Interrupted,
                     "failed" => TurnOutcome::Failed {
-                        message: "Codex turn failed".into(),
+                        message: failure(&p["turn"]["error"]["codexErrorInfo"]).into(),
                     },
                     _ => return Err(invalid()),
                 };

@@ -58,6 +58,12 @@ impl Proof {
                 prompt_dropped: false,
                 ..
             } if self.answered => return Ok(true),
+            HarnessEvent::TurnEnded {
+                thread: THREAD,
+                turn: TURN,
+                outcome: TurnOutcome::Failed { message },
+                ..
+            } => return Err(HarnessError::Failed(message)),
             _ => return Err(invalid()),
         }
         Ok(false)

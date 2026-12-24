@@ -182,3 +182,43 @@ fn live_account_mode_refuses_offline_and_api_key_backends() {
         .is_ok()
     );
 }
+
+#[test]
+fn only_terminal_errors_report_a_fixed_failure_category() {
+    for (info, expected) in [
+        (json!("unauthorized"), "Codex authorization failed"),
+        (
+            json!({"responseTooManyFailedAttempts":{"httpStatusCode":401}}),
+            "Codex authorization failed",
+        ),
+        (
+            json!({"responseStreamDisconnected":{}}),
+            "Codex connection failed",
+        ),
+        (
+            json!("modelNotFound"),
+            "Codex could not find the requested model",
+        ),
+        (json!("usageLimitExceeded"), "Codex usage limit reached"),
+        (json!("private detail"), "Codex turn failed"),
+        (Value::Null, "Codex turn failed"),
+    ] {
+        let mut routes = running();
+        let error = json!({"message":"private text","additionalDetails":"private details","codexErrorInfo":info});
+        routes
+            .notify(&json!({"method":"error","params":{
+                "threadId":"first","turnId":"active","willRetry":true,"error":error
+            }}))
+            .unwrap();
+        assert!(routes.events.is_empty());
+        routes
+            .notify(&json!({"method":"turn/completed","params":{
+                "threadId":"first","turn":{"status":"failed","id":"active","error":error}
+            }}))
+            .unwrap();
+        assert!(matches!(routes.events.pop_front(),
+            Some(HarnessEvent::TurnEnded {thread: THREAD,turn: TURN,
+                outcome: TurnOutcome::Failed {message},..}) if message == expected));
+        assert!(routes.events.is_empty());
+    }
+}

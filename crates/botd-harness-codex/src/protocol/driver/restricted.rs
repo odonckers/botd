@@ -129,6 +129,26 @@ impl Restricted {
         codex_home: std::path::PathBuf,
         model: super::ModelId,
     ) -> Self {
+        // Like botd serve, preserve the system's route to the vendor. Do not
+        // inherit the parent agent session, API keys or arbitrary overrides.
+        let mut env = vec![
+            ("HOME".into(), home.into_os_string()),
+            ("CODEX_HOME".into(), codex_home.into_os_string()),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+        ];
+        for key in [
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "NO_PROXY",
+            "no_proxy",
+            "SSL_CERT_FILE",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                env.push((key.into(), value));
+            }
+        }
         Self {
             account: AccountMode::Owner(model),
             command_limit: None,
@@ -152,15 +172,49 @@ impl Restricted {
                 ]
                 .map(Into::into)
                 .into(),
-                env: vec![
-                    ("HOME".into(), home.clone().into_os_string()),
-                    ("CODEX_HOME".into(), codex_home.clone().into_os_string()),
-                    ("PATH".into(), "/usr/bin:/bin".into()),
-                ],
+                env: env.clone(),
                 cwd: cwd.clone(),
                 thread: None,
                 stderr: botd_harness::Stderr::Discarded,
             }),
         }
     }
+}
+
+#[test]
+fn owner_process_inherits_only_home_path_and_network_settings() {
+    use botd_harness::{ServerInstanceId, domain::ModelId};
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_owned();
+    let ledger = ProcessLedger::open(&cwd, ServerInstanceId::random()).unwrap();
+    let launch = Restricted::owner(
+        ledger,
+        cwd.join("codex"),
+        cwd.clone(),
+        cwd.clone(),
+        cwd.join(".codex"),
+        ModelId("chosen".into()),
+    );
+    let mut names: Vec<_> = (launch.spec)()
+        .env
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    let mut expected = vec!["HOME", "CODEX_HOME", "PATH"];
+    expected.extend(
+        [
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "NO_PROXY",
+            "no_proxy",
+            "SSL_CERT_FILE",
+        ]
+        .into_iter()
+        .filter(|key| std::env::var_os(key).is_some()),
+    );
+    names.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(names, expected);
 }
