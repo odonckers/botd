@@ -12,36 +12,81 @@ const scenes = {
 };
 const route = Astro.props.route;
 const scene = scenes[route];
+const products = [
+  {
+    guide: "/ecosystem", title: "One <mark>pulse</mark> across machines.",
+    copy: "Run agents on your own machines. Send a task to a worker and follow it home.",
+    action: "Send a task", link: "Install botd", url: "/install",
+  },
+  {
+    guide: "/clients", title: "Your bots in the <mark>terminal.</mark>",
+    copy: "Try the Pulse source preview. Open a thread and review a request before a worker edits a file.",
+    action: "Request an edit", link: "Try Pulse", url: "/clients#try-pulse",
+  },
+  {
+    guide: "/server", title: "The same <mark>thread,</mark> in view.",
+    copy: "The plan for Oxi on desktop and iOS is to pick up a thread from Pulse and review an edit.",
+    action: "Approve once", link: "Oxi plans", url: "/ecosystem#clients",
+  },
+  {
+    guide: "/harnesses", title: "Inside a <mark>turn.</mark>",
+    copy: "Heme is an experimental Blood port of the OpenCode runner. The daemon supervises each turn.",
+    link: "Read about Heme", url: "/ecosystem#harnesses",
+  },
+  {
+    guide: "/protocols/memory-server", title: "What bots <mark>recall.</mark>",
+    copy: "The memory server stores and indexes memories. Priming brings relevant context into a turn.",
+    link: "Memory protocol", url: "/protocols/memory-server",
+  },
+  {
+    guide: "/protocols", title: "Connect a <mark>client.</mark>",
+    copy: "Start with hello. Subscribe to a thread and follow its events over the open Wire protocol.",
+    link: "Try Wire", url: "/protocols#connect-a-client",
+  },
+].map(product => {
+  const [name, label, alt] = scenes[product.guide];
+  return { ...product, name, label, alt, path: "/" + name.toLowerCase() };
+});
+const index = route === "/" ? 0 : products.findIndex(item => item.path === route);
+const product = products[index];
 ---
-{route === "/" && (
-  <botd-relay class="highlands">
+{product && (
+  <botd-relay class="highlands" data-product={product.name}>
     <header>
       <Logo home />
       <nav aria-label="Product">
-        <button aria-pressed="true">botd</button>
-        <button aria-pressed="false">Pulse</button>
-        <button aria-pressed="false">Oxi</button>
+        {products.map(item => (
+          <a href={item.path} aria-current={item === product ? "page" : undefined}>{item.name}</a>
+        ))}
       </nav>
     </header>
     <section>
       <div class="copy">
-        <h1>botd</h1>
-        <h2>One <mark>pulse</mark> across machines.</h2>
-        <p>Run agents on your own machines. Send a task to a worker and follow it home.</p>
+        <h1>{product.name}</h1>
+        <h2 set:html={product.title} />
+        <p>{product.copy}</p>
         <div class="controls">
-          <button id="run" aria-describedby="demo">Send a task<span aria-hidden="true">→</span></button>
+          {product.action
+            ? <button id="run" aria-describedby="demo">{product.action}<span aria-hidden="true">→</span></button>
+            : <a id="run" href={product.url}>{product.link}<span aria-hidden="true">→</span></a>}
           <button id="pause">Pause</button>
         </div>
       </div>
       <div class="stage">
-        <canvas width="720" height="394" role="img" aria-label="A signal passes between three radio dishes above the Hudson at night."></canvas>
+        {route === "/"
+          ? <canvas width="720" height="394" role="img" aria-label="A signal passes between three radio dishes above the Hudson at night."></canvas>
+          : <img src={`/highlands/${product.name}.png`} alt={product.alt} width="832" height="488" />}
       </div>
-      <div class="tip">HUDSON HIGHLANDS &nbsp; / &nbsp; <span>01</span></div>
+      <div class="tip">HUDSON HIGHLANDS &nbsp; / &nbsp; <span>0{index + 1}</span></div>
     </section>
     <footer>
-      <span id="route"><b>Mac</b><i></i>NAS<i></i>Linux</span>
-      <span id="status">Task sent from Mac</span>
-      <span><span id="demo">Demo</span> &nbsp; / &nbsp; <a href="/install">Install botd</a></span>
+      <span id="route">{product.action ? <><b>Mac</b><i></i>NAS<i></i>Linux</> : product.name}</span>
+      <span id="status">{product.label}</span>
+      <span>
+        {product.action
+          ? <><span id="demo">Demo</span> &nbsp; / &nbsp; <a href={product.url}>{product.link}</a></>
+          : <a href="/">All guides</a>}
+      </span>
     </footer>
   </botd-relay>
 )}
@@ -50,71 +95,53 @@ const scene = scenes[route];
 <script>
   import { relay } from "./relay.js";
 
-  // These actions only advance the illustration. The footer links open the guides.
-  const products = [
-    {
-      title: 'One <mark>pulse</mark> across machines.',
-      copy: 'Run agents on your own machines. Send a task to a worker and follow it home.',
-      action: 'Send a task', guide: 'Install botd', url: '/install',
-      stages: ['Task sent from Mac', 'Running on Linux', 'Returning result', 'Result received'],
-    },
-    {
-      title: 'Your bots in the <mark>terminal.</mark>',
-      copy: 'Try the Pulse source preview. Open a thread and review a request before a worker edits a file.',
-      action: 'Request an edit', guide: 'Try Pulse', url: '/clients#try-pulse',
-      stages: ['Edit requested', 'Waiting for approval'],
-    },
-    {
-      title: 'The same <mark>thread,</mark> in view.',
-      copy: 'The plan for Oxi on desktop and iOS is to pick up a thread from Pulse and review an edit.',
-      action: 'Approve once', guide: 'Oxi plans', url: '/ecosystem#clients',
-      stages: ['Approval sent', 'Applying edit', 'Returning result', 'Edit complete'],
-    }
-  ];
-
   class Relay extends HTMLElement {
     cleanup?: () => void;
-
     connectedCallback() {
-      const frame = relay(this.querySelector("canvas"));
-      const tabs = [...this.querySelectorAll("nav button")];
+      const canvas = this.querySelector("canvas");
+      const frame = canvas && relay(canvas);
+      const image = this.querySelector<HTMLImageElement>(".stage img");
+      const poster = image?.src;
+      const name = this.dataset.product;
       const motion = matchMedia("(prefers-reduced-motion: reduce)");
       const pause = this.querySelector<HTMLButtonElement>("#pause")!;
-      const run = this.querySelector<HTMLButtonElement>("#run")!;
+      const run = this.querySelector<HTMLButtonElement>("button#run");
       const status = this.querySelector("#status")!;
-      const guide = this.querySelector("footer a")!;
-      let mode = 0, playing = !motion.matches, elapsed = 200, last = performance.now(), request = 0;
-
-      let awaitingApproval = false;
+      let playing = false, elapsed = 200, last = performance.now(), request = 0;
+      // The illustration has its own clock. Neither Play nor a visit grants approval.
+      let approved = false;
       let lid = 0;
       const draw = () => {
         const t = (elapsed % 8000) / 8000;
-        frame(t, mode);
-        // One 240 ms blink at the handoff. Pausing always restores the original mark.
+        if (frame) frame(t, 0);
         const distance = Math.abs(elapsed % 8000 - 3160);
         const rows = !playing || motion.matches || distance >= 120 ? 0 : distance < 60 ? 2 : 1;
         if (rows !== lid) {
           this.style.setProperty("--relay-lid", rows + "px");
           lid = rows;
         }
-        const stage = t < .38 ? 0 : t < .58 ? 1 : t < .96 ? 2 : 3;
-        const next = awaitingApproval ? "Waiting for approval" : products[mode].stages[stage];
+        if (!run) return;
+        const progress = name === "botd" ? t : elapsed / 8000;
+        const stage = progress < .38 ? 0 : progress < .58 ? 1 : progress < .96 ? 2 : 3;
+        const next = name === "Pulse"
+          ? (stage === 0 ? "Edit requested" : "Waiting for approval")
+          : name === "Oxi"
+            ? (approved ? ["Approval sent", "Applying edit", "Returning result", "Edit complete"][stage] : "Waiting for approval")
+            : ["Task sent from Mac", "Running on Linux", "Returning result", "Result received"][stage];
         if (status.textContent !== next) status.textContent = next;
       };
 
+      // A media query can change before its event arrives. Allow explicit Play
+      // when reduced motion was already on, but stop if it turns on mid-loop.
+      let reducedAtStart = false;
       function tick(now: number) {
+        if (motion.matches && !reducedAtStart) {
+          play(false);
+          return;
+        }
+        reducedAtStart = motion.matches;
         elapsed += Math.min(60, now - last);
         last = now;
-        if (mode === 2 && elapsed >= 7900) {
-          elapsed = 7900;
-          play(false);
-          return;
-        }
-        if (mode === 1 && elapsed >= 4400) {
-          elapsed = 4400;
-          play(false);
-          return;
-        }
         draw();
         request = requestAnimationFrame(tick);
       }
@@ -122,6 +149,8 @@ const scene = scenes[route];
       function play(value: boolean) {
         cancelAnimationFrame(request);
         playing = value;
+        reducedAtStart = motion.matches;
+        if (image && poster) image.src = playing ? `/highlands/${name}.gif` : poster;
         pause.textContent = playing ? "Pause" : "Play";
         pause.classList.toggle("stopped", !playing);
         draw();
@@ -129,44 +158,15 @@ const scene = scenes[route];
         if (playing) request = requestAnimationFrame(tick);
       }
 
-      tabs.forEach((tab, i) => {
-        tab.onclick = () => {
-          mode = i;
-          const product = products[i];
-          tabs.forEach((button, j) => button.setAttribute("aria-pressed", String(i === j)));
-          this.querySelector("h1")!.textContent = tab.textContent;
-          this.querySelector("h2")!.innerHTML = product.title;
-          this.querySelector("p")!.textContent = product.copy;
-          this.querySelector(".tip span")!.textContent = "0" + (i + 1);
-          run.firstChild!.textContent = product.action;
-          guide.textContent = product.guide;
-          guide.setAttribute("href", product.url);
-          awaitingApproval = i === 2;
-          pause.hidden = awaitingApproval;
-          if (awaitingApproval) {
-            elapsed = 4400;
-            play(false);
-            return;
-          }
-          elapsed = playing ? 200 : i === 1 ? 3900 : 7900;
-          draw();
-        };
-      });
-      pause.onclick = () => {
-        if (awaitingApproval) return;
-        if ((mode === 1 && elapsed >= 4400) || (mode === 2 && elapsed >= 7900)) elapsed = 0;
-        play(!playing);
+      // A blocked animation leaves the still visible and Play available to retry.
+      if (image) image.onerror = () => {
+        if (image.src !== poster) play(false);
       };
-      run.onclick = () => {
-        if (mode === 2) {
-          awaitingApproval = false;
-          pause.hidden = false;
-          elapsed = motion.matches ? 7900 : 0;
-          play(!motion.matches);
-          return;
-        }
+      pause.onclick = () => play(!playing);
+      if (run) run.onclick = () => {
+        if (name === "Oxi") approved = true;
         if (motion.matches && !playing) {
-          elapsed = elapsed < 3000 ? 3900 : mode === 1 ? 300 : elapsed < 5500 ? 7900 : 300;
+          elapsed = name === "botd" && elapsed >= 5500 ? 300 : elapsed < 3000 && name === "botd" ? 3900 : 7900;
           draw();
         } else {
           elapsed = 0;
@@ -179,10 +179,9 @@ const scene = scenes[route];
         cancelAnimationFrame(request);
         motion.removeEventListener("change", reduce);
       };
-      if (!playing) elapsed = 7900;
-      play(playing);
+      if (motion.matches) elapsed = 7900;
+      play(!motion.matches);
     }
-
     disconnectedCallback() { this.cleanup?.(); }
   }
   customElements.define("botd-relay", Relay);
@@ -237,14 +236,15 @@ header {
 nav {
   gap: 32px;
 }
-nav button {
+nav a, a#run { text-decoration: none; }
+nav a {
   font-size: 16px;
   padding: 7px 0;
   border-bottom: 2px solid transparent;
   color: #b3aaaf;
 }
-nav button[aria-pressed="true"],
-nav button:hover {
+nav a[aria-current],
+nav a:hover {
   color: #fff;
   border-color: var(--hot);
 }
@@ -261,6 +261,16 @@ nav button:hover {
   background:
     linear-gradient(90deg, #09090b 0%, #09090bf7 21%, #09090bd6 30%, transparent 48%),
     linear-gradient(0deg, #09090b 0%, transparent 15%);
+}
+.stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+.stage:has(img)::after {
+  background: linear-gradient(90deg, #09090bf5, #09090bda 29%, transparent 63%),
+    linear-gradient(0deg, #09090b, transparent 16%, transparent 83%, #09090b);
 }
 canvas {
   height: 100%;
@@ -391,9 +401,12 @@ footer b {
     height: 64px;
   }
   nav {
-    gap: 16px;
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    gap: 0 16px;
   }
-  nav button {
+  nav a {
+    padding: 3px 0;
     font-size: 14px;
   }
   section {
@@ -426,7 +439,13 @@ footer b {
     margin: -6vw 0 0 -6.82%;
     height: 83vw;
   }
-  .stage:after {
+  .stage:has(img) {
+    height: auto;
+    aspect-ratio: 832 / 488;
+    margin-top: 0;
+  }
+  .stage img { display: block; }
+  .stage:has(img)::after, .stage:after {
     background: linear-gradient(0deg, #09090b, transparent 14%, transparent 80%, #09090b);
   }
   canvas {
@@ -473,7 +492,7 @@ footer a { color:#ff6577; text-decoration:underline; text-underline-offset:.25em
   height: 0;
 }
 @media (max-width: 370px) {
-  nav { gap: 10px; }
+  nav { gap: 0 10px; }
   .controls { gap: 12px; }
   #run { padding-inline: 9px; }
   .stage { margin-top: 0; }
