@@ -6,6 +6,10 @@ on:
       - .github/workflows/codex-macos.yml
       - crates/botd-harness-codex/**
       - crates/botd/tests/codex_offline.rs
+      - crates/botd/tests/codex_local.rs
+      - crates/botd/tests/codex_owner.rs
+      - crates/botd/tests/support/codex-owner.sh
+      - crates/botd/src/serve/codex.rs
       - crates/botd-harness/**
       - crates/botd-server/src/links.rs
       - crates/botd-server/src/links/**
@@ -132,3 +136,25 @@ jobs:
             --test links --test links_process --test peer_enrollment \
             --test peer_grants --test peer_tls --test peer_visibility \
             -- --test-threads=1
+      - name: Check the local registry, editor and project aliases under both Mac temp paths
+        run: |
+          tests=(
+            serve::tests::a_profile_on_your_own_provider_is_registered_before_claude_code
+            a_bots_memory_is_listed_shown_pinned_edited_forgotten_and_moved
+            cli_sessions_reuse_the_same_project_through_a_symlink
+            inspect_session_separates_settings_from_adapter_claims
+            local_registry_keeps_two_turns_in_one_restricted_session
+            only_a_locally_configured_owner_can_register
+            owner_transcript_survives_daemon_restart
+          )
+          # Both spellings refer to the same short, private directory.
+          [[ "$TMPDIR" == /private/tmp/botd.* ]]
+          for root in "$TMPDIR" "${TMPDIR#/private}"; do
+            echo "Testing under $root"
+            TMPDIR="$root" cargo test --locked -p botd --features local-codex \
+              --lib --test memory --test session --test codex_local --test codex_owner \
+              -- --exact "${tests[@]}" --test-threads=1 | tee "$RUNNER_TEMP/local-cli.log"
+            for name in "${tests[@]}"; do
+              grep -Fx "test $name ... ok" "$RUNNER_TEMP/local-cli.log"
+            done
+          done
