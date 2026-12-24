@@ -1,0 +1,5 @@
+namespace smoke
+
+test "the compiler runs assertions" {
+    assert 2u64 + 2u64 == 4u64
+}
