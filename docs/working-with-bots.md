@@ -3,16 +3,16 @@ title: Follow a task from start to finish
 description: Give chief a task from your project folder, answer a request and check the outcome from another terminal. Save a follow-up for later.
 ---
 
-Start with a [source installation](./install.md#build-from-source) and a [connected model](./setup.md#connect-a-model). Open a terminal in the folder where you want chief to work. For a first run, choose a scratch folder with a short README and no private files.
+Start with a [source installation](./install.md#build-from-source) and a [connected model](./setup.md#connect-a-model). Open a terminal in the folder where you want chief to work. For a first run, choose a scratch folder with a short `README.md` and no private files.
 
 <a id="the-shape-of-a-day"></a>
 
 ## Give chief a task
 
-Give the task a title you’ll recognize later. Save its ID so you can come back to it.
+Use `--project .` to select this folder even inside a larger project. Save the task ID so you can come back to it.
 
 ```sh
-task=$(botd run --bot chief --title "Check setup steps" "Read README.md. List any missing setup steps. Leave files unchanged.")
+task=$(botd run --project . --bot chief --title "Check setup steps" "Read README.md. List any missing setup steps. Leave files unchanged.")
 printf '%s\n' "$task"
 ```
 
@@ -34,6 +34,8 @@ botd decide
 ```
 
 Use the choices shown for each request. A question may need a written reply. If you see `no decisions are waiting`, check the task again. An empty queue alone tells you nothing about the outcome.
+
+A memory warning needs no reply. If you use memd, run [`botd memory check`](./commands.md#botd-memory-check) on the server. Check the [memory installation](./install.md#install-the-memory-server) if it can’t connect.
 
 ## Pick up where you left off
 
