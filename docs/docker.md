@@ -241,3 +241,32 @@ The check starts only the memory service in a new Compose project. It writes a
 record, replaces the container, then checks that the original mind can still
 read it and a different mind cannot. The check removes its own volumes on exit.
 This covers memory persistence independently of provider access and bot pairing.
+
+## Check a signed-out Codex task from source
+
+To test the experimental [owner task profile](./harnesses.md#run-a-standalone-text-task),
+use a clean checkout on a private Docker engine with Linux AMD64 or ARM64
+containers. The default build omits this adapter. The build argument applies
+only when compiling the daemon from source. Keep the CLI and its login
+outside the build context.
+
+With Bash, Compose v2, curl, OpenSSL, tar and jq, run the following commands
+from the repository root.
+
+```sh
+docker build -f docker/Dockerfile --build-arg LOCAL_CODEX=1 -t botd-codex:check .
+bash docker/check-codex.sh botd-codex:check
+```
+
+The script downloads the matching Linux Codex 0.179.0 package, checks the
+archive and executable digests and mounts just the executable read-only.
+It uses `docker/codex-local.yaml` with networking and container logging
+disabled. A fresh project keeps the database, workspace and CLI home in
+separate volumes. The daemon and memory service run as the same non-root
+account. Clients connect with `docker compose exec` through local sockets.
+
+Leave the disposable project signed out. The check expects a failed task
+and an empty memory. It replaces the container, verifies the bot and thread
+identities, task failure and persistent files, then removes its own volumes.
+This checks refusal and recovery. It cannot establish live inference, account
+compatibility or communication between bots.

@@ -1,0 +1,104 @@
+# Isolated, persistent local staging. No host credentials, inbound ports or logs.
+# Use an immutable image ID from build-secondary.sh and the verified Linux CLI.
+services:
+  botd:
+    image: ${SECONDARY_IMAGE:?}
+    pull_policy: never
+    init: true
+    network_mode: ${SECONDARY_NETWORK:-none}
+    stop_grace_period: 1m
+    logging:
+      driver: none
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      BOTD_USER: lab
+      USER: lab
+      SECONDARY_PROFILE: ${SECONDARY_PROFILE:-codex-chat}
+      CODEX_HOME: /var/lib/owner-cli
+    volumes:
+      - home:/home/botd
+      - projects:/projects
+      - owner:/var/lib/owner-cli
+      - type: bind
+        source: ${SECONDARY_CODEX:?}
+        target: /usr/local/bin/codex
+        read_only: true
+        bind: {create_host_path: false}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        install -d -o 1000 -g 1000 -m 700 /var/lib/owner-cli
+        exec botd-entrypoint "$$@"
+      - --
+    command:
+      - /bin/bash
+      - -eu
+      - -c
+      - |
+        umask 077
+        mkdir -p /home/botd/.config/botd /projects/check
+        cd /home/botd/.config/botd
+        conf=$$(mktemp .config.XXXXXXXX)
+        case "$$SECONDARY_PROFILE" in
+          codex-chat|codex-task) ;;
+          *) exit 1 ;;
+        esac
+        cat >"$$conf" <<TOML
+        [server]
+        name = "secondary"
+        listen = []
+        [memory]
+        server = "botd-mem"
+        [threads]
+        default_model = "$$SECONDARY_PROFILE/gpt-5.4"
+        permission_mode = "approval_required"
+        [profiles.claude]
+        enabled = false
+        [profiles.codex]
+        enabled = false
+        [profiles.$$SECONDARY_PROFILE]
+        harness = "codex"
+        binary = "/usr/local/bin/codex"
+        home = "/var/lib/owner-cli"
+        max_sessions = 1
+        TOML
+        if [[ -e config.toml || -L config.toml ]]; then
+          [[ -f config.toml && ! -L config.toml && "$$(<config.toml)" == "$$(<"$$conf")" ]] || exit 1
+        else
+          ln "$$conf" config.toml
+        fi
+        rm "$$conf"
+        cd /projects/check
+        memory=""
+        daemon=""
+        stop() {
+          trap - EXIT INT TERM
+          if [[ -n "$$daemon" ]]; then
+            kill -TERM "$$daemon" 2>/dev/null || true
+            wait "$$daemon" || true
+          fi
+          if [[ -n "$$memory" ]]; then
+            kill -TERM "$$memory" 2>/dev/null || true
+            wait "$$memory" || true
+          fi
+        }
+        trap stop EXIT
+        trap 'exit 0' INT TERM
+        botd-mem serve &
+        memory=$$!
+        for ((i=0; i<100; i++)); do
+          kill -0 "$$memory"
+          [[ -S /run/botd/botd-mem/memory.sock ]] && break
+          sleep 0.1
+        done
+        test -S /run/botd/botd-mem/memory.sock
+        botd serve &
+        daemon=$$!
+        wait -n || true
+        exit 1
+volumes:
+  home:
+  projects:
+  owner:

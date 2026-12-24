@@ -9,6 +9,8 @@ on:
       - .github/scripts/check-build-context.sh
       - docker/Dockerfile
       - docker/check-memory.sh
+      - docker/check-codex.sh
+      - docker/codex-local.yaml
       - docker/compose.yaml
       - docker/routing.yaml
       - docker/test-routing.sh
@@ -73,6 +75,13 @@ jobs:
         run: |
           shellcheck docker/check-memory.sh
           timeout 180 bash docker/check-memory.sh botd-prebuilt:check
+
+      - name: Check signed-out Codex tasks in an opt-in source build
+        shell: bash
+        run: |
+          shellcheck docker/check-codex.sh
+          docker build -f docker/Dockerfile --build-arg LOCAL_CODEX=1 -t botd-codex:check .
+          timeout 300 bash docker/check-codex.sh botd-codex:check
 
       - name: Reconnect to both Compose daemons with the original credentials
         shell: bash

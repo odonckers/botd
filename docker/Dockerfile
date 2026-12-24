@@ -18,13 +18,16 @@ ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/ca
 RUN curl -fsSL https://static.rust-lang.org/rustup/rustup-init.sh | sh -s -- -y --profile minimal --default-toolchain none
 
 FROM rust AS source
+# Only local source builds can opt into the owner-only Codex adapter.
+ARG LOCAL_CODEX=0
 WORKDIR /src
 COPY . .
 # Installs the toolchain pinned in rust-toolchain.toml.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    rustup toolchain install \
-    && cargo build --release --locked -p botd --bins \
+    case "$LOCAL_CODEX" in 0) set -- ;; 1) set -- --features local-codex ;; *) exit 2 ;; esac \
+    && rustup toolchain install \
+    && cargo build --release --locked -p botd --bins "$@" \
     && mkdir /out \
     && cp target/release/botd /out/
 
