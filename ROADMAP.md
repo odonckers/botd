@@ -12,7 +12,17 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 [Milestones](#milestones) says what each one holds and in what order they come.
 
+### Blood migration
+
+The [rewrite tracker](https://github.com/odonckers/botd/issues/192) orders the ports separately from the feature milestones below. The [repository moves](https://github.com/odonckers/botd/issues/194) and [pinned compiler test](https://github.com/odonckers/botd/issues/195) are complete. Keep the Rust fallback until each replacement passes parity, recovery and rollback tests.
+
+1. Move memory access to botd → memlib → memd. Keep `botd-mem` compatible when `memd` becomes the command.
+2. Evaluate Heme (`heme`) against OpenCode, then port the daemon. Keep the published Rust loop packages available.
+3. Build the SDK and a separate shared client in botlib, then Pulse (`pulse`), Oxi desktop and Oxi iOS. The path is Pulse/Oxi → shared client → botlib → Wire → botd. Only botd schedules work and commits decisions.
+
 ### What works today
+
+[Published Rust v0.2.0](./docs/install.md) bundles `botd`, `bot` and `botmemd`. The table describes Rust main, where `botd serve` starts the daemon and `botui` and `botd-mem` install separately.
 
 | Feature | Notes | Docs |
 | --- | --- | --- |
@@ -27,29 +37,29 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Notifications | The daemon tells the front end in use when something waits on you, else the system's notifications, a command such as ntfy, or a signed webhook, in `[notify]`. The TUI reports focus and shows what it is sent; any front end can report presence or register as a notifier over the wire. | [Configuration](./docs/configuration.md#notify), [Notifications](./docs/specs/wire/notifications.md) |
 | Where the files are | `botd paths` prints every directory and file botd uses on this machine, as text or JSON. | [`botd paths`](./docs/commands.md#botd-paths) |
 | Backup | `botd backup` and `botd restore`. | [`botd backup`](./docs/commands.md#botd-backup) |
-| The botd skill in each harness | Claude Code, Bitloop, ACP agents and pi get the botd skill, each the way it takes it and never written into your project. | [Harnesses](./docs/harnesses.md#the-botd-skill) |
+| The botd skill in each harness | Claude Code, the botd harness, ACP agents and pi get the botd skill, each the way it takes it and never written into your project. | [Harnesses](./docs/harnesses.md#the-botd-skill) |
 | Agents using `botd` | `botd config set` and `unset` on settings, bot files and presets, and `botd soul show` and `edit`, from a bot's agent, checked against its `[access]` (`configure`, `soul`) with approvals for access changes; the built-in botd skill; and `botd help --agent`. The skill is handed to Claude Code only so far. | [Set up your bots](./docs/setup.md), [Access](./docs/configuration.md#access) |
 | Memory | botd-mem, the memory protocol, Priming, `botd memory` to see and fix what a bot remembers, and `botd memory check` to test a memory server. | [`botd memory`](./docs/commands.md#botd-memory) |
 | Activity log | Every step in PostgreSQL, read with `botd log`, scoped per bot. | [`botd log`](./docs/commands.md#botd-log) |
 | Harnesses | botd's own agent loop against the Mistral API or any OpenAI-compatible provider, such as Fireworks AI or Ollama, and Agent Client Protocol agents such as Mistral Vibe, first by default; Claude Code as a fallback. | [Harnesses](./docs/harnesses.md) |
-| The TUI, now [botui](https://github.com/odonckers/botui) | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](https://github.com/odonckers/botui) |
+| The Rust TUI [botui](https://github.com/odonckers/pulse) | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](https://github.com/odonckers/pulse) |
 | Project trust | `botd project trust` and `untrust`. | [`botd project`](./docs/commands.md#botd-project) |
 | Configuration | TOML files, layering and live reload, and `botd config`. | [Configuration](./docs/configuration.md) |
-| External tools | `[tools]` for diff, Git, Markdown, files and a terminal browser, opened with `^x d`, `g`, `m`, `f` and `b`; outside Rex they take the whole screen until they exit. | [Configuration](https://github.com/odonckers/botui) |
-| Rex | Tab names, status in the tab, resume after a restart, ctrl-t for a new tab, tools in a split and a capture key. | [Work with bots](https://github.com/odonckers/botui) |
+| External tools | `[tools]` for diff, Git, Markdown, files and a terminal browser, opened with `^x d`, `g`, `m`, `f` and `b`; outside Rex they take the whole screen until they exit. | [Configuration](https://github.com/odonckers/pulse) |
+| Rex | Tab names, status in the tab, resume after a restart, ctrl-t for a new tab, tools in a split and a capture key. | [Work with bots](https://github.com/odonckers/pulse) |
 | Docker | `docker/compose.yaml` runs botd, its PostgreSQL and botd-mem on a NAS or any machine with Docker, reached over a bridge into the container. The image is published from the next release on. | [Run botd in Docker](./docs/docker.md) |
 | Remote attach over a bridge | `botd --host <name>` through a host's bridge route, such as `ssh nas botd bridge`. | [`botd bridge`](./docs/commands.md#botd-bridge) |
 | Remote attach over paired TCP with TLS | `[server] listen`, `botd pair` with a one-time code and a QR code, `botd host add`, `botd devices` and `revoke`. The client pins the daemon's certificate and holds a device token. Pulled forward from milestone 7. | [`botd pair`](./docs/commands.md#botd-pair), [Wire over TCP](./docs/specs/wire/tcp.md) |
+| Rust loop | `botd-loop` and `botd-loop-tools` v0.3.0, with Swift bindings in Heme. | [Heme](./docs/architecture.md#heme) |
 
 ### Planned
 
 | Feature | Milestone | Docs |
 | --- | --- | --- |
-| Standalone botui and memd with the unified `botd` command | Source available, distribution pending | [Repositories](./docs/architecture.md#repositories) |
+| Standalone `botui` and `botd-mem` with the unified `botd` command | Source available, distribution pending | [Repositories](./docs/architecture.md#repositories) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
 | Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
-| Bitloop, botd's agent loop as a library, with Swift bindings | 7, started early | [Bitloop](./plans/bitloop.md) |
 | The Codex harness, with the botd skill handed to it, Git checkpoints and worktrees, presets and workflows | 8 | [Harnesses](./docs/harnesses.md) |
 | Linked daemons and shared bots, and members such as a family, each with what they may ask | 10 | [Working across machines](./plans/machines.md), [Bots for a household](./docs/household.md) |
 | Chats with a bot: each person alone, and group chats of several people and one bot | 10 | [Talking to a bot together](./plans/chats.md) |
@@ -87,7 +97,7 @@ Each specification is a draft and can change before botd's first release.
 
 - **Your own inference.** botd runs the agent loop itself and calls the provider you configure, with your key. Changing provider is a line of config, and nothing about a bot depends on one vendor's app or sign-in.
 - **Any work, not only code.** Code is the first use, but a bot takes any project: a folder of notes, a trip, a household budget, a book. A project is a directory, and Git is used when the directory has it. Nothing in a task, its artifacts or the archive assumes code, so features that need Git (checkpoints, diffs, worktrees) are offered only where Git is present.
-- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, presets and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botd-mem` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `botd paths` prints every directory botd uses. Every prompt, reply, tool call, task, decision and setting change is in the activity log, readable with `botd log`. No hidden state, no background work you did not ask for, no telemetry.
+- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, presets and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botd-mem` are user services you can see with `botd status`, and botd starts no process it does not show in `botui` and record in `processes.toml`. `botd paths` prints every directory botd uses. Every prompt, reply, tool call, task, decision and setting change is in the activity log, readable with `botd log`. No hidden state, no background work you did not ask for, no telemetry.
 
 ## chief, from the first start
 
@@ -103,9 +113,9 @@ You need one thing before botd is useful: something to think with. That is an in
 
 botd lives in the terminal next to the tools you already use, and leaves your terminal's tabs and splits to the terminal. [Rex](https://www.superlogical.com/rex) is the first-class host, and every step below has a plain-terminal fallback.
 
-- **A tab per bot.** `botd attach <bot>` opens the TUI on one bot and stays there. What a tab shows depends on the command that opened it, not on the directory you ran it in or on what another tab last looked at. Under Rex, the tab takes the bot's name and registers `botd attach <bot>` as its resume command, so your tabs come back after a restart.
-- **Talk to the bot, it runs the work.** Type in the bot's tab and the bot files it as a task, starts threads, and asks you for decisions. The picker in that tab lists the bot's tasks and threads. Pick a thread to read it there, or open it in a new tab with `botd attach --thread <id>`.
-- **Your tools on the right.** Diffs, Git and Markdown open in the tools you configured, such as ydiff, lazygit and leaf. Under Rex they open in a split on the right of the tab, in the directory of the thread on screen. Elsewhere botui hands the screen to the tool and takes it back when the tool exits. botd draws no diff viewer of its own. See [botui](https://github.com/odonckers/botui).
+- **A tab per bot.** `botui attach <bot>` opens the TUI on one bot and stays there. What a tab shows depends on the command that opened it, not on the directory you ran it in or on what another tab last looked at. Under Rex, the tab takes the bot's name and registers `botui attach <bot>` as its resume command, so your tabs come back after a restart.
+- **Talk to the bot, it runs the work.** Type in the bot's tab and the bot files it as a task, starts threads, and asks you for decisions. The picker in that tab lists the bot's tasks and threads. Pick a thread to read it there, or open it in a new tab with `botui attach --thread <id>`.
+- **Your tools on the right.** Diffs, Git and Markdown open in the tools you configured, such as ydiff, lazygit and leaf. Under Rex they open in a split on the right of the tab, in the directory of the thread on screen. Elsewhere botui hands the screen to the tool and takes it back when the tool exits. botd draws no diff viewer of its own. See [botui](https://github.com/odonckers/pulse).
 - **Capture from anywhere.** `botd capture "<thought>"` sends a thought to a bot, by default chief, and returns at once. The bot adds it to the task it belongs to, or makes a new task. A Rex action in `init.lua` puts the same thing behind one key: a text prompt, then `botd capture`.
 
 ## Quick questions
@@ -113,8 +123,8 @@ botd lives in the terminal next to the tools you already use, and leaves your te
 Not every question is work for a bot. `botd ask` answers in the terminal and gets out of the way, and every question stays a session you can come back to.
 
 - **One command, one answer.** `botd ask "how do I undo a rebase?"` prints the answer and exits. The question can come from standard input, and when the output is not a terminal only the finished answer is printed, so a launcher such as fuzzel, rofi or KRunner can ask and show the reply.
-- **Keep going when you want.** `botd ask --continue` continues your last ask, `-r <id>` continues any session, and `-i` opens the session in the TUI. `[ask] mode` picks whether plain `botd ask` exits after the answer (`once`), waits for the next question (`continue`), or opens the TUI (`tui`).
-- **Every ask is a session.** There is no separate kind of conversation. An ask is a plain session, kept, logged and resumed like any other, and `botd sessions` lists and searches them all, asks included. `botd attach --session <id>` opens any of them.
+- **Keep going when you want.** `botd ask --continue` continues your last ask, `-r <id>` continues any session, and `--mode continue` waits for another question. Use `botui attach --session <id>` for the TUI.
+- **Every ask is a session.** There is no separate kind of conversation. An ask is a plain session, kept, logged and resumed like any other, and `botd sessions` lists and searches them all, asks included. `botui attach --session <id>` opens any of them.
 - **No bot involved.** An ask goes to no bot, so it costs no priming, leaves nothing in a bot's memory and files no task.
 - **You choose what it can touch.** By default an ask runs in a scratch folder of its own under `$XDG_DATA_HOME/botd/asks/` and can only search the web. `--here` runs it in the project you are in and lets it read files. `[ask]` sets the model, instructions, tools and where asks run, or names a preset to use instead.
 - **Tool limits in botd's terms.** Presets and `[ask]` list the kinds of tool an agent may use: `web`, `read`, `edit` and `shell`. Each harness adapter maps the list to its own controls, and a session whose harness cannot keep to the list does not start. botd never pretends to enforce a limit it cannot.
@@ -134,9 +144,9 @@ Tasks are the backbone of the protocol. Everything a bot does is recorded agains
 
 Memory comes first, because a bot is only worth handing work to if it remembers. It is also the part most likely to improve fast, so it sits behind open protocols and can be swapped whole.
 
-- **botd-mem, the default.** `botd-mem` is a memory daemon, in its own repository, that botd installs with `botd service install` and that runs as its own user service, beside `botd`. `botd status` shows it. botd is configured to use it out of the box, so memory works with no setup.
+- **botd-mem, the default.** [Install the Rust server separately](./docs/install.md#install-the-memory-server). Run `botd-mem service install` to register its user service and follow the printed startup instructions. Check it with `botd status`.
 - **Swap it with one setting.** `[memory] server` names the memory server. Set it to the address of any server that speaks the protocols below, and botd-mem can be turned off. Nothing in botd depends on botd-mem itself.
-- **Open protocols, specified here.** botd speaks [Priming](docs/specs/priming.md) to ask for a priming before each turn of a bot's thread. Priming's specification lives in this repository, beside the bot files and the memory server, so everything behind a bot is in one place. Priming leaves some things open, so we publish the rest here as the [memory protocol](docs/specs/memory.md): the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin and forget memories and to export and import them. `botd memory` and the TUI use those calls, so you can see and fix what a bot remembers, whichever server holds it.
+- **Open protocols, specified here.** botd speaks [Priming](docs/specs/priming.md) to ask for a priming before each turn of a bot's thread. Priming's specification lives in this repository, beside the bot files, so everything behind a bot is in one place. Priming leaves some things open, so we publish the rest here as the [memory protocol](docs/specs/memory.md): the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin and forget memories and to export and import them. `botd memory` and the TUI use those calls, so you can see and fix what a bot remembers, whichever server holds it.
 - **Plain files.** botd-mem keeps each memory as a Markdown file with front matter, in one folder per bot under `$XDG_DATA_HOME/botd-mem/minds/`. You can read, edit, grep and back them up with `botd-mem backup`. Its search index lives in `$XDG_CACHE_HOME/botd-mem/` and is rebuilt from the files when it is missing.
 - **Simple, stated retrieval.** botd-mem fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting.
 - **One person.** botd-mem serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it.
@@ -244,7 +254,7 @@ Some work has no command line: a web app with no API, a form, a desktop program.
 
 A bot thinks through a harness: the agent loop that runs its model and its tools. botd has two main ways to run one, and falls back to agents that bring their own sign-in. A thread that names no model takes the first profile on the botd harness, then an ACP agent, then a fallback. See [Harnesses](docs/harnesses.md) and the [Glossary](docs/glossary.md).
 
-- **The botd harness, direct to an API.** botd runs [bitloop](https://github.com/odonckers/bitloop), its own agent loop, modeled on pi's small loop and toolset and written in Rust. With `harness = "botd"`, botd keeps the conversation, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Fireworks AI, OpenRouter, Ollama and other local models.
+- **The botd harness, direct to an API.** botd runs [`botd-loop`](https://github.com/odonckers/heme), its own agent loop, modeled on pi's small loop and toolset and written in Rust. With `harness = "botd"`, botd keeps the conversation, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Fireworks AI, OpenRouter, Ollama and other local models.
 - **Any ACP agent.** The `acp` harness drives any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com): Mistral Vibe first, and Gemini CLI, Goose, OpenCode and others with a few lines of config.
 - **Fallbacks: Claude Code and Codex.** Neither speaks ACP itself, so botd drives each through its own protocol, unmodified, on its vendor's sign-in, for one person on their own machine. Plan logins stay in their CLI. `pi` is a fallback too, through its RPC mode.
 - **Mistral both ways.** The `mistral` profile drives `vibe-acp`. A profile with `harness = "botd"` and `provider = "mistral"` calls the Mistral API with the key file in `[providers.mistral]`.
@@ -302,7 +312,7 @@ You start with chief, set up more bots by talking to it, and hand them work from
 
 You keep a tab per bot, and your own tools open beside it.
 
-- `botd attach` for a bot, a session or a thread, with what a tab shows fixed by the command that opened it.
+- `botui attach` for a bot, a session or a thread, with what a tab shows fixed by the command that opened it.
 - Under Rex: tab names, resume commands, open a thread in a new tab, and tools in a split on the right.
 - The `[tools]` settings for diff, Git, Markdown, files and a terminal browser, with a plain-terminal fallback that hands over the screen.
 - A Rex `init.lua` action for `botd capture`, shipped in the docs.
@@ -394,7 +404,7 @@ You can run any bot or session on Mistral, through Mistral Vibe or straight agai
 - The `acp` harness: one adapter for Agent Client Protocol agents, with capabilities read from each agent's `initialize` reply, and a mapping table for agents botd knows.
 - Mistral Vibe through `vibe-acp`: permission modes, models, `thinking`, resume, fork, `tools` and telemetry off, and the `mistral` profile known by name.
 - The `pi` harness through `pi --mode rpc`, with sessions in a folder botd gives each profile and `full_access` only.
-- Bitloop, modeled on pi: the agent loop, the conversation as a JSONL file in botd's data folder, steer, rollback, fork and compact, and approvals through the decision queue. Built.
-- botd's own tools for Bitloop, by kind, with commands in the process ledger, and `search` scripts for `web`.
+- `botd-loop`, modeled on pi: the agent loop, the conversation as a JSONL file in botd's data folder, steer, rollback, fork and compact, and approvals through the decision queue. Built.
+- botd's own tools for `botd-loop`, by kind, with commands in the process ledger, and `search` scripts for `web`.
 - The `mistral` and `openai` APIs, token counts per turn, and `[providers.mistral]` known by name. Built. The adapter reads each API's model list, but the harness interface has no call to show it in the picker yet.
 - The spec changes: the `harness_acp`, `harness_pi` and `harness_botd` (now `harness_bitloop`) components, `no_unsolicited_egress` widened to the model APIs of configured providers, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.

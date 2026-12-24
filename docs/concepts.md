@@ -26,7 +26,7 @@ flowchart TB
 
 ## Front ends
 
-A front end is anything that attaches to the daemon to show its work and send it requests. The command line, `botd`, works from any shell, as `botd run` and `botd ask` do, and [botui](https://github.com/odonckers/botui) is the terminal UI. The [Raycast extension](https://github.com/odonckers/raybot) is another. Front ends keep no state of their own, so you can close one and nothing stops, and several can attach at once. They all speak the [wire protocol](./specs/wire/index.md).
+A front end is anything that attaches to the daemon to show its work and send it requests. The command line, `botd`, works from any shell, as `botd run` and `botd ask` do, and [botui](https://github.com/odonckers/pulse) is the terminal UI. The [Raycast extension](https://github.com/odonckers/raybot) is another. Front ends keep no state of their own, so you can close one and nothing stops, and several can attach at once. They all speak the [wire protocol](./specs/wire/index.md).
 
 ## Bots
 

@@ -11,13 +11,13 @@ botd is our attempt at that service. It is a daemon, not an app, for the same re
 
 When an agent lives inside one app, only that app can use it. You cannot start a task in your terminal, check on it from a launcher and hand it to another agent, because each of those is a different silo with its own copy of the agent.
 
-botd turns that around. One daemon per machine owns your bots, their tasks and their sessions, and keeps working when nothing is attached. It runs as a user service, through launchd or systemd, like any other part of the system. Front ends come and go: the [botui](https://github.com/odonckers/botui) TUI, a one-line `botd ask`, the [Raycast extension](https://github.com/odonckers/raybot), a script, or another agent. They all see the same bots and the same work, and several can attach at once.
+botd turns that around. One daemon per machine owns your bots, their tasks and their sessions, and keeps working when nothing is attached. It runs as a user service, through launchd or systemd, like any other part of the system. Front ends come and go: the [botui](https://github.com/odonckers/pulse) TUI, a one-line `botd ask`, the [Raycast extension](https://github.com/odonckers/raybot), a script, or another agent. They all see the same bots and the same work, and several can attach at once.
 
 ## Your own inference, your own system
 
 A service you rely on should not depend on one vendor's app. So botd runs the agent loop itself. It sends the conversation to an inference provider you choose, with your own API key, runs the tools the model asks for, and asks you before it acts. The provider can be Mistral, Fireworks AI, any OpenAI-compatible API, or a model on a server in your own house. Changing it is one line of config, and your bots, their memory and their history stay where they are.
 
-That is what makes botd a system you can own rather than a front end to someone else's. Every request the loop sends is to a `base_url` you wrote. Every tool call is in a log you can read. The loop is small and open, and it is becoming a library, [bitloop](https://github.com/odonckers/bitloop), that any program can use.
+That is what makes botd a system you can own rather than a front end to someone else's. Every request the loop sends is to a `base_url` you wrote. Every tool call is in a log you can read. The loop is a small, open library, [`botd-loop`](https://github.com/odonckers/heme), that any program can use.
 
 botd can also drive any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com), such as Mistral Vibe, Gemini CLI or Goose. It reaches them only through the protocol, so you can swap one for another. For Claude Code and pi, botd can use their own protocols and sign-in. A plan login serves only the person who signed in, so we suggest them for one person on their own machine. [Harnesses](./harnesses.md) has all three.
 

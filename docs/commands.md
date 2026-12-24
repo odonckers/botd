@@ -5,7 +5,7 @@ description: "Every command the botd binary takes: what each one does, the optio
 
 > These commands follow current source. For the bundled v0.2.0 CLI use [the versioned command reference](https://github.com/odonckers/botd/blob/v0.2.0/docs/commands.md). [Check your version](./install.md) before following an example.
 
-Current source installs one program. `botd serve` runs the daemon, and every other command on this page is a client of it. The terminal UI is a program of its own, [botui](https://github.com/odonckers/botui), and the memory server, [memd](https://github.com/odonckers/memd), has its own repository and its own commands.
+Current source installs one program. `botd serve` runs the daemon, and every other command on this page is a client of it. The terminal UI is a program of its own, [botui](https://github.com/odonckers/pulse), and the memory server, [memd](https://github.com/odonckers/memd), has its own repository and its own commands.
 
 A few rules hold for every command:
 
@@ -129,7 +129,7 @@ botd session send 4f2a9c1e-7b3d-4e58-9a06-1c2d3e4f5a6b "Also check the Firefox b
 botd session stop 4f2a9c1e-7b3d-4e58-9a06-1c2d3e4f5a6b
 ```
 
-For a bot's agent: read a plain session, send it a message and stop it. They are [`read_session`, `message_session` and `stop_session`](./specs/agent-tools.md#reaching-a-session). You have no use for them, since you can do all three in the terminal UI, and `botd session` refuses to run for you and says so. Open a session with `botd attach --session <id>`, or send a message and read the reply with `botd ask -r <id>`.
+For a bot's agent: read a plain session, send it a message and stop it. They are [`read_session`, `message_session` and `stop_session`](./specs/agent-tools.md#reaching-a-session). You have no use for them, since you can do all three in the terminal UI, and `botd session` refuses to run for you and says so. Open a session with `botui attach --session <id>`, or send a message and read the reply with `botd ask -r <id>`.
 
 The session is named by its id, whole, as `botd sessions` prints it. A bot reaches a plain session the bot opened when its [`sessions`](./configuration.md#access) is `start` or `manage`, and any plain session when it is `manage`. A bot's standing thread, a worker thread and a thread that does not exist are refused alike. A worker thread may not run them. With `read_session`, `message_session` or `stop_session` in `ask_before`, the command prints that it waits for your yes and the decision's id, and the decision shows the bot, the session and, for a message, the text whole. A message into a session that is wider than the bot always waits, as above.
 

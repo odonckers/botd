@@ -21,7 +21,7 @@ Start with [client libraries](../libraries.md) for a working example or the [com
 ## Examples to read
 
 - The [Raycast extension](https://github.com/odonckers/raybot) is a front end written in TypeScript, outside this repository. It lists sessions as they change, starts and messages them, and answers decisions, over the local socket.
-- The `botd-client` crate is the client every Rust front end uses, [botui](https://github.com/odonckers/botui) and `botd`'s own commands among them, and `botd-protocol` holds the frame types and the published [JSON Schema](https://github.com/odonckers/botd/tree/main/crates/botd-protocol/schema).
+- The `botd-client` crate is the client every Rust front end uses, [botui](https://github.com/odonckers/pulse) and `botd`'s own commands among them, and `botd-protocol` holds the frame types and the published [JSON Schema](https://github.com/odonckers/botd/tree/main/crates/botd-protocol/schema).
 - [memd](https://github.com/odonckers/memd) is the reference memory server, in its own repository.
 
 ## Specifications
@@ -34,6 +34,6 @@ Each protocol is specified beside the code that implements it, so you can build 
 | [Agent tool endpoint](../specs/agent-tools.md) | Agents and the daemon | Draft | The `botd-server` crate |
 | [Priming](../specs/priming.md) | The daemon and a memory server | 0.6-draft | botd-mem and botd |
 | [Memory protocol](../specs/memory.md) | Anyone and a memory server | 0.1, draft | botd-mem and the `botd-memory` crate |
-| [Conversation files](https://github.com/odonckers/bitloop/blob/main/docs/conversation.md) | Any program that runs botd-loop, and a person reading the file | 1, draft | The `botd-loop` crate |
+| [Conversation files](https://github.com/odonckers/heme/blob/main/docs/conversation.md) | Any program that runs botd-loop, and a person reading the file | 1, draft | The `botd-loop` crate |
 
 Every specification is a draft until botd's first release, and can change before then. Within one version of the wire protocol, fields, frames and methods are only added, and a receiver skips what it does not know, as [Wire framing](../specs/wire/framing.md#compatibility) says. A change that another implementation could notice goes into the specification before the code. Daemon links and shared bots get specifications of their own in milestone 10; see [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status).

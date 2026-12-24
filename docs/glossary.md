@@ -35,7 +35,6 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | address | The name of a person or a bot, as `name@daemon`, such as `chief@home-mac`. Every message, event and step names its author by one. See [Who wrote a step](./commands.md#who-wrote-a-step). |
 | agent | A model at work inside a harness: what reads a message, calls tools and answers. A thread's agent runs in the thread's harness. |
 | agent tool endpoint | How an agent in a bot's thread calls back into botd. See [Agent tool endpoint](./specs/agent-tools.md). |
-| bitloop | The standalone [agent loop library](./architecture.md#bitloop). The daemon uses it inside the botd harness. |
 | bot | A named agent with a soul and a memory, declared in a bot file. |
 | bot file | `$XDG_CONFIG_HOME/botd/bots/<name>.toml`, the file that declares a bot. See [Configuration](./configuration.md#bot-files). |
 | botd harness | The harness botd ships: botd's own agent loop, also a library other programs can link. botd itself holds the conversation, runs the tools and asks you before it acts, and sends the model calls to a provider. Its profiles set `harness = "botd"`. See [The botd harness](./harnesses.md#the-botd-harness). |
@@ -44,8 +43,9 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | chief | The bot botd writes on its first start, and the default bot. |
 | daemon | `botd`, the long-lived process that owns all the work. |
 | decision | A question that waits on you, from an agent or a harness, in the decision queue. Answer with `botd decide`. |
-| front end | Any program that attaches to the daemon, such as [botui](https://github.com/odonckers/botui) or the Raycast extension. |
+| front end | Any program that attaches to the daemon, such as [botui](https://github.com/odonckers/pulse) or the Raycast extension. |
 | harness | The program that runs an agent: Claude Code, pi, an ACP agent, or the botd harness. See [Harnesses](./harnesses.md). |
+| Heme | Home of the [Rust agent loop](./architecture.md#heme) and the planned Blood harness. |
 | memory server | The service a bot remembers through, botd-mem unless you name another. See [memd](https://github.com/odonckers/memd). |
 | model | What a harness runs a turn on, named as `profile/model`, such as `claude/opus`. |
 | origin | Who wrote an event or a step (its author's address), how it came in, and whom it acts for. botd fills it in, and a client or an agent cannot set it. See [Who wrote a step](./commands.md#who-wrote-a-step). |

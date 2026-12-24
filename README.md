@@ -17,7 +17,7 @@ Run it on macOS or Linux with a [model provider or an ACP agent](https://botd.sh
 
 ## Install
 
-**Published v0.2.0** bundles the daemon `botd`, client `bot` and [memory server](https://botd.sh/upgrading/#what-changed). With Homebrew on macOS or Linux, check the installation before configuring a model.
+**Published Rust v0.2.0** bundles the daemon `botd`, client `bot` and [memory server](https://botd.sh/upgrading/#what-changed). With Homebrew on macOS or Linux, check the installation before configuring a model.
 
 ```sh
 brew install odonckers/tap/botd
@@ -30,7 +30,7 @@ A stopped service is normal on first install. Run `bot` for the terminal UI. See
 
 ## Build
 
-**Building from main?** [Build from source](https://botd.sh/install/#build-from-source) with PostgreSQL 16 or newer. Check for `serve` in `botd --help`, then start `botd serve` and open the separate `botui` client in another terminal. Both builds can report 0.2.0.
+**Building from main?** [Build from source](https://botd.sh/install/#build-from-source) with PostgreSQL 16 or newer. Check for `serve` in `botd --help`, then start `botd serve` and open the [standalone Rust client `botui`](./docs/clients.md#botui) in another terminal. Both builds can report 0.2.0.
 
 [Choose your version](https://botd.sh/install/) · [Use a client](https://botd.sh/clients/) · [Run a server](https://botd.sh/server/) · [Build an integration](https://botd.sh/protocols/) · [Manual](https://botd.sh/)
 
@@ -38,16 +38,22 @@ A stopped service is normal on first install. Run `bot` for the terminal UI. See
 
 This [component map](https://botd.sh/architecture/#repositories) defines where each layer belongs. Each layer builds only on published packages and open protocols of the layers below it. Never read another repository's files directly. Changes to this table need maintainer approval. See [the architecture guide](./docs/architecture.md) for package names and installation links.
 
+The [Blood migration](https://github.com/odonckers/botd/issues/192) defines two paths for requests. Repository renames are already in place. Keep using the Rust commands until each replacement qualifies.
+
+- **Memory** follows botd → memlib → memd. The planned public SDK calls the service, which authorizes access and persists memories.
+- **Clients** follow Pulse/Oxi → shared client → botlib → Wire → botd. The shared client is a separate package in botlib, above the SDK. Clients submit requests and display committed state. Only botd schedules work and commits decisions.
+
 | Layer | Component | Repository | Responsibility | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Runs bots, enforces permissions and records events. Owns the protocols, harness adapters, `botd-client` and `botd-memory-server`. | bitloop (`botd-loop`, `botd-loop-tools`) and any memory server by protocol | v0.2.0 bundled, split on main |
-| Agent loop | bitloop | [bitloop](https://github.com/odonckers/bitloop) | Runs model conversations and tool calls in Rust and Swift. | Independent of botd | v0.3.0 |
-| Memory library | memlib | [memlib](https://github.com/odonckers/memlib) | Embed Markdown storage, indexing and priming in a trusted Rust process. | Memory protocol types | Source |
-| Memory server | memd | [memd](https://github.com/odonckers/memd) | Serves Markdown memories as the default server, `botd-mem`. | memlib and `botd-memory-server` | Source |
-| Front end | botui | [botui](https://github.com/odonckers/botui) | Opens chats, follows tasks and handles decisions in a terminal. | Pinned `botd-client` and `botd-config` for hosts | Standalone source |
-| Front end | raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
-| Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client in draft | Draft only, no release |
-| Client libraries | botlib | [botlib](https://github.com/odonckers/botlib) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
+| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Owns Wire, administration, scheduling and decisions. | Harness adapters and memory protocol | Rust v0.2.0 bundle, unified CLI on main |
+| Memory SDK | memlib | [memlib](https://github.com/odonckers/memlib) | Embeds a Markdown store today. Will connect botd and independent apps to memd. | Memory protocol | Rust source, Blood client planned |
+| Memory service | memd | [memd](https://github.com/odonckers/memd) | Owns files, IDs, indexing, recall, Priming and access control. | Rust memlib and `botd-memory-server` today | `botd-mem` today, `memd` planned with `botd-mem` compatibility |
+| Harness | Heme | [heme](https://github.com/odonckers/heme) | Hosts the Rust loop and the planned supervised Blood harness. | Model and tools supplied by the host today | `botd-loop` and `botd-loop-tools` v0.3.0, `heme` package and command planned |
+| Upstream tracking | OpenCode | [opencode](https://github.com/odonckers/opencode) | Tracks upstream changes, parity tests and patches for Heme. | [anomalyco/opencode](https://github.com/anomalyco/opencode) | Fork |
+| Client libraries | botlib | [botlib](https://github.com/odonckers/botlib) | Hosts TypeScript, Python, Go and Swift clients. | Wire | Source, Blood SDK and separate shared client planned |
+| Terminal | Pulse | [pulse](https://github.com/odonckers/pulse) | Shows tasks and sends user responses. | Rust `botd-client` today | Rust package `botd-tui` builds `botui` on main, `pulse` planned |
+| Desktop and iOS | Oxi | [oxi](https://github.com/odonckers/oxi) | Connects paired devices to botd. | Rune desktop preview and native iOS client today | Source, Oxi replacements planned |
+| Raycast | Raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests. | Local Wire connection | Source |
 | Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the shared manual for all components at botd.sh. | Blume in botd/site | Live |
 | Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the bundled daemon and clients. | Published releases | `botd` formula for v0.2.0 |
 

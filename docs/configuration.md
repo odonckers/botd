@@ -360,7 +360,7 @@ autostart = false
 
 ### Tables that moved to botui
 
-The terminal client [botui](https://github.com/odonckers/botui) reads `~/.config/botui/config.toml`. Move `[tui]`, `[tools]` and `[notifications]` there and remove `[keys]`. botd rejects all four tables in its config file and in `-c` flags. It also rejects `ask.mode = "tui"`. Run `botui --session <id>` to open an ask's session in the TUI.
+The terminal client [botui](https://github.com/odonckers/pulse) reads `~/.config/botui/config.toml`. Move `[tui]`, `[tools]` and `[notifications]` there and remove `[keys]`. botd rejects all four tables in its config file and in `-c` flags. It also rejects `ask.mode = "tui"`. Run `botui --session <id>` to open an ask's session in the TUI.
 
 ### `[notify]`
 
@@ -444,7 +444,7 @@ default = "writer"
 
 ### `[ask]`
 
-Read by the client. How `botd ask` starts a session. An ask is a plain session like any other: it is kept, listed by `botd sessions` and resumed with `botd ask -r` or `botd attach --session`. It goes to no bot, so it gets no priming and files no task. See [`botd ask`](./commands.md#botd-ask).
+Read by the client. How `botd ask` starts a session. An ask is a plain session like any other: it is kept, listed by `botd sessions` and resumed with `botd ask -r` or `botui attach --session`. It goes to no bot, so it gets no priming and files no task. See [`botd ask`](./commands.md#botd-ask).
 
 <!-- generated from the schema: config.ask -->
 

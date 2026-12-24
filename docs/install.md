@@ -3,7 +3,7 @@ title: Install botd
 description: Choose a published botd release or a source build, check your CLI version, start the daemon and open a conversation from a terminal.
 ---
 
-**Check which CLI you have.** The [v0.2.0 release](https://github.com/odonckers/botd/releases/tag/v0.2.0) includes the separate `bot` command. Current source uses `botd` for commands and `botui` for the terminal. Both builds can report 0.2.0. Run `botd --help` and look for the `serve` subcommand to identify the newer CLI.
+**Check which Rust CLI you have.** The [v0.2.0 release](https://github.com/odonckers/botd/releases/tag/v0.2.0) includes the separate `bot` command. Current source uses `botd` for commands and `botui` for the terminal. Both builds can report 0.2.0. Run `botd --help` and look for the `serve` subcommand to identify the newer CLI.
 
 | Goal | Start here |
 | --- | --- |
@@ -57,7 +57,7 @@ Cargo installs executables into `~/.cargo/bin` by default. [cargo-binstall](http
 
 ## Install the memory server
 
-Bots remember through a memory server. The default is [memd](https://github.com/odonckers/memd), which has its own repository and installs apart from botd. For current source, install it separately. Skip this step on the bundled v0.2.0 release.
+Bots remember through a memory server. The default is [memd](https://github.com/odonckers/memd), which has its own repository and installs apart from botd. For current source, install it separately. The [planned Blood executable](./architecture.md#repositories) is `memd`. Skip this step on v0.2.0, which [bundles its own server](./upgrading.md#what-changed).
 
 ```sh
 cargo install --locked --git https://github.com/odonckers/memd botd-mem

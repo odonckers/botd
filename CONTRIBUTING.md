@@ -65,6 +65,16 @@ npm run check
 
 The architecture spec in `.ael/` is read-only for ordinary changes. `ael check` fails when code crosses a boundary the spec forbids. `.ael/ael.pins` pins the signatures and bound tests the spec names, so `ael check` also fails when one of them changes. A change to the spec or its pins, including a run of `ael pin`, needs the maintainer's approval.
 
+## Blood checks
+
+Rust remains the release and fallback path. The [pinned Linux job](./.github/workflows/botd-ci.yml) tests the compiler with a small fixture. With Blood 0.0.22 installed, run this from the repository root.
+
+```sh
+(cd .github/blood && blood check && blood test --engine vm)
+```
+
+As each [port](https://github.com/odonckers/botd/issues/192) lands, reuse the checksum-verified installer and run both commands in its package directory. Keep Rust, AEL, platform and release checks. Test from a clean checkout without sibling repositories and record the revision, commands, results and rollback path. Use synthetic or copied data and keep credentials, TLS and database authentication on trusted Rust paths during evaluation.
+
 ## Releasing
 
 Releases need the maintainer's go-ahead. There is no release pull request: the release commit goes straight to `main`.
