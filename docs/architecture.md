@@ -3,32 +3,30 @@ title: Layers and protocols
 description: "The layers of botd, from the front ends you attach with down to the agents, memory and storage it drives, and the open protocols that join them."
 ---
 
-botd is one daemon in the middle of a few open protocols. Front ends attach to it from above. It drives coding agents, a memory server, a database and Git below. Everything that crosses a line between two parts crosses it through a published protocol or a plain command, so you can swap any part out.
+Clients connect to botd over Wire. The daemon schedules work, checks permissions and records decisions. It drives a harness for each turn and calls a memory server for recall.
 
-[Follow a turn](./turn-lifecycle.md) from the terminal to the model and back, then check what finished while you were away.
+[Follow a turn](./turn-lifecycle.md) to see what happens when a client disconnects.
 
 ## Repositories
 
-Each layer builds only on published packages and open protocols of the layers below it. Never read another repository's files directly. Choose the repository that owns the change. For a new wire operation, start with the protocol in botd. For a missing language binding, start with botlib. For how a client presents a result, use its front end. Product names can differ from repository and command names.
+Use published packages and open protocols across repositories. Start a Wire change in botd, a language binding in botlib and a display change in the client. Check [project status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) before choosing a preview.
 
-The [Blood migration](https://github.com/odonckers/botd/issues/192) defines two paths for requests. Repository renames are already in place. Keep using the Rust commands until each replacement qualifies.
-
-- **Memory** follows botd → memlib → memd. The planned public SDK calls the service, which authorizes access and persists memories.
-- **Clients** follow Pulse/Oxi → shared client → botlib → Wire → botd. The shared client is a separate package in botlib, above the SDK. Clients submit requests and display committed state. Only botd schedules work and commits decisions.
+- **Clients.** Pulse uses botlib. The independent Wire SDK handles protocol calls. The shared client above it manages connection gaps, reconnects and decisions. Oxi is the planned native Blood client for desktop and iOS.
+- **Memory.** The Blood memlib SDK connects applications to memd. The server owns storage, recall, Priming and authorization. [The daemon integration preview](https://github.com/odonckers/botd/pull/224) tests scoped reads through an adapter.
 
 | Layer | Component | Repository | Responsibility | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Owns Wire, administration, scheduling and decisions. | Harness adapters and memory protocol | Rust v0.2.0 bundle, unified CLI on main |
-| Memory SDK | memlib | [memlib](https://github.com/odonckers/memlib) | Embeds a Markdown store today. Will connect botd and independent apps to memd. | Memory protocol | Rust source, Blood client planned |
-| Memory service | memd | [memd](https://github.com/odonckers/memd) | Owns files, IDs, indexing, recall, Priming and access control. | Rust memlib and `botd-memory-server` today | `botd-mem` today, `memd` planned with `botd-mem` compatibility |
-| Harness | Heme | [heme](https://github.com/odonckers/heme) | Hosts the Rust loop and the planned supervised Blood harness. | Model and tools supplied by the host today | `botd-loop` and `botd-loop-tools` v0.3.0, `heme` package and command planned |
-| Upstream tracking | OpenCode | [opencode](https://github.com/odonckers/opencode) | Tracks upstream changes, parity tests and patches for Heme. | [anomalyco/opencode](https://github.com/anomalyco/opencode) | Fork |
-| Client libraries | botlib | [botlib](https://github.com/odonckers/botlib) | Hosts TypeScript, Python, Go and Swift clients. | Wire | Source, Blood SDK and separate shared client planned |
-| Terminal | Pulse | [pulse](https://github.com/odonckers/pulse) | Shows tasks and sends user responses. | Rust `botd-client` today | Rust package `botd-tui` builds `botui` on main, `pulse` planned |
-| Desktop and iOS | Oxi | [oxi](https://github.com/odonckers/oxi) | Connects paired devices to botd. | Rune desktop preview and native iOS client today | Source, Oxi replacements planned |
-| Raycast | Raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests. | Local Wire connection | Source |
-| Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the shared manual for all components at botd.sh. | Blume in botd/site | Live |
-| Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the bundled daemon and clients. | Published releases | `botd` formula for v0.2.0 |
+| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Schedules work and records decisions | Wire, harnesses and memory | Rust release, Blood replay preview |
+| Memory SDK | memlib | [memlib](https://github.com/odonckers/memlib) | Calls memd | Memory and Priming | Blood source preview |
+| Memory service | memd | [memd](https://github.com/odonckers/memd) | Stores Markdown, indexes and controls access | Memory and Priming | Blood subset, Rust `botd-mem` |
+| Harness | Heme | [heme](https://github.com/odonckers/heme) | Runs a supervised turn | OpenCode | [Experimental Blood port](https://github.com/odonckers/heme/pull/9) |
+| Upstream tracking | OpenCode | [opencode](https://github.com/odonckers/opencode) | Tracks the harness source | [OpenCode upstream](https://github.com/anomalyco/opencode) | Fork |
+| Client libraries | botlib | [botlib](https://github.com/odonckers/botlib) | Wire SDK and separate shared client | Wire v1 | Blood source preview |
+| Terminal | Pulse | [pulse](https://github.com/odonckers/pulse) | Shows tasks and sends replies | botlib | Blood source preview, Rust `botui` fallback |
+| Desktop and iOS | Oxi | [oxi](https://github.com/odonckers/oxi) | Connects paired devices | Wire | Rune and iOS today, native Blood apps planned |
+| Raycast | Raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests | Local Wire | Source |
+| Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the manual | Blume | Live |
+| Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the release | Published binaries | `botd` formula |
 
 ### botd
 
@@ -38,27 +36,25 @@ The [Blood migration](https://github.com/odonckers/botd/issues/192) defines two 
 
 ### Heme
 
-The [v0.3.0 library release](https://github.com/odonckers/heme/releases/tag/v0.3.0) has its own version. The published Rust crates are [`botd-loop`](https://crates.io/crates/botd-loop/0.3.0) and [`botd-loop-tools`](https://crates.io/crates/botd-loop-tools/0.3.0). A host supplies the model and handles tool calls. The [Swift bindings](https://github.com/odonckers/heme/tree/main/crates/botd-loop-ffi) expose the loop through `BotdLoop`. Its [conversation files](https://github.com/odonckers/heme/blob/main/docs/conversation.md) are distinct from the daemon's event store.
+Heme is an experimental Blood port of the harness in the [OpenCode fork](https://github.com/odonckers/opencode). botd supervises the work. Turn behavior and output parity remain under evaluation.
+
+The [Rust v0.3.0 libraries](https://github.com/odonckers/heme/releases/tag/v0.3.0) ship as [`botd-loop`](https://crates.io/crates/botd-loop/0.3.0) and [`botd-loop-tools`](https://crates.io/crates/botd-loop-tools/0.3.0). The host supplies the model and handles tool calls. The [Swift bindings](https://github.com/odonckers/heme/tree/main/crates/botd-loop-ffi) expose `BotdLoop`. The host keeps [conversation files](https://github.com/odonckers/heme/blob/main/docs/conversation.md) separate from daemon history.
 
 ### memd
 
-Current source uses the standalone `botd-mem` server. [Install it from source](./install.md#install-the-memory-server), [locate its files](./server.md#memory) or [implement the protocol](./protocols/memory-server.md). The v0.2.0 daemon release bundles its own memory server.
+The v0.2.0 bundle includes [its own memory server](./upgrading.md#what-changed). For Rust main, [install `botd-mem`](./install.md#install-the-memory-server) separately. The [Blood server](https://github.com/odonckers/memd/tree/main/blood) implements a subset of Memory and Priming. Use disposable stores for evaluation. See [memory files](./server.md#memory) and [how to implement a server](./protocols/memory-server.md).
 
 ### memlib
 
-[The Rust library](https://github.com/odonckers/memlib) provides the
-Markdown store used by [memd](https://github.com/odonckers/memd). It keeps the priming log and rebuilds the search index from files. Embedded callers
-own the storage directory and decide which minds the caller may read.
-Use the [memory protocol](./specs/memory.md) when connecting a daemon or
-another process. The socket and access policy belong to memd.
+The [Blood SDK](https://github.com/odonckers/memlib/tree/main/blood) calls the [memory protocol](./specs/memory.md) without opening memory files. The Rust implementation of memd embeds the Rust memlib store to manage Markdown and rebuild its search index.
 
 ### botlib
 
-[Choose a client library](./libraries.md) for the wire protocol. The non-Rust clients are available from source. Check the pinned schema and server support before using newer operations.
+[Choose a client library](./libraries.md) for Wire. The [Blood SDK and shared client](https://github.com/odonckers/botlib/pull/15) have separate interfaces. Check the pinned schema and server support before using newer operations.
 
 ### botui
 
-[Open a conversation in the terminal](./clients.md#botui). Build from source for the standalone client described here. Its [manifest](https://github.com/odonckers/pulse/blob/bc7da843aed557f3c8e0db00f6c727f45e9f6916/Cargo.toml) pins the Rust client for daemon access and `botd-config` for `[hosts]` at the same revision. `botd-domain` is a test dependency. The older [`botd-tui` crate](https://crates.io/crates/botd-tui/0.2.0) belongs to the v0.2.0 release, which includes the UI in `bot`.
+[Try Pulse from source](https://github.com/odonckers/pulse) to evaluate the Blood terminal. For the Rust fallback, build [`botui`](./clients.md#botui) from the `botd-tui` package. The [v0.2.0 release](https://crates.io/crates/botd-tui/0.2.0) includes its terminal UI in `bot`.
 
 ### raybot
 
@@ -82,7 +78,7 @@ Check the [Homebrew formula](https://github.com/odonckers/homebrew-tap/blob/main
 
 ## The layers
 
-This diagram shows Rust main. Today botd talks to the memory server over the memory protocol and memd embeds memlib. In the [Blood design](#repositories), memlib moves to the caller’s side of that connection.
+This diagram shows the Rust source build. The daemon calls the memory server over the memory protocol. The Rust server embeds memlib. In the [Blood preview](#repositories), applications use memlib on the client side.
 
 ```mermaid
 flowchart TB
