@@ -1,0 +1,5 @@
+Package {
+    name: "recovery"
+    version: "0.1.0"
+    entry: "recovery.main"
+}
