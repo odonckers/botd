@@ -19,7 +19,7 @@ blood test --engine vm
 blood test --engine native
 blood lint
 (cd admin && blood check && blood lint)
-python3 qualify.py
+python3 test_store_recovery.py
 ```
 
 The VM exercises pure checks. The separate native consumer exercises libpq,

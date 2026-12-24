@@ -1,6 +1,6 @@
 namespace drill
 
-// Only the private socket and synthetic UUIDs made by qualify.py.
+// Only the private socket and synthetic UUIDs made by test_store_recovery.py.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { botd_store.Error, std.sys.IoError } {
     provide { botd_store.Pg } {
         let args = std.os.args()
