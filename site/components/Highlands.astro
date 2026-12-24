@@ -131,7 +131,15 @@ const product = products[index];
         if (status.textContent !== next) status.textContent = next;
       };
 
+      // A media query can change before its event arrives. Allow explicit Play
+      // when reduced motion was already on, but stop if it turns on mid-loop.
+      let reducedAtStart = false;
       function tick(now: number) {
+        if (motion.matches && !reducedAtStart) {
+          play(false);
+          return;
+        }
+        reducedAtStart = motion.matches;
         elapsed += Math.min(60, now - last);
         last = now;
         draw();
@@ -141,6 +149,7 @@ const product = products[index];
       function play(value: boolean) {
         cancelAnimationFrame(request);
         playing = value;
+        reducedAtStart = motion.matches;
         if (image && poster) image.src = playing ? `/highlands/${name}.gif` : poster;
         pause.textContent = playing ? "Pause" : "Play";
         pause.classList.toggle("stopped", !playing);
