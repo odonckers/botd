@@ -4,6 +4,7 @@ namespace engine
 struct Choice { id: str }
 
 fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
+    log.track(thread, kind, event)?
     match kind {
         "item_recorded" => { proof.consume_item(thread, event)?; return },
         "thread_created" => {
@@ -35,7 +36,7 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
             log.routes.insert(thread.clone(), owner)
             return
         },
-        "native_thread_bound" | "inbox_queued" | "item_closed" | "usage_recorded" => return,
+        "native_thread_bound" | "inbox_queued" | "item_closed" | "inbox_dropped" | "thread_archived" | "thread_unarchived" => return,
         _ => {}
     }
     expect(log.routes.contains(thread), "unknown thread")?
@@ -53,6 +54,8 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
         if turn.thread != thread || turn.id != id { continue }
         let phase = turn.phase.clone()
         match kind {
+            "usage_recorded" => { turn.usage = raw(event.field("usage")?)? },
+            "prompt_dropped" => { turn.dropped = true },
             "turn_starting" if phase == "queued" => {
                 turn.phase = "starting"
                 turn.profile = event.field("profile")?.as_str()?
@@ -69,6 +72,7 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
             },
             "turn_settled" if turn.checkpoint.is_empty() && phase == "finishing" => {
                 let checkpoint = event.field("checkpoint")?
+                turn.checkpoint_json = raw(checkpoint)?
                 turn.phase = std.json.Cursor.new(turn.outcome).field("kind")?.as_str()?
                 turn.checkpoint = checkpoint.field("kind")?.as_str()?
                 expect(turn.checkpoint == "captured" || turn.checkpoint == "failed" || turn.checkpoint == "not_captured", "unknown checkpoint")?
@@ -81,13 +85,13 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
     expect(kind == "turn_queued", "unknown turn")?
     proof.consume_item(thread, event)?
     proof.first_turn(thread, event)?
-    log.turns.push(Turn { thread: thread.clone(), id, item: uuid(event, "item")?, message: raw(event.field("message")?)?, carries: event.str_or("carries", "")? })
+    log.turns.push(Turn { thread: thread.clone(), id, extras: optional(event, "hops")?, item: uuid(event, "item")?, message: raw(event.field("message")?)?, carries: event.str_or("carries", "")? })
 }
 
 fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     let request = kind.starts_with("request_")
-    let raw = event.field(if request { "request" } else { "decision" })?.as_str()?
-    let id = if request { canonical(raw) } else { std.Uuid.parse(raw)?.text() }
+    let identifier = event.field(if request { "request" } else { "decision" })?.as_str()?
+    let id = if request { canonical(identifier) } else { std.Uuid.parse(identifier)?.text() }
     for d in mut log.decisions {
         if d.thread != thread || d.id != id || d.request != request { continue }
         expect(d.status == "pending", "stale decision")?
@@ -95,6 +99,7 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mu
         let answer = if kind == "request_resolved" {
             expect(d.turn == canonical(event.field("turn")?.as_str()?), "wrong request turn")?
             let resolution = event.field("resolution")?
+            d.resolution = raw(resolution)?
             let result = resolution.field("kind")?.as_str()?
             if result == "expired" || result == "withdrawn" { d.status = result; return }
             expect(result == "answered", "unknown resolution")?
@@ -125,6 +130,7 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mu
         return
     }
     let d = Decision { thread: thread.clone(), id, request, options: [] }
+    d.raised = log.at
     if kind == "request_opened" {
         d.turn = canonical(event.field("turn")?.as_str()?)
         let running = false
@@ -133,12 +139,14 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mu
         }
         expect(running, "request outside running turn")?
         let details = event.field("details")?
+        d.details = raw(details)?
         expect(details.field("kind")?.as_str()? == "approval", "unsupported request")?
         for option in details.field("options")?.decode<Vec<Choice>>()? { d.options.push(option.id.clone()) }
     } else {
         expect(kind == "decision_raised", "unknown decision")?
         d.task = canonical(event.str_or("task", "")?)
         let category = event.field("kind")?.as_str()?
+        d.details = "{\"kind\":\"$category\"${optional(event, "gate")?}${optional(event, "cause")?}}"
         d.question = event.field("question")?.as_str()?
         expect(category == "approval" || category == "question", "unsupported decision")?
         if category == "approval" {

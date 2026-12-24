@@ -48,3 +48,41 @@ test "interrupt expires approval and recovery settles once" {
     assert state.runnable().is_empty()
     assert state.recover(thread)?.rows.is_empty()
 }
+
+test "shell, transcript and close delta follow committed rows only" {
+    let state = restore(waiting())?
+    let id = state.runnable()[0].clone()
+    let pending = state.snapshot("")?
+    validate(pending)?
+    let plan = state.plan(answer("once"))?
+    assert state.snapshot("")? == pending
+    let rows = envelopes(plan.rows, 5)
+    state.apply(rows)?
+    let change = state.event(rows[0])?
+    validate(change)?
+    assert change.contains("decision_closed")
+    let body = state.snapshot(id)?
+    validate(body)?
+    assert body.contains("answered")
+    assert !state.snapshot("")?.contains("once")
+}
+
+test "project trust transitions and rename survive store replay" {
+    let events: Vec<str> = [
+        r#"{"type":"project_created","title":"Hudson","root":"/lab"}"#,
+        r#"{"type":"project_renamed","title":"Highlands"}"#,
+        r#"{"type":"project_trusted"}"#,
+        r#"{"type":"project_untrusted"}"#
+    ]
+    let rows: Vec<str> = []
+    for i in 0..events.len() {
+        let n = i + 1
+        rows.push("{\"sequence\":$n,\"version\":$n,\"schema_version\":4,\"stream\":\"project:00000000-0000-4000-8000-000000000001\",\"recorded_at\":$n,\"payload\":${events[i]}}")
+        let state = restore(rows)?
+        assert state.log.projects[0].trusted == (n == 3)
+        assert state.event(rows[i])?.contains("project_upserted")
+    }
+    let shell = restore(rows)?.snapshot("")?
+    assert shell.contains("Highlands")
+    assert !shell.contains("Hudson")
+}

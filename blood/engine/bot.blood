@@ -20,7 +20,7 @@ fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof:
             let id = canonical(event.field("task")?.as_str()?)
             for task in log.tasks { expect(task.id != id, "duplicate task")? }
             proof.titles.insert(id.clone(), event.str_or("title", "")?)
-            log.tasks.push(Task { bot: bot.clone(), id })
+            log.tasks.push(Task { bot: bot.clone(), id, created: log.at, updated: log.at, project: event.str_or("project", "")?, parent: event.str_or("parent", "")? })
             return
         },
         _ => {}
@@ -31,6 +31,7 @@ fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof:
         if log.tasks[i].id == id && log.tasks[i].bot == bot { index = i }
     }
     expect(index < log.tasks.len(), "unknown task or bot")?
+    log.tasks[index].updated = log.at
     let phase = log.tasks[index].phase.clone()
     expect(phase == "queued" || phase == "working", "task already closed")?
     match kind {

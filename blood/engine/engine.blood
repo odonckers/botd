@@ -56,12 +56,16 @@ fn Log.apply(mut log: Log, row: std.json.Cursor, mut proof: Evidence) fails { In
     expect(version == (log.versions.get(stream) ?? 0i64) + 1, "stream version gap or duplicate")?
     let event = row.field("payload")?
     let kind = event.field("type")?.as_str()?
+    let key = std.Uuid.parse(stream.split(":")[1])?.text()
+    if row.get_field("recorded_at")? is .Some(at) { log.at = at.as_i64()? } else { log.at = 0 }
     if stream.starts_with("bot:") {
+        log.bot_info(key, kind, event)?
         log.bot(stream, kind, event, mut proof)?
     } else if stream.starts_with("thread:") {
         log.thread(stream, kind, event, mut proof)?
     } else {
-        expect(stream.starts_with("project:") && kind == "project_created", "unsupported stream event")?
+        expect(stream.starts_with("project:"), "unsupported stream")?
+        log.project(key, kind, event)?
     }
     log.versions.insert(stream, version)
     log.sequence = sequence

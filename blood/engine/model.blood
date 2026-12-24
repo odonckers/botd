@@ -16,7 +16,6 @@ fn minted(decision: str, purpose: str) -> str fails { std.Malformed } {
     std.Uuid { hi, lo }.text()
 }
 
-@derive(std.Json, Eq)
 struct Decision {
     thread: str
     id: str
@@ -24,6 +23,9 @@ struct Decision {
     choice: str = ""
     answer: str = ""
     question: str = ""
+    details: str = ""
+    raised: i64 = 0
+    resolution: str = "null"
     tool: str = ""
     request: bool = false
     options: Vec<str>
@@ -32,10 +34,8 @@ struct Decision {
     turn: str = ""
 }
 
-@derive(std.Json, Eq)
-struct Task { bot: str, id: str, phase: str = "queued" }
+struct Task { bot: str, id: str, phase: str = "queued", created: i64, updated: i64, project: str = "", parent: str = "" }
 
-@derive(std.Json, Eq)
 struct Turn {
     thread: str
     id: str
@@ -48,15 +48,24 @@ struct Turn {
     outcome: str = ""
     config: str = ""
     ran: bool = false
+    usage: str = "null"
+    checkpoint_json: str = ""
+    dropped: bool = false
+    extras: str = ""
     checkpoint: str = ""
     commit: str = ""
 }
 
-@derive(std.Json, Eq)
 struct Log {
     host: str
     log_id: str
     sequence: u64 = 0
+    at: i64 = 0
+    sessions: Vec<Session> = []
+    projects: Vec<Project> = []
+    bots: Vec<Bot> = []
+    items: Vec<Item> = []
+    inbox: Vec<Inbox> = []
     versions: Map<str,i64> = Map.new<str,i64>()
     config: Map<str,str> = Map.new<str,str>()
     specs: Map<str,str> = Map.new<str,str>()
@@ -68,7 +77,6 @@ struct Log {
     turns: Vec<Turn> = []
 }
 
-@derive(std.Json, Eq)
 struct Order { task: str, after: str, kind: str }
 
 pub struct Invalid { reason: str }
