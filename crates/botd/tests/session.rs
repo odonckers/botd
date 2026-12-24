@@ -3078,3 +3078,83 @@ fn guest_proposal_flow(server: &Home, device: &Home, person: &str, bot: uuid::Uu
     assert!(!propose(prompt.as_bytes()).status.success());
     assert_eq!(owner("read-proposal", &[])["prompt"], prompt);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_selects_one_model_without_changing_the_project_defaults() {
+    let home = Home::new();
+    home.write_config(
+        "[threads]\ndefault_model='fake/base'\ndefault_model_options={effort='medium'}\n[profiles.fake]\nharness='claude'\n",
+    );
+    let (stop, served) = serve(&home).await;
+    let start = |args: &[&str]| {
+        let new = home.botd(args);
+        assert!(new.status.success(), "{}", text(&new).1);
+        let report = home.botd(&["sessions", "--inspect", text(&new).0.trim()]);
+        assert!(report.status.success(), "{}", text(&report).1);
+        let mut data: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+        data["recorded"].take()
+    };
+    let changed = start(&["new", "--model", "fake/vendor/model-v2", "hello"]);
+    let default = start(&["new", "hello"]);
+    let same = start(&["new", "--model", "fake/base", "hello"]);
+    assert_eq!(changed["profile"], "fake");
+    assert_eq!(
+        changed["model"],
+        serde_json::json!({"model":"vendor/model-v2"})
+    );
+    assert_eq!(
+        default["model"],
+        serde_json::json!({"model":"base","options":{"effort":"medium"}})
+    );
+    assert_eq!(same["model"], default["model"]);
+    for key in ["permission_mode", "tools"] {
+        assert_eq!(changed[key], default[key]);
+    }
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_model_never_starts_a_project_or_falls_back() {
+    let home = Home::new();
+    let (stop, served) = serve(&home).await;
+    let client = client(&home).await;
+    let list = || home.botd(&["sessions", "--json"]);
+    let initial = list();
+    assert!(initial.status.success());
+    for name in [
+        "",
+        "fake",
+        "/model",
+        "fake/",
+        "fake/ ",
+        "fake/x\ny",
+        "missing/model",
+    ] {
+        let result = home.botd(&["new", "--model", name, "hello"]);
+        assert!(!result.status.success(), "{name:?}");
+        let expected = if name == "missing/model" {
+            "botd status"
+        } else {
+            "profile/model"
+        };
+        assert!(text(&result).1.contains(expected), "{}", text(&result).1);
+    }
+    assert_eq!(list().stdout, initial.stdout);
+    let mut shell = client.subscribe_shell();
+    let view = tokio::time::timeout(PATIENCE, shell.wait_for(|v| v.sync == SyncState::Live))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        view.mirror
+            .as_ref()
+            .unwrap()
+            .shell
+            .projects
+            .iter()
+            .all(|p| std::path::Path::new(&p.root) != home.path())
+    );
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}

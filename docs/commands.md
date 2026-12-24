@@ -73,6 +73,7 @@ q=$(fuzzel --dmenu --prompt "ask: " < /dev/null) && notify-send "botd" "$(botd a
 
 ```sh
 botd new "tidy the README"
+botd new --model work/vendor/model "explain the failing test"
 botd new --project ~/notes --title "trip plan" < brief.md
 ```
 
@@ -82,6 +83,11 @@ Starts a plain [session](./concepts.md#sessions) on a project and prints its id.
 | --- | --- |
 | `--project <dir>` | The project folder. The default is the Git repository around the current directory, or the directory itself. |
 | `--title <text>` | The session's title. The default is the start of the prompt. |
+| `--model <profile/model>` | Choose a registered profile and a model for this session only. Requires an operator. |
+
+For example, `work/vendor/model` names the profile `work` and the model `vendor/model`. Use `botd status` to check profiles. The harness decides which model IDs it supports. A session ID confirms that botd recorded the session. Check the turn result to confirm execution.
+
+Omitting `--model` uses the project's defaults. Selecting a different profile or model starts with no model options, so settings for the default model cannot reach a different provider. The project permission mode still applies. Use `botd sessions --inspect <id>` to see the recorded choice.
 
 **From a bot's agent.** An agent in a bot's own thread can run it too, when the bot's `sessions` is `start` or `manage`, as `botd new [--project <folder>] <prompt>`. The prompt is then required. The project folder, which is the one `--project` names or the default above, must exist: botd resolves its links, refuses a `..` part and runs the session in the resolved folder. The session runs on the bot's profile and model with no wider a permission mode than the thread that ran the command, and starts with a first message that says which bot opened it. A bot has at most 3 sessions it opened open at once. `botd` prints the new session's id. With `start_session` in `ask_before` it prints that the session waits for your yes, and the decision shows the bot, the resolved project, the profile and model, the mode, the tools and the prompt. A worker thread and a bot whose `sessions` is `none` are refused, and the refusal names the key. See [`sessions`](./configuration.md#access).
 

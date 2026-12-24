@@ -36,6 +36,32 @@ decision. Press **Ctrl+X** then **c** to close one of several tabs.
 The task keeps running on the daemon. Tabs and drafts stay in the current
 client process.
 
+### Choose a model for a new session
+
+1. Press **Ctrl+X** then **p** and select **New session** in the project. The draft uses the project default until you choose a model.
+2. Before sending the first message, press **Ctrl+X** then uppercase **M**. Type `profile/model`, such as `work/vendor/model`, and press **Enter**. Check the choice above the composer. This step sends no message.
+3. Write your prompt and press **Enter**. If the profile is unavailable, correct the choice in the same draft. If the client reports **Send unconfirmed**, check the session list and history before trying again.
+
+**Esc** cancels a change. To restore the project default, open the model picker again and press **Enter** with the field empty. Only an operator can choose a model. A different profile or model starts without the default model’s options. To choose from a shell, use [botd new](./commands.md#botd-new). Check `botd status` on the selected host for registered profiles. The harness determines which models are available.
+
+### Review a request before answering
+
+A long command or proposed file can extend above the visible conversation. With the conversation focused, press **v** or tap **review** to start at the first line. The title shows which rows are visible. Scroll with **j** and **k**, the arrow keys or the mouse wheel. Press **gg** for the beginning or **G** for the end.
+
+Number keys cannot answer while you are in review. Press **Esc** to return to the conversation, check that the same request is still open, then press the number beside your choice or tap its label. Options depend on the harness. An observer can read a request but cannot answer it.
+
+### Interrupt a turn or reconnect
+
+Press **Ctrl+C** to interrupt the running turn. Wait for its outcome and check the project before retrying. An interruption can leave work already done in place.
+
+While offline, botui hides cached messages and closes the review view. A reconnect to the same server, log and role keeps unsent drafts in memory. Read the latest messages and decisions before sending anything again. If you see **Input ignored**, check which request is open. A key pressed for an earlier request cannot answer its replacement.
+
+If the server identity or your role changes, botui closes the view. Reopen the client and select the conversation again. Closing the client discards unsent drafts. To open a known session directly, use the ID printed by [botd new](./commands.md#botd-new).
+
+```sh
+botui attach --session "$SESSION_ID"
+```
+
 ### Read tool output
 
 **Ctrl+O** expands the available previews and folds them again. For a body marked **output omitted**, press **o**, select an item with **[** or **]**, then press **Enter** to fetch it. Scrolling alone does not fetch anything. The detail view displays up to 16 KiB of text. The result can be unavailable or refused. **Esc** closes the view.

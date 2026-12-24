@@ -29,6 +29,7 @@ mod notify;
 mod peer;
 mod proposals;
 mod route;
+mod session;
 mod tasks;
 mod tcp;
 
@@ -65,6 +66,7 @@ pub use peer::{
 pub use proposals::ProposalReview;
 use route::Stream;
 pub use route::{Route, open_socket};
+pub use session::SessionModel;
 pub use tasks::{NewCapture, NewTask};
 pub use tcp::{CertificateChanged, PairedHost, TcpRoute, pair};
 /// The domain and protocol types this crate's API takes and returns.
