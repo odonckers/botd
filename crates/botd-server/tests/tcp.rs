@@ -594,13 +594,10 @@ async fn paired_operators_never_inherit_local_database_owner_access() {
     running.stop().await;
 }
 
-async fn refused_peer_review(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    expected: Option<&str>,
-) {
+fn peer_requests() -> [(u64, RequestBody); 11] {
     let task = botd_domain::TaskId::from_u128(101);
     let review = support::command(102);
-    for (id, body) in [
+    [
         (1, RequestBody::ReviewPeerTask { task }),
         (
             2,
@@ -619,6 +616,25 @@ async fn refused_peer_review(
             },
         ),
         (4, RequestBody::ReadPeerDecision { task }),
+        (
+            10,
+            RequestBody::ReviewPeerWorker {
+                parent: task,
+                task,
+                command: support::command(103),
+                action: botd_protocol::PeerWorkerAction::Present,
+            },
+        ),
+        (
+            11,
+            RequestBody::ConfirmPeerWorker {
+                parent: task,
+                task,
+                command: support::command(103),
+                action: botd_protocol::PeerWorkerAction::Receive,
+                review,
+            },
+        ),
         (
             8,
             RequestBody::ReviewPeerRestage {
@@ -664,7 +680,14 @@ async fn refused_peer_review(
                 review,
             },
         ),
-    ] {
+    ]
+}
+
+async fn refused_peer_review(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    expected: Option<&str>,
+) {
+    for (id, body) in peer_requests() {
         codec::write(stream, &request(id, body)).await.unwrap();
         let frame = recv(stream).await;
         let ServerFrame::Error(error) = frame else {
@@ -672,7 +695,7 @@ async fn refused_peer_review(
         };
         assert_eq!(error.id, Some(botd_protocol::CallId(id)));
         assert_eq!(error.code, ErrorCode::Forbidden);
-        if matches!(id, 5 | 6 | 8 | 9) && expected == Some("peer review unavailable") {
+        if matches!(id, 5 | 6 | 8..=11) && expected == Some("peer review unavailable") {
             assert_eq!(error.message, "peer dispatch unavailable");
         } else if let Some(message) = expected {
             assert_eq!(error.message, message);

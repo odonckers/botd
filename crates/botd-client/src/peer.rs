@@ -1,4 +1,6 @@
 //! Local, connection-bound review of staged handoffs.
+mod worker;
+pub use worker::{PeerWorkerOutcome, PeerWorkerReview};
 
 use std::num::NonZeroU64;
 

@@ -21,6 +21,14 @@ use crate::shell::{ShellEvent, ShellSnapshot, TaskDetail};
 #[serde(transparent)]
 pub struct CallId(pub u64);
 
+/// A single sender-side exchange, chosen by the authenticated local owner.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerWorkerAction {
+    Present,
+    Receive,
+}
+
 /// A subscription's id on one connection. The client picks it in the
 /// subscribe request, so frames for the subscription can arrive before the
 /// response does.
@@ -221,6 +229,19 @@ pub enum RequestBody {
         sender_key: [u8; 32],
         enrollment: String,
         revision: u64,
+    },
+    ReviewPeerWorker {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+        action: PeerWorkerAction,
+    },
+    ConfirmPeerWorker {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+        action: PeerWorkerAction,
+        review: CommandId,
     },
     ReviewPeerRestage {
         parent: TaskId,
@@ -699,6 +720,29 @@ pub enum ResponseBody {
         command: CommandId,
         review: CommandId,
         summary: String,
+    },
+    PeerWorkerReview {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+        action: PeerWorkerAction,
+        review: CommandId,
+        #[schemars(with = "String")]
+        summary: ReleasedText,
+    },
+    PeerWorkerPresented {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+    },
+    PeerWorkerResult {
+        parent: TaskId,
+        command: CommandId,
+        task: TaskId,
+        start: CommandId,
+        release: CommandId,
+        #[schemars(with = "String")]
+        text: ReleasedText,
     },
     PeerRestageAttempted {
         parent: TaskId,

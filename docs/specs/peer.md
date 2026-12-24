@@ -285,7 +285,7 @@ A local adapter may request a return path when it selects the worker. The receiv
 
 ## Accepting a reviewed result at the original parent
 
-The server library can join the two trusted adapters locally. This is an opt-in path for a single reviewed summary. A sender receipt or a copy of the summary cannot invoke it. The normal commands, profiles and network frames still only support queuing and review.
+The server library can join the two trusted adapters locally. This is an opt-in path for a single reviewed summary. A sender receipt or a copy of the summary cannot invoke it. The ordinary handoff frames only support queuing and review.
 
 1. Before dispatch, record the receiver's independently verified enrollment UUID and positive grant revision in an optional `return_path` on the private outbox entry. Require a parent and separate sender link and bot grants for `AcceptResult` on the exact handoff path. The sender and receiver maintain independent enrollments and revisions. Never derive either from result text. Existing entries without this field cannot accept results. A retry cannot add a return path or change its pinned revisions.
 2. Require the original receiver's single-use release and a confirmed sender receipt. Match both authority pins, issuer, command, receiver enrollment and revision, actor chain, assigned task, parent, title and brief. Check both sender actions under current policy. After restart require a fresh live policy for the original sender enrollment and revision. Require the original local owner and an open, directly submitted parent on the same eligible bot.
@@ -294,7 +294,7 @@ The server library can join the two trusted adapters locally. This is an opt-in 
 
 ## Returning a reviewed summary over TLS
 
-The server library also supports a dedicated, single-use result connection. The original sender initiates the connection. The worker host must already hold a release that its local owner confirmed for this assignment. The ordinary handoff listener and the CLI cannot start this exchange. The trusted caller must select the release, enforce connection limits and authenticate its local owner at each end.
+The server library also supports a dedicated, single-use result connection. The original sender initiates the connection. The worker host must already hold a release that its local owner confirmed for this assignment. The sender operator can initiate this exchange on a dedicated endpoint. The ordinary handoff listener cannot accept it. The trusted caller must select the release, enforce connection limits and authenticate its local owner at each end.
 
 Use a new peer TLS connection with the same mutual authentication, issuer and key checks and receiver-issued token as the handoff. Use the worker review's original registry. The entire exchange has a ten-second deadline. Keep the socket separate from task intake and close it on failure. Never redirect or retry.
 
@@ -305,3 +305,9 @@ Use a new peer TLS connection with the same mutual authentication, issuer and ke
 5. After receiving a matching signal, the worker host rechecks the release and connection. It sends a two-byte unsigned big-endian length and that many UTF-8 bytes. Both sides enforce the summary limits above. Before displaying anything the sender checks the parent and live permissions again.
 
 A successful write cannot establish that anyone saw the text. Once either side has made its durable reservation, that reservation stays spent even if the connection closes, the other side revokes access or the display fails. Check the original records locally after any uncertainty. Never recover by sending the summary again.
+
+## Sender operator commands for worker connections
+
+An optional `connect` inside `result` in version 2 of sender.json selects the dedicated loopback socket for worker verification and result delivery. It must be a nonzero port distinct from the ordinary handoff endpoint. The trusted receiver service accepts each connection separately and selects which exchange to run. No command creates a receiver service or opens the ordinary listener to worker requests.
+
+Use `botd peer-dispatch PARENT COMMAND --present TASK` for a new presentation and `--receive TASK` for one result pull. Require a private local operator terminal, explicit approval on the same connection and the original outbox and profile checks. Show both endpoints, the exact action, task, assignment, parties and enrollment revisions before confirmation. Recheck the local sender profile after connection, before accepting a result and before returning it for display. A change after reservation withholds the output and leaves the reservation spent. No operation is inferred from a receipt replay, a review refresh or a missing option.

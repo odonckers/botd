@@ -105,13 +105,35 @@ Check the parent, recipient, identifiers and exact work before typing `send`. Ea
 
 Two terminals can review different tasks at the same time. The daemon takes turns accessing its outbox. Each request waits up to ten seconds for another request in the same daemon. The receiving daemon also queues local review and decision requests for up to ten seconds. It releases its turn before waiting for human input. Revocation bypasses the queue. Waiting does not extend a prompt’s expiry. For an interrupted or refused handoff, keep the original parent and command IDs and check the current task and permissions before requesting another review.
 
-If the parent closes during delivery, a refusal does not establish whether the receiver queued the task. Preserve the outbox and reconcile with the receiver owner before taking further action. Never resubmit under a new command or switch to standalone sending to bypass a refusal. Use the receiver review procedure above. This lab stops at recording a decision.
+If the parent closes during delivery, a refusal does not establish whether the receiver queued the task. Preserve the outbox and reconcile with the receiver owner before taking further action. Never resubmit under a new command or switch to standalone sending to bypass a refusal. Use the receiver review procedure above. The standard receiver stops at recording a decision.
 
 ### Pin a return path before sending
 
 For a new parent-bound command only, you can prepare for [a reviewed result](./specs/peer.md#preparing-for-a-reviewed-result). Verify the receiver's enrollment and grant revision with its owner. In sender.json set `version` to 2 and add a `result` object with those values in `enrollment` and `revision`. Keep the sender's own values at the top level. Add separately authorized `link` and `bot` grants inside `result`. Each uses the original actors and recipient with action `AcceptResult` and its own expiry.
 
-Run the same peer-dispatch command. Check the extra AcceptResult line against the receiver's records before confirming. Keep the profile and both revisions unchanged for a pending retry. If a permission has been withdrawn, stop and check the original receipt with the other owner. Do not restore a revoked grant to retry. Standalone peer-send rejects version 2. This step records the approved destination only. The CLI still stops at local review.
+Run the same peer-dispatch command. Check the extra AcceptResult line against the receiver's records before confirming. Keep the profile and both revisions unchanged for a pending retry. If a permission has been withdrawn, stop and check the original receipt with the other owner. Do not restore a revoked grant to retry. Standalone peer-send rejects version 2. This step records the approved destination only.
+
+### Present work and receive a reviewed summary
+
+These optional sender commands require a separate trusted receiver service using the adapter below. The standard `botd serve` receiver has no worker endpoint. Use the ordinary review procedure above if you have no such service.
+
+Before dispatch, set `result.connect` in the sender profile to the dedicated loopback endpoint agreed with the receiver owner, for example `"127.0.0.1:9463"`. Keep the top-level `connect` pointed at the ordinary intake port. Save the confirmed task UUID as TASK. Keep the parent open.
+
+Once the receiver owner has approved that task and prepared the service to accept a presentation, run this in the local sender terminal.
+
+```sh
+botd peer-dispatch "$PARENT" "$COMMAND" --present "$TASK"
+```
+
+Verify both endpoints, identities, revisions and the quoted work before typing `present`. This sends the original assignment for independent review. Only the receiver owner can approve a worker start and subsequently release an exact summary.
+
+When the receiver owner confirms that the reviewed result is ready on a new connection, run the following command.
+
+```sh
+botd peer-dispatch "$PARENT" "$COMMAND" --receive "$TASK"
+```
+
+Review the assignment again before typing `receive`. Treat the displayed summary as untrusted text. Each prompt expires in 60 seconds and belongs to its original connection. If either operation is interrupted or refused, stop and reconcile the records with the other owner. A lost response can consume the only delivery attempt. Never repeat an uncertain delivery.
 
 ### Test the receiver adapter
 

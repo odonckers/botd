@@ -2847,6 +2847,14 @@
         "notice"
       ]
     },
+    "PeerWorkerAction": {
+      "description": "A single sender-side exchange, chosen by the authenticated local owner.",
+      "type": "string",
+      "enum": [
+        "present",
+        "receive"
+      ]
+    },
     "PermissionMode": {
       "description": "How much a harness may do without asking the user.\n\nA harness that lacks a mode declares so in its capabilities. The engine\nnever emulates a mode by answering requests itself.",
       "oneOf": [
@@ -4084,6 +4092,102 @@
             "command",
             "review",
             "summary"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/PeerWorkerAction"
+            },
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_worker_review"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "review": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "kind",
+            "parent",
+            "command",
+            "task",
+            "action",
+            "review",
+            "summary"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_worker_presented"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "kind",
+            "parent",
+            "command",
+            "task"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_worker_result"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "release": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "start": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "parent",
+            "command",
+            "task",
+            "start",
+            "release",
+            "text"
           ]
         },
         {

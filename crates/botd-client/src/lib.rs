@@ -62,6 +62,7 @@ pub use host::{Host, HostError, LOCAL};
 pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
 pub use peer::{
     PeerDecisionStatus, PeerRevocation, PeerSend, PeerSendReview, PeerTaskDetails, PeerTaskReview,
+    PeerWorkerOutcome, PeerWorkerReview,
 };
 pub use proposals::ProposalReview;
 use route::Stream;

@@ -1165,6 +1165,14 @@
         "proof"
       ]
     },
+    "PeerWorkerAction": {
+      "description": "A single sender-side exchange, chosen by the authenticated local owner.",
+      "type": "string",
+      "enum": [
+        "present",
+        "receive"
+      ]
+    },
     "PermissionMode": {
       "description": "How much a harness may do without asking the user.\n\nA harness that lacks a mode declares so in its capabilities. The engine\nnever emulates a mode by answering requests itself.",
       "oneOf": [
@@ -1459,6 +1467,66 @@
             "sender_key",
             "enrollment",
             "revision"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/PeerWorkerAction"
+            },
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "method": {
+              "type": "string",
+              "const": "review_peer_worker"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "method",
+            "parent",
+            "command",
+            "task",
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/PeerWorkerAction"
+            },
+            "command": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "method": {
+              "type": "string",
+              "const": "confirm_peer_worker"
+            },
+            "parent": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "review": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "method",
+            "parent",
+            "command",
+            "task",
+            "action",
+            "review"
           ]
         },
         {

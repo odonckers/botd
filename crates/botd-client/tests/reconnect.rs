@@ -549,6 +549,83 @@ mod peer_dispatch {
     }
 
     #[tokio::test]
+    async fn worker_confirmation_matches_the_action_and_exact_assignment() {
+        use botd_protocol::{PeerWorkerAction, ReleasedText};
+        let dir = tempfile::tempdir().unwrap();
+        let (client, _listener, mut socket) = connect(&dir, Role::Operator).await;
+        let action = PeerWorkerAction::Receive;
+        let prompt = RequestBody::ReviewPeerWorker {
+            parent: PARENT,
+            command: COMMAND,
+            task: TASK,
+            action,
+        };
+        let preview = |action| ResponseBody::PeerWorkerReview {
+            parent: PARENT,
+            command: COMMAND,
+            task: TASK,
+            action,
+            review: REVIEW,
+            summary: ReleasedText("Review worker".into()),
+        };
+        let (invalid, ()) = tokio::join!(
+            client.review_peer_worker(PARENT, COMMAND, TASK, action),
+            reply(
+                &mut socket,
+                prompt.clone(),
+                preview(PeerWorkerAction::Present)
+            )
+        );
+        assert!(invalid.is_err());
+        let result = |task, text: &str| ResponseBody::PeerWorkerResult {
+            parent: PARENT,
+            command: COMMAND,
+            task,
+            start: CommandId::from_u128(50),
+            release: CommandId::from_u128(51),
+            text: ReleasedText(text.into()),
+        };
+        let receipt = ResponseBody::PeerWorkerPresented {
+            parent: PARENT,
+            command: COMMAND,
+            task: TASK,
+        };
+        for (answer, valid) in [
+            (receipt, false),
+            (result(PARENT, "Text"), false),
+            (result(TASK, "\x1b[2J"), false),
+            (result(TASK, &"a".repeat(16_385)), false),
+            (result(TASK, "Text"), true),
+        ] {
+            let (review, ()) = tokio::join!(
+                client.review_peer_worker(PARENT, COMMAND, TASK, action),
+                reply(&mut socket, prompt.clone(), preview(action))
+            );
+            let (response, ()) = tokio::join!(
+                review.unwrap().confirm(),
+                reply(
+                    &mut socket,
+                    RequestBody::ConfirmPeerWorker {
+                        parent: PARENT,
+                        command: COMMAND,
+                        task: TASK,
+                        review: REVIEW,
+                        action
+                    },
+                    answer
+                )
+            );
+            if valid {
+                assert!(
+                    matches!(response,Ok(botd_client::PeerWorkerOutcome::Received{text,..}) if text.0=="Text")
+                );
+            } else {
+                assert!(matches!(response, Err(CommandError::OutcomeUnknown)));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_review_refresh_cannot_be_confirmed_with_a_cached_receipt() {
         let dir = tempfile::tempdir().unwrap();
         let (client, _listener, mut socket) = connect(&dir, Role::Operator).await;
