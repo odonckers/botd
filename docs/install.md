@@ -26,14 +26,13 @@ prefix="$HOME/.local/botd-0.2.0"
 BOTD_VERSION=0.2.0 BOTD_INSTALL_DIR="$prefix/bin" sh site/public/install.sh
 "$prefix/bin/botd" --version
 "$prefix/bin/bot" --help
-"$prefix/bin/botmemd" --version
 ```
 
 To use it in this shell, run `export PATH="$prefix/bin:$PATH"` and follow the [v0.2.0 guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start). To switch back, open a new shell with your previous PATH. Keep each version in a separate directory and [back up your data](./backup.md) before changing services.
 
 The script checks the release SHA-256 and requires glibc on Linux. Without overrides it downloads the latest release, installs commands in `$XDG_BIN_HOME` or `~/.local/bin` and puts any manuals in the neighboring `share/man/man1`. Set `BOTD_MAN_DIR` to override the parent of `man1`.
 
-- A bundle must include all three commands. The installer stops if an existing `bot` or `botmemd` differs. Choose a fresh directory if a name is taken.
+- A bundle must include the daemon, the `bot` client and the [bundled memory server](./upgrading.md#what-changed). The installer stops if an existing client or memory server differs from the bundled copy. Choose a fresh directory if a name is taken.
 - A single-binary archive must list `serve` in `botd --help`. It leaves existing companions in place. For that layout, [install memory separately](#install-the-memory-server).
 - The script can replace a regular `botd` and matching manual pages. It checks the commands before replacing the daemon. Each file is installed separately, so an interruption can leave some new files in place.
 
