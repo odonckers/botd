@@ -34,27 +34,38 @@ export default defineConfig({
     fonts: { display: inter, body: inter, mono: jetbrainsMono },
   },
   markdown: { code: { theme: { light: ansiLight, dark: ansiDark } } },
-  // Four sections in reading order, each named with one noun and opened by
-  // a root page of the same title. Pages that do a task are titled with a
-  // verb ("Install botd"); every other page with a noun ("Commands").
-  // Status, plans and the brand live in the repository.
+  // Keep product overviews, procedures, protocol contracts and rationale distinct.
   navigation: {
     actions: [
-      { label: "Guides", href: "/basics" },
-      { label: "Ecosystem", href: "/ecosystem" },
-      { label: "Protocols", href: "/protocols" },
+      { label: "Get started", href: "/basics" },
+      { label: "Build", href: "/protocols" },
+      { label: "Reference", href: "/reference" },
     ],
     sidebar: [
-      { label: "Basics", root: "/basics", items: ["/install", "/first-task", "/clients", "/working-with-bots", "/server", "/docker", "/setup", "/backup", "/upgrading"] },
-      { label: "Architecture", root: "/concepts", items: ["/ecosystem", "/why", "/household", "/architecture", "/turn-lifecycle"] },
-      { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses"] },
       {
-        label: "Protocols",
+        label: "Get started",
+        root: "/basics",
+        items: ["/install", "/setup", "/first-task", "/clients", "/working-with-bots"],
+      },
+      { label: "Run a server", root: "/server", items: ["/docker", "/backup", "/upgrading"] },
+      {
+        label: "Products",
+        root: "/ecosystem",
+        items: ["/botd", "/pulse", "/oxi", "/heme", "/memd", "/wire"],
+      },
+      {
+        label: "Reference",
+        root: "/reference",
+        items: ["/commands", "/configuration", "/harnesses", "/souls", "/glossary"],
+      },
+      {
+        label: "Build integrations",
         root: "/protocols",
+        items: ["/libraries", "/protocols/front-end", "/protocols/memory-server", "/peer-lab"],
+      },
+      {
+        label: "Specifications",
         items: [
-          "/libraries",
-          "/protocols/front-end",
-          "/protocols/memory-server",
           "/specs/wire",
           "/specs/wire/framing",
           "/specs/wire/frames",
@@ -65,7 +76,13 @@ export default defineConfig({
           "/specs/agent-tools",
           "/specs/priming",
           "/specs/memory",
+          "/specs/peer",
         ],
+      },
+      {
+        label: "Design",
+        root: "/concepts",
+        items: ["/turn-lifecycle", "/architecture", "/why", "/household"],
       },
     ],
   },
