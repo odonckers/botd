@@ -415,3 +415,6 @@ async fn tls_summary_cannot_cross_assignments_or_enrollments() {
 
 #[path = "channel.rs"]
 mod channel;
+
+#[path = "live.rs"]
+mod live;

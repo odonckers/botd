@@ -61,6 +61,37 @@ pub struct PeerReviews {
 }
 
 impl PeerReviews {
+    pub(super) fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    pub(super) fn worker_offer(
+        &self,
+        by: &Origin,
+        task: TaskId,
+        decision: CommandId,
+        worker: super::transport::WorkerReview,
+    ) -> Result<super::decisions::WorkerOffer, PeerError> {
+        if by != &self.engine.identity().local_origin() {
+            return Err(botd_domain::federation::Denial::InvalidOrigin.into());
+        }
+        let state = self.state.try_lock().map_err(|_| PeerError::Unavailable)?;
+        state.journal.offer_queued(by, task, decision, worker)
+    }
+
+    pub(super) async fn reserve<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Decisions) -> Result<T, PeerError> + Send + 'static,
+    ) -> Result<T, PeerError> {
+        let state = self.state.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut state = state.lock().map_err(|_| PeerError::Unavailable)?;
+            operation(&mut state.journal)
+        })
+        .await
+        .map_err(|_| PeerError::Unavailable)?
+    }
+
     pub(super) fn accepts(&self, local: &Binding) -> bool {
         !self.history_only && self.local == *local
     }

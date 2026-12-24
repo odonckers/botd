@@ -8,6 +8,7 @@ use botd_domain::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 mod reply;
+mod worker;
 pub use reply::{Incoming, PreparedReply};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -92,6 +93,32 @@ struct Frame {
     work: Handoff,
 }
 impl Frame {
+    fn encode(
+        kind: Kind,
+        command: CommandId,
+        scope: &Scope,
+        hops: Hops,
+        work: &Handoff,
+    ) -> io::Result<(u32, Vec<u8>)> {
+        work.validate()?;
+        let frame = Frame {
+            version: 1,
+            kind,
+            command,
+            person: Claim::of(&scope.person),
+            bots: scope.bots.iter().map(Claim::of).collect(),
+            recipient: Claim::of(&scope.recipient),
+            hops,
+            work: work.clone(),
+        };
+        let bytes = serde_json::to_vec(&frame).map_err(|_| malformed())?;
+        if bytes.len() > LIMIT {
+            return Err(malformed());
+        }
+        let size = u32::try_from(bytes.len()).map_err(|_| malformed())?;
+        Ok((size, bytes))
+    }
+
     fn matches(&self, scope: &Scope) -> bool {
         scope.action == Action::HandOff
             && self.person.matches(&scope.person)
@@ -222,8 +249,9 @@ impl Review {
 /// A queue review that also checks the separate worker grant on every use.
 pub struct WorkerReview(Review, Option<Arc<Mutex<Registry>>>);
 
-#[derive(Clone, Copy)]
-enum WorkerMode {
+/// Chosen by the trusted local service before presenting the start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkerMode {
     Local,
     WithReturn,
 }
@@ -243,7 +271,8 @@ impl Pending {
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<WorkerReview, botd_engine::PeerError> {
-        self.worker(engine, links, policy, WorkerMode::Local).await
+        self.worker(engine, links, policy, WorkerMode::Local, None)
+            .await
     }
 
     /// Opt in before starting. An ordinary worker cannot be upgraded later.
@@ -253,23 +282,24 @@ impl Pending {
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<WorkerReview, botd_engine::PeerError> {
-        self.worker(engine, links, policy, WorkerMode::WithReturn)
+        self.worker(engine, links, policy, WorkerMode::WithReturn, None)
             .await
     }
 
-    async fn worker(
+    pub(super) async fn worker(
         mut self,
         engine: &botd_engine::Engine,
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
         mode: WorkerMode,
+        listener: Option<std::sync::Weak<()>>,
     ) -> Result<WorkerReview, botd_engine::PeerError> {
         if !matches!(self.frame.kind, Kind::Handoff) || self.frame.work.parent.is_none() {
             return Err(botd_engine::PeerError::Conflict);
         }
         let returns = matches!(mode, WorkerMode::WithReturn).then(|| links.clone());
         self.worker = Some(mode);
-        self.review(engine, links, policy)
+        self.review_on(engine, links, policy, listener)
             .await
             .map(|review| WorkerReview(review, returns))
     }
@@ -281,10 +311,20 @@ impl Pending {
         links: Arc<Mutex<Registry>>,
         policy: Arc<Mutex<Policy>>,
     ) -> Result<Review, botd_engine::PeerError> {
+        self.review_on(engine, links, policy, None).await
+    }
+
+    async fn review_on(
+        self,
+        engine: &botd_engine::Engine,
+        links: Arc<Mutex<Registry>>,
+        policy: Arc<Mutex<Policy>>,
+        listener: Option<std::sync::Weak<()>>,
+    ) -> Result<Review, botd_engine::PeerError> {
         let command = self.frame.command;
         engine
             .review_peer(Receiver {
-                listener: None,
+                listener,
                 frame: Arc::new(self),
                 links,
                 policy,
@@ -467,23 +507,8 @@ impl Endpoint {
             Ok(())
         };
         authorize()?;
-        work.validate()?;
-        let scope = attempt.scope;
-        let frame = Frame {
-            version: 1,
-            kind,
-            command: attempt.command,
-            person: Claim::of(&scope.person),
-            bots: scope.bots.iter().map(Claim::of).collect(),
-            recipient: Claim::of(&scope.recipient),
-            hops: attempt.hops,
-            work: work.clone(),
-        };
-        let bytes = serde_json::to_vec(&frame).map_err(|_| malformed())?;
-        if bytes.len() > LIMIT {
-            return Err(malformed());
-        }
-        let size = u32::try_from(bytes.len()).map_err(|_| malformed())?;
+        let (size, bytes) =
+            Frame::encode(kind, attempt.command, attempt.scope, attempt.hops, work)?;
         let mut stream = self.connect(socket, receiver, token).await?;
         if let Some(guard) = &self.guard {
             timeout(DEADLINE, guard.verify(attempt.scope, work.parent))

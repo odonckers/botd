@@ -19,9 +19,10 @@ use super::{Binding, Registry, Session};
 mod handoff;
 mod ingress;
 mod result;
+pub use handoff::WorkerMode;
 pub(super) use handoff::now;
 pub use handoff::{Handoff, Incoming, Pending, PreparedReply, Review, WorkerReview};
-pub use ingress::{Ingress, ReceiptEvent};
+pub use ingress::{Ingress, ReceiptEvent, WorkerDesk};
 
 const PROTOCOL: &[u8] = b"botd-peer/1";
 const DEADLINE: Duration = Duration::from_secs(10);

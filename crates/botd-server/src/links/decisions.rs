@@ -370,28 +370,7 @@ impl Decisions {
             )
             .await
             .map_err(|_| PeerError::Unavailable)??;
-            let request = review.request()?;
-            let entry = self
-                .entries()
-                .map_err(|_| PeerError::Unavailable)?
-                .iter()
-                .find(|entry| entry.task == task)
-                .ok_or(PeerError::Conflict)?;
-            if !entry.approved
-                || entry.review != decision
-                || entry.owner != *by.author()
-                || !self.bound_to(request)
-                || request.task_id() != task
-                || request.binding != Some(entry.binding)
-                || request.delivery.issuer != entry.issuer
-                || request.delivery.command != entry.command
-                || request.scope != entry.scope
-                || request.parent != entry.parent
-                || work_digest(request).map_err(|_| PeerError::Unavailable)? != entry.work_sha256
-            {
-                return Err(PeerError::Conflict);
-            }
-            review.with_current(|| ())
+            self.match_record(by, task, decision, review)
         };
         check
             .await
@@ -399,6 +378,42 @@ impl Decisions {
             .inspect_err(
                 |reason| tracing::warn!(%task, %decision, ?reason, "peer approval check refused"),
             )
+    }
+
+    // Caller verifies the engine, origin and durable queue before entering
+    // the journal's critical section. Recheck live authority under the lock.
+    fn match_record(
+        &self,
+        by: &Origin,
+        task: TaskId,
+        decision: CommandId,
+        review: &Review,
+    ) -> Result<(), PeerError> {
+        if self.history_only {
+            return Err(PeerError::Unavailable);
+        }
+        let request = review.request()?;
+        let entry = self
+            .entries()
+            .map_err(|_| PeerError::Unavailable)?
+            .iter()
+            .find(|entry| entry.task == task)
+            .ok_or(PeerError::Conflict)?;
+        if !entry.approved
+            || entry.review != decision
+            || entry.owner != *by.author()
+            || !self.bound_to(request)
+            || request.task_id() != task
+            || request.binding != Some(entry.binding)
+            || request.delivery.issuer != entry.issuer
+            || request.delivery.command != entry.command
+            || request.scope != entry.scope
+            || request.parent != entry.parent
+            || work_digest(request).map_err(|_| PeerError::Unavailable)? != entry.work_sha256
+        {
+            return Err(PeerError::Conflict);
+        }
+        review.with_current(|| ())
     }
 
     /// Historical status only. Never treat this as permission to execute.

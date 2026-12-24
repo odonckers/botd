@@ -113,6 +113,12 @@ For a new parent-bound command only, you can prepare for [a reviewed result](./s
 
 Run the same peer-dispatch command. Check the extra AcceptResult line against the receiver's records before confirming. Keep the profile and both revisions unchanged for a pending retry. If a permission has been withdrawn, stop and check the original receipt with the other owner. Do not restore a revoked grant to retry. Standalone peer-send rejects version 2. This step records the approved destination only. The CLI still stops at local review.
 
+### Test the receiver adapter
+
+For a server integration, take `Ingress::workers()` before running the listener. For a confirmed assignment with a return path, have the sender owner review the original work and destination again. Use `ResultIntake::present_worker` and `WorkerDesk::offer` on a dedicated connection. Keep this connection separate from both the ordinary listener and result delivery. Require a new local confirmation to reserve a start. With a return path, review the exact summary and confirm its release separately. The [worker contract](./specs/peer.md#while-the-receiver-is-serving-requests) describes the required isolation and grants.
+
+From a botd checkout with Rust and PostgreSQL tools on PATH, run `cargo test --locked -p botd-server --test peer_tls ::live::`. These tests use disposable identities, a local PostgreSQL database and a test worker. They exercise delivery to a live parent, competing starts, cancellation and revocation. They do not use a model or a signed-in account.
+
 ## Recover a pending review after a restart
 
 The receiver keeps a pending review for up to five minutes. A restart clears it. The task and receipt remain durable. If the receiver already answered, use `botd peer-review "$TASK" --status` to reconcile the recorded review UUID. An unavailable status does not prove denial or even that an answer exists.

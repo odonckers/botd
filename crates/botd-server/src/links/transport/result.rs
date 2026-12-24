@@ -23,7 +23,11 @@ fn unavailable(_: std::io::Error) -> PeerError {
 }
 
 // Neither endpoint decodes an identity or an assignment from the wire.
-fn assignment(task: &PeerTask, sender: &Authority, receiver: &Authority) -> Result<[u8; 32]> {
+pub(super) fn assignment(
+    task: &PeerTask,
+    sender: &Authority,
+    receiver: &Authority,
+) -> Result<[u8; 32]> {
     let binding = task.binding.ok_or(PeerError::Conflict)?;
     if sender.issuer != task.delivery.issuer
         || sender.key_fingerprint != binding.sender_key

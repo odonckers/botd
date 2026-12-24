@@ -1,14 +1,16 @@
 //! Explicit, single-route receiver. The host owns enrollment and live policy.
+mod workers;
 use super::{Binding, Endpoint, Registry, Remote, refused};
 use crate::links::{PeerReviews, Version};
 use botd_domain::federation::Policy;
 use std::io;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use uuid::Uuid;
+pub use workers::WorkerDesk;
 
 /// Local operator diagnostics contain no request text, keys or transport errors.
 #[derive(Debug)]
@@ -30,6 +32,7 @@ struct Route {
     policy: Arc<Mutex<Policy>>,
     desk: PeerReviews,
     generation: Uuid,
+    live: OnceLock<Weak<()>>,
 }
 
 impl Route {
@@ -131,6 +134,7 @@ impl Ingress {
             policy,
             desk,
             generation,
+            live: OnceLock::new(),
         });
         Ok(Self { listener, route })
     }
@@ -156,6 +160,10 @@ impl Ingress {
         let audit = Arc::new(audit);
         let mut workers = JoinSet::new();
         let live = Arc::new(());
+        route
+            .live
+            .set(Arc::downgrade(&live))
+            .map_err(|_| refused())?;
         let result = loop {
             tokio::select! {
                 biased;

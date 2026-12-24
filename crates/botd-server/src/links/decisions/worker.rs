@@ -8,7 +8,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use super::{CommandId, Decisions, Engine, Origin, PeerError, PeerTask, Review, now};
-use crate::links::transport::WorkerReview;
+use crate::links::transport::{WorkerMode, WorkerReview};
 use botd_domain::{TaskId, Timestamp, federation::Denial};
 use uuid::Uuid;
 
@@ -42,6 +42,15 @@ pub struct WorkerOffer {
 }
 
 impl WorkerOffer {
+    /// Display the selected return policy alongside the assignment.
+    pub fn mode(&self) -> WorkerMode {
+        if self.returns.is_some() {
+            WorkerMode::WithReturn
+        } else {
+            WorkerMode::Local
+        }
+    }
+
     pub fn id(&self) -> CommandId {
         self.id
     }
@@ -94,6 +103,29 @@ impl Decisions {
         let task = review.request()?.task_id();
         self.match_approval(engine, by, task, decision, &review)
             .await?;
+        self.make_offer(by, decision, task, review, returns)
+    }
+
+    pub(in crate::links) fn offer_queued(
+        &self,
+        by: &Origin,
+        task: TaskId,
+        decision: CommandId,
+        worker: WorkerReview,
+    ) -> Result<WorkerOffer, PeerError> {
+        let (review, returns) = worker.into_parts();
+        self.match_record(by, task, decision, &review)?;
+        self.make_offer(by, decision, task, review, returns)
+    }
+
+    fn make_offer(
+        &self,
+        by: &Origin,
+        decision: CommandId,
+        task: TaskId,
+        review: Review,
+        returns: Option<Arc<std::sync::Mutex<crate::links::Registry>>>,
+    ) -> Result<WorkerOffer, PeerError> {
         if self.reservation(task)?.is_some() {
             return Err(PeerError::Conflict);
         }
