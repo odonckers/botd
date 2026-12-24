@@ -45,22 +45,24 @@ fn read_leader(path: str, owner: u32) -> i32 needs { std.sys.Fs, std.os.Libc } f
     leader(raw.view_of())?
 }
 
-fn clear_ledger(owner: u32, ids: Vec<i32>, group: i32) -> bool needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Unknown, std.sys.IoError, std.Malformed, std.os.Errno, std.json.Bad } {
+fn ledger_match(owner: u32, ids: Vec<i32>, group: i32) -> bool needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Unknown, std.sys.IoError, std.Malformed, std.os.Errno, std.json.Bad } {
     let state = std.sys.Env.var_strict("XDG_STATE_HOME")? ?? ""
     if !state.starts_with("/") {
         let home = std.sys.Env.var_strict("HOME")? ?? ""
-        if !home.starts_with("/") { return false }
+        if !home.starts_with("/") { fail Unknown {} }
         state = "$home/.local/state"
     }
     let path = "$state/botd/processes"
     let before = std.os.lstat(path)?
-    if !controlled(before, owner, 0x4000) { return false }
+    if !controlled(before, owner, 0x4000) { fail Unknown {} }
+    let found = false
     for file in std.sys.Fs.list(path)? {
         if file.name.ends_with(".json") || file.name.ends_with(".tmp") {
-            if !(file.kind is .File) { return false }
+            if !(file.kind is .File) { fail Unknown {} }
             let pgid = read_leader("$path/${file.name}", owner)?
-            if pgid == group || ids.contains(pgid) { return false }
+            if pgid == group || ids.contains(pgid) { found = true }
         }
     }
-    unchanged(before, std.os.lstat(path)?)
+    if !unchanged(before, std.os.lstat(path)?) { fail Unknown {} }
+    found
 }

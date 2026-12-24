@@ -37,53 +37,57 @@ fn identity(pid: i32, owner: u32) -> Identity needs { Darwin, std.sys.Fs, std.os
     fail Unknown {}
 }
 
-fn clean_environment(b: [u8], offset: u64) -> bool {
+@derive(Copy)
+enum Evidence { Clear, Marked, Boundary, Missing, Truncated, Argmax, Unreadable }
+
+fn environment(b: [u8], offset: u64) -> Evidence {
     let at = offset
     while at < b.len() {
         let end = std.bytes.find_byte(b, at, b.len(), 0)
-        if end == b.len() || std.bytes.eq(b[at..end], "BOTD_AGENT=1") { return false }
+        if end == b.len() { return .Truncated }
+        if std.bytes.eq(b[at..end], "BOTD_AGENT=1") { return .Marked }
         at = end + 1
     }
-    true
+    .Clear
 }
 
 // XNU exec_extract_strings aligns the path (including its terminator)
 // to the target pointer size. KERN_PROCARGS2 prepends a four-byte argc
 // and strips the 16-byte "executable_path=" prefix. Both supported Mac
 // architectures use eight-byte pointers. Never scan through argv[0].
-fn clean_args(b: [u8]) -> bool {
-    if b.len() < 13 || b[4] == 0 { return false }
+fn args_evidence(b: [u8]) -> Evidence {
+    if b.len() < 13 || b[4] == 0 { return .Boundary }
     let argc = std.bytes.load_i32_le(b, 0)
-    if argc <= 0 || argc.to_u64() > b.len() { return false }
+    if argc <= 0 || argc.to_u64() > b.len() { return .Boundary }
     let end_path = std.bytes.find_byte(b, 4, b.len(), 0)
-    if end_path == b.len() { return false }
+    if end_path == b.len() { return .Boundary }
     let at = end_path + 1
     while (at - 4) % 8 != 0 {
-        if at >= b.len() || b[at] != 0 { return false }
+        if at >= b.len() || b[at] != 0 { return .Boundary }
         at += 1
     }
-    if at >= b.len() || b[at] == 0 { return false }
+    if at >= b.len() || b[at] == 0 { return .Boundary }
     for i in 0..argc.to_u64() {
         let end = std.bytes.find_byte(b, at, b.len(), 0)
-        if end == b.len() { return false }
+        if end == b.len() { return .Boundary }
         at = end + 1
     }
 
     // Hidden environments can end at argv. An empty env may instead be
     // followed by alignment zeros or XNU's apple vector starting with pfz.
-    if at >= b.len() || b[at] == 0 { return false }
+    if at >= b.len() || b[at] == 0 { return .Missing }
     let end = std.bytes.find_byte(b, at, b.len(), 0)
     let eq = std.bytes.find_byte(b, at, end, '=')
-    if eq == at || eq == end || std.bytes.eq(b[at..eq], "pfz") { return false }
-    clean_environment(b, at)
+    if eq == at || eq == end || std.bytes.eq(b[at..eq], "pfz") { return .Missing }
+    environment(b, at)
 }
 
-fn unmarked(pid: i32) -> bool needs { Darwin, std.sys.Fs } fails { std.sys.IoError } {
+fn evidence(pid: i32) -> Evidence needs { Darwin, std.sys.Fs } fails { std.sys.IoError } {
     if std.os.target() is .Linux {
         let data = std.bytes.Bytes.new()
         defer data.zeroize()
         std.sys.Fs.read_into("/proc/$pid/environ", mut data)?
-        return clean_environment(data.view_of(), 0)
+        return environment(data.view_of(), 0)
     }
     if std.os.target() is .MacOs {
         let mib: [i32; 3] = [1, 49, pid]
@@ -91,14 +95,14 @@ fn unmarked(pid: i32) -> bool needs { Darwin, std.sys.Fs } fails { std.sys.IoErr
         let query: [i32; 2] = [1, 8]
         let limit: [u8; 4] = [0, 0, 0, 0]
         let size: [u64; 1] = [4]
-        if Darwin.args(query, 2, mut limit, mut size, 0, 0) != 0 || size[0] != 4 { return false }
+        if Darwin.args(query, 2, mut limit, mut size, 0, 0) != 0 || size[0] != 4 { return .Argmax }
         let max = std.bytes.load_u32_le(limit, 0)
-        if max == 0 || max > 1048576 { return false }
+        if max == 0 || max > 1048576 { return .Argmax }
         size[0] = max.to_u64() + 4
         let buf = std.bytes.Bytes.zeroed(size[0])
         defer buf.zeroize()
-        if Darwin.args(mib, 3, mut buf.slice_mut(0, buf.len()), mut size, 0, 0) != 0 || size[0] > buf.len() { return false }
-        return clean_args(buf.view_range(0, size[0]))
+        if Darwin.args(mib, 3, mut buf.slice_mut(0, buf.len()), mut size, 0, 0) != 0 || size[0] >= buf.len() { return .Unreadable }
+        return args_evidence(buf.view_range(0, size[0]))
     }
-    false
+    .Unreadable
 }

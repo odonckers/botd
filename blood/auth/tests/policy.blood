@@ -1,5 +1,9 @@
 namespace auth
 
+fn clean_args(b: [u8]) -> bool { args_evidence(b) is .Clear }
+
+fn clean_environment(b: [u8], offset: u64) -> bool { environment(b, offset) is .Clear }
+
 test "marker is a complete environment entry" {
     assert(!clean_environment("A=2\0BOTD_AGENT=1\0", 0))
     assert(clean_environment("OTHER=BOTD_AGENT=1\0BOTD_AGENT=10\0", 0))
@@ -54,4 +58,11 @@ test "Darwin requires a complete aligned path and visible environment" {
     assert(!clean_args("\x01\0\0\0/exe\0\0\0\0seven77\0pfz=0x1234\0"))
     assert(clean_args("\x02\0\0\0/sevens\0arg\0\0OTHER=1\0"))
     assert(!clean_args("\x02\0\0\0/sevens\0arg\0\0OTHER=1\0BOTD_AGENT=1\0"))
+}
+
+test "Darwin missing and ambiguous evidence stay distinct from agent markers" {
+    assert(args_evidence("\x01\0\0\0/exe\0\0\0\0arg\0\0\0") is .Missing)
+    assert(args_evidence("\x01\0\0\0/exe\0\0\0\0\0BOTD_AGENT=1\0OTHER=1\0") is .Boundary)
+    assert(args_evidence("\x01\0\0\0/exe\0\0\0\0arg\0BOTD_AGENT=1\0") is .Marked)
+    assert(args_evidence("\x01\0\0\0/exe\0\0\0\0arg\0OTHER=1\0") is .Clear)
 }

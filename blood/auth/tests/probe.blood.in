@@ -17,6 +17,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Stdio 
             let request: [u8; 1] = [0]
             while std.os.Libc.read(0, mut request)? == 1 {
                 let target = if request[0] == 's' { std.os.current_pid().to_i32() } else { pid }
+                if request[0] == 'e' {
+                    std.sys.Stdio.write_out(auth.diagnose(target, uid))?
+                    continue
+                }
                 let allow = auth.operator(target, uid)
                 std.sys.Stdio.write_out(if allow { "1" } else { "0" })?
             }

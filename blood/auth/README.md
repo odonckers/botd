@@ -67,7 +67,7 @@ blood --version
 ./qualify.sh
 ```
 
-Expect nine tests each on VM and native and 25 passing socket checks.
+Expect ten tests each on VM and native and 25 passing socket checks.
 On macOS seven additional checks launch the probe with controlled argv
 and environment vectors. They read KERN_PROCARGS2 for each owned child
 and verify the requested layout before checking the authorization result. The
@@ -76,3 +76,23 @@ use private synthetic state and Unix sockets. Peers wait for reparenting
 to PID 1 before connecting so no invoking shell is inspected. A subreaper
 can prevent the fixture from connecting. Report the failing label or
 timeout and OS version without environment dumps.
+
+## Compare Python clients
+
+Put Homebrew Python first on PATH on macOS, then run
+`./qualify.sh --python-probe` from this directory. The test driver uses
+both /usr/bin/python3 (system) and the Python selected by PATH (selected).
+Each starts its own synthetic process under PID 1 and tests both the Python
+peer and a Blood child, with HOME alone and with an explicit XDG state
+directory. A marked child must always be refused. The diagnostic prints
+fixed labels only. It never follows the invoking shell's ancestry.
+
+An operator has complete, clear evidence. A known marker or ledger match
+with verified identity identifies an agent. Missing evidence yields a local
+observer, refused at hello. Neither denial grants any privileges. The
+diagnostic distinguishes peer and parent evidence from ledger failures.
+For example, `parent-missing-environment` on a Blood child means its
+Python parent's environment could not be established. A protected system
+interpreter can produce observer results even for a clean synthetic peer.
+This comparison is diagnostic. The regular qualification still requires
+positive operator controls.
