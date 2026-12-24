@@ -35,6 +35,7 @@ To connect from another machine, choose [pairing over TCP](../specs/wire/tcp.md)
 
 ## Examples to read
 
-- Choose a [client library](../libraries.md) or inspect the [Raycast extension](https://github.com/odonckers/raybot) for a TypeScript client.
+- Inspect [Pulse](https://github.com/odonckers/pulse) for a terminal client or the [Raycast extension](https://github.com/odonckers/raybot) for a TypeScript client.
+- Choose an available [client library](../libraries.md). For the reasoning behind the client and server split, see [SDK design](https://github.com/odonckers/botd/blob/main/plans/sdks.md).
 - Compare a memory service with [memd](https://github.com/odonckers/memd) and the [public HTTP exchanges](../specs/memory.md#replaying-the-public-examples).
 - See the [ecosystem](../ecosystem.md) for how the components fit together and [Reference](../reference.md) for botd commands and settings.
