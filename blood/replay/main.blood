@@ -1,0 +1,75 @@
+namespace replay
+
+// Only full, schema-4 histories from synthetic stores are supported.
+// Refuse a bad batch as a whole. A gap cannot confer authority.
+fn replay(history: str) -> Vec<Log> fails { Invalid, std.json.Bad, std.Malformed } {
+    let logs: Vec<Log> = []
+    let evidence: Vec<Evidence> = []
+    for line in history.lines() {
+        let input = std.json.Cursor.new(line)
+        let .Some(row) = input.next_doc()? else { fail Invalid { reason: "empty row" } }
+        unique_fields(row)?
+        let host = row.field("host")?.as_str()?
+        let log_id = canonical(row.field("log_id")?.as_str()?)
+        expect(!host.is_empty() && !log_id.is_empty(), "missing source")?
+        let index = logs.len()
+        for i in 0..logs.len() {
+            if logs[i].host == host {
+                expect(logs[i].log_id == log_id, "log changed")?
+                index = i
+                break
+            }
+        }
+        if index == logs.len() {
+            logs.push(Log { host, log_id })
+            evidence.push(Evidence {})
+        }
+        logs[index].apply(row, mut evidence[index])?
+        expect(input.at_end(), "extra JSON")?
+    }
+    expect(!logs.is_empty(), "empty history")?
+    for proof in evidence {
+        expect(proof.workers.len() == proof.queued.len(), "worker missing first turn")?
+    }
+    logs
+}
+
+fn Log.apply(mut log: Log, row: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
+    let sequence = row.field("sequence")?.as_u64()?
+    let version = row.field("version")?.as_u64()?
+    let stream = stream_key(row.field("stream")?.as_str()?)?
+    expect(row.field("schema_version")?.as_u64()? == 4, "unsupported schema")?
+    expect(sequence == log.sequence + 1, "sequence gap or duplicate")?
+    expect(version == (log.versions.get(stream) ?? 0u64) + 1, "stream version gap or duplicate")?
+    let event = row.field("payload")?
+    let kind = event.field("type")?.as_str()?
+    if stream.starts_with("bot:") {
+        log.bot(stream, kind, event, mut proof)?
+    } else if stream.starts_with("thread:") {
+        log.thread(stream, kind, event, mut proof)?
+    } else {
+        expect(stream.starts_with("project:") && kind == "project_created", "unsupported stream event")?
+    }
+    log.versions.insert(stream, version)
+    log.sequence = sequence
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: replay HISTORY.jsonl")
+            return 2
+        }
+        try {
+            let logs = replay(std.sys.Fs.read_text(args[0])?)?
+            let json = std.json.encode(logs)
+            std.sys.Stdio.write_out(json)?
+            std.sys.Stdio.write_out("\n")?
+            0
+        } catch {
+            Invalid { reason } => { std.sys.Stdio.eprintln(reason); 1 },
+            _ => { std.sys.Stdio.eprintln("cannot read or decode history"); 1 }
+        }
+    }
+}
