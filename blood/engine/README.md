@@ -47,7 +47,7 @@ blood test --engine vm
 blood test --engine native
 bash verify/compare.sh
 git fetch origin 637ce5c19d2b8d156d00114a9a3625bf673864f6
-python3 verify/postgres.py
+python3 verify/test_postgres.py
 ```
 
 The comparison needs the repository test toolchain, Python 3 and local

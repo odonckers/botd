@@ -18,4 +18,4 @@ Package {
 }
 MANIFEST
 (cd "$work" && blood build trace.main -o "$work/check")
-python3 blood/engine/verify/compare.py "$work"
+python3 blood/engine/verify/test_compare.py "$work"
