@@ -1,0 +1,93 @@
+namespace acp
+
+fn rpc_id(id: std.json.Cursor) -> str fails { Error, std.json.Bad } {
+  if id.kind()? is .Str { return q(id.as_str()?) }
+  if !(id.kind()? is .Number) { fail Error.Invalid }
+  std.json.encode(id.as_i64()?)
+}
+
+// Same UUIDv5 name and namespaces as botd-harness/src/ids.rs.
+fn scoped(thread: str, turn: str, native: str, item: bool) -> str fails { std.Malformed } {
+  let bytes = std.bytes.Bytes.new()
+  bytes.push_u64_be(if item { 0x747974332d697465 } else { 0x747974332d726571 })
+  bytes.push_u64_be(if item { 0x6d00000000000001 } else { 0x7565737400000001 })
+  let t = std.Uuid.parse(thread)?
+  let u = std.Uuid.parse(turn)?
+  bytes.push_u64_be(t.hi)
+  bytes.push_u64_be(t.lo)
+  bytes.push_u64_be(u.hi)
+  bytes.push_u64_be(u.lo)
+  bytes.push_str(native)
+  let hash = std.crypto.sha1(bytes.view_of())
+  let hi = (std.bytes.load_u64_be(hash, 0) & 0xffffffffffff0fff) | 0x5000
+  let lo = (std.bytes.load_u64_be(hash, 8) & 0x3fffffffffffffff) | 0x8000000000000000
+  std.Uuid { hi, lo }.text()
+}
+
+pub fn Session.item_id(s: Session, native: str) -> str fails { std.Malformed } {
+  scoped(s.thread, s.turn, native, true)?
+}
+
+fn cancelled(rpc: str) -> str {
+  "{\"jsonrpc\":\"2.0\",\"id\":$rpc,\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}"
+}
+
+fn Session.permission(mut s: Session, params: std.json.Cursor, rpc: str) -> Step fails { Error, std.json.Bad, std.Malformed } {
+  let turn = std.Uuid.parse(s.turn)?.text()
+  let request = scoped(s.thread, turn, rpc, false)?
+  if s.seen.contains(request) || s.seen.len() >= 4096 || s.pending.len() >= 64 { fail Error.Invalid }
+  let tool = params.field("toolCall")?
+  let summary = q(tool.str_or("title", "")?)
+  let kind = tool.str_or("kind", "")?
+  let action = match kind {
+    "execute" => "command"
+    "read" => "file_read"
+    "edit" | "delete" | "move" => "file_change"
+    _ => "tool"
+  }
+  let list = params.field("options")?
+  let choices = Set.new<str>()
+  let options = ""
+  while list.next_elem()? is .Some(option) {
+    let name = option.field("optionId")?.as_str()?
+    if name == "" || name.len() > 512 || choices.len() >= 64 || !choices.insert(name.clone()) { fail Error.Invalid }
+    let id = q(name)
+    let label = q(option.field("name")?.as_str()?)
+    let description = q(option.str_or("kind", "")?)
+    if options != "" { options.push(",") }
+    options.push("{\"id\":$id,\"label\":$label,\"description\":$description}")
+  }
+  if choices.is_empty() { return Step { send: cancelled(rpc) } }
+  let details = "{\"kind\":\"approval\",\"action\":\"$action\",\"summary\":$summary,\"options\":[$options]}"
+  let fact = "{\"type\":\"request_opened\",\"turn\":\"$turn\",\"request\":\"$request\",\"details\":$details}"
+  s.seen.insert(request.clone())
+  s.pending.insert(request, Pending { rpc: rpc.clone(), choices: move choices })
+  Step { fact: move fact }
+}
+
+/// Only D may call this, with a freshly committed resolution from H.
+pub fn Session.resolve(mut s: Session, thread: str, payload: str) -> str fails { Error } {
+  try { s.parse_resolve(thread, payload)? } catch {
+    std.json.Bad { .. } => fail Error.Invalid
+    e => fail e
+  }
+}
+
+fn Session.parse_resolve(mut s: Session, thread: str, payload: str) -> str fails { Error, std.json.Bad } {
+  if thread != s.thread || !(s.phase is .Running) || payload.len() > LIMIT { fail Error.Invalid }
+  let row = std.json.Cursor.new(payload)
+  if !unique(row)? || row.field("type")?.as_str()? != "request_resolved" ||
+      row.field("turn")?.as_str()? != s.turn { fail Error.Invalid }
+  let request = row.field("request")?.as_str()?
+  let .Some(p) = s.pending.lookup(request) else { fail Error.Invalid }
+  let rpc = p.rpc.clone()
+  let resolution = row.field("resolution")?
+  if resolution.field("kind")?.as_str()? != "answered" { fail Error.Invalid }
+  let answer = resolution.field("answer")?
+  if answer.field("kind")?.as_str()? != "choose" { fail Error.Invalid }
+  let option = answer.field("option")?.as_str()?
+  if !p.choices.contains(option) { fail Error.Invalid }
+  let id = q(option)
+  s.pending.remove(request)
+  "{\"jsonrpc\":\"2.0\",\"id\":$rpc,\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":$id}}}"
+}

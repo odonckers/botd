@@ -13,3 +13,37 @@ test "a live worker preserves the request id" {
     assert reply.contains("\"id\":7")
   }
 }
+
+const THREAD: str = "00000000-0000-0000-0000-000000000001"
+const TURN: str = "00000000-0000-0000-0000-000000000002"
+const INIT: str = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}"#
+const ASK: str = r#"{"jsonrpc":"2.0","id":"per_read","method":"session/request_permission","params":{"sessionId":"a","toolCall":{"toolCallId":"call_read","kind":"read","title":"Read"},"options":[{"optionId":"once","name":"Once","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}"#
+const ROW: str = r#"{"type":"request_resolved","turn":"00000000-0000-0000-0000-000000000002","request":"165eb8e3-71d4-5564-a1a2-a9e39bd1114f","resolution":{"kind":"answered","answer":{"kind":"choose","option":"no"}}}"#
+
+test "protocol preserves request scope and consumes only a committed offered choice" {
+  let s = session(THREAD)
+  assert s.begin("/lab", "", "")?.contains("initialize")
+  assert s.receive(INIT)?.send.contains("session/new")
+  assert s.receive(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}"#)?.ready
+  assert s.receive(ASK)?.send.contains("cancelled")
+  assert s.prompt(TURN, "intro", "test\ntext")?.contains("test\\ntext")
+  let step = s.receive(ASK)?
+  assert step.send == ""
+  assert step.fact.contains("165eb8e3-71d4-5564-a1a2-a9e39bd1114f")
+  assert (try s.receive(ASK)).is_err()
+  assert (try s.resolve(TURN, ROW)).is_err()
+  assert (try s.resolve(THREAD, ROW.replace("\"no\"", "\"yes\""))).is_err()
+  assert s.resolve(THREAD, ROW)? == r#"{"jsonrpc":"2.0","id":"per_read","result":{"outcome":{"outcome":"selected","optionId":"no"}}}"#
+  assert (try s.resolve(THREAD, ROW)).is_err()
+}
+
+test "protocol rejects wrong correlation, unsupported resume and tools" {
+  let s = session(THREAD)
+  let init = s.begin("/lab", "a", "")?
+  assert (try s.receive(INIT)).is_err()
+  assert (try s.receive(INIT.replace("\"id\":1", "\"id\":2"))).is_err()
+  assert (try s.receive(INIT.replace("\"id\":1", "\"id\":2,\"id\":1"))).is_err()
+  let other = session(THREAD)
+  let start = other.begin("/lab", "", "")?
+  assert (try other.receive_tools(INIT, "http://127.0.0.1", "fixture")).is_err()
+}

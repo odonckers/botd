@@ -35,7 +35,7 @@ const LIMIT: u64 = 1048576
 
 fn valid(frame: str) -> bool fails { std.json.Bad } {
   let c = std.json.Cursor.new(std.bytes.of_str(frame))
-  if c.field("jsonrpc")?.as_str()? != "2.0" { return false }
+  if !unique(c)? || c.field("jsonrpc")?.as_str()? != "2.0" { return false }
   c.skip_value()?
   c.at_end()
 }
@@ -99,3 +99,18 @@ pub fn Worker.poll(mut worker: Worker) -> Option<str> fails { Error } {
 pub fn Worker.pid(worker: Worker) -> u32 { worker.child.pid() }
 
 pub fn Worker.pgid(worker: Worker) -> u32 { worker.child.pid() }
+
+fn unique(value: std.json.Cursor) -> bool fails { std.json.Bad } {
+  let cursor = value
+  if value.kind()? is .Object {
+    let keys = Set.new<str>()
+    while cursor.next_field()? is .Some(field) {
+      if !keys.insert(field.key_str()?) || !unique(field.value)? { return false }
+    }
+  } else if value.kind()? is .Array {
+    while cursor.next_elem()? is .Some(elem) {
+      if !unique(elem)? { return false }
+    }
+  }
+  true
+}
