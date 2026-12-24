@@ -69,14 +69,10 @@ const product = products[index];
           {product.action
             ? <button id="run" aria-describedby="demo">{product.action}<span aria-hidden="true">→</span></button>
             : <a id="run" href={product.url}>{product.link}<span aria-hidden="true">→</span></a>}
-          <button id="pause">Pause</button>
+          <button id="pause" hidden>Pause</button>
         </div>
       </div>
-      <div class="stage">
-        {route === "/"
-          ? <canvas width="720" height="394" role="img" aria-label="A signal passes between three radio dishes above the Hudson at night."></canvas>
-          : <img src={`/highlands/${product.name}.png`} alt={product.alt} width="832" height="488" />}
-      </div>
+      <Scene hero name={product.name} title={product.label} alt={product.alt} />
       <div class="tip">HUDSON HIGHLANDS &nbsp; / &nbsp; <span>0{index + 1}</span></div>
     </section>
     <footer>
@@ -91,101 +87,6 @@ const product = products[index];
   </botd-relay>
 )}
 {scene && <Scene name={scene[0]} title={scene[1]} alt={scene[2]} />}
-
-<script>
-  import { relay } from "./relay.js";
-
-  class Relay extends HTMLElement {
-    cleanup?: () => void;
-    connectedCallback() {
-      const canvas = this.querySelector("canvas");
-      const frame = canvas && relay(canvas);
-      const image = this.querySelector<HTMLImageElement>(".stage img");
-      const poster = image?.src;
-      const name = this.dataset.product;
-      const motion = matchMedia("(prefers-reduced-motion: reduce)");
-      const pause = this.querySelector<HTMLButtonElement>("#pause")!;
-      const run = this.querySelector<HTMLButtonElement>("button#run");
-      const status = this.querySelector("#status")!;
-      let playing = false, elapsed = 200, last = performance.now(), request = 0;
-      // The illustration has its own clock. Neither Play nor a visit grants approval.
-      let approved = false;
-      let lid = 0;
-      const draw = () => {
-        const t = (elapsed % 8000) / 8000;
-        if (frame) frame(t, 0);
-        const distance = Math.abs(elapsed % 8000 - 3160);
-        const rows = !playing || motion.matches || distance >= 120 ? 0 : distance < 60 ? 2 : 1;
-        if (rows !== lid) {
-          this.style.setProperty("--relay-lid", rows + "px");
-          lid = rows;
-        }
-        if (!run) return;
-        const progress = name === "botd" ? t : elapsed / 8000;
-        const stage = progress < .38 ? 0 : progress < .58 ? 1 : progress < .96 ? 2 : 3;
-        const next = name === "Pulse"
-          ? (stage === 0 ? "Edit requested" : "Waiting for approval")
-          : name === "Oxi"
-            ? (approved ? ["Approval sent", "Applying edit", "Returning result", "Edit complete"][stage] : "Waiting for approval")
-            : ["Task sent from Mac", "Running on Linux", "Returning result", "Result received"][stage];
-        if (status.textContent !== next) status.textContent = next;
-      };
-
-      // A media query can change before its event arrives. Allow explicit Play
-      // when reduced motion was already on, but stop if it turns on mid-loop.
-      let reducedAtStart = false;
-      function tick(now: number) {
-        if (motion.matches && !reducedAtStart) {
-          play(false);
-          return;
-        }
-        reducedAtStart = motion.matches;
-        elapsed += Math.min(60, now - last);
-        last = now;
-        draw();
-        request = requestAnimationFrame(tick);
-      }
-
-      function play(value: boolean) {
-        cancelAnimationFrame(request);
-        playing = value;
-        reducedAtStart = motion.matches;
-        if (image && poster) image.src = playing ? `/highlands/${name}.gif` : poster;
-        pause.textContent = playing ? "Pause" : "Play";
-        pause.classList.toggle("stopped", !playing);
-        draw();
-        last = performance.now();
-        if (playing) request = requestAnimationFrame(tick);
-      }
-
-      // A blocked animation leaves the still visible and Play available to retry.
-      if (image) image.onerror = () => {
-        if (image.src !== poster) play(false);
-      };
-      pause.onclick = () => play(!playing);
-      if (run) run.onclick = () => {
-        if (name === "Oxi") approved = true;
-        if (motion.matches && !playing) {
-          elapsed = name === "botd" && elapsed >= 5500 ? 300 : elapsed < 3000 && name === "botd" ? 3900 : 7900;
-          draw();
-        } else {
-          elapsed = 0;
-          play(true);
-        }
-      };
-      const reduce = () => { if (motion.matches) play(false); };
-      motion.addEventListener("change", reduce);
-      this.cleanup = () => {
-        cancelAnimationFrame(request);
-        motion.removeEventListener("change", reduce);
-      };
-      if (motion.matches) elapsed = 7900;
-      play(!motion.matches);
-    }
-    disconnectedCallback() { this.cleanup?.(); }
-  }
-  customElements.define("botd-relay", Relay);
-</script>
 
 <style>
 .highlands {
@@ -213,7 +114,8 @@ button:focus-visible {
 }
 .highlands {
   margin: auto;
-  width: min(100%, 1700px);
+  width: 100%;
+  --gutter: max(6%, (100% - 2000px) / 2);
   position: relative;
   isolation: isolate;
 }
@@ -229,8 +131,8 @@ header {
   height: 84px;
   position: absolute;
   top: 0;
-  left: 6%;
-  right: 6%;
+  left: var(--gutter);
+  right: var(--gutter);
   z-index: 5;
 }
 nav {
@@ -248,45 +150,16 @@ nav a:hover {
   color: #fff;
   border-color: var(--hot);
 }
-.stage {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  overflow: hidden;
-}
-.stage:after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(90deg, #09090b 0%, #09090bf7 21%, #09090bd6 30%, transparent 48%),
-    linear-gradient(0deg, #09090b 0%, transparent 15%);
-}
-.stage img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  image-rendering: pixelated;
-}
-.stage:has(img)::after {
-  background: linear-gradient(90deg, #09090bf5, #09090bda 29%, transparent 63%),
-    linear-gradient(0deg, #09090b, transparent 16%, transparent 83%, #09090b);
-}
-canvas {
-  height: 100%;
-  width: 100%;
-  image-rendering: pixelated;
-}
 section {
-  height: clamp(620px, 54.72vw, 930px);
+  min-height: max(620px, min(55vw, 1200px), calc(100svh - 85px));
   position: relative;
   display: flex;
   align-items: center;
-  padding: 5% 6% 1%;
+  padding: 100px var(--gutter) 60px;
 }
 .copy {
-  width: 44%;
-  margin-bottom: 4%;
+  width: 40%;
+  margin-bottom: 3%;
 }
 p {
   min-height: 5.1em;
@@ -298,7 +171,7 @@ h1 {
   margin: 0 0 24px;
 }
 h2 {
-  font: normal clamp(18px, 1.57vw, 27px)/1.6 "DM Mono";
+  font: normal clamp(16px, 1.57vw, 27px)/1.6 "DM Mono";
   margin: 0 0 18px;
   letter-spacing: -0.05em;
 }
@@ -313,7 +186,7 @@ p {
   line-height: 1.7;
   color: #c7bbc0;
   margin: 0;
-  max-width: 24em;
+  max-width: min(24em, 100%);
   font-size: clamp(15px, 1.22vw, 20px);
 }
 .controls {
@@ -344,7 +217,7 @@ p {
 }
 footer {
   border-top: 1px solid #33272c;
-  margin: 0 6%;
+  margin: 0 var(--gutter);
   height: 85px;
   gap: 24px;
   font-size: 14px;
@@ -363,7 +236,7 @@ footer {
   font-size: 11px;
   color: #bdaeb5;
   position: absolute;
-  right: 6%;
+  right: var(--gutter);
   bottom: 4%;
 }
 i {
@@ -379,102 +252,66 @@ footer b {
 #pause:hover {
   color: white;
 }
-@media (max-width: 1000px) {
-  .copy {
-    width: 48%;
-  }
-  .stage {
-    left: -16%;
-    right: 0;
-  }
-  .stage:after {
-    background:
-      linear-gradient(90deg, #09090b 16%, #09090bd1 41%, transparent 61%),
-      linear-gradient(0deg, #09090b, transparent 15%);
-  }
-  footer {
-    font-size: 12px;
-  }
+@media (min-width: 901px) and (max-width: 1150px) {
+  .controls { gap: 16px; }
+  footer { font-size: 12px; }
 }
-@media (max-width: 760px) {
-  header {
-    height: 64px;
-  }
-  nav {
-    display: grid;
-    grid-template-columns: repeat(3, auto);
-    gap: 0 16px;
-  }
-  nav a {
-    padding: 3px 0;
-    font-size: 14px;
-  }
+@media (max-width: 900px) {
+  header { height: 70px; }
   section {
-    display: block;
-    padding: 96px 6% 0;
-    height: auto;
+    --horizon: calc(228px + 32vw);
+    display: grid;
+    grid-template-rows: auto auto 64vw auto auto;
+    align-content: start;
+    min-height: 0;
+    padding: 95px var(--gutter) 18px;
   }
-  .copy {
-    width: 100%;
-    margin: 0;
-  }
+  .copy { display: contents; }
   h1 {
-    font-size: 85px;
-    margin-bottom: 15px;
-  }
-  h2 {
-    font-size: clamp(15px, 4.5vw, 21px);
+    font-size: clamp(76px, 19vw, 98px);
     margin-bottom: 10px;
   }
+  h2 {
+    font-size: clamp(15px, 4.5vw, 23px);
+    margin-bottom: 6px;
+  }
   p {
-    font-size: 14px;
-    max-width: 28em;
-    min-height: 4.9em;
-  }
-  .stage {
-    position: relative;
-    left: 0;
-    right: 0;
-    width: calc(100% / 0.88);
-    margin: -6vw 0 0 -6.82%;
-    height: 83vw;
-  }
-  .stage:has(img) {
-    height: auto;
-    aspect-ratio: 832 / 488;
-    margin-top: 0;
-  }
-  .stage img { display: block; }
-  .stage:has(img)::after, .stage:after {
-    background: linear-gradient(0deg, #09090b, transparent 14%, transparent 80%, #09090b);
-  }
-  canvas {
-    position: absolute;
-    right: -4%;
-    width: 182%;
-    height: 100%;
+    grid-row: 4;
+    font-size: clamp(14px, 2.2vw, 16px);
+    max-width: 36em;
+    min-height: 0;
   }
   .controls {
-    margin: 16px 0 0;
+    grid-row: 5;
+    margin-top: 16px;
     gap: 18px;
   }
+  footer {
+    height: 80px;
+    font-size: 12px;
+  }
+  .tip {
+    font-size: 10px;
+    top: calc(var(--horizon) + 26vw);
+    bottom: auto;
+    text-shadow: 0 1px 3px black;
+  }
+  #run { font-size: 14px; padding: 11px 13px; }
+  #route { gap: 10px; }
+}
+@media (max-width: 760px) {
+  header { height: 64px; }
+  nav { display: grid; grid-template-columns: repeat(3, auto); gap: 0 16px; }
+  nav a { padding: 3px 0; font-size: 14px; }
+}
+@media (max-width: 560px) {
+  section { --horizon: calc(206px + 32vw); padding-top: 86px; }
   footer {
     flex-direction: column;
     justify-content: center;
     align-items: start;
-    gap: 9px;
-    height: 78px;
-  }
-  .tip {
-    font-size: 10px;
-    bottom: 12px;
-  }
-  #run {
-    font-size: 14px;
-    padding: 10px 13px;
-  }
-  #route {
-    gap: 10px;
+    gap: 8px;
+    height: 86px;
   }
 }
 .highlands { display:block; min-height:100svh; }
@@ -495,6 +332,6 @@ footer a { color:#ff6577; text-decoration:underline; text-underline-offset:.25em
   nav { gap: 0 10px; }
   .controls { gap: 12px; }
   #run { padding-inline: 9px; }
-  .stage { margin-top: 0; }
+
 }
 </style>

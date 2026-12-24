@@ -1,45 +1,241 @@
 ---
-const { name, title, alt } = Astro.props;
+const { name, title, alt, hero = false } = Astro.props;
+const relay = name === "botd";
 ---
-<highlands-scene>
-  <img src={`/highlands/${name}.png`} alt={alt} width="832" height="488" />
-  <span>{name} / {title}</span>
-  <button hidden data-motion={`/highlands/${name}.gif`}>Play</button>
+<highlands-scene data-product={name} class:list={[hero ? "hero" : "ambient"]}>
+  <div class="art">
+    <canvas width={relay ? 720 : 416} height={relay ? 394 : 244} role="img" aria-label={alt}>
+      {alt}
+    </canvas>
+    <img src={`/highlands/${name}.png`} alt={alt} width="832" height="488" />
+  </div>
+  {!hero && (
+    <div class="caption">
+      <a href={`/${name.toLowerCase()}`}>{name}<span>{title}</span></a>
+      <button id="pause" hidden>Play</button>
+    </div>
+  )}
 </highlands-scene>
+
 <script>
-  // The static first frame costs much less than the GIF. Load motion only on request.
+  import { painter } from "./landscapes.js";
+
+  // Opening poses from the Highlands gallery. Demo progress starts separately.
+  const poses: Record<string, number> = {
+    botd: 0.025, Pulse: 0.736, Oxi: 0.331, Heme: 0.12, memd: 0.262, Wire: 0.085,
+  };
+  const preference = "botd.highlands.paused";
+
   class Scene extends HTMLElement {
+    cleanup?: () => void;
+
     connectedCallback() {
-      const image = this.querySelector("img")!;
-      const poster = image.src;
-      const button = this.querySelector("button")!;
-      button.hidden = false;
-      button.onclick = () => {
-        const play = image.src === poster;
-        image.src = play ? button.dataset.motion! : poster;
-        button.textContent = play ? "Stop" : "Play";
+      const hero = this.closest<HTMLElement>("botd-relay");
+      const root = hero ?? this;
+      const name = this.dataset.product!;
+      const pause = root.querySelector<HTMLButtonElement>("#pause")!;
+      const run = root.querySelector<HTMLButtonElement>("button#run");
+      const status = root.querySelector("#status");
+      const canvas = this.querySelector("canvas")!;
+      if (!canvas.getContext("2d")) return;
+      const motion = matchMedia("(prefers-reduced-motion: reduce)");
+      let reduced = motion.matches;
+      let paused = reduced;
+      try { paused ||= sessionStorage.getItem(preference) === "true"; } catch {}
+      let visible = false;
+      let frame: ((phase: number) => void) | undefined;
+      let request = 0, last = 0, elapsed = 0, offset = poses[name], lid = 0;
+      let approved = false;
+
+      function draw() {
+        const phase = (elapsed / 8000 + offset) % 1;
+        frame?.(phase);
+        const distance = Math.abs(phase * 8000 - 3160);
+        const rows = paused || reduced || !visible || document.hidden || distance >= 120
+          ? 0 : distance < 60 ? 2 : 1;
+        if (hero && rows !== lid) {
+          hero.style.setProperty("--relay-lid", rows + "px");
+          lid = rows;
+        }
+        if (!run || !status) return;
+        const progress = name === "botd" ? phase : elapsed / 8000;
+        const stage = progress < .38 ? 0 : progress < .58 ? 1 : progress < .96 ? 2 : 3;
+        const next = name === "Pulse"
+          ? (stage === 0 ? "Edit requested" : "Waiting for approval")
+          : name === "Oxi"
+            ? (approved ? ["Approval sent", "Applying edit", "Returning result", "Edit complete"][stage] : "Waiting for approval")
+            : ["Task sent from Mac", "Running on Linux", "Returning result", "Result received"][stage];
+        if (status.textContent !== next) status.textContent = next;
+      }
+
+      function tick(now: number) {
+        // Some browsers update matches before delivering the change event.
+        if (motion.matches !== reduced) {
+          onPreference();
+          return;
+        }
+        // Match the gallery's 20 fps budget, regardless of display refresh rate.
+        if (now - last >= 48) {
+          elapsed += Math.min(100, now - last);
+          last = now;
+          draw();
+        }
+        request = requestAnimationFrame(tick);
+      }
+
+      function sync() {
+        cancelAnimationFrame(request);
+        pause.textContent = paused ? "Play" : "Pause";
+        pause.classList.toggle("stopped", paused);
+        draw();
+        last = performance.now();
+        if (frame && visible && !document.hidden && !paused) request = requestAnimationFrame(tick);
+      }
+
+      function onPreference() {
+        reduced = motion.matches;
+        if (reduced) paused = true;
+        sync();
+      }
+
+      pause.onclick = () => {
+        paused = !paused;
+        try { sessionStorage.setItem(preference, String(paused)); } catch {}
+        sync();
       };
+      if (run) run.onclick = () => {
+        if (name === "Oxi") approved = true;
+        // A paused demo advances on explicit input without restarting motion.
+        offset = 0;
+        elapsed = paused ? (name === "botd" && elapsed < 5500 ? 3900 : 7900) : 0;
+        sync();
+      };
+
+      const observer = new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting;
+        sync();
+      });
+      observer.observe(this);
+      document.addEventListener("visibilitychange", sync);
+      motion.addEventListener("change", onPreference);
+      this.cleanup = () => {
+        observer.disconnect();
+        cancelAnimationFrame(request);
+        document.removeEventListener("visibilitychange", sync);
+        motion.removeEventListener("change", onPreference);
+      };
+      const mount = this.cleanup;
+      // The Pulse console writes to the cached field, so wait for its typeface.
+      const ready = name === "Pulse" ? document.fonts.load('10px "DM Mono"') : Promise.resolve();
+      ready.catch(() => {}).then(() => {
+        if (this.cleanup !== mount) return;
+        frame = painter(name, canvas);
+        sync();
+        this.setAttribute("data-ready", "");
+        pause.hidden = false;
+      });
+    }
+
+    disconnectedCallback() {
+      this.cleanup?.();
+      this.cleanup = undefined;
     }
   }
   customElements.define("highlands-scene", Scene);
 </script>
+
 <style>
   highlands-scene {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    gap: .4rem;
-    margin-block: 1rem;
-    font: .875rem/1.4 "DM Mono", monospace;
-    color: #ff6577;
+    display: block;
+    isolation: isolate;
+    overflow: hidden;
+    position: relative;
+    --sky: #631125;
+    --span: 86%;
+    --center: 68%;
+    --edge: 25%;
+    background: radial-gradient(ellipse at var(--center) 52%, var(--sky), transparent 67%), #09090b;
   }
-  img {
-    grid-column: 1/-1;
+  /* Anchor each landscape by its subject. Only the bleed outside it can clip. */
+  [data-product="Pulse"] { --span: 74%; --center: 70%; --edge: 14%; --sky: #3b0d19; }
+  [data-product="Oxi"] { --span: 86%; --center: 62%; --edge: 31%; }
+  [data-product="Wire"] { --span: 78%; --center: 65%; --edge: 19%; }
+  [data-product="memd"] { --sky: #450d18; }
+  [data-product="botd"] { --span: 100%; --center: 50%; --edge: 40%; }
+  .hero {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    view-transition-name: highlands;
+  }
+  .art {
+    position: absolute;
+    width: var(--span);
+    left: var(--center);
+    top: 52%;
+    transform: translate(-50%, -50%);
+    mask-image: linear-gradient(90deg, transparent, black var(--edge), black 95%, transparent);
+  }
+  canvas, img {
+    display: block;
     width: 100%;
     height: auto;
-    max-height: 17rem;
-    object-fit: cover;
+    max-width: none;
     image-rendering: pixelated;
+    mask-image: linear-gradient(transparent, black 10%, black 87%, transparent);
   }
-  button { color: #f7eee7; cursor: pointer; padding: .5rem; }
+  [data-ready] img, highlands-scene:not([data-ready]) canvas { display: none; }
+  .hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, #09090b 0%, #09090be0 22%, transparent 49%),
+      linear-gradient(#09090bbf, transparent 16%, transparent 88%, #09090b);
+  }
+  .hero[data-product="botd"] .art {
+    top: 50%;
+    mask-image: linear-gradient(90deg, transparent 16%, black 49%);
+  }
+  .hero[data-product="botd"] canvas { mask-image: linear-gradient(black 86%, transparent); }
+
+  /* Guides keep the same moving landscape behind their section link. */
+  .ambient {
+    margin-block: .75rem 1.25rem;
+    height: clamp(8rem, 16vw, 12rem);
+    display: flex;
+    align-items: center;
+    --center: 69%;
+    --span: min(66%, 22rem);
+    --edge: 14%;
+    font: .875rem/1.35 "DM Mono", monospace;
+    mask-image: linear-gradient(transparent, black 14%, black 86%, transparent);
+  }
+  .ambient .art { z-index: -1; }
+  .ambient[data-product="botd"] { --center: 60%; --span: min(90%, 25rem); }
+  .caption { padding: 1rem 0; }
+  .caption a { color: #ff6577; text-decoration: none; }
+  .caption a:hover { text-decoration: underline; }
+  .caption span {
+    display: block;
+    font: 700 clamp(1.25rem, 3.2vw, 2rem)/1.2 "Barlow Condensed", sans-serif;
+    color: #fff5eb;
+  }
+  button {
+    padding: .45rem 0;
+    cursor: pointer;
+    color: #ddd1d1;
+    font: inherit;
+  }
+  button::before { content: "Ⅱ "; }
+  button.stopped::before { content: "▷ "; }
+  @media (max-width: 900px) {
+    .hero { --span: 108%; --center: 50%; --edge: 4%; }
+    .hero[data-product="botd"] { --span: 166%; --center: 17%; }
+    .hero .art, .hero[data-product="botd"] .art { top: var(--horizon); }
+    .hero::after { background: linear-gradient(#09090b, transparent 40%, transparent 62%, #09090b); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(::view-transition-group(highlands)) { animation: none; }
+  }
 </style>
