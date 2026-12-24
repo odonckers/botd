@@ -248,7 +248,7 @@ writer_model = "claude/haiku"
 
 Read by the server. Each table is one [profile](./glossary.md#where-a-bots-thinking-comes-from): one setup of one [harness](./harnesses.md), with its own sign-in and settings. Two profiles share no session, credential, model catalog or environment, so you can keep a work account and a personal account apart, even on the same harness.
 
-The configuration defines `claude` and `codex` by default. With Claude Code on `PATH`, `botd new` can use its default model without a config file. This build skips the [native Codex profile](./harnesses.md#codex) even when the CLI is installed. Check the available profiles with `botd status`. `mistral` (harness `acp`, running `vibe-acp`) needs no `harness` either, and exists once its table has a key. Any other name needs a `harness`. A `botd` profile names a `provider` too.
+The configuration defines `claude` and `codex` by default. With Claude Code on `PATH`, `botd new` can use its default model without a config file. The default build skips the [native Codex profile](./harnesses.md#codex) even when the CLI is installed. Check the available profiles with `botd status`. `mistral` (harness `acp`, running `vibe-acp`) needs no `harness` either, and exists once its table has a key. Any other name needs a `harness`. A `botd` profile names a `provider` too.
 
 <!-- generated from the schema: config.profiles -->
 

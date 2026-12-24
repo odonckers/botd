@@ -119,7 +119,7 @@ impl Restricted {
     }
 }
 
-#[cfg(any(test, feature = "owner-check"))]
+#[cfg(any(test, feature = "owner-check", feature = "local-codex"))]
 impl Restricted {
     pub(super) fn owner(
         ledger: Arc<ProcessLedger>,
@@ -157,21 +157,7 @@ impl Restricted {
             home: cwd.to_str().unwrap().to_owned(),
             spec: Box::new(move || ProgramSpec {
                 program: program.clone(),
-                args: [
-                    "app-server",
-                    "--disable",
-                    "shell_tool",
-                    "--disable",
-                    "multi_agent",
-                    "-c",
-                    "model_provider=\"openai\"",
-                    "-c",
-                    "web_search=\"disabled\"",
-                    "-c",
-                    "analytics.enabled=false",
-                ]
-                .map(Into::into)
-                .into(),
+                args: super::owner::arguments(),
                 env: env.clone(),
                 cwd: cwd.clone(),
                 thread: None,

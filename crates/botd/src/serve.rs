@@ -15,6 +15,9 @@ use botd_server::{ServeError, Server};
 
 use crate::exit;
 
+#[cfg(feature = "local-codex")]
+mod codex;
+
 /// What a harness process gets from the server's own environment without
 /// the profile naming it: the login basics, and the machine's proxy and
 /// certificate settings, without which a harness behind a proxy cannot
@@ -71,6 +74,9 @@ pub fn register(
         .filter_map(|(name, profile)| {
             let driver = match profile.harness {
                 HarnessKind::Claude => claude(name, profile, ledger),
+                #[cfg(feature = "local-codex")]
+                HarnessKind::Codex => codex::local(name, profile, ledger, config, configured),
+                #[cfg(not(feature = "local-codex"))]
                 HarnessKind::Codex => Err("this build has no codex adapter".to_owned()),
                 HarnessKind::Pi => pi(name, profile, ledger, data_dir),
                 HarnessKind::Acp => acp(name, profile, ledger),

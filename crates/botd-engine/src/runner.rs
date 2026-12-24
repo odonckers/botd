@@ -596,6 +596,12 @@ impl Runner {
             trusted,
             bot,
         } = self.place().await?;
+        if (bot || whose.bot().is_some()) && !driver.accepts_bot_sessions() {
+            return Err(format!(
+                "profile `{}` only accepts plain sessions",
+                profile.0
+            ));
+        }
         let slot = self.shared.sessions.acquire(profile).await;
         // A bot's thread may call the agent tool endpoint, with a token of
         // its own that works for as long as this session is open.

@@ -166,6 +166,9 @@ impl HarnessDriver for Driver {
     fn capabilities(&self) -> &HarnessCapabilities {
         &self.capabilities
     }
+    fn accepts_bot_sessions(&self) -> bool {
+        !self.restriction.account.ephemeral()
+    }
     fn probe(&self) -> BoxFuture<'_, Probe> {
         Box::pin(async move {
             let lock = self.commands.lock().await;
@@ -188,10 +191,9 @@ impl HarnessDriver for Driver {
     fn open_session(&self, r: OpenSession) -> BoxFuture<'_, Result<Session>> {
         Box::pin(async move {
             if r.tools.is_some()
-                || (self.restriction.account.ephemeral()
-                    && (r.cwd.to_str() != Some(self.restriction.home())
-                        || r.trusted
-                        || !super::known(self.restriction.account.model())))
+                || (matches!(self.restriction.account, super::AccountMode::Owner(..))
+                    && (r.cwd.to_str() != Some(self.restriction.home()) || r.trusted))
+                || !super::known(self.restriction.account.model())
             {
                 return Err(HarnessError::Unsupported);
             }
@@ -256,7 +258,7 @@ impl Profile {
             &r.model,
             r.permission_mode,
         )?;
-        if !r.tools.is_all() || (r.resume.is_some() && self.restriction.account.ephemeral()) {
+        if !r.tools.is_all() {
             return Err(HarnessError::Unsupported);
         }
         if let Some(native) = self.native(r.thread) {
@@ -266,6 +268,9 @@ impl Profile {
             return Ok(NativeThreadRef(native));
         }
         match r.resume {
+            // A second turn on the same live thread can name the native ID.
+            // Never restore an ephemeral thread into a new process.
+            Some(_) if self.restriction.account.ephemeral() => Err(HarnessError::Unsupported),
             Some(resume) => self.resume(r.thread, &resume.0).await.map(NativeThreadRef),
             None => self
                 .create(r.thread, self.restriction.account.ephemeral())

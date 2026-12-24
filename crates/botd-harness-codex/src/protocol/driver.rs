@@ -1,4 +1,4 @@
-//! One restricted App Server per profile. Only the opt-in test can construct an owner launcher.
+//! One restricted App Server per profile. Local sessions and fixed probes use separate launchers.
 use super::{Connection, Environment, Resume, State, known};
 use crate::{account, transport::Transport};
 use botd_harness::{
@@ -20,6 +20,8 @@ use tokio::time::timeout;
 
 mod approval;
 mod commands;
+#[cfg(feature = "local-codex")]
+pub(crate) mod local;
 #[cfg(all(feature = "offline-codex", target_os = "macos"))]
 pub(crate) mod offline;
 pub(crate) mod owner;
@@ -68,10 +70,15 @@ fn failure(info: &Value) -> &'static str {
 enum AccountMode {
     Offline,
     Owner(ModelId, std::sync::atomic::AtomicBool),
+    #[cfg(feature = "local-codex")]
+    Local {
+        model: ModelId,
+        _scratch: tempfile::TempDir,
+    },
 }
 
 impl AccountMode {
-    #[cfg(any(test, feature = "owner-check"))]
+    #[cfg(any(test, feature = "owner-check", feature = "local-codex"))]
     fn owner(model: ModelId) -> Self {
         Self::Owner(model, std::sync::atomic::AtomicBool::new(false))
     }
@@ -91,18 +98,20 @@ impl AccountMode {
         match self {
             Self::Offline => "gpt-5.4",
             Self::Owner(model, _) => &model.0,
+            #[cfg(feature = "local-codex")]
+            Self::Local { model, .. } => &model.0,
         }
     }
 
     fn ephemeral(&self) -> bool {
-        matches!(self, Self::Owner(..))
+        !matches!(self, Self::Offline)
     }
 }
 
 fn check_account(frame: &str, id: i64, expected: &AccountMode) -> Result<()> {
     match (expected, account::status(frame, id)?) {
-        (AccountMode::Offline, account::Status::NotRequired)
-        | (AccountMode::Owner(..), account::Status::ChatGpt) => Ok(()),
+        (AccountMode::Offline, account::Status::NotRequired) => Ok(()),
+        (mode, account::Status::ChatGpt) if mode.ephemeral() => Ok(()),
         (_, account::Status::SignedOut) => Err(HarnessError::SignInRequired),
         _ => Err(invalid()),
     }
@@ -116,7 +125,7 @@ struct Thread {
 
 #[derive(Default)]
 struct Routes {
-    // Owner checks admit only one session and retire on its close.
+    // Signed-in profiles admit only one session and retire on its close.
     owner_skill: Option<String>,
     threads: HashMap<String, Thread>,
     events: VecDeque<HarnessEvent>,
@@ -365,6 +374,15 @@ impl Profile {
         if let Err(error) = check_account(&raw, id, &profile.restriction.account) {
             profile.retire().await;
             return Err(error);
+        }
+        if profile.restriction.account.ephemeral() {
+            let settings = profile
+                .call("config/read", json!({"includeLayers":false}))
+                .await?;
+            if let Err(error) = owner::settings(&settings["result"]["config"]) {
+                profile.retire().await;
+                return Err(error);
+            }
         }
         Ok(profile)
     }

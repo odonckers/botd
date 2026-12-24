@@ -83,3 +83,106 @@ pub fn owner_check(
         Arc::new(launcher),
     )))
 }
+
+// A read-only sandbox alone does not stop configured MCP processes.
+const DISABLED: &[&str] = &[
+    "shell_tool",
+    "multi_agent",
+    "multi_agent_v2",
+    "unified_exec",
+    "apps",
+    "plugins",
+    "hooks",
+    "computer_use",
+    "skill_mcp_dependency_install",
+    "remote_plugin",
+    "code_mode",
+    "code_mode_host",
+    "external_agent_memory_import",
+];
+
+#[cfg(any(test, feature = "owner-check", feature = "local-codex"))]
+pub(super) fn arguments() -> Vec<std::ffi::OsString> {
+    let mut args = vec!["app-server".into()];
+    for flag in DISABLED {
+        args.extend(["--disable".into(), (*flag).into()]);
+    }
+    for setting in [
+        r#"model_provider="openai""#,
+        r#"web_search="disabled""#,
+        "analytics.enabled=false",
+        "mcp_servers={}",
+    ] {
+        args.extend(["-c".into(), setting.into()]);
+    }
+    args
+}
+
+// An empty table override can merge with existing entries. Refuse the
+// effective configuration before it can launch a server. Never forward
+// arbitrary diagnostics, setting values or server names.
+pub(super) fn settings(config: &serde_json::Value) -> Result<()> {
+    use botd_harness::HarnessError;
+    let empty = |name: &str| {
+        config[name]
+            .as_object()
+            .is_some_and(serde_json::Map::is_empty)
+    };
+    if !empty("mcp_servers")
+        || !empty("model_providers")
+        || config["model_provider"] != "openai"
+        || !config["openai_base_url"].is_null()
+        || !config["notify"].is_null()
+        || config["web_search"] != "disabled"
+        || config["analytics"]["enabled"] != false
+        || DISABLED.iter().any(|k| config["features"][*k] != false)
+    {
+        return Err(HarnessError::Failed(
+            "Codex settings are incompatible with a restricted session".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn effective_settings_fail_closed_without_echoing_private_values() {
+    use serde_json::json;
+    let mut config = json!({
+        "mcp_servers": {}, "model_providers": {}, "model_provider":"openai",
+        "web_search":"disabled", "analytics":{"enabled":false},"features":{}
+    });
+    for key in DISABLED {
+        config["features"][*key] = json!(false);
+    }
+    assert!(settings(&config).is_ok());
+    for (pointer, value) in [
+        ("/mcp_servers", json!({"private": {"command": "private"}})),
+        ("/mcp_servers", json!(null)),
+        ("/model_providers", json!({"private":{}})),
+        ("/model_provider", json!("private")),
+        ("/openai_base_url", json!("private")),
+        ("/notify", json!(["private"])),
+        ("/web_search", json!("live")),
+        ("/analytics/enabled", json!(true)),
+    ] {
+        let mut different = config.clone();
+        if let Some(field) = different.pointer_mut(pointer) {
+            *field = value;
+        } else {
+            different[&pointer[1..]] = value;
+        }
+        assert!(
+            !settings(&different)
+                .unwrap_err()
+                .to_string()
+                .contains("private")
+        );
+    }
+    for key in DISABLED {
+        let mut different = config.clone();
+        different["features"][*key] = json!(true);
+        assert!(settings(&different).is_err());
+        different["features"].as_object_mut().unwrap().remove(*key);
+        assert!(settings(&different).is_err());
+    }
+}

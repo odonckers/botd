@@ -29,6 +29,7 @@ pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-arm64.tar.gz"
 pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-x64.tar.gz"
 
 [features]
+local-codex = ["botd-harness-codex/local-codex"]
 offline-codex = ["botd-harness-codex/offline-codex"]
 
 [dependencies]

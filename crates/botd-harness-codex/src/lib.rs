@@ -19,6 +19,7 @@ mod transport;
     not(any(
         test,
         feature = "owner-check",
+        feature = "local-codex",
         all(feature = "offline-codex", target_os = "macos")
     )),
     expect(dead_code, reason = "No Codex driver is registered yet")
@@ -30,3 +31,6 @@ pub use protocol::driver::offline::Fixture;
 
 #[cfg(feature = "owner-check")]
 pub use protocol::driver::owner::owner_check;
+
+#[cfg(feature = "local-codex")]
+pub use protocol::driver::local::local_driver;

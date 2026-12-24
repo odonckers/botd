@@ -3,7 +3,7 @@ title: Harnesses
 description: "Choose a model provider, an ACP agent, Claude Code or pi. Check which harnesses the daemon can run and how each one signs in."
 ---
 
-> **Check availability.** Run `botd status` to see which profiles the local daemon registered. The configuration accepts `codex`, but `botd serve` skips the [native Codex profile](#codex) in this build.
+> **Check availability.** Run `botd status` to see which profiles the local daemon registered. The configuration accepts `codex`, but `botd serve` skips the [native Codex profile](#codex) in the default build.
 
 botd attaches a bot to a **harness**, the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts.
 
@@ -50,7 +50,7 @@ flowchart LR
 | `harness` | Runs | Signs in with | First models |
 | --- | --- | --- | --- |
 | `claude` | `claude`, stream-json | Claude Code's own sign-in, or an API key | Claude |
-| `codex` | [App Server tests only](#codex) | Unavailable in the daemon | — |
+| `codex` | [App Server](#codex) in an experimental build | Local owner’s CLI sign-in | One configured model |
 | `pi` | `pi --mode rpc` | pi's own sign-in, or an API key | Every model pi supports |
 | `acp` | Any [Agent Client Protocol](https://agentclientprotocol.com) agent | The agent's own sign-in, or an API key | Mistral Vibe |
 | `botd` | Nothing: botd is the harness | A [provider](#providers), with your API key or none for a local server | Mistral, then any OpenAI-compatible server |
@@ -67,7 +67,7 @@ botd hands every agent it runs a built-in `botd` skill, built for the session wh
 | `botd` | In the system prompt, as a `<skill name="…">` block after the tool list. |
 | `acp` | As the first text block of the first prompt of a new session. The protocol has no system prompt, so a resumed session is not given it again. A prompt the agent does not accept does not use it up: it goes ahead of the next one. |
 | `pi` | In the first prompt of a new session, ahead of your message. A resumed session already has it, but a resume that finds pi's session file gone starts a new session, and that one is given it. |
-| `codex` | Unavailable in the daemon. |
+| `codex` | The experimental build passes the skill in `developerInstructions` when starting the thread. |
 
 A harness with no way to hand a skill over is given none, and botd never falls back to writing a file into your project. An agent without the skill still has `botd help --agent`, which holds the same rules.
 
@@ -342,7 +342,37 @@ botd supports the Claude Code versions it was checked against and refuses newer 
 
 ## Codex
 
-The native `codex` profile is still unavailable in `botd serve`. The offline tests use a pinned Codex App Server with a disposable home and a local scripted provider. They do not require an account.
+The default build skips the native `codex` profile. An experimental source build supports one local owner sending text over the Unix socket. It uses Codex CLI 0.179.0 and the owner's existing ChatGPT sign-in. The live check has verified session startup only. A successful model answer is still pending.
+
+Build with `cargo build --locked -p botd --features local-codex`. In a separate botd configuration, use the absolute path to the pinned executable and the home directory of that CLI. Choose a model available to your account.
+
+```toml
+[server]
+listen = []
+
+[memory]
+server = "off"
+
+[threads]
+default_model = "codex/gpt-5.4"
+permission_mode = "approval_required"
+
+[profiles.claude]
+enabled = false
+
+[profiles.codex]
+binary = "/absolute/path/to/codex"
+home = "~/.codex"
+max_sessions = 1
+```
+
+Start `target/debug/botd serve` and check `target/debug/botd status` in a second terminal using the same botd configuration. Registration requires an explicit profile, no TCP listeners, no custom arguments or environment settings and no default model options. Startup checks the effective CLI configuration too. Configured MCP servers, custom providers, a base URL override or notification commands can prevent a session from opening. Leave your regular settings intact if they are incompatible.
+
+The CLI works in a temporary directory, outside the selected project. The local profile excludes bots, project commands and external tools. You can interrupt a turn and reconnect a client to the running session. botd keeps its transcript, but the native thread ends when the session closes. Start a fresh thread after a daemon restart.
+
+### Offline Codex tests
+
+The offline tests use a pinned Codex App Server with a disposable home and a local scripted provider. They do not require an account.
 
 In those tests, threads share one App Server per profile. Closing an active session while another session is open interrupts only the closing thread. The adapter waits for Codex to confirm that the turn ended. If it cannot confirm the stop, it shuts down the server and reports each unfinished turn as failed so the caller can retry. Closing the last session stops the server.
 

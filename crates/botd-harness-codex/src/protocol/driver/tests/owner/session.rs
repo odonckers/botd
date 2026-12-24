@@ -11,6 +11,9 @@ case "$account" in
   *) exit 1 ;;
 esac
 echo '{"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}}'
+read -r settings
+case "$settings" in *'"config/read"'*'"includeLayers":false'*) ;; *) exit 1 ;; esac
+echo '{"id":3,"result":{"config":{"features":{"shell_tool":false,"multi_agent":false,"multi_agent_v2":false,"unified_exec":false,"apps":false,"plugins":false,"hooks":false,"computer_use":false,"skill_mcp_dependency_install":false,"remote_plugin":false,"code_mode":false,"code_mode_host":false,"external_agent_memory_import":false},"model_provider":"openai","web_search":"disabled","analytics":{"enabled":false},"mcp_servers":{},"model_providers":{},"openai_base_url":null,"notify":null}}}'
 read -r thread
 case "$thread" in
   *baseInstructions*|*developerInstructions*|*dynamicTools*) exit 1 ;;
@@ -18,10 +21,10 @@ esac
 for required in '"thread/start"' '"model":"selected"' '"ephemeral":true' '"modelProvider":"openai"' '"environments":[]' '"selectedCapabilityRoots":[]'; do
   case "$thread" in *"$required"*) ;; *) exit 1 ;; esac
 done
-printf '{"id":3,"result":{"model":"selected","modelProvider":"openai","cwd":"%s","thread":{"id":"thread-a","ephemeral":true,"modelProvider":"openai","cwd":"%s","environments":[]},"sandbox":{"type":"readOnly","networkAccess":false},"approvalPolicy":"untrusted","approvalsReviewer":"user"}}\n' "$PWD" "$PWD"
+printf '{"id":4,"result":{"model":"selected","modelProvider":"openai","cwd":"%s","thread":{"id":"thread-a","ephemeral":true,"modelProvider":"openai","cwd":"%s","environments":[]},"sandbox":{"type":"readOnly","networkAccess":false},"approvalPolicy":"untrusted","approvalsReviewer":"user"}}\n' "$PWD" "$PWD"
 read -r turn
 case "$turn" in *'"turn/start"'*'BOTD_SMOKE_OK'*) ;; *) exit 1 ;; esac
-echo '{"id":4,"result":{"turn":{"id":"turn-a","status":"inProgress"}}}'
+echo '{"id":5,"result":{"turn":{"id":"turn-a","status":"inProgress"}}}'
 echo '{"method":"item/agentMessage/delta","params":{"threadId":"thread-a","turnId":"turn-a","itemId":"item","delta":"BOTD_"}}'
 echo '{"method":"item/agentMessage/delta","params":{"threadId":"thread-a","turnId":"turn-a","itemId":"item","delta":"SMOKE_OK"}}'
 echo '{"method":"item/completed","params":{"threadId":"thread-a","turnId":"turn-a","item":{"type":"agentMessage","id":"item","text":"BOTD_SMOKE_OK"}}}'
@@ -129,6 +132,30 @@ read -r eof"#,
             .await
             .is_err()
     );
+    assert_eq!(ledger.entries().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn incompatible_settings_retire_the_server_before_thread_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
+    let driver = driver(
+        &ledger,
+        dir.path().to_owned(),
+        r#"read -r hello
+echo '{"id":1,"result":{"userAgent":"botd/0.179.0"}}'
+read -r initialized
+read -r account
+echo '{"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}}'
+read -r settings
+case "$settings" in *'"config/read"'*) ;; *) exit 1 ;; esac
+echo '{"id":3,"result":{"config":{"mcp_servers":{"private":{}}}}}'
+read -r eof"#,
+    );
+    assert!(matches!(
+        driver.open_session(request(dir.path().to_owned())).await,
+        Err(HarnessError::Failed(s)) if s == "Codex settings are incompatible with a restricted session"
+    ));
     assert_eq!(ledger.entries().unwrap().len(), 0);
 }
 

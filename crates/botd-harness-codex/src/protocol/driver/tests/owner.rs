@@ -272,3 +272,37 @@ async fn signed_in(send: bool) {
         .expect("live Codex deadline")
         .expect("live Codex session failed");
 }
+
+#[cfg(feature = "local-codex")]
+#[tokio::test]
+#[ignore = "requires signed-in Codex 0.179.0, opens a thread without inference"]
+async fn local_driver_opens_outside_the_project() {
+    let program =
+        PathBuf::from(std::env::var_os("BOTD_LIVE_CODEX").expect("explicit CLI path required"));
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let codex_home =
+        std::env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from);
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
+    let driver = super::super::local::local_driver(
+        ledger.clone(),
+        program,
+        home,
+        codex_home,
+        ModelId("gpt-5.4".into()),
+    )
+    .unwrap();
+    assert!(!driver.accepts_bot_sessions());
+    let project = tempfile::tempdir().unwrap();
+    let mut open = request(project.path().canonicalize().unwrap());
+    open.trusted = true;
+    let session = driver
+        .open_session(open)
+        .await
+        .expect("local owner CLI startup failed");
+    let result = session.runtime.ensure_thread(ensure("gpt-5.4")).await;
+    finish(session).await;
+    assert_eq!(ledger.entries().unwrap().len(), 0);
+    assert!(result.is_ok());
+    assert!(project.path().read_dir().unwrap().next().is_none());
+}

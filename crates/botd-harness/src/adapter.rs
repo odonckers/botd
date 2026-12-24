@@ -33,6 +33,12 @@ pub trait HarnessDriver: Send + Sync {
     /// empty temporary folder, and end it.
     fn probe(&self) -> BoxFuture<'_, Probe>;
 
+    /// Whether this profile can serve a bot or worker as well as a plain
+    /// session. A missing tool endpoint must never change the answer.
+    fn accepts_bot_sessions(&self) -> bool {
+        true
+    }
+
     /// Starts a native process or connection.
     ///
     /// Bounded by the engine's call deadline, like the session calls (see
