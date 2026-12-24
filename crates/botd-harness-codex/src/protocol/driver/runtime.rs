@@ -135,7 +135,11 @@ impl Driver {
     }
 
     pub(super) fn new(id: ProfileId, restriction: Arc<Restricted>) -> Self {
-        let single = restriction.sample.is_some();
+        let single = restriction.single_thread();
+        let mut features = std::collections::BTreeSet::from([Feature::Interrupt]);
+        if !restriction.account.ephemeral() {
+            features.insert(Feature::Resume);
+        }
         Self {
             id,
             restriction,
@@ -148,7 +152,7 @@ impl Driver {
                 } else {
                     ThreadsPerSession::Many
                 },
-                features: [Feature::Resume, Feature::Interrupt].into(),
+                features,
                 steering: Steering::None,
             },
         }
@@ -183,7 +187,13 @@ impl HarnessDriver for Driver {
     }
     fn open_session(&self, r: OpenSession) -> BoxFuture<'_, Result<Session>> {
         Box::pin(async move {
-            if r.tools.is_some() {
+            if r.tools.is_some()
+                || (self.restriction.account.ephemeral()
+                    && (r.cwd.to_str() != Some(self.restriction.home())
+                        || r.trusted
+                        || !r.skills.is_empty()
+                        || !super::known(self.restriction.account.model())))
+            {
                 return Err(HarnessError::Unsupported);
             }
             let mut pool = self.commands.lock().await;
@@ -207,8 +217,8 @@ impl HarnessDriver for Driver {
     }
 }
 
-fn check(model: &ModelSelection, mode: PermissionMode) -> Result<()> {
-    if model.model.0 != "gpt-5.4"
+fn check(expected: &str, model: &ModelSelection, mode: PermissionMode) -> Result<()> {
+    if model.model.0 != expected
         || !model.options.is_empty()
         || mode != PermissionMode::ApprovalRequired
     {
@@ -237,8 +247,12 @@ impl Profile {
         Ok(())
     }
     async fn ensure(&mut self, r: EnsureThread) -> Result<NativeThreadRef> {
-        check(&r.model, r.permission_mode)?;
-        if !r.tools.is_all() {
+        check(
+            self.restriction.account.model(),
+            &r.model,
+            r.permission_mode,
+        )?;
+        if !r.tools.is_all() || (r.resume.is_some() && self.restriction.account.ephemeral()) {
             return Err(HarnessError::Unsupported);
         }
         if let Some(native) = self.native(r.thread) {
@@ -249,11 +263,18 @@ impl Profile {
         }
         match r.resume {
             Some(resume) => self.resume(r.thread, &resume.0).await.map(NativeThreadRef),
-            None => self.create(r.thread, false).await.map(NativeThreadRef),
+            None => self
+                .create(r.thread, self.restriction.account.ephemeral())
+                .await
+                .map(NativeThreadRef),
         }
     }
     async fn turn(&mut self, r: TurnInput) -> Result<()> {
-        check(&r.model, r.permission_mode)?;
+        check(
+            self.restriction.account.model(),
+            &r.model,
+            r.permission_mode,
+        )?;
         if !r.message.attachments.is_empty() {
             return Err(HarnessError::Unsupported);
         }
@@ -337,7 +358,7 @@ async fn run(mut profile: Profile, mut commands: mpsc::UnboundedReceiver<Command
         };
         match command {
             Command::Open(id, sender, reply) => {
-                if profile.restriction.sample.is_some() && !sessions.is_empty() {
+                if profile.restriction.single_thread() && !sessions.is_empty() {
                     let _ = reply.send(Err(HarnessError::ThreadInUse));
                 } else if let std::collections::hash_map::Entry::Vacant(slot) = sessions.entry(id) {
                     let (sink, events) = mpsc::channel(SESSION_EVENT_BUFFER);

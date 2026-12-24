@@ -1,10 +1,10 @@
-//! One restricted App Server per profile. Owner preflight is test-only.
+//! One restricted App Server per profile. Only the opt-in test can construct an owner launcher.
 use super::{Connection, Environment, Resume, State, known};
 use crate::{account, transport::Transport};
 use botd_harness::{
     HarnessError, HarnessEvent, SESSION_EVENT_BUFFER, ThreadDisposition,
     domain::{
-        ClosedStatus, Delta, DeltaChannel, HarnessContent, ItemOutcome, ThreadId, TurnId,
+        ClosedStatus, Delta, DeltaChannel, HarnessContent, ItemOutcome, ModelId, ThreadId, TurnId,
         TurnOutcome,
     },
     ids,
@@ -22,6 +22,7 @@ mod approval;
 mod commands;
 #[cfg(all(feature = "offline-codex", target_os = "macos"))]
 pub(crate) mod offline;
+mod owner;
 mod restricted;
 mod runtime;
 
@@ -35,18 +36,28 @@ fn identity(value: &Value) -> Result<&str> {
     value.as_str().filter(|s| known(s)).ok_or_else(invalid)
 }
 
-#[derive(Clone, Copy)]
 enum AccountMode {
     Offline,
-    #[cfg(test)]
-    Owner,
+    Owner(ModelId),
 }
 
-fn check_account(frame: &str, id: i64, expected: AccountMode) -> Result<()> {
+impl AccountMode {
+    fn model(&self) -> &str {
+        match self {
+            Self::Offline => "gpt-5.4",
+            Self::Owner(model) => &model.0,
+        }
+    }
+
+    fn ephemeral(&self) -> bool {
+        matches!(self, Self::Owner(_))
+    }
+}
+
+fn check_account(frame: &str, id: i64, expected: &AccountMode) -> Result<()> {
     match (expected, account::status(frame, id)?) {
-        (AccountMode::Offline, account::Status::NotRequired) => Ok(()),
-        #[cfg(test)]
-        (AccountMode::Owner, account::Status::ChatGpt) => Ok(()),
+        (AccountMode::Offline, account::Status::NotRequired)
+        | (AccountMode::Owner(_), account::Status::ChatGpt) => Ok(()),
         (_, account::Status::SignedOut) => Err(HarnessError::SignInRequired),
         _ => Err(invalid()),
     }
@@ -270,10 +281,6 @@ struct Profile {
 
 impl Profile {
     async fn launch(restriction: Arc<Restricted>) -> Result<Self> {
-        Self::connect(restriction, AccountMode::Offline).await
-    }
-
-    async fn connect(restriction: Arc<Restricted>, expected: AccountMode) -> Result<Self> {
         let transport = restriction.spawn().await?;
         let mut profile = Self {
             transport,
@@ -291,8 +298,7 @@ impl Profile {
                 }),
             )
             .await?;
-        #[cfg(test)]
-        if matches!(expected, AccountMode::Owner)
+        if profile.restriction.account.ephemeral()
             && !hello["result"]["userAgent"].as_str().is_some_and(|agent| {
                 agent
                     .split_whitespace()
@@ -309,7 +315,7 @@ impl Profile {
             .await?;
         let id = profile.id + 1;
         let raw = profile.exchange(account::request(id)).await?;
-        if let Err(error) = check_account(&raw, id, expected) {
+        if let Err(error) = check_account(&raw, id, &profile.restriction.account) {
             profile.retire().await;
             return Err(error);
         }
@@ -385,6 +391,16 @@ impl Profile {
         if self.command_root().is_some() && (ephemeral || self.restriction.sample.is_some()) {
             return Err(invalid());
         }
+        if self.restriction.account.ephemeral() {
+            if !ephemeral || self.restriction.sample.is_some() {
+                return Err(invalid());
+            }
+            // Preserve the CLI's vendor instructions. Never install fixture tools.
+            let mut params = self.settings(true);
+            params["modelProvider"] = json!("openai");
+            params["selectedCapabilityRoots"] = json!([]);
+            return self.bind_new(id, params).await;
+        }
         let mut params = self.settings(ephemeral);
         if ephemeral {
             params["isolatedDynamicTools"] = json!(true);
@@ -420,7 +436,7 @@ impl Profile {
 
     fn settings(&self, ephemeral: bool) -> Value {
         json!({
-            "cwd":self.restriction.home(),"model":"gpt-5.4","ephemeral":ephemeral,
+            "cwd":self.restriction.home(),"model":self.restriction.account.model(),"ephemeral":ephemeral,
             "approvalPolicy":"untrusted","approvalsReviewer":"user",
             "sandbox":"read-only","environments":self.environments()
         })
@@ -431,6 +447,16 @@ impl Profile {
         let raw = self
             .exchange(json!({"id":request_id,"method":"thread/start","params":params}))
             .await?;
+        if self.restriction.account.ephemeral()
+            && let Err(error) = owner::check(
+                &raw,
+                self.restriction.home(),
+                self.restriction.account.model(),
+            )
+        {
+            self.retire().await;
+            return Err(error);
+        }
         self.bind_started(id, request_id, &raw)
     }
 

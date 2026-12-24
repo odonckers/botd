@@ -55,7 +55,7 @@ pub(crate) fn status(frame: &str, expected_id: i64) -> Result<Status, HarnessErr
         match reply.result.account.as_ref().map(|a| a.kind.as_str()) {
             None if reply.result.requires_openai_auth => Status::SignedOut,
             None => Status::NotRequired,
-            Some("chatgpt") => Status::ChatGpt,
+            Some("chatgpt") if reply.result.requires_openai_auth => Status::ChatGpt,
             Some("apiKey") => Status::ApiKey,
             Some(_) => Status::Unsupported,
         },

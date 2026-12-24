@@ -1,6 +1,5 @@
-//! No constructor outside the pinned macOS fixture. Keep its disposable home
-//! alive through process termination and any explicit restart.
-use super::{Result, Transport};
+//! Keep the account expectation bound to the launcher across worker restarts.
+use super::{AccountMode, Result, Transport};
 use botd_harness::{ProcessLedger, ProgramSpec};
 use std::sync::Arc;
 
@@ -12,6 +11,7 @@ pub(super) struct Sample {
 }
 
 pub(super) struct Restricted {
+    pub(super) account: AccountMode,
     // The offline fixture must never accept native command callbacks.
     pub(super) command_limit: Option<std::time::Duration>,
     pub(super) sample: Option<Sample>,
@@ -27,6 +27,7 @@ impl Restricted {
         isolation: crate::isolation::Isolation,
     ) -> Self {
         Self {
+            account: AccountMode::Offline,
             command_limit: None,
             sample: None,
             ledger,
@@ -55,6 +56,10 @@ impl Restricted {
         restriction
     }
 
+    pub(super) fn single_thread(&self) -> bool {
+        self.sample.is_some() || self.account.ephemeral()
+    }
+
     pub(super) fn home(&self) -> &str {
         &self.home
     }
@@ -72,6 +77,7 @@ impl Restricted {
         script: &'static str,
     ) -> Self {
         Self {
+            account: AccountMode::Offline,
             command_limit: Some(std::time::Duration::from_secs(60)),
             sample: None,
             ledger,
@@ -121,8 +127,10 @@ impl Restricted {
         cwd: std::path::PathBuf,
         home: std::path::PathBuf,
         codex_home: std::path::PathBuf,
+        model: super::ModelId,
     ) -> Self {
         Self {
+            account: AccountMode::Owner(model),
             command_limit: None,
             sample: None,
             ledger,

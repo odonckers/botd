@@ -1,45 +1,15 @@
 //! Run explicitly from a signed-in owner's terminal. Never print raw CLI frames.
 use super::*;
-use botd_harness::{ProcessLedger, ServerInstanceId};
+use botd_harness::{
+    EnsureThread, HarnessDriver, OpenSession, ProcessLedger, ServerInstanceId, Session, TurnInput,
+    domain::{
+        Feature, ModelId, ModelSelection, NativeThreadRef, PermissionMode, ProfileId, Tools,
+        UserMessage,
+    },
+};
 use std::path::PathBuf;
 
 const ANSWER: &str = "BOTD_SMOKE_OK";
-
-// Check the actual reply before sending even the fixed prompt. Decode the original
-// bytes so a duplicate field cannot hide a different model or a persistent thread.
-fn owner_thread(raw: &str, cwd: &str, model: &str) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    struct Reply {
-        result: Settings,
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Settings {
-        model: String,
-        model_provider: String,
-        cwd: String,
-        thread: Native,
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Native {
-        model_provider: String,
-        cwd: String,
-        ephemeral: bool,
-    }
-    let reply: Reply = serde_json::from_str(raw).map_err(|_| invalid())?;
-    let r = reply.result;
-    if r.model != model
-        || r.model_provider != "openai"
-        || r.thread.model_provider != "openai"
-        || !r.thread.ephemeral
-        || r.cwd != cwd
-        || r.thread.cwd != cwd
-    {
-        return Err(invalid());
-    }
-    Ok(())
-}
 
 #[derive(Default)]
 struct Proof {
@@ -94,45 +64,78 @@ impl Proof {
     }
 }
 
-async fn exercise(profile: &mut Profile) -> Result<()> {
-    let mut params = profile.settings(true);
-    // Keep the vendor instructions. The offline dynamic tool fixture replaces them.
-    params["selectedCapabilityRoots"] = json!([]);
-    params["modelProvider"] = json!("openai");
-    let model = identity(&params["model"])?;
-    let request_id = profile.id + 1;
-    let raw = profile
-        .exchange(json!({"id":request_id,"method":"thread/start","params":params}))
-        .await?;
-    owner_thread(&raw, profile.restriction.home(), model)?;
-    let native = profile.bind_started(THREAD, request_id, &raw)?;
-    eprintln!("Codex opened a temporary read-only thread");
-    profile
-        .start(
-            &native,
-            TURN,
-            "Reply with the exact text BOTD_SMOKE_OK and nothing else. Do not invoke tools.",
-        )
-        .await?;
+fn request(cwd: PathBuf) -> OpenSession {
+    OpenSession {
+        thread: THREAD,
+        cwd,
+        trusted: false,
+        tools: None,
+        skills: vec![],
+    }
+}
+
+fn ensure(model: &str) -> EnsureThread {
+    EnsureThread {
+        thread: THREAD,
+        model: ModelSelection {
+            model: ModelId(model.into()),
+            options: std::collections::BTreeMap::new(),
+        },
+        permission_mode: PermissionMode::ApprovalRequired,
+        tools: Tools::all(),
+        resume: None,
+    }
+}
+
+fn prompt(model: &str) -> TurnInput {
+    TurnInput {
+        thread: THREAD,
+        turn: TURN,
+        model: ensure(model).model,
+        permission_mode: PermissionMode::ApprovalRequired,
+        message: UserMessage {
+            text: "Reply with the exact text BOTD_SMOKE_OK and nothing else. Do not invoke tools."
+                .into(),
+            attachments: vec![],
+        },
+    }
+}
+
+async fn exercise(session: &mut Session, model: &str) -> Result<()> {
+    session.runtime.start_turn(prompt(model)).await?;
     if !matches!(
-        profile.next().await?,
-        HarnessEvent::TurnStarted {
+        session.events.recv().await,
+        Some(HarnessEvent::TurnStarted {
             thread: THREAD,
             turn: TURN
-        }
+        })
     ) {
         return Err(invalid());
     }
     let mut proof = Proof::default();
-    while !proof.observe(profile.next().await?)? {}
-    Ok(())
+    while let Some(event) = session.events.recv().await {
+        if proof.observe(event)? {
+            return Ok(());
+        }
+    }
+    Err(HarnessError::SessionStopped)
+}
+
+async fn finish(session: Session) {
+    // Even after a failed assertion or deadline the worker must be able to drain
+    // the bounded event queue before acknowledging Close.
+    drop(session.events);
+    timeout(Duration::from_secs(20), session.runtime.close())
+        .await
+        .expect("driver shutdown deadline");
 }
 
 #[test]
 fn reject_unexpected_profile_or_persistent_threads() {
     let reply = json!({"result":{"model":"chosen","modelProvider":"openai","cwd":"/tmp/lab",
       "thread":{"modelProvider":"openai","cwd":"/tmp/lab","ephemeral":true}}});
-    let check = |value: &Value| owner_thread(&value.to_string(), "/tmp/lab", "chosen");
+    let check =
+        |value: &Value| super::super::owner::check(&value.to_string(), "/tmp/lab", "chosen");
     assert!(check(&reply).is_ok());
     for key in [
         "/result/model",
@@ -154,7 +157,7 @@ fn reject_unexpected_profile_or_persistent_threads() {
         r#""ephemeral":true"#,
         r#""ephemeral":false,"ephemeral":true"#,
     );
-    assert!(owner_thread(&duplicate, "/tmp/lab", "chosen").is_err());
+    assert!(super::super::owner::check(&duplicate, "/tmp/lab", "chosen").is_err());
 }
 
 #[test]
@@ -202,9 +205,21 @@ fn require_the_same_answer_in_the_stream_and_completed_item() {
     );
 }
 
+mod session;
+
+#[tokio::test]
+#[ignore = "requires a signed-in Codex 0.179.0, does not start a turn"]
+async fn signed_in_owner_opens_an_ephemeral_session() {
+    signed_in(false).await;
+}
+
 #[tokio::test]
 #[ignore = "requires BOTD_LIVE_CODEX pointing to a signed-in Codex 0.179.0 and sends one fixed prompt"]
 async fn signed_in_owner_streams_an_ephemeral_turn() {
+    signed_in(true).await;
+}
+
+async fn signed_in(send: bool) {
     let program =
         PathBuf::from(std::env::var_os("BOTD_LIVE_CODEX").expect("explicit CLI path required"));
     assert!(program.is_absolute());
@@ -214,21 +229,35 @@ async fn signed_in_owner_streams_an_ephemeral_turn() {
     assert!(home.is_absolute() && codex_home.is_absolute());
     let dir = tempfile::tempdir().unwrap();
     let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let cwd = project.path().canonicalize().unwrap();
+    let model = std::env::var("BOTD_LIVE_CODEX_MODEL").unwrap_or_else(|_| "gpt-5.4".into());
     let restriction = Restricted::owner(
         ledger.clone(),
         program,
-        dir.path().canonicalize().unwrap(),
+        cwd.clone(),
         home,
         codex_home,
+        ModelId(model.clone()),
     );
-    let mut profile = Profile::connect(Arc::new(restriction), AccountMode::Owner)
+    let driver = runtime::Driver::new(ProfileId("owner".into()), Arc::new(restriction));
+    let mut session = driver
+        .open_session(request(cwd))
         .await
         .expect("signed-in ChatGPT account required");
-    eprintln!("Codex reported a ChatGPT login, checking inference");
-    let result = timeout(Duration::from_secs(90), exercise(&mut profile)).await;
-    profile.retire().await;
+    eprintln!("Codex reported a ChatGPT login through the session driver");
+    let result = timeout(Duration::from_secs(90), async {
+        session.runtime.ensure_thread(ensure(&model)).await?;
+        eprintln!("Codex confirmed the temporary read-only thread and requested model");
+        if send {
+            exercise(&mut session, &model).await?;
+        }
+        Ok::<_, HarnessError>(())
+    })
+    .await;
+    finish(session).await;
     assert_eq!(ledger.entries().unwrap().len(), 0);
     result
         .expect("live Codex deadline")
-        .expect("live Codex turn failed");
+        .expect("live Codex session failed");
 }

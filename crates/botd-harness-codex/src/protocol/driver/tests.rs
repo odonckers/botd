@@ -7,12 +7,12 @@ const TURN: TurnId = TurnId::from_u128(2);
 fn sign_in_is_never_started_automatically() {
     let frame = json!({"id":2,"result":{"requiresOpenaiAuth":true,"account":null}});
     assert!(matches!(
-        check_account(&frame.to_string(), 2, AccountMode::Offline),
+        check_account(&frame.to_string(), 2, &AccountMode::Offline),
         Err(HarnessError::SignInRequired)
     ));
     let unexpected =
         json!({"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}});
-    assert!(check_account(&unexpected.to_string(), 2, AccountMode::Offline).is_err());
+    assert!(check_account(&unexpected.to_string(), 2, &AccountMode::Offline).is_err());
 }
 
 pub(super) fn running() -> Routes {
@@ -158,12 +158,27 @@ mod owner;
 fn live_account_mode_refuses_offline_and_api_key_backends() {
     for (required, account) in [
         (false, json!(null)),
+        (false, json!({"type":"chatgpt"})),
         (true, json!({"type":"apiKey"})),
         (true, json!(null)),
     ] {
         let reply = json!({"id":2,"result":{"requiresOpenaiAuth":required,"account":account}});
-        assert!(check_account(&reply.to_string(), 2, AccountMode::Owner).is_err());
+        assert!(
+            check_account(
+                &reply.to_string(),
+                2,
+                &AccountMode::Owner(ModelId("chosen".into()))
+            )
+            .is_err()
+        );
     }
     let reply = json!({"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}});
-    assert!(check_account(&reply.to_string(), 2, AccountMode::Owner).is_ok());
+    assert!(
+        check_account(
+            &reply.to_string(),
+            2,
+            &AccountMode::Owner(ModelId("chosen".into()))
+        )
+        .is_ok()
+    );
 }
