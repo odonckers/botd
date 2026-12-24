@@ -78,7 +78,19 @@ binary = "goose"
 args = ["acp"]
 ```
 
-botd checks the agent at startup. If modes are missing, check the executable and sign-in under the daemon account, then restart botd. Task workers need an agent that accepts an HTTP MCP server. An agent that can chat may still lack that capability.
+Adding this profile leaves `desk/default` selected. To use Goose for new threads, change `default_model` in the existing `[threads]` table to `"goose/default"`. Restart botd and look for `goose` in `botd status`. If it’s missing, check the executable and sign-in under the daemon account.
+
+To try Goose for just one session, keep your default and run this from a scratch folder after restarting botd.
+
+```sh
+session=$(botd new --project . --model goose/default "Reply with just the word ready.")
+botd sessions --inspect "$session"
+botui attach --session "$session"
+```
+
+Check for `goose` under `recorded.profile` and read the reply in [botui](./clients.md#botui). With `default`, Goose chooses the model. Check Goose’s logs for that turn to confirm which model answered. Session inspection shows the requested selection only.
+
+Task workers need an agent that accepts an HTTP MCP server.
 
 <a id="mistral"></a>
 
