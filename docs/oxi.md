@@ -1,15 +1,19 @@
 ---
-title: Oxi, the lookout
-description: Review a sample edit in the Oxi demo. Read about the planned desktop and iOS clients and the existing Rune preview.
+title: Oxi
+description: See how a request could move from a terminal to a second device. Check which clients can connect to your server.
 mode: custom
 ---
 
 <div class="botd-home">
 
-## Follow the Oxi plans
+<a id="follow-the-oxi-plans"></a>
 
-See how a review could move from the terminal to a phone. The illustration starts with an open request. Choose **Approve once** to watch the result return. This example runs entirely in your browser. The planned Oxi clients will share thread state with [Pulse](./pulse.md) through the daemon. The current desktop preview keeps the Rune name.
+## Review an edit on another device
 
-[Client plans](./ecosystem.md#clients) · [Run a server](./server.md) · [All guides](./index.md)
+A bot asks to edit a file as you leave your desk. Select **Approve once** to see how you could answer from another device. This demo grants no access.
+
+Oxi is planned. The existing desktop preview is called Rune. [Check which clients can connect](./clients.md#oxi) before [pairing a device](./server.md#remote-access).
+
+[All guides](./index.md)
 
 </div>

@@ -1,6 +1,6 @@
 ---
-title: Wire, the crossing
-description: Build a Wire v1 client without a daemon source checkout. Send a hello frame over the local socket and subscribe to a thread.
+title: Wire
+description: Connect a client to botd over Wire. Learn what the first exchange tells you and how a subscription keeps a view up to date.
 mode: custom
 ---
 
@@ -8,8 +8,10 @@ mode: custom
 
 ## Build on Wire
 
-Write a client without checking out the daemon source. Connect over the local socket and exchange a hello frame. Then subscribe to a thread to receive updates. The guide walks through the first exchange. The specification defines the frames, the errors a client can receive and how to recover after a disconnect.
+[Send a hello](./protocols/index.md#connect-a-client) to [botd](./botd.md) over [Wire](./specs/wire/index.md). The reply identifies the server and your role. This exchange starts no task.
 
-[Connect a client](./protocols/index.md#connect-a-client) · [Wire v1](./specs/wire/index.md) · [All guides](./index.md)
+To follow work from another client, [subscribe](./specs/wire/index.md#shape-of-a-connection) for a snapshot and the changes that follow it.
+
+[Write a client](./protocols/front-end.md) · [Choose an SDK](./libraries.md) · [All guides](./index.md)
 
 </div>

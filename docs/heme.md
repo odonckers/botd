@@ -1,6 +1,6 @@
 ---
-title: Heme, the engine
-description: Learn how the experimental Heme port follows OpenCode through a model turn and how botd supervises the harness and records the result.
+title: Heme
+description: Learn how a harness turns a message into model and tool calls, and why an approval and a successful result are separate events.
 mode: custom
 ---
 
@@ -8,8 +8,10 @@ mode: custom
 
 ## How a turn runs
 
-Follow a single turn from a prompt to a result. Heme aims to reproduce how OpenCode handles tool calls, retries and cancellation. The port is experimental. The daemon starts the harness and records the result in the thread. Read the harness guide to choose a runner you can use today.
+Heme is an experimental [harness](./harnesses.md) based on the [OpenCode runner](https://github.com/odonckers/opencode). A harness sends your message to a model and handles its tool calls.
 
-[Heme and OpenCode](./ecosystem.md#harnesses) · [Harnesses](./harnesses.md) · [All guides](./index.md)
+When a tool asks for permission, [botd](./botd.md) records your decision. Check the tool result to see whether the action succeeded.
+
+[Follow a turn](./turn-lifecycle.md) · [All guides](./index.md)
 
 </div>

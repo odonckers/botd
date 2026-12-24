@@ -1,6 +1,6 @@
 ---
-title: botd, the relay
-description: Run the daemon on a machine you control. Send a task to a worker and follow the same thread from a second machine.
+title: The botd daemon
+description: Run a task on your own machine and find the result after closing the terminal. Learn what stays with the daemon.
 mode: custom
 ---
 
@@ -8,8 +8,10 @@ mode: custom
 
 ## Run botd
 
-Run the daemon on a machine you control. Connect from a terminal and send a task to a worker. The daemon schedules the work and keeps the thread history. When you open the thread from a second machine, the client reads the same events. The demo above stays in your browser.
+[Give a bot a task](./first-task.md) and save its ID. You can close the terminal while the [daemon](./concepts.md#the-daemon) keeps working. To check the result from another machine, [connect to the same server](./server.md#remote-access).
 
-[Install botd](./install.md) · [First task](./first-task.md) · [All guides](./index.md)
+**Send a task** runs a browser demo. [Get started](./basics.md) to run your own task.
+
+[All guides](./index.md)
 
 </div>

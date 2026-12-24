@@ -1,6 +1,6 @@
 ---
 title: botd, a self-hosted daemon for bots
-description: Run bots on your own server. Follow a task from another terminal, try Pulse or build a client with the open Wire protocol.
+description: Run your first task, return to it from another terminal or build a client that follows the same work over Wire.
 mode: custom
 ---
 
@@ -10,33 +10,33 @@ mode: custom
 
 ## Use botd
 
-The Rust v0.2.0 release includes the `bot` terminal client. Building from source? Use `botui` or try Pulse, the Blood terminal preview.
+Give a [bot](./concepts.md#bots) a task. Close the terminal and come back to the same work while the daemon keeps running.
 
-[Install botd](./install.md) · [Try Pulse](./clients.md#try-pulse) · [Compare commands](./upgrading.md#what-changed)
+[Get started](./basics.md) · [Run your first task](./first-task.md) · [Connect to a server](./server.md#remote-access)
 
 </div>
 <div>
 
 ## Build on Wire
 
-Write a client in any language. Start with a local connection and a single `hello` frame. You can follow the protocol without a source checkout.
+Connect a client to a running daemon. Start with a read-only [Wire](./wire.md) exchange that tells you the server name and your role.
 
-[Build a client](./protocols/index.md) · [Read Wire v1](./specs/wire/index.md) · [Choose an SDK](./libraries.md)
+[Send a hello](./protocols/index.md#connect-a-client) · [Choose an SDK](./libraries.md) · [Read the specifications](./protocols/index.md#specifications)
 
 </div>
 </div>
 
 <div class="botd-direction">
 
+<a id="the-move-to-blood"></a>
+
 ## Explore the Highlands
 
-[botd](./botd.md) · [Pulse](./pulse.md) · [Oxi](./oxi.md) · [Heme](./heme.md) · [memd](./memd.md) · [Wire](./wire.md)
+[botd](./botd.md) keeps the work running. [Pulse](./pulse.md) puts the conversation in your terminal. [Oxi](./oxi.md) shows how a review could continue on another device.
 
-## The move to Blood
+[Heme](./heme.md) is the experimental harness for model turns. [memd](./memd.md) supplies memory. [Wire](./wire.md) carries requests and results between clients and the daemon.
 
-Pulse uses botlib to talk to botd. The daemon schedules work, records decisions and keeps the history. The project is moving to Blood one component at a time. Rust still runs the daemon and handles authentication.
-
-[Explore the ecosystem](./ecosystem.md) · [Project status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status)
+[Follow a request through the system](./ecosystem.md)
 
 </div>
 
@@ -45,22 +45,21 @@ Pulse uses botlib to talk to botd. The daemon schedules work, records decisions 
 
 ## Where to start
 
-- [Choose a version](./basics.md)
-- [Give a bot its first task](./first-task.md)
-- [Run a server](./server.md)
-- [Why a daemon?](./why.md)
+- [Install botd](./install.md)
+- [Try Pulse offline](./clients.md#try-pulse)
+- [Choose a model](./setup.md#connect-a-model)
+- [Browse the reference](./reference.md)
 
 </div>
 <div>
 
 ## Contribute
 
+- [Why a daemon?](./why.md)
 - [Find a repository](./architecture.md#repositories)
-- [Reference](./reference.md)
 - [Contribution guide](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md)
-- [MIT license](https://github.com/odonckers/botd/blob/main/LICENSE) · [Brand](https://github.com/odonckers/botd/blob/main/BRAND.md)
+- [Project status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status)
 
 </div>
-
 </div>
 </div>

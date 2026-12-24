@@ -1,6 +1,6 @@
 ---
-title: memd, the archive
-description: See how a memory server supplies context before a turn and remembers an episode afterward. Read the Priming specification.
+title: memd
+description: Learn how a bot recalls information across conversations. Find the memory server, inspect stored memories or build a compatible service.
 mode: custom
 ---
 
@@ -8,8 +8,10 @@ mode: custom
 
 ## Connect a memory server
 
-Before a turn, the daemon asks the memory server for context. After the turn, it sends an episode for the server to remember. To build your own server, start with the capabilities endpoint. Then read the Priming specification for the request and the rules that govern the answer.
+[Set up memd](./install.md#install-the-memory-server) so a bot can recall information across conversations. For example, it could remember that you prefer distances in miles.
 
-[Memory server](./protocols/memory-server.md) · [Priming](./specs/priming.md) · [All guides](./index.md)
+[Inspect the bot’s memories](./commands.md#botd-memory) to see what it saved. [Priming](./specs/priming.md) selects relevant memories for a turn.
+
+[Build a memory server](./protocols/memory-server.md) · [All guides](./index.md)
 
 </div>
