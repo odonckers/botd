@@ -223,6 +223,7 @@
                     },
                     "id": {
                       "type": "string",
+                      "not": { "pattern": "[^a-zA-Z0-9-]" },
                       "anyOf": [
                         {
                           "description": "Memory protocol agent name, including bot-<uuid> on scoped sockets.",

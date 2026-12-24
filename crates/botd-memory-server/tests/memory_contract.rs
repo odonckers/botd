@@ -127,9 +127,9 @@ fn published_answers_match_the_protocol() {
 #[derive(Default)]
 struct Bindings {
     ids: HashMap<String, Uuid>,
-    dates: HashMap<String, String>,
+    recorded_at: HashMap<Uuid, String>,
     decisions: HashSet<Uuid>,
-    last_update: HashMap<Uuid, String>,
+    updated_at: HashMap<Uuid, String>,
 }
 
 fn string(value: &Value) -> &str {
@@ -144,16 +144,16 @@ impl Bindings {
     }
 
     fn record(&mut self, expected: &mut Value, actual: &Value) {
-        let id = string(&expected["id"]);
-        expected["id"] = json!(self.ids[id]);
-        for key in ["recorded_at", "updated_at"] {
+        let id = self.ids[string(&expected["id"])];
+        expected["id"] = json!(id);
+        // Equal clock readings in the capture do not link fields or records.
+        for (key, dates) in [
+            ("recorded_at", &mut self.recorded_at),
+            ("updated_at", &mut self.updated_at),
+        ] {
             let date = string(&actual[key]);
-            assert!(times::parse(date).is_some());
-            let bound = self
-                .dates
-                .entry(string(&expected[key]).to_owned())
-                .or_insert_with(|| date.to_owned());
-            expected[key] = json!(bound);
+            assert!(date.ends_with('Z') && times::parse(date).is_some());
+            expected[key] = json!(dates.entry(id).or_insert_with(|| date.to_owned()));
         }
     }
 
@@ -166,7 +166,7 @@ impl Bindings {
             let id = self.ids[string(&item["id"])];
             let ids: Vec<_> = self.ids.values().copied().collect();
             let reference = &priming::refs(&ids)[&id];
-            let recorded = &self.dates[string(&item["source"]["recorded_at"])];
+            let recorded = &self.recorded_at[&id];
             let block = priming::Item {
                 id,
                 reference: reference.clone(),
@@ -232,14 +232,13 @@ impl Bindings {
                 }
             }
             200 if expected.get("id").is_some() => {
-                self.record(&mut expected, body);
                 let id = Uuid::parse_str(string(&body["id"])).unwrap();
                 assert_eq!(self.path(&step.path), format!("/v1/memories/{id}"));
-                let updated = string(&body["updated_at"]).to_owned();
-                let previous = self.last_update.insert(id, updated.clone());
                 if step.method == "PATCH" {
-                    assert_ne!(previous.unwrap(), updated);
+                    let previous = self.updated_at.remove(&id).unwrap();
+                    assert_ne!(previous, string(&body["updated_at"]));
                 }
+                self.record(&mut expected, body);
             }
             _ => {}
         }
@@ -372,5 +371,32 @@ fn replay_scoped_service() {
         let reply =
             owners[step.owner.as_str()].request(&data.agent, step, &bindings.path(&step.path));
         bindings.check(step, &reply);
+    }
+}
+
+#[test]
+fn coincident_example_times_are_independent() {
+    let data = corpus();
+    let mut bindings = Bindings::default();
+    for step in &data.steps {
+        let mut reply = Reply {
+            status: step.expect.status,
+            body: step.expect.body.clone(),
+        };
+        if step.name == "other-owner-still-active" {
+            let memory = &mut reply.body["memories"][0];
+            memory["recorded_at"] = json!("2026-12-24T20:03:04.479Z");
+            memory["updated_at"] = json!("2026-12-24T20:03:04.480Z");
+        }
+        bindings.check(step, &reply);
+    }
+}
+
+#[test]
+fn agent_names_require_an_exact_match() {
+    use botd_memory_server::memory::Mind;
+    assert!(Mind::parse("scout").is_some());
+    for suffix in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+        assert!(Mind::parse(&format!("scout{suffix}")).is_none());
     }
 }
