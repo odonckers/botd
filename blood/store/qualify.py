@@ -64,6 +64,10 @@ def drill(work, socket):
     assert sql("select current_setting('is_superuser'), has_function_privilege('pg_try_advisory_lock(integer,integer)','execute')") == "off|f"
     print("PASS non-superuser with session advisory locks denied")
     run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "lab", "-f", ROOT / "initialize.sql")
+    catalog = run("psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-d", "lab", "-f", ROOT / "catalog.sql")
+    golden = ROOT.parents[1] / "crates/botd-store/tests/golden/schema.txt"
+    assert catalog == golden.read_text().strip()
+    print("PASS pinned catalog including columns, views, constraints, indexes, triggers and functions")
     failure = sp.run([*writer, "read"], capture_output=True, text=True,
                      env=dict(os.environ, PGPASSFILE=str(work / "absent")))
     assert failure.returncode != 0 and "Connect" in failure.stderr

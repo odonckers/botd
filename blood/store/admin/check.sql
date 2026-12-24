@@ -12,7 +12,9 @@ BEGIN
            'rm_items','rm_item_results','rm_turns','rm_requests','activity','spans']) AS name
            WHERE to_regclass('public.' || name) IS NULL)
        OR EXISTS (SELECT FROM public.events WHERE schema_version NOT BETWEEN 1 AND 4
-                  OR payload::json->>'type' IS DISTINCT FROM type)
+                  OR CASE WHEN position('\u0000' IN payload) > 0
+                          THEN json_typeof(payload::json) IS DISTINCT FROM 'object'
+                          ELSE payload::json->>'type' IS DISTINCT FROM type END)
        OR EXISTS (SELECT FROM public.events GROUP BY stream
                   HAVING min(version) <> 1 OR max(version) <> count(*))
        OR EXISTS (SELECT FROM public.events HAVING min(sequence) <> 1 OR max(sequence) <> count(*))
