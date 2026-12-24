@@ -1,0 +1,64 @@
+namespace daemon
+
+const MAX_FRAME: u64 = 16777216
+
+@derive(Copy)
+struct Invalid {}
+
+fn frame(mut out: std.bytes.Bytes, json: str) fails { Invalid } {
+    if json.len() > MAX_FRAME || out.len() + json.len() > MAX_FRAME * 2 { fail Invalid {} }
+    out.push_u32_be(json.len().to_u32())
+    out.push_str(json)
+}
+
+fn take(mut data: std.bytes.Bytes) -> Option<str> fails { Invalid, std.Malformed } {
+    if data.len() < 4 { return .None }
+    let size = std.bytes.load_u32_be(data.view_of(), 0).to_u64()
+    if size > MAX_FRAME { fail Invalid {} }
+    if data.len() < size + 4 { return .None }
+    let json = data.to_str_range(4, size + 4)?
+    data.consume(size + 4)
+    .Some(move json)
+}
+
+// Decoders at a downstream boundary must see the same keys as the router.
+fn unique(value: std.json.Cursor, depth: u64) fails { Invalid, std.json.Bad } {
+    if depth > 96 { fail Invalid {} }
+    let input = value
+    match value.kind()? {
+        .Object => {
+            let keys = Set.new<str>()
+            loop {
+                let .Some(field) = input.next_field()? else { break }
+                if !keys.insert(field.key_str()?) { fail Invalid {} }
+                unique(field.value, depth + 1)?
+            }
+        },
+        .Array => {
+            loop {
+                let .Some(child) = input.next_elem()? else { break }
+                unique(child, depth + 1)?
+            }
+        },
+        _ => {}
+    }
+}
+
+fn validate(json: str) fails { Invalid, std.json.Bad } {
+    let input = std.json.Cursor.new(json)
+    let .Some(doc) = input.next_doc()? else { fail Invalid {} }
+    unique(doc, 0)?
+    if !input.at_end() { fail Invalid {} }
+}
+
+fn handshake(input: str) -> str {
+    try {
+        validate(input)?
+        let doc = std.json.Cursor.new(input)
+        if doc.field("type")?.as_str()? != "hello" { return "hello_required" }
+        let _ = doc.field("client")?.as_str()?
+        if doc.field("protocol")?.as_u64()? != 1 { return "version_mismatch" }
+        if doc.get_field("token")?.is_some() || doc.get_field("pair")?.is_some() { return "forbidden" }
+        ""
+    } catch { _ => "malformed" }
+}
