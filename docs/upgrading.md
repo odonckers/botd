@@ -1,40 +1,42 @@
 ---
-title: Preview the 0.3.0 upgrade
-description: What changes when you move from botd 0.2 to 0.3, where the TUI, the memory server and the agent loop went, and the steps that keep your setup working.
+title: Upgrade botd
+description: Test a botd upgrade on a separate copy of your data. Check bot and thread identities before switching clients and keep the original server ready.
 ---
 
-> **Migration preview.** The published daemon release is [v0.2.0](https://github.com/odonckers/botd/releases/tag/v0.2.0). The changes below describe current source and the planned split release. Check [installation options](./install.md) before changing an existing setup.
-
-Current main previews the planned 0.3.0 split. The daemon and its command line stay in botd, now as one command, `botd`. The TUI moved to [Pulse](https://github.com/odonckers/pulse) as `botui`, the memory server to [memd](https://github.com/odonckers/memd) as `botd-mem`, and botd's own agent loop to [Heme](https://github.com/odonckers/heme).
-
-The repositories moved from bitloop to heme, botui to pulse and botline to oxi. Existing URLs redirect. The [Blood targets](./architecture.md#repositories) are separate from this Rust upgrade. Keep using `botui` and `botd-mem` on main.
-
-Check the bundled Rust programs with `botd status`, `bot --help` and `botmemd --help` before switching.
+Keep the old installation and its data together until the replacement passes a restore test. A second binary in the same account can still open the original database.
 
 ## What changed
 
-| Published v0.2.0 | Current main (0.3.0 preview) |
-| --- | --- |
-| `bot`, the command line and the TUI | `botd` for every command, `botui` for the TUI |
-| `botd` with no arguments runs the daemon | `botd serve` runs the daemon, and a bare `botd` prints help |
-| `botmemd`, the memory server | `botd-mem serve` |
-| `harness = "bitloop"` | `harness = "botd"` |
-| `bot ask -i`, or `[ask] mode = "tui"` | `botd ask`, then `botui attach --session <id>` to open it in the TUI |
-| `[tui]`, `[tools]` and `[notifications]` in botd's config | the same tables in `~/.config/botui/config.toml` |
-| `[botmemd]` in botd's config | `[priming]` in `~/.config/botd-mem/config.toml` |
+Run `botd --help` on both installations. Use the command list to match clients, startup commands and scripts.
 
-botd reads `[hosts]` and `[memory]` as before. `[keys]` is gone.
+| Task | Bundled release | [Source build](./install.md#build-from-source) |
+| --- | --- | --- |
+| Start the daemon | `botd` | `botd serve` |
+| Start local memory | `botmemd` | `botd-mem serve` |
+| List bots | `bot bots --json` | `botd bots --json` |
+| Connect over SSH | `bot bridge` | `botd bridge` |
+| Open the terminal | `bot` | [`botui`](./clients.md#botui) |
 
 ## Upgrade
 
-These steps apply to a source build. For the published release, stay with the [bundled Homebrew formula](./install.md#install-with-homebrew). The tap has no standalone memory server or terminal client formula.
+1. Record the current executable paths, service settings and server name. Save [a complete backup](./backup.md) and verify it with the original build. For containers, keep the [image and Compose files](./docker.md#upgrade) together.
+2. Install the replacement on an isolated host. Restore a fresh copy with external access disabled. Keep the original bot files and IDs. Make any changes below only in the copy.
+3. Check configuration and start the replacement in the foreground. [Verify the database and identities](./backup.md#see-the-database). Check that memory, project paths and access rules match. Stop if you see a missing conversation or a new ID.
+4. Before switching, pause clients and scheduled work. Stop the original services and repeat the tested procedure with a final backup in a fresh destination. Keep the old installation offline.
+5. Update client commands, bridge routes and [service definitions](./server.md#local-service). Check `botd status` and repeat the identity checks before allowing new work.
 
-1. [Back up your data](./backup.md). In a separate setup, [build botd from main](./install.md#build-from-source), [install the memory server](./install.md#install-the-memory-server) and [build botui](./clients.md#botui).
-2. Move `[tui]`, `[tools]` and `[notifications]` from `~/.config/botd/config.toml` to `~/.config/botui/config.toml`, and delete `[keys]`. botd refuses to start while those tables are in its file, and its error names each one.
-3. Move the keys of `[botmemd]` to `[priming]` in `~/.config/botd-mem/config.toml`. On its first start, botd-mem moves botmemd's memories and priming log into its own folders and says so.
-4. Change `harness = "bitloop"` to `harness = "botd"` in every bot and profile that names it.
-5. Change `bot` to `botd` or `botui` in your scripts, bridge routes, Rex settings and launcher shortcuts. A bridge route is now `ssh nas botd bridge`.
-6. If you run botd as a user service, run `botd service install` again so the service starts `botd serve`. If you use the default memory server, this also runs `botd-mem service install`. Make sure `botd-mem` is on your `PATH` first.
-7. Run `botd status` to check that the daemon and the memory server answer.
+### When moving from the bundle to source
 
-Your bots, tasks, sessions and their history stay where they were. Only the memory server's folders move, and only once.
+Install [memd](./install.md#install-the-memory-server) separately. On first start it can move the old memory files and priming log. Give it only the restored copies.
+
+Edit the copied `botd/config.toml` under your configuration directory.
+
+- Move `[tui]`, `[tools]` and `[notifications]` to `botui/config.toml`. Leave `[keys]` out of the new configuration.
+- Put the settings from `[botmemd]` under `[priming]` in `botd-mem/config.toml`.
+- Change `harness = "bitloop"` to `harness = "botd"` in profiles and bot declarations. Run `botd config check` before starting.
+
+### Roll back
+
+Stop the replacement and disconnect its clients. Keep its data for inspection. If it accepted writes, reconcile them and any access revocations before reopening the old server. Never point an older binary at a database or device registry opened by the replacement.
+
+Restore the original executable paths, service definitions and routes. Start only the original services against their untouched data. Check `botd status` and the recorded IDs before resuming work.
