@@ -5,6 +5,7 @@ struct Choice { id: str }
 
 fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     match kind {
+        "item_recorded" => { proof.consume_item(thread, event)?; return },
         "thread_created" => {
             expect(!log.routes.contains(thread), "duplicate thread")?
             let expected = proof.workers.contains(thread)
@@ -32,7 +33,7 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
             log.routes.insert(thread.clone(), owner)
             return
         },
-        "native_thread_bound" | "inbox_queued" | "item_recorded" | "item_closed" | "usage_recorded" => return,
+        "native_thread_bound" | "inbox_queued" | "item_closed" | "usage_recorded" => return,
         _ => {}
     }
     expect(log.routes.contains(thread), "unknown thread")?
@@ -73,6 +74,7 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
         return
     }
     expect(kind == "turn_queued", "unknown turn")?
+    proof.consume_item(thread, event)?
     proof.first_turn(thread, event)?
     log.turns.push(Turn { thread: thread.clone(), id })
 }

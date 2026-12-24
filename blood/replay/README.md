@@ -71,6 +71,8 @@ from `Event::encode()` unchanged. For example, a synthetic first row is
   the task title and requested prompt using the reference daemon's wording.
   If approval options are present, they must match Rust's approve and deny
   choices. Check the same prompt in both the start and first queued message.
+  Queued prompts and recorded harness output share one item ID space per
+  thread, including after cancellation. Other threads may reuse the same ID.
   Temporary prompt comparisons stay out of the output.
 - A prefix can end with an open or approved gate. Once it contains a worker
   start it must also contain that worker's creation and first queued turn.

@@ -43,6 +43,7 @@ struct Evidence {
     prompts: Map<str,str> = Map.new<str,str>()
     workers: Map<str,str> = Map.new<str,str>()
     turns: Set<str> = Set.new<str>()
+    items: Set<str> = Set.new<str>()
     queued: Set<str> = Set.new<str>()
 }
 
@@ -80,4 +81,10 @@ fn Evidence.first_turn(mut proof: Evidence, thread: str, event: std.json.Cursor)
         proof.message(id, event)?
         let _ = proof.queued.insert(thread.clone())
     }
+}
+
+// Rust stores user prompts and harness output together for the thread lifetime.
+fn Evidence.consume_item(mut proof: Evidence, thread: str, event: std.json.Cursor) fails { Invalid, std.json.Bad } {
+    let item = canonical(event.field("item")?.as_str()?)
+    expect(!item.is_empty() && proof.items.insert("$thread:$item"), "invalid or duplicate thread item")?
 }

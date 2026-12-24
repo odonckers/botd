@@ -97,7 +97,7 @@ test "reject gaps, duplicates, changed logs, trailing data and unknown schema" {
 
 fn running() -> str {
     let text = row(1, "thread:s", 1, r#"{"type":"thread_created"}"#)
-    text.push(row(2, "thread:s", 2, r#"{"type":"turn_queued","turn":"x"}"#))
+    text.push(row(2, "thread:s", 2, r#"{"type":"turn_queued","turn":"x","item":"prompt"}"#))
     text.push(row(3, "thread:s", 3, r#"{"type":"turn_starting","profile":"heme","turn":"x"}"#))
     text.push(row(4, "thread:s", 4, r#"{"type":"turn_running","turn":"x"}"#))
     text
@@ -141,7 +141,7 @@ test "a start order requires a done predecessor, not a cancellation" {
 
 test "queued cancellation is terminal" {
     let text = running()
-    text.push(row(5, "thread:s", 5, r#"{"type":"turn_queued","turn":"later"}"#))
+    text.push(row(5, "thread:s", 5, r#"{"type":"turn_queued","turn":"later","item":"next"}"#))
     text.push(row(6, "thread:s", 6, r#"{"type":"turn_cancelled","turn":"later"}"#))
     assert replay(text)?[0].turns[1].phase == "cancelled"
     text.push(row(7, "thread:s", 7, r#"{"type":"turn_starting","turn":"later","profile":"heme"}"#))
@@ -254,4 +254,37 @@ test "the dispatched worker must bind the granted route and first message" {
         history.push(invalid)
         assert rejected(history)
     }
+}
+
+fn follow_up(stream: str, item: str) -> str {
+    let text = dispatched()
+    let worker = "thread:3cb082de-2cb3-5c48-967f-79c229fb8028"
+    text.push(row(8, worker, 3, r#"{"type":"turn_cancelled","turn":"7268b1c2-bec2-5cba-af83-2b68ec8cf4b7"}"#))
+    let turn = "7268b1c2-bec2-5cba-af83-2b68ec8cf4b8"
+    text.push(row(9, stream, 4, r#"{"type":"turn_queued","turn":"NEXT","item":"ITEM","message":{"text":"Again."}}"#.replace("NEXT", turn).replace("ITEM", item)))
+    text.push(row(10, stream, 5, r#"{"type":"turn_starting","turn":"NEXT","profile":"heme"}"#.replace("NEXT", turn)))
+    text.push(row(11, stream, 6, r#"{"type":"turn_running","turn":"NEXT"}"#.replace("NEXT", turn)))
+    text
+}
+
+test "a new worker turn cannot reuse the cancelled prompt item" {
+    let worker = "thread:3cb082de-2cb3-5c48-967f-79c229fb8028"
+    assert rejected(follow_up(worker, "dd3d1dfd-412a-5ae5-9f67-fa302f3a8761"))
+    assert rejected(follow_up(worker, "DD3D1DFD-412A-5AE5-9F67-FA302F3A8761"))
+}
+
+test "distinct items in one thread and identical items across threads are valid" {
+    let worker = "thread:3cb082de-2cb3-5c48-967f-79c229fb8028"
+    let distinct = follow_up(worker, "dd3d1dfd-412a-5ae5-9f67-fa302f3a8762")
+    assert replay(distinct)?[0].turns[1].phase == "running"
+    let other = follow_up("thread:t", "dd3d1dfd-412a-5ae5-9f67-fa302f3a8761")
+    assert replay(other)?[0].turns[1].phase == "running"
+}
+
+test "recorded harness items share the prompt item namespace" {
+    let text = running()
+    text.push(row(5, "thread:s", 5, r#"{"type":"item_recorded","turn":"x","item":"output"}"#))
+    assert replay(text)?[0].sequence == 5
+    text.push(row(6, "thread:s", 6, r#"{"type":"turn_queued","turn":"later","item":"output"}"#))
+    assert rejected(text)
 }
