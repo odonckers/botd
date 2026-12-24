@@ -6,6 +6,7 @@ on:
       - .github/workflows/container.yml
       - .github/scripts/container-status.sh
       - .dockerignore
+      - .github/scripts/check-build-context.sh
       - docker/Dockerfile
       - docker/entrypoint.sh
       - rust-toolchain.toml
@@ -37,6 +38,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Check source and prebuilt context boundaries
+        run: bash .github/scripts/check-build-context.sh
       - name: Build from source and extract the native binary
         shell: bash
         run: |
