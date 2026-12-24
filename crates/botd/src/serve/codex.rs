@@ -11,10 +11,15 @@ pub(super) fn local(
     config: &Config,
     configured: &BTreeSet<String>,
 ) -> Result<Arc<dyn HarnessDriver>, String> {
-    if name != "codex" || !configured.contains(name) || !config.server.listen.is_empty() {
+    use botd_harness_codex::LocalHistory;
+    let history = match name {
+        "codex" => LocalHistory::Ephemeral,
+        "codex-history" => LocalHistory::Retain,
+        _ => return Err("use the codex or codex-history profile for local Codex".into()),
+    };
+    if !configured.contains(name) || !config.server.listen.is_empty() {
         return Err(
-            "the local Codex build requires an explicit [profiles.codex] and no TCP listeners"
-                .into(),
+            "the local Codex build requires an explicit profile and no TCP listeners".into(),
         );
     }
     let settings = &profile.settings;
@@ -38,7 +43,7 @@ pub(super) fn local(
         .default_model
         .parts()
         .filter(|(id, _)| *id == name)
-        .ok_or("set threads.default_model to codex/<model>")?;
+        .ok_or_else(|| format!("set threads.default_model to {name}/<model>"))?;
     if !Path::new(&profile.binary).is_absolute() {
         return Err("set an absolute binary path to Codex 0.179.0".into());
     }
@@ -54,6 +59,7 @@ pub(super) fn local(
         user.into(),
         dir,
         ModelId(model.to_owned()),
+        history,
     )
     .map_err(|_| "could not initialize the local Codex profile".into())
 }

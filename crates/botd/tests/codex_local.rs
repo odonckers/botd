@@ -30,7 +30,7 @@ fn botd(home: &Home) -> Command {
     cli
 }
 
-async fn conversation(home: &Home) {
+async fn conversation(home: &Home, child: &mut tokio::process::Child, restart: bool) {
     let socket = home.paths().path(Location::Socket);
     while !socket.exists() {
         sleep(Duration::from_millis(50)).await;
@@ -52,6 +52,14 @@ async fn conversation(home: &Home) {
         .parse()
         .unwrap();
     for count in 1..=2 {
+        if count == 2 && restart {
+            stop(child).await;
+            assert!(!socket.exists());
+            *child = botd(home).arg("serve").spawn().unwrap();
+            while !socket.exists() {
+                sleep(Duration::from_millis(50)).await;
+            }
+        }
         let client = Client::connect(ConnectOptions {
             routes: vec![Route::Socket(socket.clone())],
             autostart: None,
@@ -104,8 +112,28 @@ async fn conversation(home: &Home) {
     }
 }
 
+async fn stop(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        let _ = Command::new("kill").arg(pid.to_string()).status().await;
+    }
+    let status = timeout(Duration::from_secs(15), child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn local_registry_keeps_two_turns_in_one_restricted_session() {
+    exercise("codex", false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_profile_recovers_the_same_native_thread_after_restart() {
+    exercise("codex-history", true).await;
+}
+
+async fn exercise(profile: &str, restart: bool) {
     let home = Home::new();
     let cli = home.path().join("codex");
     std::fs::write(&cli, include_str!("support/codex-owner.sh")).unwrap();
@@ -115,11 +143,12 @@ async fn local_registry_keeps_two_turns_in_one_restricted_session() {
 [memory]
 server = "off"
 [threads]
-default_model = "codex/gpt-5.4"
+default_model = "{profile}/gpt-5.4"
 permission_mode = "approval_required"
 [profiles.claude]
 enabled = false
-[profiles.codex]
+[profiles.{profile}]
+harness = "codex"
 binary = "{}"
 home = "{}"
 max_sessions = 1
@@ -128,15 +157,12 @@ max_sessions = 1
         home.path().display()
     ));
     let mut child = botd(&home).arg("serve").spawn().unwrap();
-    let result = timeout(Duration::from_secs(40), conversation(&home)).await;
-    if let Some(pid) = child.id() {
-        let _ = Command::new("kill").arg(pid.to_string()).status().await;
-    }
-    let status = timeout(Duration::from_secs(15), child.wait())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(status.success());
+    let result = timeout(
+        Duration::from_secs(55),
+        conversation(&home, &mut child, restart),
+    )
+    .await;
+    stop(&mut child).await;
     result.unwrap();
 }
 

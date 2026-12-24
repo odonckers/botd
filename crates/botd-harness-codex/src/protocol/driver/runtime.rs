@@ -167,7 +167,7 @@ impl HarnessDriver for Driver {
         &self.capabilities
     }
     fn accepts_bot_sessions(&self) -> bool {
-        !self.restriction.account.ephemeral()
+        !self.restriction.account.signed_in()
     }
     fn probe(&self) -> BoxFuture<'_, Probe> {
         Box::pin(async move {
@@ -197,7 +197,7 @@ impl HarnessDriver for Driver {
             {
                 return Err(HarnessError::Unsupported);
             }
-            let skill = if self.restriction.account.ephemeral() {
+            let skill = if self.restriction.account.signed_in() {
                 super::owner::instructions(&r.skills)?
             } else {
                 None
@@ -260,6 +260,12 @@ impl Profile {
         )?;
         if !r.tools.is_all() {
             return Err(HarnessError::Unsupported);
+        }
+        #[cfg(feature = "local-codex")]
+        if self.restriction.account.retains_history() {
+            return self
+                .ensure_history(r.thread, r.resume, self.native(r.thread))
+                .await;
         }
         if let Some(native) = self.native(r.thread) {
             if r.resume.as_ref().is_some_and(|old| old.0 != native) {

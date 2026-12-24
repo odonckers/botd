@@ -4,6 +4,25 @@ use super::{AccountMode, ModelId, Restricted, Result, runtime::Driver};
 use botd_harness::{HarnessDriver, HarnessError, ProcessLedger, domain::ProfileId};
 use std::{path::PathBuf, sync::Arc};
 
+/// Native history is independent of the daemon's own transcript.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LocalHistory {
+    Ephemeral,
+    Retain,
+}
+
+impl LocalHistory {
+    fn profile(self) -> ProfileId {
+        ProfileId(
+            match self {
+                Self::Ephemeral => "codex",
+                Self::Retain => "codex-history",
+            }
+            .into(),
+        )
+    }
+}
+
 /// Create an explicit local profile for the person who signed in to the CLI.
 /// Every session checks the CLI version, account and effective restrictions.
 pub fn local_driver(
@@ -12,6 +31,7 @@ pub fn local_driver(
     home: PathBuf,
     codex_home: PathBuf,
     model: ModelId,
+    history: LocalHistory,
 ) -> Result<Arc<dyn HarnessDriver>> {
     if [&program, &home, &codex_home]
         .iter()
@@ -31,10 +51,8 @@ pub fn local_driver(
     let mut launcher = Restricted::owner(ledger, program, cwd, home, codex_home, model.clone());
     launcher.account = AccountMode::Local {
         model,
+        history,
         _scratch: scratch,
     };
-    Ok(Arc::new(Driver::new(
-        ProfileId("codex".into()),
-        Arc::new(launcher),
-    )))
+    Ok(Arc::new(Driver::new(history.profile(), Arc::new(launcher))))
 }

@@ -368,7 +368,30 @@ max_sessions = 1
 
 Start `target/debug/botd serve` and check `target/debug/botd status` in a second terminal using the same botd configuration. Registration requires an explicit profile, no TCP listeners, no custom arguments or environment settings and no default model options. Startup checks the effective CLI configuration too. Configured MCP servers, custom providers, a base URL override or notification commands can prevent a session from opening. Leave your regular settings intact if they are incompatible.
 
-The CLI works in a temporary directory, outside the selected project. The local profile excludes bots, project commands and external tools. You can interrupt a turn and reconnect a client to the running session. botd keeps its transcript, but the native thread ends when the session closes. Start a fresh thread after a daemon restart.
+The CLI works in a temporary directory, outside the selected project. The local profile excludes bots, project commands and external tools. You can interrupt a turn and reconnect a client to the running session. With the configuration above, botd keeps its transcript and the native Codex thread ends when the session closes. Start a fresh thread after a daemon restart.
+
+### Keep a Codex conversation across restarts
+
+To opt into native history, keep the server, memory and Claude settings above and replace the threads and Codex sections with these settings.
+
+```toml
+[threads]
+default_model = "codex-history/gpt-5.4"
+permission_mode = "approval_required"
+
+[profiles.codex]
+enabled = false
+
+[profiles.codex-history]
+harness = "codex"
+binary = "/absolute/path/to/codex"
+home = "~/.codex"
+max_sessions = 1
+```
+
+Start a new session. Existing temporary threads cannot be converted. Codex now also stores conversations in its own home, separately from the botd transcript. Manage retention in both places.
+
+After a restart, reopen the same botd session and send a follow-up. The driver asks Codex for the saved thread by ID in a fresh temporary directory. It checks the returned identity, model, provider and workspace restrictions before sending the follow-up. If restoration fails, the driver reports an error and leaves the conversation in place. It never silently starts a replacement thread. Recovery has been exercised with an offline provider. Live account recovery still needs verification.
 
 ### Offline Codex tests
 

@@ -13,7 +13,7 @@ esac
 echo '{"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}}'
 read -r settings
 case "$settings" in *'"config/read"'*'"includeLayers":false'*) ;; *) exit 1 ;; esac
-echo '{"id":3,"result":{"config":{"features":{"shell_tool":false,"multi_agent":false,"multi_agent_v2":false,"unified_exec":false,"apps":false,"plugins":false,"hooks":false,"computer_use":false,"skill_mcp_dependency_install":false,"remote_plugin":false,"code_mode":false,"code_mode_host":false,"external_agent_memory_import":false},"model_provider":"openai","web_search":"disabled","analytics":{"enabled":false},"mcp_servers":{},"model_providers":{},"openai_base_url":null,"notify":null}}}'
+echo '{"id":3,"result":{"config":{"features":{"shell_tool":false,"view_image":false,"goals":false,"image_generation":false,"multi_agent":false,"multi_agent_v2":false,"unified_exec":false,"apps":false,"plugins":false,"hooks":false,"computer_use":false,"skill_mcp_dependency_install":false,"remote_plugin":false,"code_mode":false,"code_mode_host":false,"external_agent_memory_import":false},"model_provider":"openai","web_search":"disabled","analytics":{"enabled":false},"mcp_servers":{},"model_providers":{},"openai_base_url":null,"notify":null}}}'
 read -r thread
 case "$thread" in
   *baseInstructions*|*developerInstructions*|*dynamicTools*) exit 1 ;;

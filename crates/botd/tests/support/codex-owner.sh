@@ -14,12 +14,50 @@ esac
 echo '{"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}}'
 read -r settings
 case "$settings" in *'"config/read"'*'"includeLayers":false'*) ;; *) exit 1 ;; esac
-echo '{"id":3,"result":{"config":{"features":{"shell_tool":false,"multi_agent":false,"multi_agent_v2":false,"unified_exec":false,"apps":false,"plugins":false,"hooks":false,"computer_use":false,"skill_mcp_dependency_install":false,"remote_plugin":false,"code_mode":false,"code_mode_host":false,"external_agent_memory_import":false},"model_provider":"openai","web_search":"disabled","analytics":{"enabled":false},"mcp_servers":{},"model_providers":{},"openai_base_url":null,"notify":null}}}'
+echo '{"id":3,"result":{"config":{"features":{"shell_tool":false,"view_image":false,"goals":false,"image_generation":false,"multi_agent":false,"multi_agent_v2":false,"unified_exec":false,"apps":false,"plugins":false,"hooks":false,"computer_use":false,"skill_mcp_dependency_install":false,"remote_plugin":false,"code_mode":false,"code_mode_host":false,"external_agent_memory_import":false},"model_provider":"openai","web_search":"disabled","analytics":{"enabled":false},"mcp_servers":{},"model_providers":{},"openai_base_url":null,"notify":null}}}'
 read -r thread
 case "$thread" in
   *baseInstructions*|*dynamicTools*) exit 1 ;;
   *developerInstructions*"You run as a plain session"*) ;;
   *) exit 1 ;;
+esac
+# Require the opaque ID recorded during the first daemon process. A new
+# thread or a replay of the first prompt cannot satisfy the second turn.
+history_id=01900000-abcd-7000-8000-123456789abc
+metadata() {
+  printf '{"id":%s,"result":{"model":"gpt-5.4","modelProvider":"openai","cwd":"%s","runtimeWorkspaceRoots":%s,"thread":{"id":"%s","ephemeral":false,"status":{"type":"idle"},"turns":[],"modelProvider":"openai","cwd":"%s","environments":%s},"sandbox":{"type":"readOnly","networkAccess":false},"approvalPolicy":"untrusted","approvalsReviewer":"user"}}\n' "$1" "$PWD" "$2" "$history_id" "$PWD" "$3"
+}
+case "$thread" in
+  *'"ephemeral":false'*|*'"thread/resume"'*)
+    for required in '"model":"gpt-5.4"' '"modelProvider":"openai"' '"approvalPolicy":"untrusted"' '"sandbox":"read-only"' "\"cwd\":\"$PWD\""; do
+      case "$thread" in *"$required"*) ;; *) exit 1 ;; esac
+    done
+    case "$thread" in
+      *'"thread/start"'*)
+        case "$thread" in *'"environments":[]'*) ;; *) exit 1 ;; esac
+        metadata 4 '[]' '[]'
+        prompt='First local question'; reply='First reply'; rpc=5 ;;
+      *'"thread/resume"'*)
+        case "$thread" in *'"history":'*|*'"path":'*) exit 1 ;; esac
+        case "$thread" in *'"excludeTurns":true'*"$history_id"*) ;; *) exit 1 ;; esac
+        metadata 4 "[\"$PWD\"]" "[{\"environmentId\":\"local\",\"cwd\":\"$PWD\",\"runtimeWorkspaceRoots\":[\"$PWD\"]}]"
+        read -r update
+        case "$update" in *'"thread/settings/update"'*'"environments":[]'*"$history_id"*) ;; *) exit 1 ;; esac
+        echo '{"id":5,"result":{}}'
+        read -r verify
+        case "$verify" in *'"cwd":'*|*'"path":'*|*'"history":'*) exit 1 ;; esac
+        case "$verify" in *'"thread/resume"'*'"excludeTurns":true'*"$history_id"*) ;; *) exit 1 ;; esac
+        metadata 6 '[]' '[]'
+        prompt='Second local question'; reply='Second reply'; rpc=7 ;;
+      *) exit 1 ;;
+    esac
+    read -r turn
+    case "$turn" in *'"turn/start"'*'"environments":[]'*"$prompt"*"$history_id"*) ;; *) exit 1 ;; esac
+    printf '{"id":%s,"result":{"turn":{"id":"turn-%s","status":"inProgress"}}}\n' "$rpc" "$rpc"
+    printf '{"method":"item/completed","params":{"threadId":"%s","turnId":"turn-%s","item":{"type":"agentMessage","id":"msg-%s","text":"%s"}}}\n' "$history_id" "$rpc" "$rpc" "$reply"
+    printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"id":"turn-%s","status":"completed"}}}\n' "$history_id" "$rpc"
+    read -r _eof || exit 0
+    exit 1 ;;
 esac
 for required in '"thread/start"' '"model":"gpt-5.4"' '"ephemeral":true' '"modelProvider":"openai"' '"environments":[]' '"selectedCapabilityRoots":[]'; do
   case "$thread" in *"$required"*) ;; *) exit 1 ;; esac

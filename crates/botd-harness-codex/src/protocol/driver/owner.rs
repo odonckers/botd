@@ -87,6 +87,9 @@ pub fn owner_check(
 // A read-only sandbox alone does not stop configured MCP processes.
 const DISABLED: &[&str] = &[
     "shell_tool",
+    "view_image",
+    "goals",
+    "image_generation",
     "multi_agent",
     "multi_agent_v2",
     "unified_exec",

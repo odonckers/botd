@@ -21,6 +21,8 @@ use tokio::time::timeout;
 mod approval;
 mod commands;
 #[cfg(feature = "local-codex")]
+mod history;
+#[cfg(feature = "local-codex")]
 pub(crate) mod local;
 #[cfg(all(feature = "offline-codex", target_os = "macos"))]
 pub(crate) mod offline;
@@ -73,6 +75,7 @@ enum AccountMode {
     #[cfg(feature = "local-codex")]
     Local {
         model: ModelId,
+        history: local::LocalHistory,
         _scratch: tempfile::TempDir,
     },
 }
@@ -103,7 +106,19 @@ impl AccountMode {
         }
     }
 
+    fn retains_history(&self) -> bool {
+        match self {
+            #[cfg(feature = "local-codex")]
+            Self::Local { history, .. } => *history == local::LocalHistory::Retain,
+            _ => false,
+        }
+    }
+
     fn ephemeral(&self) -> bool {
+        self.signed_in() && !self.retains_history()
+    }
+
+    fn signed_in(&self) -> bool {
         !matches!(self, Self::Offline)
     }
 }
@@ -111,7 +126,7 @@ impl AccountMode {
 fn check_account(frame: &str, id: i64, expected: &AccountMode) -> Result<()> {
     match (expected, account::status(frame, id)?) {
         (AccountMode::Offline, account::Status::NotRequired) => Ok(()),
-        (mode, account::Status::ChatGpt) if mode.ephemeral() => Ok(()),
+        (mode, account::Status::ChatGpt) if mode.signed_in() => Ok(()),
         (_, account::Status::SignedOut) => Err(HarnessError::SignInRequired),
         _ => Err(invalid()),
     }
@@ -354,7 +369,7 @@ impl Profile {
                 }),
             )
             .await?;
-        if profile.restriction.account.ephemeral()
+        if profile.restriction.account.signed_in()
             && !hello["result"]["userAgent"].as_str().is_some_and(|agent| {
                 agent
                     .split_whitespace()
@@ -375,7 +390,7 @@ impl Profile {
             profile.retire().await;
             return Err(error);
         }
-        if profile.restriction.account.ephemeral() {
+        if profile.restriction.account.signed_in() {
             let settings = profile
                 .call("config/read", json!({"includeLayers":false}))
                 .await?;
@@ -456,12 +471,14 @@ impl Profile {
         if self.command_root().is_some() && (ephemeral || self.restriction.sample.is_some()) {
             return Err(invalid());
         }
-        if self.restriction.account.ephemeral() {
-            if !ephemeral || self.restriction.sample.is_some() {
+        if self.restriction.account.signed_in() {
+            if ephemeral != self.restriction.account.ephemeral()
+                || self.restriction.sample.is_some()
+            {
                 return Err(invalid());
             }
             // Preserve the CLI's vendor instructions. Never install fixture tools.
-            let mut params = self.settings(true);
+            let mut params = self.settings(ephemeral);
             params["modelProvider"] = json!("openai");
             if let Some(skill) = &self.routes.owner_skill {
                 params["developerInstructions"] = json!(skill);
@@ -515,6 +532,13 @@ impl Profile {
         let raw = self
             .exchange(json!({"id":request_id,"method":"thread/start","params":params}))
             .await?;
+        #[cfg(feature = "local-codex")]
+        if self.restriction.account.retains_history()
+            && let Err(error) = self.check_history(&raw, "openai", false)
+        {
+            self.retire().await;
+            return Err(error);
+        }
         if self.restriction.account.ephemeral()
             && let Err(error) = owner::check(
                 &raw,

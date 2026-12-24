@@ -131,3 +131,56 @@ mod approval;
 mod sessions;
 
 mod native_command;
+
+#[cfg(feature = "local-codex")]
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn history_survives_server_replacement() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let isolation = Isolation::new(listener.local_addr().unwrap().port()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
+    let restriction = Arc::new(Restricted::offline(ledger.clone(), isolation));
+    let server = std::thread::spawn(move || {
+        let (first, body) = request_with_body(&listener);
+        assert!(body["input"].to_string().contains("first-history-prompt"));
+        answer(first);
+        let (second, body) = request_with_body(&listener);
+        let input = body["input"].to_string();
+        assert!(input.contains("first-history-prompt"));
+        assert!(input.contains("Done"));
+        assert!(input.contains("next-history-prompt"));
+        answer(second);
+    });
+    let mut native = None;
+    for text in ["first-history-prompt", "next-history-prompt"] {
+        let mut profile = Profile::launch(restriction.clone()).await.unwrap();
+        let id = match native.as_deref() {
+            Some(old) => {
+                let restored = profile
+                    .restore_history(THREAD, old, "offline")
+                    .await
+                    .unwrap();
+                assert_eq!(old, restored);
+                restored
+            }
+            None => profile.create(THREAD, false).await.unwrap(),
+        };
+        profile.start(&id, TURN, text).await.unwrap();
+        timeout(Duration::from_secs(12), async {
+            loop {
+                if let HarnessEvent::TurnEnded { outcome, .. } = profile.next().await.unwrap() {
+                    assert_eq!(outcome, TurnOutcome::Completed);
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        native = Some(id);
+        profile.retire().await;
+        assert_eq!(ledger.entries().unwrap().len(), 0);
+    }
+    server.join().unwrap();
+}

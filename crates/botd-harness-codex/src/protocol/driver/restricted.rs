@@ -57,7 +57,7 @@ impl Restricted {
     }
 
     pub(super) fn single_thread(&self) -> bool {
-        self.sample.is_some() || self.account.ephemeral()
+        self.sample.is_some() || self.account.signed_in()
     }
 
     pub(super) fn home(&self) -> &str {
