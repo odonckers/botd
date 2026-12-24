@@ -1,0 +1,41 @@
+namespace drill
+
+// Only the private socket and synthetic UUIDs made by qualify.py.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { botd_store.Error, std.sys.IoError } {
+    provide { botd_store.Pg } {
+        let args = std.os.args()
+        if args.len() < 2 || !args[0].starts_with("/") { return 2 }
+        let s = botd_store.open("host=${args[0]} dbname=lab connect_timeout=3")?
+        defer { s.close() }
+        let log = s.log_id()?
+        if args[1] == "read" {
+            let rows = s.replay(log, 0, 4096)?
+            for row in rows { std.sys.Stdio.write_out("$row\n")? }
+            return 0
+        }
+        if args[1] == "wrong" {
+            s.replay("other", 0, 1)?
+            return 0
+        }
+        if args.len() < 6 { return 2 }
+        let expected: Option<i64> = try std.num.parse_i64(args[3])
+        let events: Vec<str> = []
+        for i in 6..args.len() { events.push(args[i].clone()) }
+        let b = botd_store.Batch {
+            stream: args[1].clone()
+            command_id: args[2].clone()
+            expected: expected ?? -1
+            recorded_at: 1700000000123
+            origin: r#"{"author":"tester@lab","via":{"type":"device","device":"local"},"on_behalf_of":[]}"#
+            events: move events
+            rejection: args[4].clone()
+        }
+        let r = s.commit(log, b)?
+        if args[5] == "wait" {
+            let buf = std.bytes.Bytes.new()
+            std.sys.Stdio.read_in(mut buf)?
+        }
+        std.sys.Stdio.write_out("${r.first_sequence} ${r.end_sequence} ${r.duplicate} ${r.rejection}\n")?
+        0
+    }
+}
