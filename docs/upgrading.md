@@ -5,7 +5,11 @@ description: What changes when you move from botd 0.2 to 0.3, where the TUI, the
 
 > **Migration preview.** The published daemon release is [v0.2.0](https://github.com/odonckers/botd/releases/tag/v0.2.0). The changes below describe current source and the planned split release. Check [installation options](./install.md) before changing an existing setup.
 
-Current main previews the planned 0.3.0 split. The daemon and its command line stay in botd, now as one command, `botd`. The TUI moved to [botui](https://github.com/odonckers/botui) as `botui`, the memory server to [memd](https://github.com/odonckers/memd) as `botd-mem`, and botd's own agent loop to [bitloop](https://github.com/odonckers/bitloop).
+Current main previews the planned 0.3.0 split. The daemon and its command line stay in botd, now as one command, `botd`. The TUI moved to [Pulse](https://github.com/odonckers/pulse) as `botui`, the memory server to [memd](https://github.com/odonckers/memd) as `botd-mem`, and botd's own agent loop to [Heme](https://github.com/odonckers/heme).
+
+The repositories moved from bitloop to heme, botui to pulse and botline to oxi. Existing URLs redirect. The [Blood targets](./architecture.md#repositories) are separate from this Rust upgrade. Keep using `botui` and `botd-mem` on main.
+
+Check the bundled Rust programs with `botd status`, `bot --help` and `botmemd --help` before switching.
 
 ## What changed
 

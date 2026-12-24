@@ -70,7 +70,7 @@ The registry stores up to 256 slots, including expired and revoked history. Revo
 
 ## Reviewing a text answer
 
-This optional path uses a dedicated, stateless model endpoint. It sends one prompt with a fixed system instruction, using the Bitloop chat completions format. It has no bot session, project files, API key, shell, tool definitions, memory or remote provider fallback. The bot UUID determines eligibility. It does not select a standing bot’s model or instructions.
+This optional path uses a dedicated, stateless model endpoint. It sends one prompt with a fixed system instruction, using the `botd-loop` chat completions format. It has no bot session, project files, API key, shell, tool definitions, memory or remote provider fallback. The bot UUID determines eligibility. It does not select a standing bot’s model or instructions.
 
 Use a trusted local OpenAI-compatible service that accepts nonstreaming HTTP/1.1 POST requests at `/v1/chat/completions` over a Unix socket. Verify the service has no outbound forwarding, independent tools, private context or unwanted logging. The daemon cannot enforce those properties inside the service. Use an isolated account and disposable test data. Keep other harnesses and untrusted processes out of this account.
 

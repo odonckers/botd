@@ -9,7 +9,7 @@ botd attaches a bot to a **harness**, the program that runs an agent: it holds t
 
 botd runs a model two ways, and we suggest both:
 
-- **Directly, through an API.** The botd harness runs the agent loop itself, [bitloop](https://github.com/odonckers/bitloop), and calls an inference **provider** you choose with your own API key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. Nothing sits between you and the model but botd, which you can read, configure and log. See [The botd harness](#the-botd-harness).
+- **Directly, through an API.** The botd harness runs the agent loop itself, [`botd-loop`](https://github.com/odonckers/heme), and calls an inference **provider** you choose with your own API key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. Nothing sits between you and the model but botd, which you can read, configure and log. See [The botd harness](#the-botd-harness).
 - **Through ACP.** The `acp` harness drives any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), an open standard that editors such as Zed and JetBrains IDEs use too. Mistral Vibe, OpenCode, Gemini CLI and Goose speak it, and Claude Code and Codex can through adapters. botd talks to the agent only through the protocol, so any ACP agent is a full peer of botd's own loop. See [ACP agents](#acp-agents).
 
 Claude Code and pi are [fallbacks](#fallbacks) for one person on their own machine. Each uses its own protocol and sign-in.
@@ -79,7 +79,7 @@ The loop is modeled on pi's: one small loop, a handful of tools, a short system 
 
 ### Where the conversation lives
 
-The adapter may not reach botd's store, so it keeps each conversation as a file of its own, in botd's data folder: `$XDG_DATA_HOME/botd/conversations/<profile>/<id>.jsonl`. It is plain JSONL you can read, in the shape pi keeps its sessions, and [Conversation files](https://github.com/odonckers/bitloop/blob/main/docs/conversation.md), in botd-loop, specifies it. Every line is an entry with an id and the id of its parent, and the newest line is the end of the conversation. A line marks where each botd turn starts. The thread's native reference is the conversation's id.
+The adapter may not reach botd's store, so it keeps each conversation as a file of its own, in botd's data folder: `$XDG_DATA_HOME/botd/conversations/<profile>/<id>.jsonl`. It is plain JSONL you can read, in the shape pi keeps its sessions, and [Conversation files](https://github.com/odonckers/heme/blob/main/docs/conversation.md), in botd-loop, specifies it. Every line is an entry with an id and the id of its parent, and the newest line is the end of the conversation. A line marks where each botd turn starts. The thread's native reference is the conversation's id.
 
 Every thread operation is real, not emulated:
 

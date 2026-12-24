@@ -7,6 +7,8 @@ A client needs a running daemon. [Learn how a session and a thread differ](./con
 
 ## Choose a client
 
+The table links to current source. For the released Rust daemon, use [`botd-client` v0.2.0](https://crates.io/crates/botd-client/0.2.0). The [Blood SDK and shared client](./architecture.md#repositories) are planned.
+
 | Language | Package and examples | Connection |
 | --- | --- | --- |
 | Rust | [`botd-client`](https://github.com/odonckers/botd/tree/main/crates/botd-client) | Local socket, bridge or paired TCP |

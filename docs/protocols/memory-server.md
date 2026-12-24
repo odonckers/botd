@@ -55,7 +55,7 @@ A turn your server primed and recorded shows no memory steps marked as failed or
 
 ## Build it in Rust
 
-The `botd-memory-server` crate in this repository does steps 1 and 2 for you, and botd-mem is built on it. Implement its `Server` trait: `prime` returns the memories for each layer, and `remember` stores one. The crate reads `Memory-Agent`, checks every body, keeps an agent to its own mind and the person's, renders and hashes the layers, picks the decision id, and answers `GET /v1/capabilities`. A curation call you leave out of `Server::CALLS` answers `501`.
+For the released daemon, see [`botd-memory-server` v0.2.0](https://crates.io/crates/botd-memory-server/0.2.0). The `botd-memory-server` crate on main does steps 1 and 2 for you, and botd-mem is built on it. Implement its `Server` trait: `prime` returns the memories for each layer, and `remember` stores one. The crate reads `Memory-Agent`, checks every body, keeps an agent to its own mind and the person's, renders and hashes the layers, picks the decision id, and answers `GET /v1/capabilities`. A curation call you leave out of `Server::CALLS` answers `501`.
 
 ```rust
 use botd_memory_server::body::RememberBody;

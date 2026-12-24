@@ -11,16 +11,22 @@ botd is one daemon in the middle of a few open protocols. Front ends attach to i
 
 Each layer builds only on published packages and open protocols of the layers below it. Never read another repository's files directly. Choose the repository that owns the change. For a new wire operation, start with the protocol in botd. For a missing language binding, start with botlib. For how a client presents a result, use its front end. Product names can differ from repository and command names.
 
+The [Blood migration](https://github.com/odonckers/botd/issues/192) defines two paths for requests. Repository renames are already in place. Keep using the Rust commands until each replacement qualifies.
+
+- **Memory** follows botd → memlib → memd. The planned public SDK calls the service, which authorizes access and persists memories.
+- **Clients** follow Pulse/Oxi → shared client → botlib → Wire → botd. The shared client is a separate package in botlib, above the SDK. Clients submit requests and display committed state. Only botd schedules work and commits decisions.
+
 | Layer | Component | Repository | Responsibility | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Runs bots, enforces permissions and records events. Owns the protocols, harness adapters, `botd-client` and `botd-memory-server`. | bitloop (`botd-loop`, `botd-loop-tools`) and any memory server by protocol | v0.2.0 bundled, split on main |
-| Agent loop | bitloop | [bitloop](https://github.com/odonckers/bitloop) | Runs model conversations and tool calls in Rust and Swift. | Independent of botd | v0.3.0 |
-| Memory library | memlib | [memlib](https://github.com/odonckers/memlib) | Embed Markdown storage, indexing and priming in a trusted Rust process. | Memory protocol types | Source |
-| Memory server | memd | [memd](https://github.com/odonckers/memd) | Serves Markdown memories as the default server, `botd-mem`. | memlib and `botd-memory-server` | Source |
-| Front end | botui | [botui](https://github.com/odonckers/botui) | Opens chats, follows tasks and handles decisions in a terminal. | Pinned `botd-client` and `botd-config` for hosts | Standalone source |
-| Front end | raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
-| Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client in draft | Draft only, no release |
-| Client libraries | botlib | [botlib](https://github.com/odonckers/botlib) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
+| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Owns Wire, administration, scheduling and decisions. | Harness adapters and memory protocol | Rust v0.2.0 bundle, unified CLI on main |
+| Memory SDK | memlib | [memlib](https://github.com/odonckers/memlib) | Embeds a Markdown store today. Will connect botd and independent apps to memd. | Memory protocol | Rust source, Blood client planned |
+| Memory service | memd | [memd](https://github.com/odonckers/memd) | Owns files, IDs, indexing, recall, Priming and access control. | Rust memlib and `botd-memory-server` today | `botd-mem` today, `memd` planned with `botd-mem` compatibility |
+| Harness | Heme | [heme](https://github.com/odonckers/heme) | Hosts the Rust loop and the planned supervised Blood harness. | Model and tools supplied by the host today | `botd-loop` and `botd-loop-tools` v0.3.0, `heme` package and command planned |
+| Upstream tracking | OpenCode | [opencode](https://github.com/odonckers/opencode) | Tracks upstream changes, parity tests and patches for Heme. | [anomalyco/opencode](https://github.com/anomalyco/opencode) | Fork |
+| Client libraries | botlib | [botlib](https://github.com/odonckers/botlib) | Hosts TypeScript, Python, Go and Swift clients. | Wire | Source, Blood SDK and separate shared client planned |
+| Terminal | Pulse | [pulse](https://github.com/odonckers/pulse) | Shows tasks and sends user responses. | Rust `botd-client` today | Rust package `botd-tui` builds `botui` on main, `pulse` planned |
+| Desktop and iOS | Oxi | [oxi](https://github.com/odonckers/oxi) | Connects paired devices to botd. | Rune desktop preview and native iOS client today | Source, Oxi replacements planned |
+| Raycast | Raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests. | Local Wire connection | Source |
 | Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the shared manual for all components at botd.sh. | Blume in botd/site | Live |
 | Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the bundled daemon and clients. | Published releases | `botd` formula for v0.2.0 |
 
@@ -28,9 +34,11 @@ Each layer builds only on published packages and open protocols of the layers be
 
 [Install the release](./install.md) or [build from source](./install.md#build-from-source). The daemon owns turns, approvals and recovery. [Follow a turn](./turn-lifecycle.md) to see why closing a client leaves the work running.
 
-### bitloop
+<a id="bitloop"></a>
 
-The [v0.3.0 library release](https://github.com/odonckers/bitloop/releases/tag/v0.3.0) has its own version. The Rust crates are `botd-loop`, `botd-loop-tools` and `botd-loop-ffi`. A host supplies the model and handles tool calls. The [Swift bindings](https://github.com/odonckers/bitloop/tree/main/crates/botd-loop-ffi) expose the loop through `BotdLoop`. Its [conversation files](https://github.com/odonckers/bitloop/blob/main/docs/conversation.md) are distinct from the daemon's event store.
+### Heme
+
+The [v0.3.0 library release](https://github.com/odonckers/heme/releases/tag/v0.3.0) has its own version. The published Rust crates are [`botd-loop`](https://crates.io/crates/botd-loop/0.3.0) and [`botd-loop-tools`](https://crates.io/crates/botd-loop-tools/0.3.0). A host supplies the model and handles tool calls. The [Swift bindings](https://github.com/odonckers/heme/tree/main/crates/botd-loop-ffi) expose the loop through `BotdLoop`. Its [conversation files](https://github.com/odonckers/heme/blob/main/docs/conversation.md) are distinct from the daemon's event store.
 
 ### memd
 
@@ -50,25 +58,31 @@ another process. The socket and access policy belong to memd.
 
 ### botui
 
-[Open a conversation in the terminal](./clients.md#botui). Build from source for the standalone client described here. Its [manifest](https://github.com/odonckers/botui/blob/673fa0a7b693c384a6742986e420443820846abe/Cargo.toml) pins the Rust client for daemon access and `botd-config` for `[hosts]` at the same revision. `botd-domain` is a test dependency. The older [`botd-tui` crate](https://crates.io/crates/botd-tui/0.2.0) belongs to the v0.2.0 release, which includes the UI in `bot`.
+[Open a conversation in the terminal](./clients.md#botui). Build from source for the standalone client described here. Its [manifest](https://github.com/odonckers/pulse/blob/bc7da843aed557f3c8e0db00f6c727f45e9f6916/Cargo.toml) pins the Rust client for daemon access and `botd-config` for `[hosts]` at the same revision. `botd-domain` is a test dependency. The older [`botd-tui` crate](https://crates.io/crates/botd-tui/0.2.0) belongs to the v0.2.0 release, which includes the UI in `bot`.
 
 ### raybot
 
 The [Raycast extension](./clients.md#raybot) connects to a local daemon. The repository contains the extension source and its command definitions.
 
-### Botline
+<a id="botline"></a>
 
-The macOS and iOS apps and shared SwiftUI code are in a [draft source import](https://github.com/odonckers/botline/pull/1). No app release is available yet. For the connection model see [pairing](./specs/wire/tcp.md#pairing).
+### Oxi
 
-### botbook
+Keep the [Rune desktop preview](https://github.com/odonckers/oxi/tree/main/apps/desktop) and the [existing iOS app](https://github.com/odonckers/oxi/tree/main/apps/ios) available during evaluation. The iOS bundle ID stays `dev.odonckers.botd.ios`. For the connection model see [pairing](./specs/wire/tcp.md#pairing).
 
-The separate documentation project is retired. To fix a page, edit [botd/docs](https://github.com/odonckers/botd/tree/main/docs). The [Blume site](https://github.com/odonckers/botd/tree/main/site) builds those files for botd.sh. See [how to contribute](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md).
+<a id="botbook"></a>
+
+### Manual
+
+The old botd-docs repository is archived. To fix a page, edit [botd/docs](https://github.com/odonckers/botd/tree/main/docs). The [Blume site](https://github.com/odonckers/botd/tree/main/site) builds those files for botd.sh. See [how to contribute](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md).
 
 ### Distribution
 
 Check the [Homebrew formula](https://github.com/odonckers/homebrew-tap/blob/main/Formula/botd.rb) for the exact programs and PostgreSQL dependency in the tap.
 
 ## The layers
+
+This diagram shows Rust main. Today botd talks to the memory server over the memory protocol and memd embeds memlib. In the [Blood design](#repositories), memlib moves to the caller’s side of that connection.
 
 ```mermaid
 flowchart TB
@@ -108,7 +122,7 @@ flowchart TB
   engine -- "checkpoints and worktrees" --> git
 ```
 
-- **Front ends** show what the daemon holds and send it your requests. The TUI is [botui](https://github.com/odonckers/botui), and the command line is `botd`. Several can attach at once, from this machine or another. None of them keeps state of its own: close one and nothing stops.
+- **Front ends** show what the daemon holds and send it your requests. The TUI is [botui](https://github.com/odonckers/pulse), and the command line is `botd`. Several can attach at once, from this machine or another. Closing a client leaves the daemon’s work running.
 - **The daemon** owns every bot, task, thread and session. Its server takes connections and sends each front end the events it follows. Its engine runs the work. Its store keeps the event log that everything else is rebuilt from.
 - **Below the daemon** are the programs it drives and never replaces: the harnesses you are signed in to, the model APIs the botd harness calls, the memory server, the database and Git. Git is used only where a project has it.
 
@@ -223,6 +237,6 @@ flowchart LR
 - **protocol** is the wire protocol's frames and their JSON Schema. **server** speaks it to front ends, and **client** speaks it for `botd`.
 - **engine** runs bots, tasks and turns. It reaches agents only through **harness_api**, the interface that every harness adapter implements: **harness_botd**, **harness_acp**, **harness_pi** and **harness_claude**. The crate map also includes **harness_codex**, which is [under test](./harnesses.md#codex).
 - **store** keeps the event log, **memory** is the client for the memory server, **vcs** runs Git for checkpoints and worktrees, and **config** reads and checks the TOML files.
-- **cli** builds the `botd` binary and is the one place that wires adapters into the engine. **memory_server_package**, `botd-memory-server`, is the package any Rust memory server can build on. [memd](https://github.com/odonckers/memd), the default memory server, is built on it in its own repository and shares no code with botd.
+- **cli** builds the `botd` binary and is the one place that wires adapters into the engine. **memory_server_package**, `botd-memory-server`, is the package any Rust memory server can build on. [memd](https://github.com/odonckers/memd), the default memory server, is built on it in its own repository and uses the memory protocol to talk to botd.
 
 To explore the spec yourself, install [ael](https://github.com/0xff-ai/ael) and run `ael map` for every part and its rules, or `ael inspect --mermaid <component>` for one part and its neighbors.

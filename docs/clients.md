@@ -9,10 +9,10 @@ Using **v0.2.0**? Run `bot` for its bundled terminal UI or `bot --help` for the 
 
 ## botui
 
-With [botd installed](./install.md#build-from-source) and the pinned Rust toolchain available, install the standalone terminal client from source.
+The [Pulse repository](https://github.com/odonckers/pulse) still builds `botui` from the Rust package `botd-tui`. The `pulse` command is planned. With [botd installed](./install.md#build-from-source) and the pinned Rust toolchain available, install the standalone terminal client from source.
 
 ```sh
-cargo install --locked --git https://github.com/odonckers/botui botd-tui
+cargo install --locked --git https://github.com/odonckers/pulse botd-tui
 botui
 ```
 
@@ -76,15 +76,17 @@ botui attach --session "$SESSION_ID"
 
 **Ctrl+O** expands the available previews and folds them again. For a body marked **output omitted**, press **o**, select an item with **[** or **]**, then press **Enter** to fetch it. Scrolling alone does not fetch anything. The detail view displays up to 16 KiB of text. The result can be unavailable or refused. **Esc** closes the view.
 
-Press **?** for keys. In `~/.config/botui/config.toml`, the `[tui]` setting `avatars = "animate"` opts into motion on supported Kitty terminals. Use `"text"` for initials. The [botui repository](https://github.com/odonckers/botui) lists the settings and tool shortcuts.
+Press **?** for keys. In `~/.config/botui/config.toml`, the `[tui]` setting `avatars = "animate"` opts into motion on supported Kitty terminals. Use `"text"` for initials. The [Pulse repository](https://github.com/odonckers/pulse) lists the settings and tool shortcuts.
 
 ## raybot
 
 The [Raycast extension source](https://github.com/odonckers/raybot) offers **Sessions**, **New Session**, **Decisions** and **botd Status**. Start a local daemon first. If Raycast uses a different environment from your shell, copy the socket path shown by `botd status` into **Socket Path**. Use only a socket you trust.
 
-## Botline
+<a id="botline"></a>
 
-See [Botline availability](./architecture.md#botline) for the macOS and iOS project. For a device connecting to a server, read [how pairing works](./specs/wire/tcp.md#pairing).
+## Oxi
+
+See [Oxi](./architecture.md#oxi) for the current desktop and iOS clients. For a device connecting to a server, read [how pairing works](./specs/wire/tcp.md#pairing).
 
 ## Command line
 
