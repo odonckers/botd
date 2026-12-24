@@ -8,8 +8,5 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
-[dependencies]
-botd-domain.workspace = true
-
 [lints]
 workspace = true
