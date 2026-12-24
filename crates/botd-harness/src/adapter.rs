@@ -369,7 +369,7 @@ impl fmt::Display for HarnessError {
         match self {
             Self::Unsupported => f.write_str("the harness does not support this"),
             Self::SignInRequired => f.write_str(
-                "the profile is not signed in. Sign in with its harness, such as `claude`, or give the profile an API key: name a key file in its `env_files`, or pass a variable from botd's own environment with `inherit_env`",
+                "the profile is not signed in. Check the configured profile on the daemon host. For a CLI login, sign in with that CLI as the daemon user. For an API provider, check its key file",
             ),
             Self::ThreadInUse => f.write_str("another process holds the native thread"),
             Self::SteerDeclined => f.write_str("the harness declined the message mid-turn"),
