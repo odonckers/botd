@@ -87,5 +87,5 @@ serve(Forgetful, info, socket, std::future::pending()).await;
 
 - [Priming](../specs/priming.md): every rule a memory server keeps.
 - [Memory protocol](../specs/memory.md): the curation calls, the file format and the errors.
-- [botd-mem](https://github.com/odonckers/botd-mem): the reference server, and how its README says it uses `botd-memory-server`.
+- [memd](https://github.com/odonckers/memd): the reference server, and how its README says it uses `botd-memory-server`.
 - [Client packages](https://github.com/odonckers/botd/blob/main/plans/sdks.md): the plan for packages in TypeScript, Python and Go that serve the memory protocol for you, as `botd-memory-server` does in Rust.

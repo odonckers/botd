@@ -3,7 +3,7 @@ title: Priming
 description: The open standard for what a bot reads before it thinks, which botd asks a memory server for before every turn.
 ---
 
-> **Draft specification.** Priming version `0.6-draft`. It can change in any way before 1.0. The reference server is [botd-mem](https://github.com/odonckers/botd-mem), and the reference harness is botd. It travels over HTTP as part of the [memory protocol](./memory.md), and over MCP as the extension `com.textorhq/priming`.
+> **Draft specification.** Priming version `0.6-draft`. It can change in any way before 1.0. The reference server is [memd](https://github.com/odonckers/memd), and the reference harness is botd. It travels over HTTP as part of the [memory protocol](./memory.md), and over MCP as the extension `com.textorhq/priming`.
 
 Priming is a proposed open standard for the memory an agent reads before it thinks. Before every model turn, the harness the agent runs in asks a memory server one question: what should the model know, here, for these people? The server answers with memory in three layers, as text ready for the prompt, and it promises that every memory in the answer is one that every person who will read the reply may already see.
 
@@ -181,7 +181,7 @@ What goes in each layer is the server's choice, inside the promises. This is wha
 | Cued | What the event brings to mind. | Facts, episodes and intents that share a word with the event, ranked by full-text relevance weighted by how often and how lately they were cited, and memories about the people in `subject_ids`, with the intents among them as open promises. The best match and the newest memory about the people come first. |
 | Recent | What the agent did lately and what falls due soon. | The agent's own episodes of the last 14 days, newest first, then intents that fall due within 7 days or are overdue. |
 
-An intent stays in recall after its due date until it is replaced or forgotten, and the priming marks it overdue. [botd-mem's README](https://github.com/odonckers/botd-mem) has the rest of its rules, and every weight is a setting.
+An intent stays in recall after its due date until it is replaced or forgotten, and the priming marks it overdue. [botd-mem's README](https://github.com/odonckers/memd) has the rest of its rules, and every weight is a setting.
 
 ## The memory block
 
@@ -269,7 +269,7 @@ Send Alice the seed list.
 ```
 <!-- example:end -->
 
-botd-mem's test `the_priming_example_renders_byte_for_byte`, in [`tests/block.rs`](https://github.com/odonckers/botd-mem/blob/main/tests/block.rs), renders this example and fails if a byte differs.
+botd-mem's test `the_priming_example_renders_byte_for_byte`, in [`tests/block.rs`](https://github.com/odonckers/memd/blob/main/tests/block.rs), renders this example and fails if a byte differs.
 
 ### Refs
 

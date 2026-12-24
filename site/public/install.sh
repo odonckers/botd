@@ -176,11 +176,11 @@ main() {
   # botd-mem, the memory server, has its own repository and no releases yet.
   if ! command -v botd-mem > /dev/null 2>&1; then
     say "botd-mem, the memory server bots remember with, is installed separately until it has releases:"
-    say "  cargo install --locked --git https://github.com/odonckers/botd-mem botd-mem"
+    say "  cargo install --locked --git https://github.com/odonckers/memd botd-mem"
   fi
 
   say "if botd runs as a user service, run 'botd service restart' so it starts this version"
-  say "next: run 'botd serve', then 'botd ask hello'. The terminal UI is botui: https://github.com/odonckers/botd-tui"
+  say "next: run 'botd serve', then 'botd ask hello'. The terminal UI is botui: https://github.com/odonckers/botui"
   say "Docs: https://botd.sh"
 }
 

@@ -36,17 +36,18 @@ A stopped service is normal on first install. Run `bot` for the terminal UI. See
 
 ## Repositories
 
-This [component map](https://botd.sh/architecture/#repositories) defines where each layer belongs. Each layer builds only on published packages and open protocols of the layers below it. Never read another repository's files directly. Changes to this table need maintainer approval. See [the split plan](./plans/split.md) for pending moves.
+This [component map](https://botd.sh/architecture/#repositories) defines where each layer belongs. Each layer builds only on published packages and open protocols of the layers below it. Never read another repository's files directly. Changes to this table need maintainer approval. See [the architecture guide](./docs/architecture.md) for package names and installation links.
 
 | Layer | Component | Repository | Responsibility | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
 | Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Runs bots, enforces permissions and records events. Owns the protocols, harness adapters, `botd-client` and `botd-memory-server`. | bitloop (`botd-loop`, `botd-loop-tools`) and any memory server by protocol | v0.2.0 bundled, split on main |
-| Agent loop | bitloop | [botd-loop](https://github.com/odonckers/botd-loop) | Runs model conversations and tool calls in Rust and Swift. | Independent of botd | v0.3.0 |
-| Memory server | memd | [botd-mem](https://github.com/odonckers/botd-mem) | Serves Markdown memories as the default server, `botd-mem`. | `botd-memory-server` | Source |
-| Front end | botui | [botd-tui](https://github.com/odonckers/botd-tui) | Opens chats, follows tasks and handles decisions in a terminal. | Pinned `botd-client` and `botd-config` for hosts | Standalone source |
-| Front end | raybot | [botd-raycast](https://github.com/odonckers/botd-raycast) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
+| Agent loop | bitloop | [bitloop](https://github.com/odonckers/bitloop) | Runs model conversations and tool calls in Rust and Swift. | Independent of botd | v0.3.0 |
+| Memory library | memlib | [memlib](https://github.com/odonckers/memlib) | Embed Markdown storage, indexing and priming in a trusted Rust process. | Memory protocol types | In review |
+| Memory server | memd | [memd](https://github.com/odonckers/memd) | Serves Markdown memories as the default server, `botd-mem`. | `botd-memory-server` | Source |
+| Front end | botui | [botui](https://github.com/odonckers/botui) | Opens chats, follows tasks and handles decisions in a terminal. | Pinned `botd-client` and `botd-config` for hosts | Standalone source |
+| Front end | raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
 | Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client in draft | Draft only, no release |
-| Client libraries | botlib | [botd-sdk](https://github.com/odonckers/botd-sdk) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
+| Client libraries | botlib | [botlib](https://github.com/odonckers/botlib) | Connects TypeScript, Python, Go and Swift programs to the daemon. | Wire protocol | Source |
 | Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the shared manual for all components at botd.sh. | Blume in botd/site | Live |
 | Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the bundled daemon and clients. | Published releases | `botd` formula for v0.2.0 |
 

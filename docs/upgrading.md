@@ -5,7 +5,7 @@ description: What changes when you move from botd 0.2 to 0.3, where the TUI, the
 
 > **Migration preview.** The published daemon release is [v0.2.0](https://github.com/odonckers/botd/releases/tag/v0.2.0). The changes below describe current source and the planned split release. Check [installation options](./install.md) before changing an existing setup.
 
-Current main previews the planned 0.3.0 split. The daemon and its command line stay in botd, now as one command, `botd`. The TUI moved to [botd-tui](https://github.com/odonckers/botd-tui) as `botui`, the memory server to [botd-mem](https://github.com/odonckers/botd-mem) as `botd-mem`, and botd's own agent loop to [botd-loop](https://github.com/odonckers/botd-loop).
+Current main previews the planned 0.3.0 split. The daemon and its command line stay in botd, now as one command, `botd`. The TUI moved to [botui](https://github.com/odonckers/botui) as `botui`, the memory server to [memd](https://github.com/odonckers/memd) as `botd-mem`, and botd's own agent loop to [bitloop](https://github.com/odonckers/bitloop).
 
 ## What changed
 

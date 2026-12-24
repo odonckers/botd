@@ -31,7 +31,7 @@ Three rules make this work. The daemon owns the work and front ends only show it
 
 ## A tab per bot
 
-The terminal client is [botui](https://github.com/odonckers/botd-tui), a program of its own that attaches to the daemon with `botd-client`. Open a terminal tab for each bot you work with, and attach it:
+The terminal client is [botui](https://github.com/odonckers/botui), a program of its own that attaches to the daemon with `botd-client`. Open a terminal tab for each bot you work with, and attach it:
 
 ```sh
 botui attach chief
@@ -112,7 +112,7 @@ The key opens a text field in Rex's command palette. Press return, and the thoug
 
 ## Your own tools
 
-Set `[tools]` in `~/.config/botui/config.toml` to choose a diff viewer, Git client or Markdown reader. The commands run in the current thread’s folder. Leave a setting unset to disable that action. See the [botui settings](https://github.com/odonckers/botd-tui#configuration) for examples using ydiff, lazygit and leaf.
+Set `[tools]` in `~/.config/botui/config.toml` to choose a diff viewer, Git client or Markdown reader. The commands run in the current thread’s folder. Leave a setting unset to disable that action. See the [botui settings](https://github.com/odonckers/botui#configuration) for examples using ydiff, lazygit and leaf.
 
 ## Next
 
