@@ -21,6 +21,7 @@ const { home = false } = Astro.props;
     clip-path: inset(0 0 0 36%);
   }
   span {
+    position: relative;
     display: block;
     height: 100%;
     aspect-ratio: 1;
@@ -31,7 +32,20 @@ const { home = false } = Astro.props;
     height: 100%;
     transform: scale(1.66);
   }
+  /* Cover only the two rows of the wink. The artwork itself never moves. */
+  @media (prefers-reduced-motion: no-preference) {
+    span::after {
+      content: "";
+      position: absolute;
+      left: 18px;
+      top: 20px;
+      width: 8px;
+      height: var(--relay-lid, 0px);
+      background: #fff5eb;
+    }
+  }
   @media (max-width: 760px) {
+    span::after { left: 14px; top: 17px; width: 7px; }
     a { width: 82px; }
   }
 </style>

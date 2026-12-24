@@ -85,9 +85,17 @@ const scene = scenes[route];
       const guide = this.querySelector("footer a")!;
       let mode = 0, playing = !motion.matches, elapsed = 200, last = performance.now(), request = 0;
 
+      let lid = 0;
       const draw = () => {
         const t = (elapsed % 8000) / 8000;
         frame(t, mode);
+        // One 240 ms blink at the handoff. Pausing always restores the original mark.
+        const distance = Math.abs(elapsed % 8000 - 3160);
+        const rows = !playing || motion.matches || distance >= 120 ? 0 : distance < 60 ? 2 : 1;
+        if (rows !== lid) {
+          this.style.setProperty("--relay-lid", rows + "px");
+          lid = rows;
+        }
         const stage = t < .38 ? 0 : t < .58 ? 1 : t < .96 ? 2 : 3;
         const next = products[mode].stages[stage];
         if (status.textContent !== next) status.textContent = next;
