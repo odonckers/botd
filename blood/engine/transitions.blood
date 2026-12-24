@@ -1,0 +1,60 @@
+namespace engine
+
+fn Plan.close_items(mut plan: Plan, log: Log, turn: str) {
+    for item in log.items {
+        if item.thread == plan.stream && item.turn == turn && item.outcome == "null" {
+            plan.rows.push("{\"type\":\"item_closed\",\"turn\":\"$turn\",\"item\":\"${item.id}\",\"outcome\":{\"status\":\"interrupted\"}}")
+        }
+    }
+}
+
+fn Log.check_turn(log: Log, stream: str, id: str, kind: str) fails { Invalid } {
+    if kind == "turn_starting" {
+        let next = ""
+        for t in log.turns {
+            if t.thread != stream { continue }
+            expect(t.phase != "running" && t.phase != "starting" && t.phase != "finishing", "another turn unsettled")?
+            if next.is_empty() && t.phase == "queued" { next = t.id.clone() }
+        }
+        expect(next == id, "not next in queue")?
+    }
+    if kind == "turn_settled" {
+        expect(!log.waiting(stream, id), "open requests at settlement")?
+        for item in log.items {
+            expect(item.thread != stream || item.turn != id || item.outcome != "null", "open item at settlement")?
+        }
+    }
+    if kind == "item_recorded" || kind == "item_closed" || kind == "usage_recorded" {
+        for t in log.turns {
+            if t.thread == stream && t.id == id && (t.phase == "running" || t.phase == "finishing") { return }
+        }
+        fail Invalid { reason: "output outside active turn" }
+    }
+}
+
+fn change_config(config: str, e: std.json.Cursor, model: bool) -> str fails { Invalid, std.json.Bad, std.Malformed } {
+    let original = "{$config}"
+    let old = std.json.Cursor.new(original)
+    let profile = raw(old.field("profile")?)?
+    let selection = if model { raw(e.field("model")?)? } else { raw(old.field("model")?)? }
+    let mode = if model { raw(old.field("permission_mode")?)? } else { raw(e.field("mode")?)? }
+    let updated = "{\"profile\":$profile,\"model\":$selection,\"permission_mode\":$mode}"
+    settings(std.json.Cursor.new(updated))?
+}
+
+fn Plan.setting(mut plan: Plan, log: Log, command: std.json.Cursor, kind: str) fails { Invalid, std.json.Bad, std.Malformed } {
+    if kind == "set_archived" {
+        let archived = command.field("archived")?.decode<bool>()?
+        for s in log.sessions {
+            if s.stream != plan.stream || s.archived == archived { continue }
+            let event = if archived { "thread_archived" } else { "thread_unarchived" }
+            plan.rows.push("{\"type\":\"$event\"}")
+        }
+        return
+    }
+    let config = log.config.get(plan.stream) ?? ""
+    let model = kind == "set_model"
+    if change_config(config, command, model)? == config { return }
+    if model { plan.rows.push("{\"type\":\"model_set\",\"model\":${raw(command.field("model")?)?}}") }
+    else { plan.rows.push("{\"type\":\"permission_mode_set\",\"mode\":${raw(command.field("mode")?)?}}") }
+}

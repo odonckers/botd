@@ -16,7 +16,7 @@ fn Log.ready(log: Log, task: str, finishing: bool) -> bool {
 
 fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     match kind {
-        "bot_registered" | "bot_described" | "standing_thread_opened" | "bot_removed" => return,
+        "bot_registered" | "bot_renamed" | "bot_revived" | "bot_described" | "standing_thread_opened" | "bot_removed" => return,
         "task_submitted" | "subtask_created" => {
             let id = canonical(event.field("task")?.as_str()?)
             for task in log.tasks { expect(task.id != id, "duplicate task")? }

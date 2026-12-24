@@ -52,6 +52,7 @@ fn Plan.session(mut plan: Plan, log: Log, command: std.json.Cursor, kind: str) f
         "answer_decision" => plan.decision(log, command)?,
         "send_message" => plan.send(log, command)?,
         "cancel_queued_turn" | "interrupt" => plan.stop(log, uuid(command, "turn")?, kind == "interrupt")?,
+        "set_model" | "set_archived" | "set_permission_mode" => plan.setting(log, command, kind)?,
         "rename" => {
             let title = command.field("title")?.as_str()?
             if (log.titles.get(plan.stream) ?? "") != title {
@@ -81,6 +82,12 @@ fn Plan.send(mut plan: Plan, log: Log, command: std.json.Cursor) fails { Invalid
             plan.reject("{\"type\":\"wrong_phase\",\"turn\":\"$turn\",\"phase\":\"cancelled\"}")
         }
         return
+    }
+    for existing in log.items {
+        if existing.thread == plan.stream && existing.id == item {
+            plan.reject("{\"type\":\"item_conflict\",\"item\":\"$item\"}")
+            return
+        }
     }
     plan.rows.push("{\"type\":\"turn_queued\",\"turn\":\"$turn\",\"item\":\"$item\",\"message\":$message}")
 }
@@ -147,6 +154,7 @@ pub fn Engine.recover(state: Engine, thread: str) -> Plan fails { Invalid, std.j
         if t.phase == "starting" || t.phase == "running" {
             plan.finish(state.log, t.id, r#"{"kind":"interrupted"}"#)
         } else if t.phase != "finishing" { continue }
+        plan.close_items(state.log, t.id)
         plan.command_id = derived("recover", thread, t.id)?
         plan.rows.push("{\"type\":\"turn_settled\",\"turn\":\"${t.id}\",\"checkpoint\":{\"kind\":\"not_captured\"}}")
     }
@@ -190,6 +198,15 @@ pub fn Engine.fact(state: Engine, thread: str, payload: str) -> Plan fails { Inv
         return plan
     }
     let id = uuid(event, "turn")?
+    if kind == "request_opened" {
+        let request = uuid(event, "request")?
+        for d in state.log.decisions {
+            if d.thread != plan.stream || !d.request || d.id != request { continue }
+            if d.turn == id && d.details == raw(event.field("details")?)? { plan.accept(state.log.sequence) }
+            else { plan.reject(r#"{"type":"already_exists"}"#) }
+            return plan
+        }
+    }
     for t in state.log.turns {
         if t.id != id || t.thread != plan.stream { continue }
         match kind {
@@ -198,7 +215,7 @@ pub fn Engine.fact(state: Engine, thread: str, payload: str) -> Plan fails { Inv
                 else { expect(t.phase == "running", "turn not starting")? }
             },
             "request_opened" | "item_recorded" | "usage_recorded" | "item_closed" => {
-                expect(t.phase == "starting" || t.phase == "running", "inactive turn")?
+                expect(t.phase == "starting" || t.phase == "running" || (kind != "request_opened" && t.phase == "finishing"), "inactive turn")?
                 if t.phase == "starting" { plan.rows.push("{\"type\":\"turn_running\",\"turn\":\"$id\"}") }
                 plan.rows.push(payload.clone())
             },
@@ -206,10 +223,12 @@ pub fn Engine.fact(state: Engine, thread: str, payload: str) -> Plan fails { Inv
                 expect(t.phase == "starting" || t.phase == "running", "inactive turn")?
                 let outcome = event.field("outcome")?
                 if outcome.field("kind")?.as_str()? == "failed" { let _ = outcome.field("message")?.as_str()? }
+                else if t.phase == "starting" { plan.rows.push("{\"type\":\"turn_running\",\"turn\":\"$id\"}") }
                 plan.finish(state.log, id, raw(outcome)?)
             },
             "turn_settled" => {
                 expect(t.phase == "finishing", "turn not finishing")?
+                plan.close_items(state.log, id)
                 plan.rows.push(payload.clone())
             },
             _ => fail Invalid { reason: "unsupported harness fact" }

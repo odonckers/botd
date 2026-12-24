@@ -191,3 +191,62 @@ test "answered request owes exactly one stable effect and expiry owes none" {
     assert state.plan(answer("no"))?.effects()?.is_empty()
     assert state.plan(answer("once"))?.effects()?.is_empty()
 }
+
+test "restart closes open items before settling and rejects harness answers" {
+    let state = restore(waiting())?
+    let id = state.runnable()[0].clone()
+    let attempt: Option<Plan> = try state.fact(id, r#"{"type":"request_resolved","turn":"00000000-0000-4000-8000-000000000002","request":"00000000-0000-4000-8000-000000000004","resolution":{"kind":"answered","answer":{"kind":"choose","option":"once"}}}"#)
+    assert attempt.is_none()
+    let item = state.fact(id, r#"{"type":"item_recorded","turn":"00000000-0000-4000-8000-000000000002","item":"00000000-0000-4000-8000-000000000099","content":{"kind":"command","command":"test"}}"#)?
+    state.apply(envelopes(item.rows, 5))?
+    let recovery = state.recover(id)?
+    assert recovery.rows.len() == 4
+    assert recovery.rows[2].contains("item_closed")
+    state.apply(envelopes(recovery.rows, 6))?
+    assert state.recover(id)?.rows.is_empty()
+}
+
+test "archiving and changing defaults leave the active turn settings alone" {
+    let state = restore(waiting())?
+    let id = state.runnable()[0].clone()
+    let commands = [r#"{"type":"set_model","model":{"model":"second"}}"#, r#"{"type":"set_permission_mode","mode":"auto"}"#, r#"{"type":"set_archived","archived":true}"#]
+    for i in 0..commands.len() {
+        let body = session_command(commands[i])
+        let batch = state.plan(body)?
+        state.apply(envelopes(batch.rows, 5 + i))?
+        assert state.plan(body)?.rows.is_empty()
+    }
+    let snapshot = state.snapshot(id)?
+    validate(snapshot)?
+    assert snapshot.contains("second") && snapshot.contains("approval_required")
+    assert snapshot.contains("\"archived\":true")
+}
+
+test "bot rename, removal and revival preserve identity and standing thread" {
+    let events: Vec<str> = [
+        r#"{"type":"bot_registered","name":"chief"}"#,
+        r#"{"type":"bot_renamed","name":"boss"}"#,
+        r#"{"type":"bot_described","description":"Dispatch"}"#,
+        r#"{"type":"standing_thread_opened","thread":"00000000-0000-0000-0000-0000000000b1"}"#,
+        r#"{"type":"bot_removed"}"#,
+        r#"{"type":"bot_revived"}"#
+    ]
+    let rows: Vec<str> = []
+    let state = restore([])?
+    for i in 0..events.len() {
+        let n = i + 1
+        let row = "{\"sequence\":$n,\"version\":$n,\"schema_version\":4,\"stream\":\"bot:00000000-0000-0000-0000-0000000000b0\",\"payload\":${events[i]}}"
+        state.apply([row.clone()])?
+        let change = state.event(row)?
+        if n == 5 {
+            assert change.contains("bot_removed") && !state.snapshot("")?.contains("boss")
+        } else {
+            assert change.contains("bot_upserted")
+            if n > 1 { assert change.contains("boss") }
+        }
+        rows.push(row)
+    }
+    let shell = restore(rows)?.snapshot("")?
+    assert shell == state.snapshot("")?
+    assert shell.contains("Dispatch") && shell.contains("0000000000b1") && shell.contains("boss")
+}

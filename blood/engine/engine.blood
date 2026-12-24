@@ -17,7 +17,7 @@ pub struct Plan {
 fn validate(text: str) fails { Invalid, std.json.Bad } {
     let input = std.json.Cursor.new(text)
     let .Some(value) = input.next_doc()? else { fail Invalid { reason: "empty JSON" } }
-    unique_fields(value)?
+    unique_fields(value, 0)?
     expect(input.at_end(), "trailing JSON")?
 }
 

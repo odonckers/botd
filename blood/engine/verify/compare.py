@@ -143,3 +143,27 @@ def verify(rows):
 all_rows = [json.loads(line) for line in (work / "rows").read_text().splitlines()]
 for host in ("ridge", "river"):
     verify([row for row in all_rows if row["host"] == host])
+
+# Store qualification history before the extra post-restore trust and minimal session.
+golden = json.loads(Path("crates/botd-domain/tests/golden/events-v4.json").read_text())
+order = [0, 1, 5, 2, 3, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 20, 21, 22, 23,
+         24, 25, 26, 30, 38, 43, 49, 53, 54, 57]
+versions = {}
+history_rows = []
+for sequence, index in enumerate(order, 1):
+    event = golden[index]
+    stream = event["stream"]
+    versions[stream] = versions.get(stream, 0) + 1
+    history_rows.append(dict(sequence=sequence, stream=stream, version=versions[stream],
+                             schema_version=4, payload=event["payload"], recorded_at=sequence))
+shell = run(history_rows, "shell")
+assert len(history_rows) == 29 and len(shell["bots"]) == 1
+assert shell["bots"][0]["name"] == "boss"
+assert shell["bots"][0]["standing_thread"] == golden[10]["payload"]["thread"]
+assert shell["threads"][0]["status"] == "idle" and not shell["decisions"]
+thread = run(history_rows, "thread", golden[5]["stream"].split(":")[1])["stream"]["thread"]
+assert [t["state"]["phase"] for t in thread["turns"]] == ["settled", "cancelled"]
+assert thread["items"][1]["outcome"]["status"] == "interrupted"
+assert thread["items"][2]["outcome"]["result"]["output"] == ""
+assert thread["requests"][0]["resolution"]["kind"] == "answered"
+print("PASS 29 store events including rename and revival")

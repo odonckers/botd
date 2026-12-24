@@ -16,7 +16,8 @@ fn stream_key(raw: str) -> str fails { Invalid } {
 
 // Cursor.field returns the first occurrence. Reject ambiguity before looking up
 // any field, including differently escaped spellings of the same key.
-fn unique_fields(value: std.json.Cursor) fails { Invalid, std.json.Bad } {
+fn unique_fields(value: std.json.Cursor, depth: u64) fails { Invalid, std.json.Bad } {
+    expect(depth <= 128, "JSON too deep")?
     let input = value
     match value.kind()? {
         .Object => {
@@ -24,20 +25,20 @@ fn unique_fields(value: std.json.Cursor) fails { Invalid, std.json.Bad } {
             loop {
                 let .Some(field) = input.next_field()? else { break }
                 expect(seen.insert(field.key_str()?), "duplicate JSON key")?
-                unique_fields(field.value)?
+                unique_fields(field.value, depth + 1)?
             }
         },
         .Array => {
             loop {
                 let .Some(child) = input.next_elem()? else { break }
-                unique_fields(child)?
+                unique_fields(child, depth + 1)?
             }
         },
         _ => {}
     }
 }
 
-// Scratch data belongs to a single log. Do not copy prompt text to the report.
+// The worker and item bindings belong to exactly one source log.
 struct Evidence {
     titles: Map<str,str> = Map.new<str,str>()
     prompts: Map<str,str> = Map.new<str,str>()
@@ -52,7 +53,7 @@ fn Evidence.hold(mut proof: Evidence, event: std.json.Cursor, d: Decision) fails
     let task = canonical(args.field("task")?.as_str()?)
     let prompt = args.field("prompt")?.as_str()?
     expect(task == d.task && !prompt.trim().is_empty(), "gate task or prompt mismatch")?
-    expect(args.opt_str("preset")?.is_none(), "preset worker is outside the fixture")?
+    expect(args.opt_str("preset")?.is_none(), "preset worker needs resolved instructions")?
     let .Some(title) = proof.titles.lookup(task) else { fail Invalid { reason: "unknown gate task" } }
     let question = event.field("question")?.as_str()?
     expect(question == "Start a worker thread for task $task ($title):\n\n$prompt", "gate question mismatch")?

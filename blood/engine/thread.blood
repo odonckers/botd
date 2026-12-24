@@ -4,6 +4,9 @@ namespace engine
 struct Choice { id: str, label: str }
 
 fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
+    if kind == "item_recorded" || kind == "item_closed" {
+        log.check_turn(thread, uuid(event, "turn")?, kind)?
+    }
     log.track(thread, kind, event)?
     match kind {
         "item_recorded" => { proof.consume_item(thread, event)?; return },
@@ -40,6 +43,11 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
         _ => {}
     }
     expect(log.routes.contains(thread), "unknown thread")?
+    if kind == "permission_mode_set" || kind == "model_set" {
+        let current = log.config.get(thread) ?? ""
+        log.config.insert(thread.clone(), change_config(current, event, kind == "model_set")?)
+        return
+    }
     // A rename belongs to the thread stream, outside any turn.
     if kind == "thread_renamed" {
         log.titles.insert(thread.clone(), event.field("title")?.as_str()?)
@@ -49,11 +57,13 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
         log.decision(thread, kind, event, mut proof)?
         return
     }
-    let id = canonical(event.field("turn")?.as_str()?)
+    let id = uuid(event, "turn")?
+    log.check_turn(thread, id, kind)?
     for turn in mut log.turns {
         if turn.thread != thread || turn.id != id { continue }
         let phase = turn.phase.clone()
         match kind {
+            "turn_primed" if phase == "starting" => { turn.extras.push(optional(event, "priming")?) },
             "usage_recorded" => { turn.usage = raw(event.field("usage")?)? },
             "prompt_dropped" => { turn.dropped = true },
             "turn_starting" if phase == "queued" => {
@@ -63,10 +73,17 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
             },
             "turn_running" if phase == "starting" => { turn.phase = "running"; turn.ran = true },
             "interrupt_requested" if phase == "running" || phase == "starting" => { turn.interrupt = true },
-            "turn_cancelled" if phase == "queued" => { turn.phase = "cancelled" },
-            "turn_finishing" if phase == "running" || phase == "starting" || phase == "interrupting" => {
+            "turn_cancelled" if phase == "queued" => {
+                turn.phase = "cancelled"
+                for item in mut log.items {
+                    if item.thread == thread && item.id == turn.item { item.outcome = r#"{"status":"interrupted"}"# }
+                }
+            },
+            "turn_finishing" if phase == "running" || phase == "starting" => {
                 let result = event.field("outcome")?.field("kind")?.as_str()?
                 expect(result == "interrupted" || result == "failed" || result == "completed", "unknown outcome")?
+                expect(phase != "starting" || result != "completed", "completed before running")?
+                if result == "failed" { let _ = event.field("outcome")?.field("message")?.as_str()? }
                 turn.phase = "finishing"
                 turn.outcome = raw(event.field("outcome")?)?
             },

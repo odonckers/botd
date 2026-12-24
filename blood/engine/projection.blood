@@ -45,6 +45,8 @@ fn Log.bot_info(mut log: Log, id: str, kind: str, e: std.json.Cursor) fails { In
         if b.id != id { continue }
         match kind {
             "bot_registered" => { b.name = e.field("name")?.as_str()?; b.removed = false },
+            "bot_renamed" => { b.name = e.field("name")?.as_str()? },
+            "bot_revived" => { b.removed = false },
             "bot_described" => { b.description = e.field("description")?.as_str()? },
             "standing_thread_opened" => { b.standing = uuid(e, "thread")? },
             "bot_removed" => { b.removed = true },
