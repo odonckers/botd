@@ -1,0 +1,82 @@
+namespace auth
+
+// Linux stat comm can contain spaces, newlines, non-UTF8 and ')'.
+fn linux_stat(raw: [u8], pid: i32) -> Identity fails { Unknown, std.Malformed, std.Overflow } {
+    if !std.bytes.starts_with(raw, "$pid (") { fail Unknown {} }
+    let end = raw.len()
+    while end > 0 && raw[end - 1] != ')' { end -= 1 }
+    if end == 0 || end >= raw.len() || raw[end] != ' ' { fail Unknown {} }
+    let fields = std.text.from_utf8_slice(raw[end + 1..raw.len()])?.split(" ")
+    if fields.len() < 21 || fields[0] == "Z" || fields[0] == "X" { fail Unknown {} }
+    Identity {
+        parent: std.num.parse_i32(fields[1])?,
+        group: std.num.parse_i32(fields[2])?,
+        started: std.num.parse_u64(fields[19])?,
+    }
+}
+
+fn identity(pid: i32, owner: u32) -> Identity needs { Darwin, std.sys.Fs, std.os.Libc } fails { Unknown, std.sys.IoError, std.Malformed, std.os.Errno, std.Overflow } {
+    if std.os.target() is .Linux {
+        if std.sys.stat_uid(std.os.lstat("/proc/$pid")?) != owner { fail Unknown {} }
+        let stat = std.sys.Fs.read("/proc/$pid/stat")?
+        return linux_stat(stat, pid)?
+    }
+    if std.os.target() is .MacOs {
+        // XNU proc_info.h, PROC_PIDTBSDINFO, 64-bit struct proc_bsdinfo.
+        let buf = std.bytes.Bytes.zeroed(136)
+        if Darwin.info(pid, 3, 0, mut buf.slice_mut(0, 136), 136) != 136 { fail Unknown {} }
+        let b = buf.view_of()
+        if std.bytes.load_u32_le(b, 4) == 5 || std.bytes.load_i32_le(b, 12) != pid || std.bytes.load_u32_le(b, 20) != owner { fail Unknown {} }
+        return Identity {
+            parent: std.bytes.load_i32_le(b, 16),
+            group: std.bytes.load_i32_le(b, 100),
+            started: std.bytes.load_u64_le(b, 120),
+            micros: std.bytes.load_u64_le(b, 128),
+        }
+    }
+    fail Unknown {}
+}
+
+fn clean_environment(b: [u8], offset: u64) -> bool {
+    let at = offset
+    while at < b.len() {
+        let end = std.bytes.find_byte(b, at, b.len(), 0)
+        if end == b.len() || std.bytes.eq(b[at..end], "BOTD_AGENT=1") { return false }
+        at = end + 1
+    }
+    true
+}
+
+// KERN_PROCARGS2 starts with argc, the executable path and NUL padding.
+// Skip exactly argc strings, so marker-looking arguments do not count.
+fn clean_args(b: [u8]) -> bool {
+    if b.len() < 6 || b[4] == 0 { return false }
+    let argc = std.bytes.load_i32_le(b, 0)
+    if argc <= 0 || argc.to_u64() > b.len() { return false }
+    let at = std.bytes.find_byte(b, 4, b.len(), 0)
+    while at < b.len() && b[at] == 0 { at += 1 }
+    for i in 0..argc.to_u64() {
+        let end = std.bytes.find_byte(b, at, b.len(), 0)
+        if end == b.len() { return false }
+        at = end + 1
+    }
+    clean_environment(b, at)
+}
+
+fn unmarked(pid: i32) -> bool needs { Darwin, std.sys.Fs } fails { std.sys.IoError } {
+    if std.os.target() is .Linux {
+        let data = std.bytes.Bytes.new()
+        defer data.zeroize()
+        std.sys.Fs.read_into("/proc/$pid/environ", mut data)?
+        return clean_environment(data.view_of(), 0)
+    }
+    if std.os.target() is .MacOs {
+        let mib: [i32; 3] = [1, 49, pid]
+        let size: [u64; 1] = [1048576]
+        let buf = std.bytes.Bytes.zeroed(size[0])
+        defer buf.zeroize()
+        if Darwin.args(mib, 3, mut buf.slice_mut(0, buf.len()), mut size, 0, 0) != 0 || size[0] > buf.len() { return false }
+        return clean_args(buf.view_range(0, size[0]))
+    }
+    false
+}

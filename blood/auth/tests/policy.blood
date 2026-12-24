@@ -1,0 +1,18 @@
+namespace auth
+
+test "marker is a complete environment entry" {
+    assert(!clean_environment("A=2\0BOTD_AGENT=1\0", 0))
+    assert(clean_environment("OTHER=BOTD_AGENT=1\0BOTD_AGENT=10\0", 0))
+    assert(!clean_environment("BOTD_AGENT=1", 0))
+}
+
+test "Darwin arguments do not count as environment" {
+    assert(clean_args("\x01\0\0\0/exe\0\0BOTD_AGENT=1\0OTHER=1\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0arg\0BOTD_AGENT=1\0"))
+    assert(!clean_args("\x02\0\0\0/exe\0arg\0"))
+}
+
+test "Linux comm can contain closing parentheses" {
+    let value = linux_stat("42 (a ) b) S 7 8 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 987 0", 42)?
+    assert(value.parent == 7 && value.group == 8 && value.started == 987)
+}

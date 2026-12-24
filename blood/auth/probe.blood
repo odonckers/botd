@@ -1,0 +1,12 @@
+namespace probe
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Stdio } {
+    provide { auth.Darwin } {
+    let args = std.os.args()
+    try {
+        let pid = std.num.parse_i32(args[0])?
+        let uid = std.num.parse_u32(args[1])?
+        if auth.operator(pid, uid) { 0u8 } else { 1u8 }
+    } catch { _ => 2u8 }
+    }
+}

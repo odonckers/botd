@@ -1,0 +1,44 @@
+namespace auth
+
+pub extern service Darwin {
+    fn info(pid: i32, flavor: i32, arg: u64, @ptr mut bytes: [u8], size: i32) -> i32 = "proc_pidinfo"
+    fn args(@ptr mib: [i32], count: u32, @ptr mut bytes: [u8], @ptr mut size: [u64], newp: u64, len: u64) -> i32 = "sysctl"
+}
+
+pub fn operator(pid: i32, uid: u32) -> bool needs { Darwin, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    try { authorize(pid, uid)? } catch { _ => false }
+}
+
+struct Unknown {}
+
+@derive(Copy, Eq)
+struct Identity {
+    parent: i32
+    group: i32
+    started: u64
+    micros: u64 = 0
+}
+
+fn authorize(pid: i32, uid: u32) -> bool needs { Darwin, std.sys.Fs, std.sys.Env, std.os.Libc } fails { Unknown, std.sys.IoError, std.Malformed, std.os.Errno, std.json.Bad, std.Overflow } {
+    let .Some(owner) = std.os.current_euid() else { return false }
+    if pid <= 1 || uid == 4294967295 || uid != owner { return false }
+    let daemon = std.os.current_pid().to_i32()
+    let ids: Vec<i32> = []
+    let chain: Vec<Identity> = []
+    let at = pid
+    while at != 1 {
+        if at <= 1 || at == daemon || ids.len() >= 64 || ids.contains(at) { return false }
+        let current = identity(at, owner)?
+        if current.group <= 0 || current.parent <= 0 || !unmarked(at)? { return false }
+        ids.push(at)
+        chain.push(current)
+        at = current.parent
+    }
+    if !clear_ledger(owner, ids, chain[0].group)? { return false }
+    // Check up to the last moment, ending with the connecting process.
+    for i in 0..ids.len() {
+        let n = ids.len() - 1 - i
+        if identity(ids[n], owner)? != chain[n] { return false }
+    }
+    true
+}

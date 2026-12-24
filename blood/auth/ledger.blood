@@ -1,0 +1,45 @@
+namespace auth
+
+fn leader(raw: [u8]) -> i32 fails { Unknown, std.json.Bad, std.Malformed } {
+    let input = std.json.Cursor.new(raw)
+    let .Some(row) = input.next_doc()? else { fail Unknown {} }
+    let fields = row
+    let seen = Set.new<str>()
+    loop {
+        let .Some(field) = fields.next_field()? else { break }
+        if !seen.insert(field.key_str()?) { fail Unknown {} }
+    }
+    let group = row.field("pgid")?.as_i64()?
+    if group <= 1 || group > 2147483647 || group != row.field("pid")?.as_i64()? { fail Unknown {} }
+    let server = std.Uuid.parse(row.field("server")?.as_str()?)?
+    if row.field("program")?.as_str()?.is_empty() || row.field("start_time")?.as_str()?.is_empty() { fail Unknown {} }
+    if row.opt_str("thread")? is .Some(thread) {
+        let id = std.Uuid.parse(thread)?
+    }
+    if !input.at_end() { fail Unknown {} }
+    group.to_i32()
+}
+
+fn clear_ledger(owner: u32, ids: Vec<i32>, group: i32) -> bool needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Unknown, std.sys.IoError, std.Malformed, std.os.Errno, std.json.Bad } {
+    let state = std.sys.Env.var_strict("XDG_STATE_HOME")? ?? ""
+    if !state.starts_with("/") {
+        let home = std.sys.Env.var_strict("HOME")? ?? ""
+        if !home.starts_with("/") { return false }
+        state = "$home/.local/state"
+    }
+    let path = "$state/botd/processes"
+    let before = std.os.lstat(path)?
+    if std.sys.stat_uid(before) != owner || (std.sys.stat_mode(before) & 61458) != 16384 { return false }
+    for file in std.sys.Fs.list(path)? {
+        if file.name.ends_with(".json") || file.name.ends_with(".tmp") {
+            if !(file.kind is .File) { return false }
+            let raw = std.sys.Fs.read_regular_bounded_nofollow("$path/${file.name}", 65536)?
+            let pgid = leader(raw.view_of())?
+            if pgid == group || ids.contains(pgid) { return false }
+        }
+    }
+    let after = std.os.lstat(path)?
+    let a = std.sys.stat_ctime(before)
+    let b = std.sys.stat_ctime(after)
+    std.sys.stat_ino(before) == std.sys.stat_ino(after) && a.sec == b.sec && a.nsec == b.nsec
+}
