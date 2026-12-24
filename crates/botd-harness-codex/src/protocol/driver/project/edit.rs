@@ -51,6 +51,26 @@ fn verify_contents(file: &std::fs::File, expected: &str) -> io::Result<()> {
     Ok(())
 }
 
+// A concurrent fork can keep a duplicate alive until exec, even with
+// CLOEXEC. Release each lock explicitly on every exit from the edit.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct EditLock<'a>(&'a std::fs::File);
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl<'a> EditLock<'a> {
+    fn acquire(file: &'a std::fs::File) -> io::Result<Self> {
+        file.try_lock().map_err(|_| denied())?;
+        Ok(Self(file))
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Drop for EditLock<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Reviewed {
     pub(in super::super) fn permits(&self, turn: TurnId, path: &str, content: &str) -> bool {
         turn == self.turn
@@ -83,7 +103,7 @@ impl Reviewed {
         let nofollow = AtFlags::SYMLINK_NOFOLLOW;
         ticket.check(&statat(&dir, name, nofollow)?)?;
         let original = File::from(openat(&dir, name, flags | OFlags::RDWR, Mode::empty())?);
-        original.try_lock().map_err(|_| denied())?;
+        let _source_lock = EditLock::acquire(&original)?;
         ticket.check(&fstat(&original)?)?;
         let mode = Mode::from_raw_mode(old.st_mode);
         let private = Mode::RUSR | Mode::WUSR;
@@ -95,22 +115,25 @@ impl Reviewed {
             return Err(denied());
         }
         let stage = format!(".botd-edit-{request}");
-        let mut new = File::from(openat(
+        let new = File::from(openat(
             &dir,
             stage.as_str(),
             flags | OFlags::CREATE | OFlags::EXCL | OFlags::RDWR,
             private,
         )?);
         let staged = fstat(&new)?;
+        // Keep the staged file locked through exchange and verification.
+        // A failed acquisition still goes through the guarded cleanup below.
+        let stage_lock = EditLock::acquire(&new);
         let result = (|| -> io::Result<()> {
-            if staged.st_uid != old.st_uid
+            if stage_lock.is_err()
+                || staged.st_uid != old.st_uid
                 || staged.st_gid != old.st_gid
                 || flistxattr_query(&new)? != 0
             {
                 return Err(denied());
             }
-            new.try_lock().map_err(|_| denied())?;
-            new.write_all(content.as_bytes())?;
+            (&new).write_all(content.as_bytes())?;
             fchmod(&new, mode)?;
             new.sync_all()?;
             ticket.check(&project.inspect(path)?.0)?;
@@ -222,9 +245,13 @@ mod tests {
         assert!(replace(&project, second).is_err());
         fs::remove_file(&prior).unwrap();
         let locked = fs::File::open(&file).unwrap();
-        locked.try_lock().unwrap();
+        let held = EditLock::acquire(&locked).unwrap();
+        // Model the descriptor a concurrently starting child can hold
+        // until exec. Closing the parent descriptor alone retains the lock.
+        let inherited = locked.try_clone().unwrap();
         let third = read(&mut project);
         assert!(replace(&project, third).is_err());
+        drop(held);
         drop(locked);
         let stage = root.join(format!(".botd-edit-{REQUEST}"));
         fs::write(&stage, "unrelated").unwrap();
@@ -241,6 +268,7 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
         let valid = read(&mut project);
         replace(&project, valid).unwrap();
+        drop(inherited);
         assert_eq!(fs::read_to_string(&file).unwrap(), "after");
         assert_eq!(
             fs::metadata(&file).unwrap().permissions().mode() & 0o777,
