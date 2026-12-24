@@ -391,6 +391,12 @@ fn file_tools_require_the_matching_policy_and_exact_arguments() {
         r#""path":"sample""#,
         r#""path":"new.rs","content":"fn main() {}""#,
     );
+    let edit = create.replace("botd_create", "botd_edit");
+    assert!(begin(&edit, FilePolicy::Edit).is_ok());
+    for policy in [FilePolicy::Source, FilePolicy::Create, FilePolicy::Sample] {
+        assert!(begin(&edit, policy).is_err());
+    }
+    assert!(begin(&create, FilePolicy::Edit).is_err());
     assert!(begin(&create, FilePolicy::Create).is_ok());
     assert!(begin(&create, FilePolicy::Sample).is_err());
     assert!(begin(&create, FilePolicy::Source).is_err());
@@ -404,5 +410,6 @@ fn file_tools_require_the_matching_policy_and_exact_arguments() {
         create.replace(r#""path":"new.rs""#, r#""overwrite":true,"path":"new.rs""#),
     ] {
         assert!(begin(&frame, FilePolicy::Create).is_err());
+        assert!(begin(&frame.replace("botd_create", "botd_edit"), FilePolicy::Edit).is_err());
     }
 }

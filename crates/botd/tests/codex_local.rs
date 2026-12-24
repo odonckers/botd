@@ -165,8 +165,8 @@ max_sessions = 1
     ));
     let mut child = botd(&home).arg("serve").spawn().unwrap();
     let result = timeout(Duration::from_secs(55), async {
-        if matches!(profile, "codex-review" | "codex-create") {
-            review(&home, profile == "codex-create").await;
+        if matches!(profile, "codex-review" | "codex-create" | "codex-edit") {
+            review(&home, profile).await;
         } else {
             conversation(&home, &mut child, restart).await;
         }
@@ -244,8 +244,14 @@ async fn creation_requires_trust_and_never_overwrites_a_racing_file() {
     exercise("codex-create", false).await;
 }
 
-async fn review(home: &Home, create: bool) {
-    use botd_client::domain::ItemResult;
+#[tokio::test(flavor = "multi_thread")]
+async fn edits_require_a_read_and_a_fresh_decision_on_unchanged_source() {
+    exercise("codex-edit", false).await;
+}
+
+async fn review(home: &Home, profile: &str) {
+    let create = profile == "codex-create";
+    let edit = profile == "codex-edit";
     let socket = home.paths().path(Location::Socket);
     while !socket.exists() {
         sleep(Duration::from_millis(50)).await;
@@ -275,7 +281,9 @@ async fn review(home: &Home, create: bool) {
         let created = botd(home)
             .args(["new", "--project"])
             .arg(&project)
-            .arg(if create {
+            .arg(if edit {
+                "Edit source"
+            } else if create {
                 "Create source"
             } else {
                 "Review source"
@@ -291,7 +299,7 @@ async fn review(home: &Home, create: bool) {
             .unwrap();
         let mut transcript = client.subscribe_thread(id);
         if trusted {
-            decide_files(&client, id, &project, create).await;
+            decide_files(&client, id, &project, profile).await;
         }
         let view = transcript
             .wait_for(|v| {
@@ -305,31 +313,7 @@ async fn review(home: &Home, create: bool) {
             .unwrap();
         let state = view.mirror.as_ref().unwrap().stream.thread().unwrap();
         if trusted {
-            assert_eq!(state.turns()[0].phase(), TurnPhase::Completed);
-            assert_eq!(state.requests().len(), 3);
-            let results: Vec<_> = state
-                .items()
-                .iter()
-                .filter_map(|i| {
-                    let ItemResult::Tool { output, is_error } = i.result()? else {
-                        return None;
-                    };
-                    Some((output[0]["text"].as_str().unwrap(), *is_error))
-                })
-                .collect();
-            if create {
-                verify_created(&project, state);
-                assert_eq!(results, [("denied", true), ("create failed", true)]);
-                continue;
-            }
-            assert_eq!(
-                results,
-                [
-                    ("denied", true),
-                    ("Sent to Codex once", false),
-                    ("read failed", true)
-                ]
-            );
+            verify_file_results(&project, state, profile);
         } else {
             assert_eq!(state.turns()[0].phase(), TurnPhase::Failed);
             assert_eq!(state.requests().len(), 0);
@@ -337,11 +321,70 @@ async fn review(home: &Home, create: bool) {
     }
 }
 
-async fn decide_files(client: &Client, id: ThreadId, project: &std::path::Path, create: bool) {
+fn verify_file_results(
+    project: &std::path::Path,
+    state: &botd_client::domain::Thread,
+    profile: &str,
+) {
+    use botd_client::domain::ItemResult;
+    let create = profile == "codex-create";
+    let edit = profile == "codex-edit";
+    assert_eq!(state.turns()[0].phase(), TurnPhase::Completed);
+    assert_eq!(state.requests().len(), if edit { 6 } else { 3 });
+    let results: Vec<_> = state
+        .items()
+        .iter()
+        .filter_map(|i| {
+            let ItemResult::Tool { output, is_error } = i.result()? else {
+                return None;
+            };
+            Some((output[0]["text"].as_str().unwrap(), *is_error))
+        })
+        .collect();
+    if edit {
+        assert_eq!(
+            std::fs::read_to_string(project.join("src/lib.rs")).unwrap(),
+            "concurrent work"
+        );
+        verify_change(
+            state,
+            "src/lib.rs",
+            botd_client::domain::FileChangeKind::Modify,
+        );
+        let sent = ("Sent to Codex once", false);
+        assert_eq!(
+            results,
+            [sent, ("denied", true), sent, sent, ("edit failed", true)]
+        );
+        return;
+    }
+    if create {
+        verify_created(project, state);
+        assert_eq!(results, [("denied", true), ("create failed", true)]);
+        return;
+    }
+    assert_eq!(
+        results,
+        [
+            ("denied", true),
+            ("Sent to Codex once", false),
+            ("read failed", true)
+        ]
+    );
+}
+
+async fn decide_files(client: &Client, id: ThreadId, project: &std::path::Path, profile: &str) {
     use botd_client::domain::{ApprovalAction, RequestAnswer, RequestDetails};
+    let create = profile == "codex-create";
+    let edit = profile == "codex-edit";
     let mut shell = client.subscribe_shell();
     let mut previous = None;
-    for (index, option) in ["decline", "accept", "accept"].into_iter().enumerate() {
+    let choices: &[&str] = if edit {
+        &["accept", "decline", "accept", "accept", "accept", "accept"]
+    } else {
+        &["decline", "accept", "accept"]
+    };
+    for (index, &option) in choices.iter().enumerate() {
         let view = shell
             .wait_for(|v| {
                 v.mirror.as_ref().is_some_and(|m| {
@@ -362,7 +405,29 @@ async fn decide_files(client: &Client, id: ThreadId, project: &std::path::Path, 
         else {
             panic!("expected file approval")
         };
-        if create {
+        if edit && index % 2 == 1 {
+            assert_eq!(*action, ApprovalAction::FileChange);
+            assert_eq!(options[0].label, "Replace file");
+            assert!(summary.contains("src/lib.rs"));
+            assert!(!summary.contains("approved source"));
+            assert!(summary.contains(if index == 5 {
+                "later"
+            } else {
+                r#""replacement\n""#
+            }));
+            let path = project.join("src/lib.rs");
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                if index == 5 {
+                    "replacement\n"
+                } else {
+                    "approved source"
+                }
+            );
+            if index == 5 {
+                std::fs::write(path, "concurrent work").unwrap();
+            }
+        } else if create {
             assert_eq!(*action, ApprovalAction::FileChange);
             assert!(summary.contains(if index == 2 {
                 "occupied.rs"
@@ -383,7 +448,7 @@ async fn decide_files(client: &Client, id: ThreadId, project: &std::path::Path, 
         drop(view);
         if index == 2 && create {
             std::fs::write(project.join("occupied.rs"), "existing user work").unwrap();
-        } else if index == 2 {
+        } else if index == 2 && !edit {
             let source = project.join("src/lib.rs");
             std::fs::rename(&source, project.join("prior.rs")).unwrap();
             std::fs::write(source, "changed source").unwrap();
@@ -416,6 +481,14 @@ fn verify_created(project: &std::path::Path, state: &botd_client::domain::Thread
         std::fs::read_to_string(project.join("occupied.rs")).unwrap(),
         "existing user work"
     );
+    verify_change(state, "hello.rs", botd_client::domain::FileChangeKind::Add);
+}
+
+fn verify_change(
+    state: &botd_client::domain::Thread,
+    expected_path: &str,
+    expected_kind: botd_client::domain::FileChangeKind,
+) {
     let changes: Vec<_> = state
         .items()
         .iter()
@@ -426,6 +499,6 @@ fn verify_created(project: &std::path::Path, state: &botd_client::domain::Thread
         .flatten()
         .collect();
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].path, "hello.rs");
-    assert_eq!(changes[0].change, botd_client::domain::FileChangeKind::Add);
+    assert_eq!(changes[0].path, expected_path);
+    assert_eq!(changes[0].change, expected_kind);
 }

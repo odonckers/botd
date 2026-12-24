@@ -17,6 +17,7 @@ pub(super) struct FileResult {
     pub(super) id: String,
     pub(super) path: String,
     pub(super) content: Option<String>,
+    pub(super) edit: bool,
     pub(super) success: bool,
     pub(super) text: String,
 }
@@ -25,6 +26,8 @@ pub(super) struct Pending {
     summary: String,
     #[cfg(feature = "local-codex")]
     ticket: Option<super::project::Ticket>,
+    #[cfg(feature = "local-codex")]
+    reviewed: Option<super::project::Reviewed>,
     thread: ThreadId,
     turn: TurnId,
     request: RequestId,
@@ -42,7 +45,9 @@ impl Pending {
     }
 
     fn opened(&self) -> HarnessEvent {
-        let (action, accept) = if self.prompt.content().is_some() {
+        let (action, accept) = if self.prompt.is_edit() {
+            (ApprovalAction::FileChange, "Replace file")
+        } else if self.prompt.content().is_some() {
             (ApprovalAction::FileChange, "Create file")
         } else {
             (ApprovalAction::FileRead, "Read once")
@@ -75,12 +80,7 @@ impl Profile {
     pub(super) fn file_policy(&self) -> Option<(FilePolicy, std::time::Duration)> {
         #[cfg(feature = "local-codex")]
         if let Some(project) = &self.routes.owner.project {
-            let policy = if project.can_create {
-                FilePolicy::Create
-            } else {
-                FilePolicy::Source
-            };
-            return Some((policy, std::time::Duration::from_secs(120)));
+            return Some((project.policy, std::time::Duration::from_secs(120)));
         }
         self.restriction
             .sample
@@ -123,56 +123,125 @@ impl Profile {
                 self.routes.notify(&frame)?;
             }
             Incoming::Approval(prompt) => {
-                if self.routes.expected_file.is_some() {
-                    return Err(invalid());
-                }
                 let request =
                     ids::request(thread, turn, &format!("{}:{}", actual, prompt.call_id()));
-                let summary = match policy {
-                    FilePolicy::Sample => "Read the synthetic file sample".into(),
-                    #[cfg(feature = "local-codex")]
-                    FilePolicy::Create if prompt.content().is_some() => {
-                        let content = prompt.content().ok_or_else(invalid)?;
-                        let path = prompt.path();
-                        let project = self.routes.owner.project.as_ref().ok_or_else(invalid)?;
-                        if !super::project::proposal(path, content) || !project.vacant(path) {
-                            return Err(invalid());
-                        }
-                        let preview = serde_json::to_string(content).map_err(|_| invalid())?;
-                        format!(
-                            "New file {path} ({} bytes, JSON string)\n{preview}\nCreate {path} once? Review the full text above.",
-                            content.len()
-                        )
-                    }
-                    #[cfg(feature = "local-codex")]
-                    FilePolicy::Source | FilePolicy::Create => {
-                        if !super::project::allowed(prompt.path()) {
-                            return Err(invalid());
-                        }
-                        format!("Send {} from this project to Codex once?", prompt.path())
-                    }
-                };
-                let pending = Pending {
-                    summary,
-                    #[cfg(feature = "local-codex")]
-                    ticket: self
-                        .routes
-                        .owner
-                        .project
-                        .as_ref()
-                        .filter(|_| prompt.content().is_none())
-                        .and_then(|p| p.inspect(prompt.path()).ok()),
-                    thread,
-                    turn,
-                    request,
-                    prompt,
-                    expires: Instant::now() + limit,
-                };
+                let pending = self.review_file(policy, thread, turn, request, prompt, limit)?;
                 self.routes.events.push_back(pending.opened());
                 self.pending = Some(pending);
             }
         }
         Ok(())
+    }
+
+    fn review_file(
+        &mut self,
+        policy: FilePolicy,
+        thread: ThreadId,
+        turn: TurnId,
+        request: RequestId,
+        prompt: Prompt,
+        limit: std::time::Duration,
+    ) -> Result<Pending> {
+        if self.routes.expected_file.is_some() {
+            return Err(invalid());
+        }
+        #[cfg(feature = "local-codex")]
+        let reviewed = self
+            .routes
+            .owner
+            .project
+            .as_mut()
+            .and_then(|p| p.reviewed.take());
+        let summary = match policy {
+            FilePolicy::Sample => "Read the synthetic file sample".into(),
+            #[cfg(feature = "local-codex")]
+            FilePolicy::Create if prompt.content().is_some() => {
+                let content = prompt.content().ok_or_else(invalid)?;
+                let path = prompt.path();
+                let project = self.routes.owner.project.as_ref().ok_or_else(invalid)?;
+                if !super::project::proposal(path, content) || !project.vacant(path) {
+                    return Err(invalid());
+                }
+                let preview = serde_json::to_string(content).map_err(|_| invalid())?;
+                format!(
+                    "New file {path} ({} bytes, JSON string)\n{preview}\nCreate {path} once? Review the full text above.",
+                    content.len()
+                )
+            }
+            #[cfg(feature = "local-codex")]
+            FilePolicy::Edit if prompt.is_edit() => {
+                let content = prompt.content().ok_or_else(invalid)?;
+                let path = prompt.path();
+                if !reviewed
+                    .as_ref()
+                    .is_some_and(|r| r.permits(turn, path, content))
+                {
+                    return Err(invalid());
+                }
+                let preview = serde_json::to_string(content).map_err(|_| invalid())?;
+                format!(
+                    "Replace entire file {path} ({} new bytes, JSON string)\n{preview}\nReplace {path} once? Review the full text above.",
+                    content.len()
+                )
+            }
+            #[cfg(feature = "local-codex")]
+            FilePolicy::Source | FilePolicy::Create | FilePolicy::Edit => {
+                if !super::project::allowed(prompt.path()) {
+                    return Err(invalid());
+                }
+                format!("Send {} from this project to Codex once?", prompt.path())
+            }
+        };
+        Ok(Pending {
+            summary,
+            #[cfg(feature = "local-codex")]
+            reviewed: reviewed.filter(|_| prompt.is_edit()),
+            #[cfg(feature = "local-codex")]
+            ticket: self
+                .routes
+                .owner
+                .project
+                .as_ref()
+                .filter(|_| prompt.content().is_none())
+                .and_then(|p| p.inspect(prompt.path()).ok()),
+            thread,
+            turn,
+            request,
+            prompt,
+            expires: Instant::now() + limit,
+        })
+    }
+
+    fn record_write(
+        &mut self,
+        thread: ThreadId,
+        turn: TurnId,
+        call_id: &str,
+        path: &str,
+        edit: bool,
+    ) {
+        use botd_harness::domain::{
+            ClosedStatus, FileChange, FileChangeKind, HarnessContent, ItemOutcome,
+        };
+        self.routes.events.push_back(HarnessEvent::Item {
+            thread,
+            turn,
+            item: ids::item(thread, turn, call_id),
+            content: HarnessContent::FileChange {
+                files: vec![FileChange {
+                    path: path.to_owned(),
+                    change: if edit {
+                        FileChangeKind::Modify
+                    } else {
+                        FileChangeKind::Add
+                    },
+                }],
+            },
+            outcome: Some(ItemOutcome {
+                status: ClosedStatus::Completed,
+                result: None,
+            }),
+        });
     }
 
     pub(super) async fn answer(
@@ -202,6 +271,7 @@ impl Profile {
         let withdrawn = pending.withdrawn();
         let call_id = pending.prompt.call_id().to_owned();
         let path = pending.prompt.path().to_owned();
+        let edit = pending.prompt.is_edit();
         let content = pending.prompt.content().map(str::to_owned);
         let mut output = "denied".to_owned();
         let mut success = false;
@@ -210,8 +280,18 @@ impl Profile {
             .answer_file(pending.prompt, decision, |path| {
                 "read failed".clone_into(&mut output);
                 #[cfg(feature = "local-codex")]
-                if let Some(project) = &self.routes.owner.project {
+                if let Some(project) = &mut self.routes.owner.project {
                     if let Some(body) = &content {
+                        if edit {
+                            "edit failed".clone_into(&mut output);
+                            let reviewed = pending
+                                .reviewed
+                                .ok_or(std::io::ErrorKind::PermissionDenied)?;
+                            reviewed.replace(project, id, pending.turn, path, body)?;
+                            "edited".clone_into(&mut output);
+                            success = true;
+                            return Ok(output.clone());
+                        }
                         "create failed".clone_into(&mut output);
                         project.create(path, body)?;
                         "created".clone_into(&mut output);
@@ -220,6 +300,7 @@ impl Profile {
                     }
                     let ticket = pending.ticket.ok_or(std::io::ErrorKind::PermissionDenied)?;
                     let text = project.read(path, &ticket)?;
+                    project.remember(pending.turn, path, ticket, &text);
                     // Only the CLI receives the approved contents. Keep the
                     // approval and outcome in botd without duplicating the file.
                     "Sent to Codex once".clone_into(&mut output);
@@ -234,24 +315,7 @@ impl Profile {
             })
             .await;
         if success && content.is_some() {
-            use botd_harness::domain::{
-                ClosedStatus, FileChange, FileChangeKind, HarnessContent, ItemOutcome,
-            };
-            self.routes.events.push_back(HarnessEvent::Item {
-                thread,
-                turn: pending.turn,
-                item: ids::item(thread, pending.turn, &call_id),
-                content: HarnessContent::FileChange {
-                    files: vec![FileChange {
-                        path: path.clone(),
-                        change: FileChangeKind::Add,
-                    }],
-                },
-                outcome: Some(ItemOutcome {
-                    status: ClosedStatus::Completed,
-                    result: None,
-                }),
-            });
+            self.record_write(thread, pending.turn, &call_id, &path, edit);
         }
         if result.is_err() {
             self.routes.events.push_back(withdrawn);
@@ -261,6 +325,7 @@ impl Profile {
                 id: call_id,
                 path,
                 content,
+                edit,
                 success,
                 text: output,
             });

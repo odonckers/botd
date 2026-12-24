@@ -1,4 +1,4 @@
-//! The scripted provider requests the same file operation twice. Only the test
+//! The scripted provider issues two file requests. Only the test
 //! operator supplies the decisions. The provider never receives a handle.
 use serde_json::{Value, json};
 use std::{
@@ -63,7 +63,7 @@ pub(crate) fn request_with_body(listener: &TcpListener) -> (TcpStream, Value) {
 }
 
 pub(crate) fn serve_reads(listener: &TcpListener, responses: usize) {
-    serve_file(listener, responses, "sample", None);
+    serve_file(listener, responses, "sample", None, false);
 }
 
 pub(crate) fn serve_file(
@@ -71,28 +71,34 @@ pub(crate) fn serve_file(
     responses: usize,
     path: &str,
     content: Option<&str>,
+    edit: bool,
 ) {
     let (name, arguments, outcome) = if let Some(body) = content {
         (
-            "botd_create",
+            if edit { "botd_edit" } else { "botd_create" },
             json!({"path":path,"content":body}),
-            "created",
+            if edit { "edited" } else { "created" },
         )
     } else {
         ("botd_read", json!({"path":path}), "original")
     };
-    for (index, expected) in [None, Some("denied"), Some(outcome)]
-        .into_iter()
-        .take(responses)
-        .enumerate()
+    for (index, expected) in [
+        None,
+        Some(if edit { "original" } else { "denied" }),
+        Some(outcome),
+    ]
+    .into_iter()
+    .take(responses)
+    .enumerate()
     {
         let (mut stream, body) = request_with_body(listener);
         let tools = body["tools"].as_array().unwrap();
         assert!(tools.iter().any(|t| t["name"] == "botd_read"));
         assert_eq!(
             tools.iter().any(|t| t["name"] == "botd_create"),
-            content.is_some()
+            content.is_some() && !edit
         );
+        assert_eq!(tools.iter().any(|t| t["name"] == "botd_edit"), edit);
         assert!(!tools.iter().any(|t| matches!(
             t["name"].as_str(),
             Some("exec_command" | "shell" | "apply_patch")
@@ -107,7 +113,10 @@ pub(crate) fn serve_file(
             );
         }
         let n = index + 1;
-        let item = if n < 3 {
+        let item = if edit && n == 1 {
+            json!({"type":"function_call","name":"botd_read","id":"fc_1",
+                "call_id":"call_1","arguments":json!({"path":path}).to_string()})
+        } else if n < 3 {
             json!({"type":"function_call","name":name,"id":format!("fc_{n}"),
                 "call_id":format!("call_{n}"),"arguments":arguments.to_string()})
         } else {

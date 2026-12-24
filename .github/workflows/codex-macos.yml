@@ -105,6 +105,12 @@ jobs:
             --ignored --exact protocol::driver::tests::loopback::approval::create_writes_only_after_a_second_explicit_request \
             | tee "$RUNNER_TEMP/create.log"
           grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/create.log"
+      - name: Verify replacement with separate read and edit approvals
+        run: |
+          cargo test --locked -p botd-harness-codex --features local-codex --lib -- \
+            --ignored --exact protocol::driver::tests::loopback::approval::replace_needs_a_separate_read_and_edit_approval \
+            | tee "$RUNNER_TEMP/edit.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/edit.log"
       - name: Prepare PostgreSQL for the daemon and peer checks
         run: |
           # Use a fresh managed cluster with a short Unix socket path.
@@ -165,6 +171,7 @@ jobs:
             history_profile_recovers_the_same_native_thread_after_restart
             review_requires_trust_and_a_new_approval_for_each_read
             creation_requires_trust_and_never_overwrites_a_racing_file
+            edits_require_a_read_and_a_fresh_decision_on_unchanged_source
             only_a_locally_configured_owner_can_register
             owner_transcript_survives_daemon_restart
           )

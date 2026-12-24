@@ -17,9 +17,10 @@ pub(super) fn local(
         "codex-history" => LocalProfile::Retain,
         "codex-review" => LocalProfile::Review,
         "codex-create" => LocalProfile::Create,
+        "codex-edit" => LocalProfile::Edit,
         _ => {
             return Err(
-                "use codex, codex-history, codex-review or codex-create for local Codex".into(),
+                "use codex, codex-history, codex-review, codex-create or codex-edit for local Codex".into(),
             );
         }
     };

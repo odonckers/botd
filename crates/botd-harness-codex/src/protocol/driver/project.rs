@@ -1,6 +1,8 @@
-//! Owner-approved source reads and exclusive file creation. The CLI never receives the project directory.
+//! Owner-approved source reads, exclusive file creation and reviewed replacement. The CLI never receives the project directory.
 //! Inspect metadata for review. Only open the file after a one-shot approval.
+mod edit;
 use crate::transport::FilePolicy;
+pub(super) use edit::{Reviewed, edit_tool};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, statat};
 use serde_json::{Value, json};
 use std::{
@@ -38,7 +40,11 @@ pub(super) fn proposal(path: &str, content: &str) -> bool {
     allowed(path)
         && !path.contains('/')
         && path.as_bytes()[0].is_ascii_alphanumeric()
-        && (1..=4096).contains(&content.len())
+        && valid_content(content)
+}
+
+fn valid_content(content: &str) -> bool {
+    (1..=4096).contains(&content.len())
         && content
             .bytes()
             .all(|b| matches!(b, b' '..=b'~' | b'\t' | b'\n'))
@@ -65,7 +71,8 @@ pub(super) fn allowed(path: &str) -> bool {
 pub(super) struct Project {
     root: File,
     path: PathBuf,
-    pub(super) can_create: bool,
+    pub(super) policy: FilePolicy,
+    pub(super) reviewed: Option<Reviewed>,
 }
 
 pub(super) struct Ticket(Stat);
@@ -93,7 +100,7 @@ impl Ticket {
 }
 
 impl Project {
-    pub(super) fn open(path: &Path, can_create: bool) -> io::Result<Self> {
+    pub(super) fn open(path: &Path, policy: FilePolicy) -> io::Result<Self> {
         if !path.is_absolute() || path.parent().is_none() || path.canonicalize()? != path {
             return Err(denied());
         }
@@ -101,7 +108,8 @@ impl Project {
         Ok(Self {
             root,
             path: path.to_owned(),
-            can_create,
+            policy,
+            reviewed: None,
         })
     }
 
@@ -143,7 +151,7 @@ impl Project {
     }
 
     pub(super) fn create(&self, path: &str, content: &str) -> io::Result<()> {
-        if !self.can_create || !proposal(path, content) {
+        if !matches!(self.policy, FilePolicy::Create) || !proposal(path, content) {
             return Err(denied());
         }
         let (dir, name) = self.parent(path)?;
@@ -206,9 +214,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap().join("project");
         fs::create_dir(&root).unwrap();
-        let read_only = Project::open(&root, false).unwrap();
+        let read_only = Project::open(&root, FilePolicy::Source).unwrap();
         assert!(read_only.create("demo.rs", "no").is_err());
-        let p = Project::open(&root, true).unwrap();
+        let p = Project::open(&root, FilePolicy::Create).unwrap();
         for path in [
             "../outside.rs",
             "/x.rs",
@@ -287,7 +295,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap().join("project");
         fs::create_dir_all(root.join("src")).unwrap();
-        let project = Project::open(&root, false).unwrap();
+        let project = Project::open(&root, FilePolicy::Source).unwrap();
         let name = "src/lib.rs";
         let file = root.join(name);
         fs::write(&file, "original").unwrap();
@@ -309,7 +317,7 @@ mod tests {
     fn aliases_links_and_non_source_bytes_cannot_supply_a_read() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let project = Project::open(&root, false).unwrap();
+        let project = Project::open(&root, FilePolicy::Source).unwrap();
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("src/lib.rs"), "text").unwrap();
         symlink("src", root.join("via")).unwrap();

@@ -136,7 +136,10 @@ impl Driver {
 
     pub(super) fn new(id: ProfileId, restriction: Arc<Restricted>) -> Self {
         let single = restriction.single_thread();
-        let reviews_source = restriction.account.reviews_source();
+        #[cfg(feature = "local-codex")]
+        let reviews_source = restriction.account.file_policy().is_some();
+        #[cfg(not(feature = "local-codex"))]
+        let reviews_source = false;
         let mut features = std::collections::BTreeSet::from([Feature::Interrupt]);
         if !restriction.account.ephemeral() {
             features.insert(Feature::Resume);
@@ -212,16 +215,13 @@ impl HarnessDriver for Driver {
                 selected_model: None,
                 skill,
                 #[cfg(feature = "local-codex")]
-                project: if self.restriction.account.reviews_source() {
+                project: if let Some(policy) = self.restriction.account.file_policy() {
                     if !r.trusted {
                         return Err(HarnessError::Unsupported);
                     }
                     Some(
-                        super::project::Project::open(
-                            &r.cwd,
-                            self.restriction.account.creates_source(),
-                        )
-                        .map_err(|_| HarnessError::Unsupported)?,
+                        super::project::Project::open(&r.cwd, policy)
+                            .map_err(|_| HarnessError::Unsupported)?,
                     )
                 } else {
                     None

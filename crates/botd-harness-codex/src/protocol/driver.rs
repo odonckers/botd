@@ -108,26 +108,24 @@ impl AccountMode {
         }
     }
 
-    fn reviews_source(&self) -> bool {
-        match self {
-            #[cfg(feature = "local-codex")]
-            Self::Local {
-                mode: local::LocalProfile::Review | local::LocalProfile::Create,
-                ..
-            } => true,
-            _ => false,
-        }
-    }
-
     #[cfg(feature = "local-codex")]
-    fn creates_source(&self) -> bool {
-        matches!(
-            self,
+    fn file_policy(&self) -> Option<crate::transport::FilePolicy> {
+        use crate::transport::FilePolicy;
+        match self {
+            Self::Local {
+                mode: local::LocalProfile::Review,
+                ..
+            } => Some(FilePolicy::Source),
             Self::Local {
                 mode: local::LocalProfile::Create,
                 ..
-            }
-        )
+            } => Some(FilePolicy::Create),
+            Self::Local {
+                mode: local::LocalProfile::Edit,
+                ..
+            } => Some(FilePolicy::Edit),
+            _ => None,
+        }
     }
 
     fn retains_history(&self) -> bool {
@@ -217,11 +215,13 @@ impl Routes {
             id,
             path,
             content,
+            edit,
             success,
             text,
         } = self.expected_file.take().ok_or_else(invalid)?;
         let (name, args) = match &content {
             None => ("botd_read", json!({"path":path})),
+            Some(text) if edit => ("botd_edit", json!({"path":path,"content":text})),
             Some(text) => ("botd_create", json!({"path":path,"content":text})),
         };
         if item["id"] != id
@@ -232,7 +232,7 @@ impl Routes {
         {
             return Err(invalid());
         }
-        // Successful creation is a local fact, emitted even if the CLI
+        // A successful write is a local fact, emitted even if the CLI
         // disconnects before acknowledging the result.
         if success && content.is_some() {
             return Ok(());
@@ -359,6 +359,10 @@ impl Routes {
                 self.commands.end(thread, &outcome)?;
                 route.connection.end_turn();
                 route.running = None;
+                #[cfg(feature = "local-codex")]
+                if let Some(project) = &mut self.owner.project {
+                    project.reviewed = None;
+                }
                 HarnessEvent::TurnEnded {
                     thread,
                     turn,
@@ -593,10 +597,15 @@ impl Profile {
             {
                 return Err(invalid());
             }
-            params["dynamicTools"] = if project.can_create {
-                json!([project::tool(), project::create_tool()])
-            } else {
-                json!([project::tool()])
+            params["dynamicTools"] = match project.policy {
+                crate::transport::FilePolicy::Create => {
+                    json!([project::tool(), project::create_tool()])
+                }
+                crate::transport::FilePolicy::Edit => {
+                    json!([project::tool(), project::edit_tool()])
+                }
+                crate::transport::FilePolicy::Source => json!([project::tool()]),
+                crate::transport::FilePolicy::Sample => return Err(invalid()),
             };
             params
         } else {

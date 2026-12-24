@@ -4,6 +4,8 @@ use super::{
     *,
 };
 use crate::isolation::Scope;
+#[cfg(feature = "local-codex")]
+use crate::transport::FilePolicy;
 use botd_harness::{
     HarnessDriver, Session,
     domain::{ApprovalAction, ProfileId, RequestAnswer, RequestDetails, RequestId},
@@ -239,19 +241,28 @@ async fn conflicting_answers_never_read_the_sample() {
 #[tokio::test]
 #[ignore = "requires pinned macOS Codex and sandbox-exec"]
 async fn review_sends_only_the_approved_source_to_the_local_provider() {
-    file_operation(false).await;
+    file_operation(FilePolicy::Source).await;
 }
 
 #[cfg(feature = "local-codex")]
 #[tokio::test]
 #[ignore = "requires pinned macOS Codex and sandbox-exec"]
 async fn create_writes_only_after_a_second_explicit_request() {
-    file_operation(true).await;
+    file_operation(FilePolicy::Create).await;
 }
 
 #[cfg(feature = "local-codex")]
-async fn file_operation(create: bool) {
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn replace_needs_a_separate_read_and_edit_approval() {
+    file_operation(FilePolicy::Edit).await;
+}
+
+#[cfg(feature = "local-codex")]
+async fn file_operation(policy: FilePolicy) {
     use crate::protocol::driver::project::Project;
+    let create = matches!(policy, FilePolicy::Create);
+    let edit = matches!(policy, FilePolicy::Edit);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let isolation = Isolation::new(listener.local_addr().unwrap().port()).unwrap();
@@ -262,12 +273,12 @@ async fn file_operation(create: bool) {
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(root.join("src/lib.rs"), "original").unwrap();
     let path = if create { "hello.rs" } else { "src/lib.rs" };
-    let content = create.then_some("fn main() {}\n");
-    let server = std::thread::spawn(move || read::serve_file(&listener, 3, path, content));
+    let content = (create || edit).then_some("fn main() {}\n");
+    let server = std::thread::spawn(move || read::serve_file(&listener, 3, path, content, edit));
     let mut profile = Profile::launch(Arc::new(Restricted::offline(ledger.clone(), isolation)))
         .await
         .unwrap();
-    profile.routes.owner.project = Some(Project::open(&root, create).unwrap());
+    profile.routes.owner.project = Some(Project::open(&root, policy).unwrap());
     let native = profile.create(THREAD, true).await.unwrap();
     profile.start(&native, TURN, "Review source").await.unwrap();
     timeout(Duration::from_secs(25), async {
@@ -275,26 +286,22 @@ async fn file_operation(create: bool) {
             profile.next().await.unwrap(),
             HarnessEvent::TurnStarted { .. }
         ));
-        for (option, expected) in [("decline", "denied"), ("accept", "Sent to Codex once")] {
-            let HarnessEvent::RequestOpened {
-                request,
-                details:
-                    RequestDetails::Approval {
-                        summary, action, ..
-                    },
-                ..
-            } = profile.next().await.unwrap()
-            else {
-                panic!("missing approval")
-            };
-            assert!(summary.contains(path));
-            if create {
-                assert_eq!(action, ApprovalAction::FileChange);
-                assert!(summary.contains(r#""fn main() {}\n""#));
-                assert!(!root.join(path).exists());
-            } else {
-                assert_eq!(action, ApprovalAction::FileRead);
-            }
+        let first = if edit {
+            ("accept", "Sent to Codex once")
+        } else {
+            ("decline", "denied")
+        };
+        for (index, (option, expected)) in [first, ("accept", "Sent to Codex once")]
+            .into_iter()
+            .enumerate()
+        {
+            let request = review_proposal(
+                profile.next().await.unwrap(),
+                &root,
+                path,
+                create || (edit && index == 1),
+                edit,
+            );
             profile
                 .answer(
                     THREAD,
@@ -312,7 +319,7 @@ async fn file_operation(create: bool) {
             else {
                 panic!("missing read result")
             };
-            if create && option == "accept" {
+            if (create || edit) && index == 1 {
                 assert_eq!(outcome.status, ClosedStatus::Completed);
                 assert!(outcome.result.is_none());
                 assert_eq!(
@@ -342,4 +349,41 @@ async fn file_operation(create: bool) {
     profile.retire().await;
     server.join().unwrap();
     assert_eq!(ledger.entries().unwrap().len(), 0);
+}
+
+#[cfg(feature = "local-codex")]
+fn review_proposal(
+    event: HarnessEvent,
+    root: &std::path::Path,
+    path: &str,
+    write: bool,
+    edit: bool,
+) -> RequestId {
+    let HarnessEvent::RequestOpened {
+        request,
+        details: RequestDetails::Approval {
+            summary, action, ..
+        },
+        ..
+    } = event
+    else {
+        panic!("missing approval")
+    };
+    assert!(summary.contains(path));
+    if write {
+        assert_eq!(action, ApprovalAction::FileChange);
+        assert!(summary.contains(r#""fn main() {}\n""#));
+        if edit {
+            assert_eq!(
+                std::fs::read_to_string(root.join(path)).unwrap(),
+                "original"
+            );
+        } else {
+            assert!(!root.join(path).exists());
+        }
+    } else {
+        assert_eq!(action, ApprovalAction::FileRead);
+    }
+
+    request
 }

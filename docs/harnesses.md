@@ -440,6 +440,23 @@ Review the file name and the entire proposal before choosing **Create file**. Sc
 
 Only new files directly in the project root are eligible. The name must start with a letter or digit and follow the source file rules above. The content must be 1 to 4,096 bytes of printable ASCII, tabs or line feeds. The daemon creates a private file without granting execute permission. It will refuse an existing name, including a symlink or a file added while you were reviewing. If a write fails or the connection drops, inspect the destination before retrying. A partial or completed file may remain. The CLI cannot run the new code, replace existing files or remove them. Review generated code before building the project.
 
+### Replace one source file after review
+
+The experimental `codex-edit` profile lets the local owner replace a small existing file in a trusted project on macOS or Linux. In the file review example, change both occurrences of `codex-review` to `codex-edit`. Restart the daemon. Start in a project you control and save or commit any pending work first.
+
+```sh
+session=$(botd new "Use botd_read on src/lib.rs, then use botd_edit to propose a spelling correction")
+botui attach --thread "$session"
+```
+
+1. Review the path. **Read once** sends the file to Codex. An approved read applies only to the next file request for that path in the same turn.
+2. Review the entire proposed replacement in botui. Press **v** to read the full request, then **v** again to return to the choices. The JSON string contains every new byte, including escapes for tabs, quotes and line breaks. The proposal is recorded even if you deny it. Keep secrets out of source files and proposals.
+3. Choose **Replace file** to apply the text once, **Deny** to leave the file alone or **Cancel turn** to stop. Ask for a fresh read before another edit. Read permission alone never approves a write.
+
+The source must meet the read rules above and fit in 4,096 bytes. The replacement must contain 1 to 4,096 bytes of printable ASCII, tabs or line feeds. The daemon refuses executable files, files writable by other users, links, files with extended attributes and unsupported filesystems. Use ordinary owner-writable source files without special permissions or ACLs. This profile cannot create new source files or run commands.
+
+The daemon checks the file identity and approved bytes again, takes an advisory lock and exchanges the file with a prepared replacement. Stop other writers first. An editor can ignore an advisory lock. If another save races the exchange, a sync fails or the daemon stops unexpectedly, inspect both the source and any adjacent `.botd-edit-*` file before retrying. That file can contain the prior version or the proposal. Keep recovery files private and out of commits.
+
 ### Offline Codex tests
 
 The offline tests use a pinned Codex App Server with a disposable home and a local scripted provider. They do not require an account.

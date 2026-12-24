@@ -11,6 +11,7 @@ pub enum LocalProfile {
     Retain,
     Review,
     Create,
+    Edit,
 }
 
 impl LocalProfile {
@@ -21,6 +22,7 @@ impl LocalProfile {
                 Self::Retain => "codex-history",
                 Self::Review => "codex-review",
                 Self::Create => "codex-create",
+                Self::Edit => "codex-edit",
             }
             .into(),
         )

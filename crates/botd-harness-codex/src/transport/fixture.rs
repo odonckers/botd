@@ -44,7 +44,7 @@ enum Arguments {
         path: String,
     },
     #[cfg(feature = "local-codex")]
-    Create {
+    Write {
         path: String,
         content: String,
     },
@@ -55,7 +55,7 @@ impl Arguments {
         match self {
             Self::Read { path } => path,
             #[cfg(feature = "local-codex")]
-            Self::Create { path, .. } => path,
+            Self::Write { path, .. } => path,
         }
     }
 }
@@ -67,6 +67,8 @@ pub(crate) enum FilePolicy {
     Source,
     #[cfg(feature = "local-codex")]
     Create,
+    #[cfg(feature = "local-codex")]
+    Edit,
 }
 
 impl FilePolicy {
@@ -74,7 +76,7 @@ impl FilePolicy {
         match self {
             Self::Sample => 4096,
             #[cfg(feature = "local-codex")]
-            Self::Source | Self::Create => 32 * 1024,
+            Self::Source | Self::Create | Self::Edit => 32 * 1024,
         }
     }
 
@@ -83,14 +85,17 @@ impl FilePolicy {
         match (&p.arguments, p.tool.as_str()) {
             (Arguments::Read { .. }, "botd_read") => {}
             #[cfg(feature = "local-codex")]
-            (Arguments::Create { content, .. }, "botd_create")
+            (Arguments::Write { content, .. }, "botd_create")
                 if matches!(self, Self::Create) && content.len() <= 4096 => {}
+            #[cfg(feature = "local-codex")]
+            (Arguments::Write { content, .. }, "botd_edit")
+                if matches!(self, Self::Edit) && content.len() <= 4096 => {}
             _ => return false,
         }
         match self {
             Self::Sample => path == "sample",
             #[cfg(feature = "local-codex")]
-            Self::Source | Self::Create => {
+            Self::Source | Self::Create | Self::Edit => {
                 !path.is_empty() && path.len() <= 128 && !path.chars().any(char::is_control)
             }
         }
@@ -111,11 +116,15 @@ impl Prompt {
         self.request.params.arguments.path()
     }
 
+    pub(crate) fn is_edit(&self) -> bool {
+        self.request.params.tool == "botd_edit"
+    }
+
     pub(crate) fn content(&self) -> Option<&str> {
         match &self.request.params.arguments {
             Arguments::Read { .. } => None,
             #[cfg(feature = "local-codex")]
-            Arguments::Create { content, .. } => Some(content),
+            Arguments::Write { content, .. } => Some(content),
         }
     }
 }
@@ -197,6 +206,7 @@ impl Calls {
         let (success, text) = match decision {
             Decision::Accept => match perform(prompt.path()) {
                 Ok(text) if text.len() <= prompt.policy.limit() => (true, text),
+                _ if prompt.is_edit() => (false, "edit failed".into()),
                 _ if prompt.content().is_some() => (false, "create failed".into()),
                 _ => (false, "read failed".into()),
             },
