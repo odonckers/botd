@@ -372,6 +372,20 @@ Set a default model for the local profile. To choose another for a new conversat
 
 The CLI works in a temporary directory, outside the selected project. The default local profile excludes bots, project commands and external tools. You can interrupt a turn and reconnect a client to the running session. With the configuration above, botd keeps its transcript and the native Codex thread ends when the session closes. Start a fresh thread after a daemon restart.
 
+### Recover after an authorization failure
+
+A local sign-in can still be rejected by the provider. If Codex ends a turn with an authorization error, botd records a fixed message, closes the session and leaves the failed turn in the transcript. It never starts a login or resubmits that prompt. Intermediate retries inside the CLI do not end the session.
+
+Check the configured CLI as the daemon user on the machine where it runs. Use the same executable, CLI home and account as the profile. For the example above, run the following command in a private terminal.
+
+```sh
+CODEX_HOME="$HOME/.codex" /absolute/path/to/codex login status
+```
+
+If needed, use the CLI's own sign-in flow there. Keep login material and device codes out of chat, logs and configuration. If the CLI reports a login but still cannot answer, resolve the account or model access issue with the provider first.
+
+When ready, send a new message. The new CLI process checks the account and effective settings again. A signed-out attempt stops before submitting the message. The [history profile](#keep-a-codex-conversation-across-restarts) also verifies the original native thread on resume. For temporary sessions, restate any context you need. If a task failed, review its outcome before submitting a new one.
+
 ### Talk directly to a standing bot
 
 The experimental `codex-chat` profile accepts direct messages from the owner on the local Unix socket. Each turn checks the recorded sender before opening or reusing a session. The profile can also serve a plain session. It cannot run workers, take inbox deliveries, handle tasks submitted with `botd run` or call agent tools. Use a separate test configuration with no queued work. If you accidentally submit a task, the first delivery fails and the task stays pending. Cancel it with `botd task <id> --cancel`. Changing a bot's profile can replace its standing thread.

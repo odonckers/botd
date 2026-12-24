@@ -11,6 +11,7 @@ on:
       - crates/botd/tests/support/codex-owner.sh
       - crates/botd/tests/support/codex-chat.rs
       - crates/botd/tests/support/codex-task.rs
+      - crates/botd/tests/support/codex-recovery.rs
       - crates/botd-engine/src/actor/owner_task.rs
       - crates/botd-engine/src/actor/decisions.rs
       - crates/botd-engine/src/actor/commit.rs
@@ -185,6 +186,7 @@ jobs:
             inspect_session_separates_settings_from_adapter_claims
             local_registry_keeps_two_turns_in_one_restricted_session
             history_profile_recovers_the_same_native_thread_after_restart
+            recovery::authorization_failure_requires_a_fresh_login_check_before_resuming
             review_requires_trust_and_a_new_approval_for_each_read
             creation_requires_trust_and_never_overwrites_a_racing_file
             edits_require_a_read_and_a_fresh_decision_on_unchanged_source

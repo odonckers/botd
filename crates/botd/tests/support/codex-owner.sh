@@ -11,6 +11,11 @@ case "$account" in
   *'"account/read"'*'"refreshToken":false'*) ;;
   *) exit 1 ;;
 esac
+if test -f "$CODEX_HOME/simulate-signed-out"; then
+  echo '{"id":2,"result":{"requiresOpenaiAuth":true,"account":null}}'
+  read -r _eof || exit 0
+  exit 1
+fi
 echo '{"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}}'
 read -r settings
 case "$settings" in *'"config/read"'*'"includeLayers":false'*) ;; *) exit 1 ;; esac
@@ -164,6 +169,15 @@ case "$thread" in
     read -r turn
     case "$turn" in *'"turn/start"'*'"environments":[]'*"$prompt"*"$history_id"*) ;; *) exit 1 ;; esac
     printf '{"id":%s,"result":{"turn":{"id":"turn-%s","status":"inProgress"}}}\n' "$rpc" "$rpc"
+    if test -f "$CODEX_HOME/recovery-test"; then
+      printf '%s\n' "$rpc" >> "$CODEX_HOME/submitted"
+      if test "$rpc" = 5; then
+        : > "$CODEX_HOME/simulate-signed-out"
+        printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"id":"turn-5","status":"failed","error":{"message":"private-diagnostic","codexErrorInfo":{"responseTooManyFailedAttempts":{"httpStatusCode":401}}}}}}\n' "$history_id"
+        read -r _eof || exit 0
+        exit 1
+      fi
+    fi
     printf '{"method":"item/completed","params":{"threadId":"%s","turnId":"turn-%s","item":{"type":"agentMessage","id":"msg-%s","text":"%s"}}}\n' "$history_id" "$rpc" "$rpc" "$reply"
     printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"id":"turn-%s","status":"completed"}}}\n' "$history_id" "$rpc"
     read -r _eof || exit 0

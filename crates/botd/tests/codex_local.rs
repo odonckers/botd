@@ -140,36 +140,7 @@ async fn history_profile_recovers_the_same_native_thread_after_restart() {
 
 async fn exercise(profile: &str, restart: bool) {
     let home = Home::new();
-    let cli = home.path().join("codex");
-    let script = if profile == "codex-task" {
-        task::script()
-    } else if profile == "codex-chat" {
-        chat::script()
-    } else {
-        include_str!("support/codex-owner.sh").to_owned()
-    };
-    std::fs::write(&cli, script).unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
-    // The scripted CLI accepts only gpt-5.4 on both start and resume.
-    let default = if restart { "other" } else { "gpt-5.4" };
-    home.write_config(&format!(
-        r#"
-[memory]
-server = "off"
-[threads]
-default_model = "{profile}/{default}"
-permission_mode = "approval_required"
-[profiles.claude]
-enabled = false
-[profiles.{profile}]
-harness = "codex"
-binary = "{}"
-home = "{}"
-max_sessions = 1
-"#,
-        cli.display(),
-        home.path().display()
-    ));
+    configure(&home, profile, if restart { "other" } else { "gpt-5.4" });
     let mut child = botd(&home).arg("serve").spawn().unwrap();
     let result = timeout(Duration::from_secs(55), async {
         if profile == "codex-task" {
@@ -188,6 +159,38 @@ max_sessions = 1
     .await;
     stop(&mut child).await;
     result.unwrap();
+}
+
+fn configure(home: &Home, profile: &str, default: &str) {
+    let cli = home.path().join("codex");
+    let script = if profile == "codex-task" {
+        task::script()
+    } else if profile == "codex-chat" {
+        chat::script()
+    } else {
+        include_str!("support/codex-owner.sh").to_owned()
+    };
+    std::fs::write(&cli, script).unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // The scripted CLI accepts only gpt-5.4 on both start and resume.
+    home.write_config(&format!(
+        r#"
+[memory]
+server = "off"
+[threads]
+default_model = "{profile}/{default}"
+permission_mode = "approval_required"
+[profiles.claude]
+enabled = false
+[profiles.{profile}]
+harness = "codex"
+binary = "{}"
+home = "{}"
+max_sessions = 1
+"#,
+        cli.display(),
+        home.path().display()
+    ));
 }
 
 #[test]
@@ -558,5 +561,7 @@ fn verify_edit_proposal(project: &std::path::Path, index: usize, summary: &str) 
 
 #[path = "support/codex-chat.rs"]
 mod chat;
+#[path = "support/codex-recovery.rs"]
+mod recovery;
 #[path = "support/codex-task.rs"]
 mod task;

@@ -192,23 +192,53 @@ fn live_account_mode_refuses_offline_and_api_key_backends() {
 
 #[test]
 fn only_terminal_errors_report_a_fixed_failure_category() {
-    for (info, expected) in [
-        (json!("unauthorized"), "Codex authorization failed"),
+    use ThreadDisposition::{Broken, Reusable};
+    let login =
+        "Codex authorization failed. Check the CLI sign-in on the daemon host before retrying.";
+    for (info, expected, state) in [
+        (json!("unauthorized"), login, Broken),
         (
             json!({"responseTooManyFailedAttempts":{"httpStatusCode":401}}),
-            "Codex authorization failed",
+            login,
+            Broken,
+        ),
+        (
+            json!({"httpConnectionFailed":{"httpStatusCode":401}}),
+            login,
+            Broken,
+        ),
+        (
+            json!({"responseStreamConnectionFailed":{"httpStatusCode":401}}),
+            login,
+            Broken,
+        ),
+        (
+            json!({"responseStreamDisconnected":{"httpStatusCode":401}}),
+            login,
+            Broken,
+        ),
+        (
+            json!({"responseStreamDisconnected":{"httpStatusCode":503}}),
+            "Codex connection failed",
+            Reusable,
         ),
         (
             json!({"responseStreamDisconnected":{}}),
             "Codex connection failed",
+            Reusable,
         ),
         (
             json!("modelNotFound"),
             "Codex could not find the requested model",
+            Reusable,
         ),
-        (json!("usageLimitExceeded"), "Codex usage limit reached"),
-        (json!("private detail"), "Codex turn failed"),
-        (Value::Null, "Codex turn failed"),
+        (
+            json!("usageLimitExceeded"),
+            "Codex usage limit reached",
+            Reusable,
+        ),
+        (json!("private detail"), "Codex turn failed", Reusable),
+        (Value::Null, "Codex turn failed", Reusable),
     ] {
         let mut routes = running();
         let error = json!({"message":"private text","additionalDetails":"private details","codexErrorInfo":info});
@@ -225,7 +255,7 @@ fn only_terminal_errors_report_a_fixed_failure_category() {
             .unwrap();
         assert!(matches!(routes.events.pop_front(),
             Some(HarnessEvent::TurnEnded {thread: THREAD,turn: TURN,
-                outcome: TurnOutcome::Failed {message},..}) if message == expected));
+                outcome: TurnOutcome::Failed {message},disposition,..}) if message == expected && disposition == state));
         assert!(routes.events.is_empty());
     }
 }

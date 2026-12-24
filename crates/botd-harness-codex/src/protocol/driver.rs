@@ -44,7 +44,26 @@ fn identity(value: &Value) -> Result<&str> {
 
 // Only a failed terminal turn settles the attempt. Intermediate errors
 // can be retried by Codex. Never record free-form vendor diagnostics.
-fn failure(info: &Value) -> &'static str {
+fn failure(info: &Value) -> (TurnOutcome, ThreadDisposition) {
+    use ThreadDisposition::{Broken, Reusable};
+    // A terminal authorization failure invalidates this live session. The
+    // next explicit turn must go through launch and account/read again.
+    let unauthorized = || {
+        (
+            TurnOutcome::Failed {
+                message: "Codex authorization failed. Check the CLI sign-in on the daemon host before retrying.".into(),
+            },
+            Broken,
+        )
+    };
+    let failed = |message: &str| {
+        (
+            TurnOutcome::Failed {
+                message: message.into(),
+            },
+            Reusable,
+        )
+    };
     if let Some(object) = info.as_object()
         && object.len() == 1
     {
@@ -56,18 +75,18 @@ fn failure(info: &Value) -> &'static str {
         ] {
             if info[key].is_object() {
                 return if info[key]["httpStatusCode"] == 401 {
-                    "Codex authorization failed"
+                    unauthorized()
                 } else {
-                    "Codex connection failed"
+                    failed("Codex connection failed")
                 };
             }
         }
     }
     match info.as_str() {
-        Some("unauthorized") => "Codex authorization failed",
-        Some("modelNotFound") => "Codex could not find the requested model",
-        Some("rateLimitExceeded" | "usageLimitExceeded") => "Codex usage limit reached",
-        _ => "Codex turn failed",
+        Some("unauthorized") => unauthorized(),
+        Some("modelNotFound") => failed("Codex could not find the requested model"),
+        Some("rateLimitExceeded" | "usageLimitExceeded") => failed("Codex usage limit reached"),
+        _ => failed("Codex turn failed"),
     }
 }
 
@@ -351,12 +370,10 @@ impl Routes {
                 if self.expected_file.is_some() {
                     return Err(invalid());
                 }
-                let outcome = match identity(&p["turn"]["status"])? {
-                    "completed" => TurnOutcome::Completed,
-                    "interrupted" => TurnOutcome::Interrupted,
-                    "failed" => TurnOutcome::Failed {
-                        message: failure(&p["turn"]["error"]["codexErrorInfo"]).into(),
-                    },
+                let (outcome, disposition) = match identity(&p["turn"]["status"])? {
+                    "completed" => (TurnOutcome::Completed, ThreadDisposition::Reusable),
+                    "interrupted" => (TurnOutcome::Interrupted, ThreadDisposition::Reusable),
+                    "failed" => failure(&p["turn"]["error"]["codexErrorInfo"]),
                     _ => return Err(invalid()),
                 };
                 self.commands.end(thread, &outcome)?;
@@ -370,7 +387,7 @@ impl Routes {
                     thread,
                     turn,
                     outcome,
-                    disposition: ThreadDisposition::Reusable,
+                    disposition,
                     prompt_dropped: false,
                 }
             }
