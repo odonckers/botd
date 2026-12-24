@@ -28,6 +28,10 @@ Write a client in any language. Start with a local connection and a single `hell
 
 <div class="botd-direction">
 
+## Explore the Highlands
+
+[botd](./botd.md) · [Pulse](./pulse.md) · [Oxi](./oxi.md) · [Heme](./heme.md) · [memd](./memd.md) · [Wire](./wire.md)
+
 ## The move to Blood
 
 Pulse uses botlib to talk to botd. The daemon schedules work, records decisions and keeps the history. The project is moving to Blood one component at a time. Rust still runs the daemon and handles authentication.
