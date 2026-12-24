@@ -77,6 +77,10 @@ A profile restricted to owner-approved workers accepts one text assignment from 
 
 The worker gets no agent endpoint or project tools. The engine checks the original task sender and the recorded approval again before launching the worker. Only the first turn bound to that approval can run. The normal worker result returns to the parent. A later message cannot reuse the approval.
 
+An owner task profile may opt in to one worker proposal. Only a completed final reply to the original task can propose it. The reply is a single line beginning with `WORKER: ` followed by a JSON object containing exactly `preset` and `prompt`, both strings. The engine supplies the task ID and applies the normal `start_worker` gate in that turn. Only a profile restricted to owner-approved workers is eligible. No agent credential enters either process.
+
+The parent handles the decision locally. Denial or a refused launch fails the task. Approval allows the worker’s one reply to return to the parent for a final text turn in a fresh session. An interrupted or failed worker cannot supply a successful result. A result cannot propose another worker. Direct messages and tasks taken from other principals cannot request workers this way.
+
 #### Starting from a preset
 
 A preset is read once, from the file as it is when the call is made, and resolved to what the worker would run:

@@ -5,7 +5,10 @@ use botd_harness::Skill;
 use botd_store::EventRef;
 use tokio::sync::mpsc;
 
+mod coordinator;
 mod worker;
+
+pub(super) use coordinator::Coordinator;
 
 fn permits(identity: &Identity, role: ThreadRole, source: Option<&Origin>) -> bool {
     matches!(role, ThreadRole::Session | ThreadRole::Standing { .. })
@@ -17,7 +20,7 @@ impl Runner {
         &self,
         profile: &ProfileId,
         role: ThreadRole,
-        input: &botd_harness::TurnInput,
+        input: &mut botd_harness::TurnInput,
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
     ) -> Step<()> {
         let Some(driver) = self
@@ -33,9 +36,18 @@ impl Runner {
             if worker {
                 Ok(driver.requires_direct_owner()
                     && self.check_worker(profile, role, input).await?)
+            } else if self
+                .check_sender(role, input.turn, driver.answers_owner_tasks())
+                .await?
+            {
+                Ok(true)
+            } else if driver.requires_direct_owner()
+                && driver.answers_owner_tasks()
+                && driver.coordinates_owner_tasks()
+            {
+                self.check_result(role, input).await
             } else {
-                self.check_sender(role, input.turn, driver.answers_owner_tasks())
-                    .await
+                Ok(false)
             }
         };
         tokio::select! {
@@ -101,6 +113,7 @@ impl Runner {
                         .is_some_and(|t| {
                             t.phase() == botd_domain::TaskPhase::Queued
                                 && t.handed_from().is_none()
+                                && t.peer_command().is_none()
                                 && t.parent().is_none()
                                 && t.after().next().is_none()
                         }))

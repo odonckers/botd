@@ -18,11 +18,84 @@ impl Actor {
             .is_some_and(|d| d.requires_direct_owner() && d.answers_owner_tasks())
     }
 
+    fn coordinates(&self) -> bool {
+        self.state
+            .thread()
+            .and_then(|t| self.shared.drivers.get(t.profile()))
+            .is_some_and(|d| {
+                d.requires_direct_owner() && d.answers_owner_tasks() && d.coordinates_owner_tasks()
+            })
+    }
+
+    pub(super) fn local_receipt(&self, source: InboxSource) -> bool {
+        matches!(source, InboxSource::Answer {decision} if self.coordinates()
+            && self.state.thread().and_then(|t| t.decision(decision)).is_some_and(crate::tools::owner_gate))
+    }
+
+    /// Process the actual decision and durable assignment, never the
+    /// human-readable text that describes the result of a release.
+    pub(super) async fn worker_receipt(
+        &self,
+        decision: botd_domain::DecisionId,
+    ) -> Result<Option<Handout>, Fatal> {
+        let Some(thread) = self.state.thread() else {
+            return Ok(None);
+        };
+        let Some(d) = thread
+            .decision(decision)
+            .filter(|d| crate::tools::owner_gate(d))
+        else {
+            return Ok(None);
+        };
+        let (Some(bot), Some(task)) = (thread.role().standing_bot(), d.task()) else {
+            return Ok(None);
+        };
+        let state = self.bot_stream(bot).await?;
+        let Some(job) = state
+            .bot()
+            .filter(|b| b.is_standing(self.id))
+            .and_then(|b| b.local_task(task))
+        else {
+            return Ok(None);
+        };
+        if !job.phase().is_open()
+            || job.workers().iter().any(|w| {
+                w.parent == self.id
+                    && w.first.as_ref().is_some_and(|first| {
+                        crate::tools::worker_approval(thread, task, w.thread, first)
+                            == Some(decision)
+                    })
+            })
+        {
+            return Ok(None);
+        }
+        let reason = if d.approved() {
+            "approved worker could not start"
+        } else {
+            "worker request denied"
+        };
+        Ok(Some(Handout::BotFact(
+            bot,
+            BotEngineCommand::ReportTask {
+                task,
+                report: failed(reason),
+            },
+        )))
+    }
+
     pub(super) fn task_delivery(&self, task: &Task) -> EngineCommand {
         let mut command = bots::task_item(self.id, task, &self.shared.bots.directory());
         if self.answers_tasks()
             && let EngineCommand::QueueInbox { text, .. } = &mut command
         {
+            if self.coordinates() {
+                *text = format!(
+                    "Answer this text task with DONE: followed by the result or FAILED: followed by the reason. No project access. If the owner asks for a named worker preset, you may instead propose one text assignment for approval. Return only WORKER: {{\"preset\":\"name\",\"prompt\":\"assignment\"}} on one line.\n\n{}\n\n{}",
+                    task.title(),
+                    task.brief()
+                );
+                return command;
+            }
             *text = format!(
                 "Answer this text task in one reply. No tools, workers or project access. Begin your final answer with DONE: followed by the result or FAILED: followed by the reason.\n\n{}\n\n{}",
                 task.title(),
@@ -42,12 +115,23 @@ impl Actor {
             return;
         }
         for event in events {
-            if let ThreadEvent::TurnSettled { turn, .. } = event
-                && let Some(InboxSource::Task { .. }) =
-                    self.state.thread().and_then(|t| t.carried_source(*turn))
-            {
-                owed.push(acting.effect(self.id, Kind::OwnerTaskResult, Subject::Turn(*turn)));
-            }
+            let subject = match event {
+                ThreadEvent::TurnSettled { turn, .. } => {
+                    match self.state.thread().and_then(|t| t.carried_source(*turn)) {
+                        Some(InboxSource::Task { .. }) => Subject::Turn(*turn),
+                        Some(InboxSource::WorkerResult { .. }) if self.coordinates() => {
+                            Subject::Turn(*turn)
+                        }
+                        _ => continue,
+                    }
+                }
+                ThreadEvent::InboxQueued {
+                    source: source @ InboxSource::Answer { decision },
+                    ..
+                } if self.local_receipt(*source) => Subject::Decision(*decision),
+                _ => continue,
+            };
+            owed.push(acting.effect(self.id, Kind::OwnerTaskResult, subject));
         }
     }
 
@@ -55,13 +139,15 @@ impl Actor {
         let Some(thread) = self.state.thread() else {
             return Ok(None);
         };
-        let (Some(bot), Some(InboxSource::Task { task }), Some(item)) = (
-            thread.role().standing_bot(),
-            thread.carried_source(turn),
-            thread.turn(turn).and_then(botd_domain::Turn::carries),
-        ) else {
+        let Some(bot) = thread.role().standing_bot() else {
             return Ok(None);
         };
+        let (task, original) = match thread.carried_source(turn) {
+            Some(InboxSource::Task { task }) => (task, true),
+            Some(InboxSource::WorkerResult { task, .. }) => (task, false),
+            _ => return Ok(None),
+        };
+        let item = crate::effects::inbox_id(self.id, "task", task.as_uuid());
         // A replay can outlive the process and the profile. Check the
         // original sender again before writing to the task's stream.
         let source = self
@@ -76,6 +162,16 @@ impl Actor {
             return Ok(None);
         };
         if !record.phase().is_open() || record.handed_from().is_some() || record.parent().is_some()
+        {
+            return Ok(None);
+        }
+        if original
+            && self.coordinates()
+            && thread.turn(turn).and_then(botd_domain::Turn::outcome)
+                == Some(&TurnOutcome::Completed)
+            && reply(thread, turn)
+                .and_then(crate::tools::Proposal::parse)
+                .is_some_and(|proposal| proposal.held(thread, turn, task))
         {
             return Ok(None);
         }
@@ -103,7 +199,11 @@ fn outcome(thread: &Thread, turn: TurnId) -> TaskReport {
         Some(TurnOutcome::Interrupted) => return failed("owner task interrupted"),
         _ => return failed("owner task failed before completion"),
     }
-    let reply = thread
+    parse_report(reply(thread, turn).unwrap_or_default())
+}
+
+fn reply(thread: &Thread, turn: TurnId) -> Option<&str> {
+    thread
         .items()
         .iter()
         .rev()
@@ -111,8 +211,7 @@ fn outcome(thread: &Thread, turn: TurnId) -> TaskReport {
         .find_map(|item| match item.content() {
             ItemContent::Harness(HarnessContent::AssistantMessage { text }) => Some(text.as_str()),
             _ => None,
-        });
-    parse_report(reply.unwrap_or_default())
+        })
 }
 
 fn parse_report(text: &str) -> TaskReport {

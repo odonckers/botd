@@ -53,6 +53,12 @@ pub trait HarnessDriver: Send + Sync {
         false
     }
 
+    /// Permit one proposal from a direct owner task and a final text
+    /// turn on its approved worker's result. No agent token is granted.
+    fn coordinates_owner_tasks(&self) -> bool {
+        false
+    }
+
     /// Restrict this profile to the first turn of a worker the local owner
     /// explicitly approved. Requires direct owner checks and no tools.
     fn requires_owner_worker_approval(&self) -> bool {

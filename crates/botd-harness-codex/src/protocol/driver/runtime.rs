@@ -194,7 +194,20 @@ impl HarnessDriver for Driver {
         if matches!(
             self.restriction.account,
             super::AccountMode::Local {
-                mode: super::local::LocalProfile::Task,
+                mode: super::local::LocalProfile::Task | super::local::LocalProfile::Coordinator,
+                ..
+            }
+        ) {
+            return true;
+        }
+        false
+    }
+    fn coordinates_owner_tasks(&self) -> bool {
+        #[cfg(feature = "local-codex")]
+        if matches!(
+            self.restriction.account,
+            super::AccountMode::Local {
+                mode: super::local::LocalProfile::Coordinator,
                 ..
             }
         ) {

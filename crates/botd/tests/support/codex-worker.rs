@@ -69,7 +69,7 @@ fn bots(home: &Home) -> BotsConfig {
     }
 }
 
-async fn start(home: &Home) -> Engine {
+async fn start(home: &Home, coordinator: bool) -> Engine {
     let root = home.path();
     let cli = root.join("codex");
     let script = include_str!("codex-owner.sh")
@@ -108,19 +108,50 @@ async fn start(home: &Home) -> Engine {
         LocalProfile::Worker,
     )
     .unwrap();
+    let mut config = bots(home);
+    let parent: Arc<dyn botd_engine::HarnessDriver> = if coordinator {
+        config.declared[0].profile = ProfileId("codex-coordinator".into());
+        config.declared[0].model.model = ModelId("gpt-5.4".into());
+        let parent = root.join("coordinator");
+        let script = task::script().replace(
+            "*'Answer this text task'*'First local question'*) reply='DONE: First result' ;;",
+            r#"*'Finish the original task'*'Repeat'*'First reply'*) reply='WORKER: {\"preset\":\"review\",\"prompt\":\"Again\"}' ;;
+  *'Finish the original task'*'Private task'*'First reply'*) reply='DONE: Reviewed' ;;
+  *'Answer this text task'*'Invalid'*) reply='WORKER: {\"preset\":\"review\",\"prompt\":\"hello\",\"task\":\"evil\"}' ;;
+  *'Answer this text task'*'Wrong profile'*) reply='WORKER: {\"preset\":\"other\",\"prompt\":\"hello\"}' ;;
+  *'Answer this text task'*'Private task crash'*) reply='WORKER: {\"preset\":\"review\",\"prompt\":\"Stop without a reply\"}' ;;
+  *'Answer this text task'*'Private task'*) reply='WORKER: {\"preset\":\"review\",\"prompt\":\"First local question\"}' ;;"#,
+        ).replace("read -r turn\ncase", "read -r turn\necho prompt >> \"$CODEX_HOME/parents\"\ncase");
+        fs::write(&parent, script).unwrap();
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+        local_driver(
+            ledger.clone(),
+            parent,
+            root.to_owned(),
+            root.to_owned(),
+            ModelId("gpt-5.4".into()),
+            LocalProfile::Coordinator,
+        )
+        .unwrap()
+    } else {
+        Arc::new(driver)
+    };
     let (engine, _) = Engine::start(EngineConfig {
         database: home.db.target().clone(),
         legacy_database: None,
         durability: Durability::Normal,
         ledger,
-        drivers: vec![Arc::new(driver), worker],
+        drivers: vec![parent, worker],
         checkpoints: Arc::new(NoCheckpoints),
         workdir: root.join("work"),
         asks: root.join("work/asks"),
         interrupt_timeout: Duration::from_secs(2),
         call_timeout: Duration::from_secs(10),
         session_idle_timeout: Duration::from_secs(60),
-        max_sessions: BTreeMap::new(),
+        max_sessions: BTreeMap::from([(
+            ProfileId("codex-worker".into()),
+            std::num::NonZeroUsize::MIN,
+        )]),
         bots: None,
         memory: Err("offline".into()),
         activity: ActivityConfig::new(root.join("attachments")),
@@ -129,7 +160,7 @@ async fn start(home: &Home) -> Engine {
     })
     .await
     .unwrap();
-    assert!(engine.set_bots(bots(home)).await.is_empty());
+    assert!(engine.set_bots(config).await.is_empty());
     engine
 }
 
@@ -142,21 +173,7 @@ async fn view(engine: &Engine, id: ThreadId) -> ThreadStream {
 }
 
 async fn assignment(engine: &Engine) -> (TaskId, ThreadId) {
-    let task = engine
-        .submit_task(
-            CommandId::from_u128(1),
-            origin(),
-            TaskRequest {
-                bot: BotName::new("chief").unwrap(),
-                after: vec![],
-                prompt: "Private task".into(),
-                project: None,
-                title: None,
-            },
-        )
-        .await
-        .unwrap()
-        .task;
+    let task = submit(engine, 1, "Private task").await;
     loop {
         let stream = state(engine).await;
         let bot = stream.bot().unwrap();
@@ -248,7 +265,7 @@ async fn result(engine: &Engine, parent: ThreadId, task: TaskId) -> ThreadId {
 #[tokio::test(flavor = "multi_thread")]
 async fn approved_worker_only_runs_the_reviewed_first_turn() {
     let home = Home::new();
-    let engine = start(&home).await;
+    let engine = start(&home, false).await;
     let launches = home.path().join("launches");
     timeout(Duration::from_secs(45), async {
         let (task, parent) = assignment(&engine).await;
@@ -317,4 +334,138 @@ async fn approved_worker_only_runs_the_reviewed_first_turn() {
     .unwrap();
     engine.shutdown().await;
     assert_eq!(fs::read_to_string(launches).unwrap(), "launch\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_coordinator_closes_each_assignment_once() {
+    let home = Home::new();
+    let engine = start(&home, true).await;
+    let presets = home.path().join("config/botd/presets");
+    fs::write(
+        presets.join("other.toml"),
+        PRESET.replace("codex-worker", "codex-coordinator"),
+    )
+    .unwrap();
+    timeout(
+        Duration::from_secs(55),
+        exercise_coordinator(&engine, &home, &presets),
+    )
+    .await
+    .unwrap();
+    engine.shutdown().await;
+    assert_eq!(
+        fs::read_to_string(home.path().join("launches")).unwrap(),
+        "launch\nlaunch\nlaunch\n"
+    );
+}
+
+async fn exercise_coordinator(engine: &Engine, home: &Home, presets: &std::path::Path) {
+    let mut count = 0;
+    for (n, prompt, choice, expected) in [
+        (1, "Invalid", None, TaskPhase::Failed),
+        (2, "Wrong profile", None, TaskPhase::Failed),
+        (3, "Private task deny", Some("deny"), TaskPhase::Failed),
+        (
+            4,
+            "Private task changed",
+            Some("approve"),
+            TaskPhase::Failed,
+        ),
+        (5, "Private task Repeat", Some("approve"), TaskPhase::Failed),
+        (6, "Private task ok", Some("approve"), TaskPhase::Done),
+        (7, "Private task crash", Some("approve"), TaskPhase::Failed),
+    ] {
+        let task = submit(engine, n, prompt).await;
+        let mut acted = false;
+        loop {
+            sleep(Duration::from_millis(20)).await;
+            let jobs = state(engine).await;
+            let bot = jobs.bot().unwrap();
+            let job = bot.task(task).unwrap();
+            let Some(standing) = bot.standing() else {
+                continue;
+            };
+            let parent = standing.thread;
+            let stream = view(engine, parent).await;
+            let Some(thread) = stream.thread() else {
+                continue;
+            };
+            let mut approvals = thread
+                .decisions()
+                .iter()
+                .filter(|d| d.task() == Some(task) && d.gate().is_some());
+            let approval = approvals.next();
+            assert!(approvals.next().is_none());
+            if !job.phase().is_open() {
+                assert_eq!(
+                    job.phase(),
+                    expected,
+                    "{prompt} {:?} {:?}",
+                    job.outcome(),
+                    thread.turns().last().and_then(|t| t.outcome())
+                );
+                assert_eq!(
+                    acted,
+                    choice.is_some(),
+                    "{prompt} {:?} {:?}",
+                    job.outcome(),
+                    thread.turns().last().and_then(|t| t.outcome())
+                );
+                assert_eq!(job.workers().len(), usize::from(n >= 5));
+                if n == 6 {
+                    assert!(
+                        matches!(job.outcome(),Some(botd_client::domain::TaskOutcome::Done{summary}) if summary=="Reviewed")
+                    );
+                }
+                break;
+            }
+            if let Some(d) = approval
+                && !acted
+            {
+                let option = choice.expect("unexpected proposal");
+                assert!(d.question().contains("one final reply"));
+                assert!(d.question().contains(if n == 7 {
+                    "Stop without a reply"
+                } else {
+                    "First local question"
+                }));
+                if n == 4 {
+                    fs::write(
+                        presets.join("review.toml"),
+                        PRESET.replace("Answer concisely.", "Changed."),
+                    )
+                    .unwrap();
+                }
+                answer(engine, parent, n + 20, d.id(), origin(), option).await;
+                acted = true;
+            }
+        }
+        fs::write(presets.join("review.toml"), PRESET).unwrap();
+        count += if matches!(n, 5 | 6) { 2 } else { 1 };
+        assert_eq!(
+            fs::read_to_string(home.path().join("parents"))
+                .unwrap()
+                .lines()
+                .count(),
+            count
+        );
+    }
+}
+
+async fn submit(engine: &Engine, n: u128, prompt: &str) -> TaskId {
+    engine
+        .submit_task(
+            CommandId::from_u128(n),
+            origin(),
+            TaskRequest {
+                bot: BotName::new("chief").unwrap(),
+                after: vec![],
+                prompt: prompt.into(),
+                project: None,
+                title: None,
+            },
+        )
+        .await
+        .unwrap()
+        .task
 }

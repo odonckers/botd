@@ -451,6 +451,33 @@ Restart botd. Submit a new top-level task through the local socket and ask the s
 
 Each assignment requires a separate local decision. An answer from another device or a change to the reviewed preset cannot release the assignment. The worker runs outside the project without tools, bot credentials or follow-up messages. The standing bot remains responsible for reporting the task result.
 
+### Coordinate one local task with two Codex profiles
+
+The experimental `codex-coordinator` profile lets the local owner's standing bot propose a text assignment without receiving an agent token. In a fresh local configuration, keep the worker and review preset above. Replace the threads section and add the coordinator profile. Disable TCP listeners. Choose a model available to the signed-in owner.
+
+```toml
+[threads]
+default_model = "codex-coordinator/gpt-5.4"
+permission_mode = "approval_required"
+
+[profiles.codex-coordinator]
+harness = "codex"
+binary = "/absolute/path/to/codex"
+home = "~/.codex"
+max_sessions = 1
+```
+
+Restart the daemon. Submit the task through the local socket.
+
+```sh
+botd run --bot chief 'Use the review worker preset to check the claim that all primes are odd. Give a counterexample if needed.'
+botd bots
+```
+
+Attach botui to the standing thread. Open Tasks with Ctrl+X then l. A model may answer directly or propose a worker. If a decision appears, select it and press Enter. Read the whole assignment before choosing **a** or **d** and confirming with Enter. An approval can send the assignment to the worker and the original task and worker result to the coordinator for a fresh final turn. Each parent turn can also receive the bot's instructions and relevant memories. Use `botd task <id>` to read the recorded outcome.
+
+A denial or refused launch ends the task locally. A failed or interrupted worker cannot trigger a final inference. The final reply must report success or failure. It cannot start a second worker. This workflow accepts independent local owner tasks only. It grants no permission to a peer or another device. The [worker rules](./specs/agent-tools.md#worker-profiles-that-require-the-local-owner) explain how the engine binds the decision to the assignment.
+
 ### Keep a Codex conversation across restarts
 
 To opt into native history, keep the server, memory and Claude settings above and replace the threads and Codex sections with these settings.

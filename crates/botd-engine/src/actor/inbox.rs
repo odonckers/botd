@@ -78,7 +78,9 @@ impl Actor {
             .shared
             .chain_of(self.id, botd_store::EventRef::InboxQueued(item))
             .await?;
-        if self.moot(entry.source()).await? {
+        // The owner coordinator owes a durable receipt for this answer.
+        // It has no prompt for the signed-in model.
+        if self.local_receipt(entry.source()) || self.moot(entry.source()).await? {
             let id = Id::Derived(effects::derived("inbox.drop", self.id, item.as_uuid()));
             let command = EngineCommand::DropInbox { item };
             return match self

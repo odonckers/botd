@@ -21,10 +21,11 @@ pub(super) fn local(
         "codex-check" => LocalProfile::Check,
         "codex-chat" => LocalProfile::Chat,
         "codex-task" => LocalProfile::Task,
+        "codex-coordinator" => LocalProfile::Coordinator,
         "codex-worker" => LocalProfile::Worker,
         _ => {
             return Err(
-                "use codex, codex-history, codex-review, codex-create, codex-edit, codex-check, codex-chat, codex-task or codex-worker for local Codex".into(),
+                "use codex, codex-history, codex-review, codex-create, codex-edit, codex-check, codex-chat, codex-task, codex-coordinator or codex-worker for local Codex".into(),
             );
         }
     };

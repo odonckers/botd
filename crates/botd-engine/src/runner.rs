@@ -196,6 +196,7 @@ struct Live {
 }
 
 struct SessionState {
+    coordinator: Option<owner::Coordinator>,
     /// The turn started on the session that its harness has not reported
     /// ended.
     turn: Option<TurnId>,
@@ -372,7 +373,7 @@ impl Runner {
         effect: Effect,
         profile: &ProfileId,
         role: ThreadRole,
-        input: TurnInput,
+        mut input: TurnInput,
         native: Option<NativeThreadRef>,
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
     ) {
@@ -382,7 +383,7 @@ impl Runner {
         } else {
             // Check before claiming an idle session, priming memory or opening
             // a child. A refused delivery cannot evict the owner's chat.
-            match self.admit(profile, role, &input, interrupts).await {
+            match self.admit(profile, role, &mut input, interrupts).await {
                 Step::Done(Err(reason)) => {
                     self.report(effect, Done::Started(Err(reason))).await;
                     return;
@@ -664,6 +665,11 @@ impl Runner {
             runtime: session.runtime,
             events: session.events,
             state: SessionState {
+                coordinator: (driver.requires_direct_owner()
+                    && driver.answers_owner_tasks()
+                    && driver.coordinates_owner_tasks()
+                    && bot)
+                    .then(|| owner::Coordinator::new(&self.shared, self.thread)),
                 turn: None,
                 broken: false,
                 ended: false,
@@ -901,6 +907,13 @@ async fn forward(actor: &mpsc::Sender<Report>, state: &mut SessionState, event: 
         && (state.turn != Some(*turn) || state.ended || state.broken)
     {
         return;
+    }
+    if !state.broken
+        && !state.ended
+        && let Some(turn) = state.turn
+        && let Some(controller) = state.coordinator.as_mut()
+    {
+        controller.observe(turn, &event).await;
     }
     state.wait.on_event(&event);
     if let HarnessEvent::TurnEnded {

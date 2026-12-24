@@ -760,6 +760,9 @@ impl Actor {
                 }))
             }
             (Kind::ArchiveStanding, Subject::Bot(bot)) => Some(self.archiving(bot).await?),
+            (Kind::OwnerTaskResult, Subject::Decision(decision)) => {
+                self.worker_receipt(decision).await?
+            }
             (Kind::OwnerTaskResult, Subject::Turn(turn)) => self.owner_task_result(turn).await?,
             (Kind::TaskTaken, Subject::Task(task)) => self
                 .role()

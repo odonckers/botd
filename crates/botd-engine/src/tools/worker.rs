@@ -87,6 +87,68 @@ pub(super) struct ReportTask {
     pub(super) text: String,
 }
 
+/// The only two values an owner task may ask the engine to use.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Proposal {
+    preset: String,
+    prompt: String,
+}
+
+impl Proposal {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let body = text.trim().strip_prefix("WORKER: ")?;
+        if body.contains(['\n', '\r']) || body.len() > TextField::Prompt.limit() {
+            return None;
+        }
+        let request: Self = serde_json::from_str(body).ok()?;
+        TextField::Prompt.require(&request.prompt).ok()?;
+        TextField::Prompt
+            .no_control_in_prose(&request.prompt)
+            .ok()?;
+        Some(request)
+    }
+
+    fn call(self, task: TaskId) -> StartWorker {
+        StartWorker {
+            task: Some(task),
+            preset: Some(self.preset),
+            prompt: self.prompt,
+            title: None,
+            permission_mode: None,
+        }
+    }
+
+    /// Derive the same ID as hold. A different turn or prompt cannot
+    /// keep the task open on the strength of someone else's decision.
+    pub(crate) fn held(self, parent: &botd_domain::Thread, turn: TurnId, task: TaskId) -> bool {
+        let Ok(args) = serde_json::to_value(self.call(task)) else {
+            return false;
+        };
+        let source = super::caller::CallKey::Turn(turn).source(
+            parent.id(),
+            &[
+                AgentTool::StartWorker.name().as_bytes(),
+                args.to_string().as_bytes(),
+            ],
+        );
+        let id = effects::derived("approval", parent.id(), source);
+        parent
+            .decision(botd_domain::DecisionId::from_uuid(id.as_uuid()))
+            .is_some_and(|d| {
+                owner_gate(d)
+                    && d.task() == Some(task)
+                    && d.gate().is_some_and(|gate| gate.arguments == args)
+            })
+    }
+}
+
+pub(crate) fn owner_gate(d: &botd_domain::Decision) -> bool {
+    d.gate()
+        .is_some_and(|g| g.tool == botd_domain::GatedTool::StartWorker)
+        && d.question().starts_with(OWNER_WORKER_REVIEW)
+}
+
 const OWNER_WORKER_REVIEW: &str =
     "Use the owner's sign-in for one text reply. No project access, tools or follow-ups.\n";
 
@@ -103,9 +165,7 @@ pub(crate) fn worker_approval(
         let key = super::caller::CallKey::Approved(d.id());
         (d.approved()
             && d.task() == Some(task)
-            && d.gate()
-                .is_some_and(|g| g.tool == botd_domain::GatedTool::StartWorker)
-            && d.question().starts_with(OWNER_WORKER_REVIEW)
+            && owner_gate(d)
             && key.mint("worker") == thread.as_uuid()
             && key.mint("turn") == first.turn.as_uuid()
             && key.mint("prompt") == first.item.as_uuid())
@@ -114,6 +174,41 @@ pub(crate) fn worker_approval(
 }
 
 impl Engine {
+    pub(crate) async fn propose_worker(
+        &self,
+        parent: ThreadId,
+        turn: TurnId,
+        request: Proposal,
+    ) -> Result<(), ToolError> {
+        let seat = self.seat(parent).await?;
+        let tool = AgentTool::StartWorker;
+        if !seat.audience.allows(tool)
+            || !self
+                .shared
+                .drivers
+                .get(&seat.view.profile)
+                .is_some_and(|d| {
+                    d.requires_direct_owner()
+                        && d.answers_owner_tasks()
+                        && d.coordinates_owner_tasks()
+                })
+        {
+            return refuse("This profile cannot propose a worker.");
+        }
+        let caller = seat.in_turn(self).await?;
+        let Some(InboxSource::Task { task }) = caller
+            .stream
+            .thread()
+            .filter(|_| caller.key == super::caller::CallKey::Turn(turn))
+            .and_then(|t| t.carried_source(turn))
+        else {
+            return refuse("Only the original task turn can propose a worker.");
+        };
+        let args = serde_json::to_value(request.call(task)).map_err(|_| ToolError::Unavailable)?;
+        self.run_tool(&caller, tool, Some(args)).await?;
+        Ok(())
+    }
+
     async fn worker_review(
         &self,
         caller: &Caller,
@@ -121,12 +216,22 @@ impl Engine {
         plan: &ThreadPlan,
         asked: &mut String,
     ) -> Result<Verdict, ToolError> {
-        if !self
+        let coordinator = self
+            .shared
+            .drivers
+            .get(&caller.view.profile)
+            .is_some_and(|d| d.coordinates_owner_tasks());
+        let worker = self
             .shared
             .drivers
             .get(&plan.profile)
-            .is_some_and(|d| d.requires_owner_worker_approval())
+            .filter(|d| d.requires_owner_worker_approval());
+        if coordinator
+            && (worker.is_none_or(|d| !d.requires_direct_owner()) || !task.workers().is_empty())
         {
+            return refuse("A coordinator may request only one owner-approved worker.");
+        }
+        if worker.is_none() {
             return Ok(match plan.elsewhere(caller) {
                 Some(why) if plan.preset.is_some() => Verdict::Waits(why),
                 _ => Verdict::Free,
@@ -173,6 +278,10 @@ impl Engine {
                 caller.decl.name
             ),
         );
+        if coordinator {
+            asked.insert_str(OWNER_WORKER_REVIEW.len(),
+                "Your signed-in coordinator receives this task and worker result for one final reply.\n");
+        }
         Ok(Verdict::Waits(
             "this worker uses your signed-in profile".into(),
         ))
