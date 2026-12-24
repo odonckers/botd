@@ -7,7 +7,7 @@ You ask an agent to write a report. A command starts, then your terminal disconn
 
 ## Who does the work
 
-The client sends your message to botd. The daemon checks the request and queues the turn. If another turn is running in that thread, your message waits. Seeing the message in the queue tells you that botd accepted it.
+The client sends your message to botd. If a turn is already running, your message can wait for the next turn or steer the current one. With [steering](./harnesses.md#the-botd-harness), the agent can use your follow-up before it finishes. If the harness declines, botd queues the message.
 
 When the thread is ready, the [harness](./harnesses.md) runs the turn. The agent can request tools and use their results to write a reply. If a command needs your approval, the turn can pause until you answer.
 

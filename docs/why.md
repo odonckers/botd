@@ -39,6 +39,8 @@ When two clients show the same approval, the daemon has to decide whether it is 
 
 A shared record also raises a privacy question. If a second person can read the report, can they see the inputs too? [The household budget example](./household.md) shows why the distinction matters.
 
-## Where it stands
+<a id="where-it-stands"></a>
 
-Check [project status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) for availability. To see the model in practice, [hand a bot its first task](./first-task.md).
+## Next
+
+[Hand a bot its first task](./first-task.md) and follow the work from another terminal.

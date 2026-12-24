@@ -33,7 +33,9 @@ If collection fails or you cancel it, the report still waits. Only successful co
 
 ## Bots working together
 
-A bot can ask another bot a question or hand it responsibility for a task. A message leaves the work with the sender. A handoff puts the receiving bot in charge of the delegated work. The sender gets the outcome.
+A message asks another bot a question. A [handoff](./specs/agent-tools.md#hand_off_task) creates a separate task for the receiving bot. The sender gets the outcome.
+
+**Cancelling the original task leaves delegated work running.** The same holds if the original task fails. To stop the delegated task, [cancel it separately](./commands.md#botd-task) using its own ID.
 
 The bot’s [access rules](./configuration.md#access) distinguish these actions. Permission to send a message alone does not grant permission to delegate.
 

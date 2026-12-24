@@ -29,39 +29,21 @@ For an independent implementation, start with the [protocol specifications](./pr
 
 ## Repositories
 
-Use the [repository map](https://github.com/odonckers/botd#repositories) to find the source for each component.
+| Repository | Purpose |
+| --- | --- |
+| <a id="botd"></a>[botd](https://github.com/odonckers/botd) | Schedules work and records decisions |
+| <a id="memlib"></a>[memlib](https://github.com/odonckers/memlib) | Calls memd |
+| <a id="memd"></a>[memd](https://github.com/odonckers/memd) | Stores Markdown, indexes and controls access |
+| <a id="bitloop"></a><a id="heme"></a>[Heme](https://github.com/odonckers/heme) | Runs a supervised turn |
+| [OpenCode](https://github.com/odonckers/opencode) | Tracks the harness source |
+| <a id="botlib"></a>[botlib](https://github.com/odonckers/botlib) | Wire SDK and separate shared client |
+| <a id="botui"></a><a id="pulse"></a>[Pulse](https://github.com/odonckers/pulse) | Shows tasks and sends replies |
+| <a id="botline"></a><a id="oxi"></a>[Oxi](https://github.com/odonckers/oxi) | Connects paired devices |
+| <a id="raybot"></a>[Raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests |
+| <a id="botbook"></a><a id="manual"></a>[Manual](https://github.com/odonckers/botd/tree/main/docs) | Publishes the manual |
+| <a id="distribution"></a>[Homebrew tap](https://github.com/odonckers/homebrew-tap) | Installs the release |
 
-<a id="botd"></a>
-
-[botd](https://github.com/odonckers/botd) provides both sides of a command line request. [`botd serve`](./server.md) runs the daemon. [`botd task`](./commands.md#botd-task) asks it about work.
-
-<a id="bitloop"></a>
-<a id="heme"></a>
-
-[Heme](https://github.com/odonckers/heme) is an experimental harness. See [Harnesses](./harnesses.md) for the options you can use with botd.
-
-<a id="memd"></a>
-<a id="memlib"></a>
-
-[memd](https://github.com/odonckers/memd) provides the default memory service. [memlib](https://github.com/odonckers/memlib) lets applications call it. You can also [implement a memory server](./protocols/memory-server.md). Check the [installation reference](./reference.md) to see when you need the separate `botd-mem` program.
-
-<a id="botlib"></a>
-
-[botlib](https://github.com/odonckers/botlib) separates Wire calls from shared client behavior such as reconnecting. [Compare client libraries](./libraries.md).
-
-<a id="botui"></a>
-<a id="pulse"></a>
-<a id="raybot"></a>
-<a id="botline"></a>
-<a id="oxi"></a>
-
-[Pulse](https://github.com/odonckers/pulse), the [Raycast extension](https://github.com/odonckers/raybot) and [Oxi](https://github.com/odonckers/oxi) are client projects. [Try Pulse](./clients.md#try-pulse) to see how a terminal client presents a request.
-
-<a id="botbook"></a>
-<a id="manual"></a>
-<a id="distribution"></a>
-
-The [manual](https://github.com/odonckers/botd/tree/main/docs) lives with botd. The [Homebrew formula](https://github.com/odonckers/homebrew-tap/blob/main/Formula/botd.rb) lists what the tap installs.
+[Try Pulse](./clients.md#try-pulse), [compare client libraries](./libraries.md) or [implement a memory server](./protocols/memory-server.md). Check the [installation reference](./reference.md) for the separate memory service.
 
 ## The crates
 
