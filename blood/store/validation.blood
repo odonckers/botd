@@ -1,0 +1,76 @@
+namespace botd_store
+
+fn stream_id(id: str) -> bool {
+    let parts = id.split(":")
+    parts.len() == 2 && (parts[0] == "thread" || parts[0] == "bot" || parts[0] == "project") && uuid(parts[1])
+}
+
+fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b != 45 && (b < 48 || b > 57) && (b < 97 || b > 122) { return false }
+    }
+    true
+}
+
+fn address(text: str) -> str fails { Error } {
+    let parts = text.split("@")
+    if parts.len() != 2 || !valid_name(parts[0]) || !valid_name(parts[1]) { fail Error.Invalid }
+    parts[1].clone()
+}
+
+fn field(node: std.json.DocNode, key: str) -> str fails { Error } {
+    let .Some(f) = node.get(key) else { fail Error.Invalid }
+    let .Some(value) = f.as_str() else { fail Error.Invalid }
+    if value.is_empty() { fail Error.Invalid }
+    value
+}
+
+// Duplicate object keys can disagree between domain decoders and jsonb.
+fn unique(node: std.json.DocNode, depth: u64) fails { Error } {
+    if depth > 128 { fail Error.Invalid }
+    if node.is_object() {
+        let seen: Set<str> = Set.new()
+        let fields = node.fields()
+        while fields.next(node) is .Some(f) {
+            let key = f.key_str()
+            if seen.contains(key) { fail Error.Invalid }
+            seen.insert(move key)
+            unique(f.value, depth + 1)?
+        }
+    } else if node.is_array() {
+        let items = node.elems()
+        while items.next(node) is .Some(child) {
+            unique(child, depth + 1)?
+        }
+    }
+}
+
+// Foreign task submissions require a guarded peer receipt.
+fn foreign_work(text: str) -> bool fails { Error } {
+    let .Ok(doc) = try std.json.Doc.parse(text) else { fail Error.Invalid }
+    let node = doc.root()
+    unique(node, 0)?
+    let author = field(node, "author")?
+    let daemon = address(author)?
+    let .Some(via) = node.get("via") else { fail Error.Invalid }
+    let source = field(via, "type")?
+    if source == "device" {
+        if !valid_name(field(via, "device")?) { fail Error.Invalid }
+    } else if source != "harness" && source != "tool" && source != "daemon" {
+        fail Error.Invalid
+    }
+    let .Some(chain) = node.get("on_behalf_of") else { return false }
+    if !chain.is_array() || chain.len() > 15 { fail Error.Invalid }
+    let seen: Set<str> = Set.new()
+    let foreign = false
+    for i in 0..chain.len() {
+        let .Some(actor) = chain.at(i) else { fail Error.Invalid }
+        let name = actor.as_str() ?? ""
+        if name == author || name.starts_with("botd@") || seen.contains(name) { fail Error.Invalid }
+        if address(name)? != daemon { foreign = true }
+        seen.insert(move name)
+    }
+    author.starts_with("botd@") && foreign
+}

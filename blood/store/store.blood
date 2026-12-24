@@ -12,6 +12,7 @@ pub struct Batch {
     pub origin: str
     pub events: Vec<str>
     pub rejection: str = ""
+    pub effects: Vec<Effect> = []
 }
 
 pub struct Receipt {
@@ -36,10 +37,8 @@ fn uuid(text: str) -> bool {
 
 fn kind(payload: str) -> str fails { Error } {
     let .Ok(doc) = try std.json.Doc.parse(payload) else { fail Error.Invalid }
-    let .Some(field) = doc.root().get("type") else { fail Error.Invalid }
-    let name = field.as_str() ?? ""
-    if name.is_empty() { fail Error.Invalid }
-    name
+    unique(doc.root(), 0)?
+    field(doc.root(), "type")?
 }
 
 pub fn open(conninfo: str) -> Store needs { Pg } fails { Error } {
@@ -50,8 +49,10 @@ pub fn open(conninfo: str) -> Store needs { Pg } fails { Error } {
     query(s, "SET synchronous_commit = on", [])?
     query(s, "SET lock_timeout = '5s'", [])?
     query(s, "SET statement_timeout = '30s'", [])?
-    let lock = query(s, "SELECT pg_try_advisory_lock(1651471460, 5)", [])?
-    if lock[0][0] != "t" { fail Error.Busy }
+    let settings = query(s, "SELECT current_setting('server_version_num')::int >= 160000,
+        current_setting('fsync'), current_setting('full_page_writes'), current_setting('server_encoding')", [])?
+    if settings[0][0] != "t" || settings[0][1] != "on" || settings[0][2] != "on" ||
+        settings[0][3] != "UTF8" { fail Error.Invalid }
     s.head()?
     move s
 }
@@ -99,42 +100,56 @@ pub fn Store.commit(mut s: Store, log: str, batch: Batch) -> Receipt needs { Pg 
     receipt
 }
 
-fn append(s: Store, high: i64, b: Batch) -> Receipt needs { Pg } fails { Error } {
-    let parts = b.stream.split(":")
-    if parts.len() != 2 || (parts[0] != "thread" && parts[0] != "bot" && parts[0] != "project") ||
-        !uuid(parts[1]) || !uuid(b.command_id) || b.expected < 0 { fail Error.Invalid }
+pub fn Store.receipt(s: Store, log: str, stream: str, command_id: str) -> Option<Receipt> needs { Pg } fails { Error } {
+    if s.log_id()? != log { fail Error.WrongLog }
+    lookup(s, stream, command_id)?
+}
+
+fn lookup(s: Store, stream: str, command_id: str) -> Option<Receipt> needs { Pg } fails { Error } {
+    if !stream_id(stream) || !uuid(command_id) { fail Error.Invalid }
     let old = query(s, r"SELECT stream, coalesce(first_sequence,0), coalesce(end_sequence,0), rejection,
         EXISTS(SELECT FROM public.peer_receipts WHERE local_command=$1)
-        FROM public.command_receipts WHERE command_id=$1", [b.command_id.clone()])?
+        FROM public.command_receipts WHERE command_id=$1", [command_id.clone()])?
     if !old.is_empty() {
-        if old[0][0] != b.stream || old[0][4] == "t" { fail Error.Taken }
-        return Receipt { first_sequence: number(old[0][1])?, end_sequence: number(old[0][2])?,
-            rejection: old[0][3].clone(), duplicate: true }
+        if old[0][0] != stream || old[0][4] == "t" { fail Error.Taken }
+        return .Some(Receipt { first_sequence: number(old[0][1])?, end_sequence: number(old[0][2])?,
+            rejection: old[0][3].clone(), duplicate: true })
     }
+    .None
+}
+
+fn append(s: Store, high: i64, b: Batch) -> Receipt needs { Pg } fails { Error } {
+    if b.expected < 0 { fail Error.Invalid }
+    if lookup(s, b.stream, b.command_id)? is .Some(old) { return old }
+    let reserved = query(s, r"SELECT target FROM public.pending_effects WHERE command_id=$1", [b.command_id.clone()])?
+    if !reserved.is_empty() && reserved[0][0] != b.stream { fail Error.Taken }
     let version = query(s, r"SELECT coalesce(max(version),0) FROM public.events WHERE stream=$1", [b.stream.clone()])?
     check_version(b.expected, number(version[0][0])?)?
     let first: i64 = 0
     let end: i64 = 0
     if b.rejection != "" {
-        if !b.events.is_empty() || (try std.json.Doc.parse(b.rejection)).is_err() { fail Error.Invalid }
+        if !b.events.is_empty() || !b.effects.is_empty() || (try kind(b.rejection)).is_err() { fail Error.Invalid }
         query(s, r"INSERT INTO public.command_receipts(command_id,stream,recorded_at,rejection)
             VALUES($1,$2,$3,$4)", [b.command_id.clone(), b.stream.clone(), "${b.recorded_at}", b.rejection.clone()])?
     } else {
         if high >= 9223372036854775807 - b.events.len().to_i64() { fail Error.Invalid }
         first = high + 1
         end = first
+        let foreign = foreign_work(b.origin)?
+        let current = query(s, "SELECT value FROM public.meta WHERE key='read_model_version'", [])?
         for event in b.events {
+            let event_type = kind(event)?
+            if foreign && event_type == "task_submitted" { fail Error.Invalid }
+            if current[0][0] == "6" { project(s, b.stream, b.recorded_at, event, event_type)? }
             let version = b.expected + (end - first) + 1
             query(s, r"INSERT INTO public.events(sequence,stream,version,command_id,recorded_at,schema_version,type,payload,origin)
                 VALUES($1,$2,$3,$4,$5,4,$6,$7,$8::jsonb)", ["$end", b.stream.clone(), "$version",
-                b.command_id.clone(), "${b.recorded_at}", kind(event)?, event.clone(), b.origin.clone()])?
+                b.command_id.clone(), "${b.recorded_at}", event_type, event.clone(), b.origin.clone()])?
             end += 1
         }
         query(s, r"INSERT INTO public.command_receipts(command_id,stream,recorded_at,first_sequence,end_sequence)
             VALUES($1,$2,$3,$4,$5)", [b.command_id.clone(), b.stream.clone(), "${b.recorded_at}", "$first", "$end"])?
-        if end != first {
-            query(s, "UPDATE public.meta SET value='0' WHERE key='read_model_version' AND value <> '0'", [])?
-        }
+        for effect in b.effects { enqueue(s, b, effect)? }
     }
     query(s, r"DELETE FROM public.pending_effects WHERE command_id=$1", [b.command_id.clone()])?
     Receipt { first_sequence: first, end_sequence: end, rejection: b.rejection.clone(), duplicate: false }

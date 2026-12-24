@@ -57,6 +57,10 @@ def drill(work, socket):
         return [stream, str(uuid.UUID(int=n)), str(version), rejection, ack, *payloads]
 
     run("createdb", "lab")
+    run("psql", "-Xqw", "-U", "labowner", "-d", "lab", "-v", "ON_ERROR_STOP=1", "-c",
+        "REVOKE EXECUTE ON FUNCTION pg_try_advisory_lock(integer,integer), pg_try_advisory_xact_lock(integer,integer) FROM PUBLIC")
+    assert sql("select current_setting('is_superuser'), has_function_privilege('pg_try_advisory_lock(integer,integer)','execute')") == "off|f"
+    print("PASS non-superuser with session advisory locks denied")
     run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "lab", "-f", ROOT / "initialize.sql")
     reject("Conflict", *batch(1, 1, CREATE))
     assert sql("select count(*) from events") == "0"
@@ -78,10 +82,15 @@ def drill(work, socket):
         blocked = f"select pid from pg_stat_activity where {pid}=any(pg_blocking_pids(pid)) and query like 'INSERT INTO public.command_receipts%'"
         wait_for(lambda: sql(blocked))
         backend = int(sql(blocked))
-        reject("Busy", "read")
+        # A competing writer must wait on the existing lock table.
+        other = sp.Popen([*writer, *batch(80, 0, RENAME)], text=True, stderr=sp.PIPE)
+        wait_for(lambda: sql(f"select pid from pg_stat_activity where {backend}=any(pg_blocking_pids(pid)) and query like 'LOCK TABLE public.botd_write_lock%'"))
+        assert len(run(*writer, "read").splitlines()) == 1
         child.kill()
         child.wait()
         assert sql(f"select pg_terminate_backend({backend},3000)") == "t"
+        _, error = other.communicate(timeout=5)
+        assert other.returncode != 0 and "Conflict" in error
     finally:
         lock.communicate("ROLLBACK;\n", timeout=5)
         if child.poll() is None:
@@ -111,6 +120,17 @@ def drill(work, socket):
     assert [r["version"] for r in parsed] == [1, 2, 1, 3, 4]
     assert [r["sequence"] for r in parsed] == list(range(1, 6))
     assert [r["payload"] for r in parsed] == [GOLDEN[i]["payload"] for i in (0, 1, 5, 2, 3)]
+    effect_id = str(uuid.UUID(int=91))
+    reject("Taken", *batch(90, 4, TRUST, ack="effect:" + str(uuid.UUID(int=1))))
+    assert sql("select count(*) from events") == "5"
+    assert run(*writer, *batch(90, 4, ack="effect:" + effect_id)) == "6 6 false"
+    reject("Taken", *batch(91, 1, stream=THREAD))
+    pending = json.loads(run(*writer, "claim", effect_id))
+    assert pending["attempts"] == 1 and pending["payload"] == {"fixture": True}
+    assert pending["last_error"] is None and pending["command_id"] == effect_id
+    assert run(*writer, *batch(91, 4)) == "6 6 false"
+    assert sql("select count(*) from pending_effects") == "0"
+    print("PASS atomic outbox, collision rollback, claim marker, settlement")
     print("PASS independent streams, empty, rejected, multi-event, delayed retry")
     return rows
 
@@ -140,7 +160,7 @@ def recovery(work, socket, rows):
     restore("fresh", "restore", dump, ok=True)
     assert sql("select count(*) from meta where key='log_login_password'", "fresh") == "0"
     assert sql("select count(*) from pg_proc where proname='botd_make_reader' and proacl is not null", "fresh") == "1"
-    assert sql("select count(*) from command_receipts", "fresh") == "6"
+    assert sql("select count(*) from command_receipts", "fresh") == "8"
     # Switch only disposable database names, retaining the original for comparison.
     sql("alter database lab rename to original", "postgres")
     sql("alter database fresh rename to lab", "postgres")
@@ -148,6 +168,22 @@ def recovery(work, socket, rows):
     assert run(work / "writer", socket, PROJECT, str(uuid.UUID(int=7)), "4", "", "return",
                TRUST) == "6 7 false"
     assert sql("select max(sequence) from events", "original") == "5"
+    def commit(n, stream, expected, indices):
+        events = [json.dumps(GOLDEN[i]["payload"]) for i in indices]
+        run(work / "writer", socket, stream, str(uuid.UUID(int=n)), str(expected), "", "return", *events)
+
+    assert sql("select title from rm_projects") == GOLDEN[1]["payload"]["title"]
+    commit(8, GOLDEN[7]["stream"], 0, [7, 8, 9, 10, 11, 12])
+    assert sql("select name,removed,standing_profile from rm_bots") == "boss|f|claude"
+    commit(9, THREAD, 1, [14, 15, 16, 17, 20, 21, 22, 23, 24, 25, 26, 30, 38, 43])
+    assert sql("select title,turn_count,queued_turns,item_count,active_phase from rm_threads") == "parser|2|0|3|waiting_on_user"
+    assert sql("select status from rm_items order by position") == "completed\ninterrupted\ncompleted"
+    assert sql("select result::json->>'output' from rm_item_results") == "test result: ok"
+    commit(10, THREAD, 15, [49, 53, 54, 57])
+    assert sql("select active_turn is null from rm_threads") == "t"
+    assert sql("select phase from rm_turns order by ordinal") == "completed\ncancelled"
+    assert sql("select resolution::json->>'kind' from rm_requests") == "answered"
+    print("PASS all seven read-model tables across project, bot, thread and turn changes")
     print("PASS nonempty refusal, invalid archive rollback, restore, prefix equality, next write")
 
 
@@ -177,6 +213,9 @@ def main():
         run(*control, "-o", f"-k {socket} -h ''", "start")
         try:
             print(sql("select version()", "postgres"))
+            run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "postgres",
+                input=f"CREATE ROLE writer LOGIN NOSUPERUSER CREATEDB PASSWORD '{password}';")
+            os.environ["PGUSER"] = "writer"
             rows = drill(work, socket)
             run(*control, "-m", "immediate", "restart")
             assert run(work / "writer", socket, "read") == rows
