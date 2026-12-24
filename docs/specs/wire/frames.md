@@ -479,3 +479,14 @@ The local operator may request `create_guest_code` with `person` (canonical lowe
 On one local owner connection, `review_peer_restage` supplies the original `parent`, `command` and confirmed receiver `task`. Return a `peer_send_review` challenge describing the exact saved content and confirmed task. The challenge belongs only to this operation. After explicit review, `restage_peer_task` takes those same three IDs plus the single-use `review` ID. Never substitute a send for a review refresh or accept a challenge across operations. Both operations share the one pending challenge per connection and the 60-second deadline.
 
 A `peer_restage_attempted` response echoes `parent`, `command` and `task` after a local write. It says nothing about remote state. When either endpoint lacks support, leave the receipt unchanged and check with the receiving owner. Never fall back to a new submission.
+
+### Presenting work and receiving a reviewed summary
+
+On a single local operator connection, `review_peer_worker` takes the UUIDs `parent`, `command` and confirmed receiver `task` plus `action` (`present` or `receive`). Require an open original parent, the authenticated owner, a confirmed unspent return path, the pinned receiver and current grants. The server returns `peer_worker_review` with the same four fields, a fresh `review` UUID and a nonblank `summary` of the exact work, actors, pins and destination. Treat all text as untrusted. This local step never dials a peer.
+
+After explicit owner confirmation, send `confirm_peer_worker` with the same four fields and `review`. Share the same single pending challenge with sends and review refreshes. Require the same connection, action, unmodified profile and work within 60 seconds. A confirmation attempt consumes the challenge. Reject paired connections, agents and observers. Never substitute a cached receipt, another operation or a new submission.
+
+- For `present`, return `peer_worker_presented` with `parent`, `command` and `task` after the dedicated write. This says nothing about receiver approval or execution.
+- For `receive`, return `peer_worker_result` with `parent`, `command`, `task`, the distinct start and release UUIDs `start` and `release`, and `text`. Display this untrusted text once as inert data. Apply the peer summary limits. Do not store it, interpret it as a command or forward it to a model.
+
+Use the [peer exchange](../peer.md#presenting-an-existing-assignment-for-a-worker) and reviewed result procedures. No error, disconnect or missing response permits automatic retry. After an uncertain result the durable reservation may already be spent.

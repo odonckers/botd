@@ -380,3 +380,6 @@ async fn a_cancelled_listener_withholds_in_flight_output() {
 async fn revocation_blocks_dispatch_and_preserves_the_spent_start() {
     Box::pin(exercise_live(Outcome::Revoke)).await;
 }
+
+#[path = "operator.rs"]
+mod operator;

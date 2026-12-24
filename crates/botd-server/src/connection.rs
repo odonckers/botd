@@ -178,6 +178,8 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::GrantProposal { .. }
         | RequestBody::ReadProposal { .. }
         | RequestBody::RevokeProposal { .. }
+        | RequestBody::ReviewPeerWorker { .. }
+        | RequestBody::ConfirmPeerWorker { .. }
         | RequestBody::ReviewPeerRestage { .. }
         | RequestBody::RestagePeerTask { .. }
         | RequestBody::ReviewPeerSend { .. }
@@ -434,7 +436,9 @@ fn paired_refusal(context: &Context, body: &RequestBody) -> Option<&'static str>
         RequestBody::CurateMemory { .. } if context.engine.scoped_memory() => {
             Some("memory access denied")
         }
-        RequestBody::ReviewPeerRestage { .. }
+        RequestBody::ReviewPeerWorker { .. }
+        | RequestBody::ConfirmPeerWorker { .. }
+        | RequestBody::ReviewPeerRestage { .. }
         | RequestBody::RestagePeerTask { .. }
         | RequestBody::ReviewPeerSend { .. }
         | RequestBody::SendPeerTask { .. }
@@ -741,6 +745,21 @@ async fn peer_review(
     }
 }
 
+async fn unsubscribe(
+    context: &Context,
+    conn: ConnId,
+    id: CallId,
+    subscription: botd_protocol::SubscriptionId,
+) -> ServerFrame {
+    let (reply, rx) = oneshot::channel();
+    let msg = hub::Msg::Unsubscribe {
+        conn,
+        subscription,
+        reply,
+    };
+    ask(context, id, msg, rx).await
+}
+
 /// Answers one request. Each runs on its own, so a slow one does not hold
 /// up the next.
 async fn request(
@@ -757,7 +776,9 @@ async fn request(
     }
     let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
     match body {
-        body @ (RequestBody::ReviewPeerRestage { .. }
+        body @ (RequestBody::ReviewPeerWorker { .. }
+        | RequestBody::ConfirmPeerWorker { .. }
+        | RequestBody::ReviewPeerRestage { .. }
         | RequestBody::RestagePeerTask { .. }
         | RequestBody::ReviewPeerSend { .. }
         | RequestBody::SendPeerTask { .. }) => dispatch(context, state, id, by, body).await,
@@ -794,13 +815,7 @@ async fn request(
             .await
         }
         RequestBody::Unsubscribe { subscription } => {
-            let (reply, rx) = oneshot::channel();
-            let msg = hub::Msg::Unsubscribe {
-                conn,
-                subscription,
-                reply,
-            };
-            ask(context, id, msg, rx).await
+            unsubscribe(context, conn, id, subscription).await
         }
         RequestBody::InspectTurn { thread } => respond(inspect_turn(context, thread).await),
         RequestBody::DescribeServer { project } => {

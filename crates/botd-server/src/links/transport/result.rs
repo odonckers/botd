@@ -170,10 +170,22 @@ impl ResultIntake<'_> {
             {
                 return Err(PeerError::Conflict);
             }
+            if let Some(guard) = &local.guard {
+                guard
+                    .verify(&task.scope, task.parent)
+                    .await
+                    .map_err(unavailable)?;
+            }
             self.reserve(&task, start, release, Some(generation))
                 .await?;
             tracing::info!(%command, %release, "peer summary intake reserved");
             self.confirm(command, generation).await?;
+            if let Some(guard) = &local.guard {
+                guard
+                    .verify(&task.scope, task.parent)
+                    .await
+                    .map_err(unavailable)?;
+            }
             stream.write_u8(READY).await.map_err(unavailable)?;
             stream
                 .write_all(release.as_uuid().as_bytes())
@@ -188,6 +200,12 @@ impl ResultIntake<'_> {
             stream.read_exact(&mut bytes).await.map_err(unavailable)?;
             let text = std::str::from_utf8(&bytes).map_err(|_| PeerError::Conflict)?;
             check_summary(text)?;
+            if let Some(guard) = &local.guard {
+                guard
+                    .verify(&task.scope, task.parent)
+                    .await
+                    .map_err(unavailable)?;
+            }
             self.display(command, generation, || {
                 show(WorkerSummary {
                     binding: task.binding.ok_or(PeerError::Conflict)?,

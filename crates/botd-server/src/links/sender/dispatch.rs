@@ -3,7 +3,7 @@ use super::{Binding, Sender, invalid, private, read, strict};
 use botd_config::{Config, XdgPaths};
 use botd_domain::{CommandId, Origin, TaskId, federation::Scope};
 use botd_engine::Engine;
-use botd_protocol::{RequestBody, ResponseBody};
+use botd_protocol::{PeerWorkerAction, ReleasedText, RequestBody, ResponseBody};
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest as _, Sha256};
 use std::fs::File;
@@ -27,7 +27,7 @@ pub(crate) struct Challenge {
     review: CommandId,
     parent: TaskId,
     command: CommandId,
-    restage: Option<TaskId>,
+    operation: Operation,
     digest: [u8; 32],
     until: Instant,
 }
@@ -77,40 +77,102 @@ fn digest(sender: &Sender) -> io::Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Operation {
+    Send,
+    Restage(TaskId),
+    Worker(TaskId, PeerWorkerAction),
+}
+
+impl Operation {
+    fn prompt(
+        self,
+        sender: &Sender,
+        parent: TaskId,
+        command: CommandId,
+        review: CommandId,
+    ) -> Option<ResponseBody> {
+        let summary = match self {
+            Self::Worker(task, action) => {
+                let summary = sender.worker_review(parent, task, action).ok()?;
+                return Some(ResponseBody::PeerWorkerReview {
+                    parent,
+                    command,
+                    task,
+                    action,
+                    review,
+                    summary: ReleasedText(summary),
+                });
+            }
+            Self::Restage(task) => format!(
+                "Parent: {parent}\nConfirmed task: {task}\n{}",
+                sender.review()
+            ),
+            Self::Send => format!("Parent: {parent}\n{}", sender.review()),
+        };
+        Some(ResponseBody::PeerSendReview {
+            parent,
+            command,
+            review,
+            summary,
+        })
+    }
+}
+
 struct Dispatch {
     parent: TaskId,
     command: CommandId,
-    restage: Option<TaskId>,
+    operation: Operation,
     approval: Option<Challenge>,
 }
 
 impl Dispatch {
     fn parse(body: &RequestBody, prior: Option<Challenge>) -> Option<Self> {
-        let (parent, command, restage, answer) = match *body {
-            RequestBody::ReviewPeerSend { parent, command } => (parent, command, None, None),
+        let (parent, command, operation, answer) = match *body {
+            RequestBody::ReviewPeerSend { parent, command } => {
+                (parent, command, Operation::Send, None)
+            }
             RequestBody::SendPeerTask {
                 parent,
                 command,
                 review,
-            } => (parent, command, None, Some(review)),
+            } => (parent, command, Operation::Send, Some(review)),
+            RequestBody::ReviewPeerWorker {
+                parent,
+                command,
+                task,
+                action,
+            } => (parent, command, Operation::Worker(task, action), None),
+            RequestBody::ConfirmPeerWorker {
+                parent,
+                command,
+                task,
+                action,
+                review,
+            } => (
+                parent,
+                command,
+                Operation::Worker(task, action),
+                Some(review),
+            ),
             RequestBody::ReviewPeerRestage {
                 parent,
                 command,
                 task,
-            } => (parent, command, Some(task), None),
+            } => (parent, command, Operation::Restage(task), None),
             RequestBody::RestagePeerTask {
                 parent,
                 command,
                 task,
                 review,
-            } => (parent, command, Some(task), Some(review)),
+            } => (parent, command, Operation::Restage(task), Some(review)),
             _ => return None,
         };
         let approval = if let Some(review) = answer {
             let old = prior?;
             if old.parent != parent
                 || old.command != command
-                || old.restage != restage
+                || old.operation != operation
                 || old.review != review
                 || Instant::now() >= old.until
             {
@@ -126,7 +188,7 @@ impl Dispatch {
         Some(Self {
             parent,
             command,
-            restage,
+            operation,
             approval,
         })
     }
@@ -201,7 +263,7 @@ impl Dispatcher {
         let Dispatch {
             parent,
             command,
-            restage,
+            operation,
             approval,
         } = Dispatch::parse(&body, prior)?;
         let opened = self.open_sender(paths, parent, command).await?;
@@ -218,37 +280,29 @@ impl Dispatcher {
             command,
             task,
         };
-        if let Some(task) = restage {
-            sender.check_restage(task).ok()?;
-        } else if let Some(task) = sender.confirmed().ok()? {
-            // A different operator may have completed this command while our
-            // prompt was open. Its receipt cannot validate an older challenge.
-            return approval.is_none().then(|| Ok(receipt(task)));
+        match operation {
+            Operation::Restage(task) => sender.check_restage(task).ok()?,
+            Operation::Worker(task, _) => sender.check_worker(task).ok()?,
+            Operation::Send => {
+                if let Some(task) = sender.confirmed().ok()? {
+                    // A receipt cannot validate an earlier challenge.
+                    return approval.is_none().then(|| Ok(receipt(task)));
+                }
+            }
         }
         let hash = digest(&sender).ok()?;
         let Some(approval) = approval else {
             let review = CommandId::from_uuid(Uuid::now_v7());
+            let prompt = operation.prompt(&sender, parent, command, review)?;
             *slot = Some(Challenge {
                 review,
                 parent,
                 command,
-                restage,
+                operation,
                 digest: hash,
                 until: Instant::now() + Duration::from_secs(60),
             });
-            let summary = match restage {
-                Some(task) => format!(
-                    "Parent: {parent}\nConfirmed task: {task}\n{}",
-                    sender.review()
-                ),
-                None => format!("Parent: {parent}\n{}", sender.review()),
-            };
-            return Some(Ok(ResponseBody::PeerSendReview {
-                parent,
-                command,
-                review,
-                summary,
-            }));
+            return Some(Ok(prompt));
         };
         if approval.digest != hash || Instant::now() >= approval.until {
             return None;
@@ -265,6 +319,17 @@ impl Dispatcher {
             parent,
             until: approval.until,
         });
+        let restage = match operation {
+            Operation::Worker(task, action) => {
+                return Some(
+                    sender
+                        .exchange(engine, by, parent, task, action, guard)
+                        .await,
+                );
+            }
+            Operation::Restage(task) => Some(task),
+            Operation::Send => None,
+        };
         let scope = scope.clone();
         let Ok(task) = sender
             .deliver(paths, &self.config, Some(guard), restage)

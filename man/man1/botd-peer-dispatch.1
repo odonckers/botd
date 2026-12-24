@@ -4,7 +4,7 @@
 .SH NAME
 botd\-peer\-dispatch \- Review a child handoff through the running local daemon on a trusted terminal. Reuse the same two IDs to reconcile an uncertain delivery
 .SH SYNOPSIS
-\fBbotd peer\-dispatch\fR [\fB\-c \fR] [\fB\-\-restage\fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIPARENT\fR> <\fICOMMAND\fR> 
+\fBbotd peer\-dispatch\fR [\fB\-c \fR] [\fB\-\-restage\fR] [\fB\-\-host\fR] [\fB\-\-present\fR] [\fB\-\-receive\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIPARENT\fR> <\fICOMMAND\fR> 
 .SH DESCRIPTION
 Review a child handoff through the running local daemon on a trusted terminal. Reuse the same two IDs to reconcile an uncertain delivery
 .SH OPTIONS
@@ -17,6 +17,12 @@ Request another review of an already confirmed receiver task. Never enqueue work
 .TP
 \fB\-\-host\fR \fI<NAME>\fR
 Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-present\fR \fI<TASK>\fR
+Present confirmed work for separate receiver approval. Requires a pinned return path
+.TP
+\fB\-\-receive\fR \fI<TASK>\fR
+Pull one separately released result for local display. Never retry an uncertain result
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help

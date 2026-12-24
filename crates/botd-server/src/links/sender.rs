@@ -1,5 +1,6 @@
 //! One explicit local owner handoff. No agent API or automatic retries.
 pub(crate) mod dispatch;
+mod worker;
 use super::outbox::Outbox;
 use super::profile::{key_pair, read, strict};
 use super::transport::{Endpoint, Handoff, Remote, now};
@@ -39,6 +40,8 @@ struct Settings {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ResultSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    connect: Option<SocketAddr>,
     enrollment: Uuid,
     revision: NonZeroU64,
     link: Grant,
@@ -81,11 +84,24 @@ fn check_sender(paths: &XdgPaths, config: &Config, route: &Route, scope: &Scope)
     Ok(())
 }
 
+impl Settings {
+    fn worker_address(&self) -> io::Result<Option<SocketAddr>> {
+        let worker_addr = self.result.as_ref().and_then(|result| result.connect);
+        if worker_addr.is_some_and(|addr| {
+            !addr.ip().is_loopback() || addr.port() == 0 || addr == self.connect
+        }) {
+            return Err(invalid("invalid dedicated worker endpoint"));
+        }
+        Ok(worker_addr)
+    }
+}
+
 /// Holds both owner locks while the exact request is reviewed.
 pub struct Sender {
     root: File,
     snapshot: Vec<u8>,
     addr: SocketAddr,
+    worker_addr: Option<SocketAddr>,
     policy: Policy,
     outbox: Outbox,
     command: CommandId,
@@ -132,6 +148,7 @@ impl Sender {
         {
             return Err(invalid("invalid sender profile or binding"));
         }
+        let worker_addr = settings.worker_address()?;
         let mut policy = Policy {
             route: Route {
                 from: settings.local.authority(),
@@ -192,6 +209,7 @@ impl Sender {
             root,
             snapshot,
             addr: settings.connect,
+            worker_addr,
             policy,
             outbox,
             command,
@@ -238,13 +256,17 @@ impl Sender {
         } else {
             "New handoff"
         };
+        self.describe(kind, matches!(confirmed, Ok(None)))
+    }
+
+    fn describe(&self, kind: &str, pin: bool) -> String {
         let policy = &self.policy;
         let scope = &policy.link[0].scope;
         let mut text = format!(
             "{kind}\nCommand: {}\nEndpoint: {}\nEnrollment: {} revision {}\n",
             self.command, self.addr, policy.enrollment, policy.revision
         );
-        if let Some(result) = self.result.filter(|_| matches!(confirmed, Ok(None))) {
+        if let Some(result) = self.result.filter(|_| pin) {
             let _ = writeln!(
                 text,
                 "AcceptResult: receiver enrollment {} revision {} (pin only, no result requested)",
@@ -314,6 +336,23 @@ impl Sender {
         self.deliver(paths, config, None, None).await
     }
 
+    fn endpoints(
+        &self,
+        guard: Option<Box<dispatch::Guard>>,
+    ) -> io::Result<(Endpoint, Remote, [u8; 32])> {
+        let local = Binding::from(&self.policy.route.from);
+        let mut endpoint: Endpoint = key_pair(&self.root, &local, "sender.der", "sender.pk8")?;
+        endpoint.guard = guard;
+        let receiver = Remote::new(
+            self.policy.route.to.clone(),
+            read(&self.root, "receiver.der")?.into(),
+        )?;
+        let token = read(&self.root, "transfer.token")?
+            .try_into()
+            .map_err(|_| invalid("invalid transfer credential"))?;
+        Ok((endpoint, receiver, token))
+    }
+
     async fn deliver(
         mut self,
         paths: &XdgPaths,
@@ -330,16 +369,7 @@ impl Sender {
             return Ok(task);
         }
         self.recheck(paths, config)?;
-        let local = Binding::from(&self.policy.route.from);
-        let mut endpoint: Endpoint = key_pair(&self.root, &local, "sender.der", "sender.pk8")?;
-        endpoint.guard = guard;
-        let receiver = Remote::new(
-            self.policy.route.to.clone(),
-            read(&self.root, "receiver.der")?.into(),
-        )?;
-        let token: [u8; 32] = read(&self.root, "transfer.token")?
-            .try_into()
-            .map_err(|_| invalid("invalid transfer credential"))?;
+        let (endpoint, receiver, token) = self.endpoints(guard)?;
         let policy = &self.policy;
         let attempt = Self::attempt(policy, self.command)?;
         if restage.is_none() {
