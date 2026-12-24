@@ -129,7 +129,8 @@ pub struct ServerInfo {
 }
 
 /// Serves the memory protocol on `socket` to peers with the server's
-/// effective UID until `shutdown` completes, then removes the socket.
+/// effective UID until `shutdown` completes, then closes clients and
+/// releases the store before unlinking the socket.
 pub async fn serve<S: Server>(
     server: S,
     info: ServerInfo,
@@ -142,17 +143,19 @@ pub async fn serve<S: Server>(
         server,
         info,
     });
+    let mut clients = tokio::task::JoinSet::new();
     tokio::pin!(shutdown);
     loop {
         tokio::select! {
             () = &mut shutdown => break,
+            _ = clients.join_next(), if !clients.is_empty() => {}
             accepted = socket.listener.accept() => {
                 let Ok((stream, _)) = accepted else { continue };
                 if !socket::owner_peer(&stream, rustix::process::geteuid().as_raw()) {
                     continue;
                 }
                 let shared = Arc::clone(&shared);
-                tokio::spawn(async move {
+                clients.spawn(async move {
                     let service = service_fn(move |request| http::handle(Arc::clone(&shared), request));
                     let _ = hyper::server::conn::http1::Builder::new()
                         .serve_connection(TokioIo::new(stream), service)
@@ -161,5 +164,9 @@ pub async fn serve<S: Server>(
             }
         }
     }
+    // A keep-alive client must not retain the previous store after restart.
+    // Join cancelled tasks before advertising that the socket is available.
+    clients.shutdown().await;
+    drop(shared);
     drop(socket);
 }

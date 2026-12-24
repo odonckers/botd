@@ -127,8 +127,20 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.stop.take().unwrap().send(());
+        self.stop();
+    }
+}
+
+impl Running {
+    fn stop(&mut self) {
+        let Some(stop) = self.stop.take() else { return };
+        let _ = stop.send(());
+        let start = std::time::Instant::now();
         while self.socket.exists() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(5),
+                "shutdown stalled"
+            );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
@@ -341,4 +353,30 @@ fn the_socket_is_the_owners_alone_and_a_second_server_is_refused() {
     let _guard = notes.runtime.enter();
     let second = Socket::bind(&notes.socket);
     assert!(matches!(second, Err(BindError::AlreadyRunning { .. })));
+}
+
+#[test]
+fn shutdown_closes_keep_alive_clients_before_releasing_the_socket() {
+    use std::io::BufRead as _;
+    use std::time::Duration;
+
+    let mut server = Running::start(Notes::default());
+    let mut stream = UnixStream::connect(&server.socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    stream
+        .write_all(b"GET /v1/capabilities HTTP/1.1\r\nhost: localhost\r\n\r\n")
+        .unwrap();
+    let mut reader = std::io::BufReader::new(stream);
+    let mut status = String::new();
+    reader.read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 200"));
+    server.stop();
+    let mut rest = Vec::new();
+    reader
+        .read_to_end(&mut rest)
+        .expect("old connection must reach EOF while runtime is live");
+    let _guard = server.runtime.enter();
+    let _rebound = Socket::bind(&server.socket).unwrap();
 }
