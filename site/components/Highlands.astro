@@ -158,6 +158,10 @@ const product = products[index];
         if (playing) request = requestAnimationFrame(tick);
       }
 
+      // A blocked animation leaves the still visible and Play available to retry.
+      if (image) image.onerror = () => {
+        if (image.src !== poster) play(false);
+      };
       pause.onclick = () => play(!playing);
       if (run) run.onclick = () => {
         if (name === "Oxi") approved = true;
