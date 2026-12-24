@@ -3,7 +3,7 @@ title: Priming
 description: The open standard for what a bot reads before it thinks, which botd asks a memory server for before every turn.
 ---
 
-> **Draft specification.** Priming version `0.6-draft`. It can change in any way before 1.0. The reference server is [memd](https://github.com/odonckers/memd), and the reference harness is botd. It travels over HTTP as part of the [memory protocol](./memory.md), and over MCP as the extension `com.textorhq/priming`.
+> **Draft specification.** Priming version `0.6-draft`. The [memory v1 examples](./memory.md#replaying-the-public-examples) pin this draft for HTTP clients. The reference server is [memd](https://github.com/odonckers/memd), and the reference harness is botd. It travels over HTTP as part of the [memory protocol](./memory.md), and over MCP as the extension `com.textorhq/priming`.
 
 Priming is a proposed open standard for the memory an agent reads before it thinks. Before every model turn, the harness the agent runs in asks a memory server one question: what should the model know, here, for these people? The server answers with memory in three layers, as text ready for the prompt, and it promises that every memory in the answer is one that every person who will read the reply may already see.
 
@@ -169,6 +169,8 @@ Each item:
 | `overdue` | True for an `intent` whose `valid_to` had passed when the priming was made. Always false for any other kind. |
 | `tokens` | The tokens of this item's block. See [Budgets](#budgets). |
 
+For an agent mind, `source.mind.id` identifies the agent. On the memory protocol this is the [agent name](./memory.md#transport), for example `scout` or a [stable bot identity](./memory.md#stable-bot-identities-on-a-scoped-socket). The schema also accepts UUID identifiers from other Priming implementations. The item's own `id` remains a memory UUID. A person mind uses `{"kind":"person"}`.
+
 A server MAY add fields to the answer and to items. A harness MUST ignore fields it does not know. The full rules are in [`priming/answer.schema.json`](./priming/answer.schema.json).
 
 ### What each layer holds
@@ -269,7 +271,7 @@ Send Alice the seed list.
 ```
 <!-- example:end -->
 
-botd-mem's test `the_priming_example_renders_byte_for_byte`, in [`tests/block.rs`](https://github.com/odonckers/memd/blob/main/tests/block.rs), renders this example and fails if a byte differs.
+The Rust store test `the_priming_example_renders_byte_for_byte` in [memlib](https://github.com/odonckers/memlib/blob/98afd67c13789e12dc063c4d248c9a732b49e7fe/tests/block.rs) renders this example and fails if a byte differs.
 
 ### Refs
 
@@ -368,7 +370,7 @@ Two versions, for two things:
 - **The standard's version** names this page: `0.6-draft`. It is in the titles of the two schemas and in the extension's `revision`. It changes when the request, the answer, the memory block or a promise changes. Until 1.0, any change may break a harness or a server.
 - **`policy_version`** is the server's own. It names the version of the rule that decided what the readers may see, and changes whenever that rule does. It goes in the server's log with each priming, so an old decision can be read against the rule that made it.
 
-An answer does not yet say which version of the standard it follows. A later draft may add a field for it.
+For HTTP, read `priming` from [capabilities](./memory.md#capabilities) before sending an event. A prime answer carries only the read policy version. The captured [exchanges](./fixtures/memory/v1/exchanges.json) preserve the Rust service’s exact `policy_version` value. In `recall`, compare the edited item's plain content with the escaped block and its context hash. In `no-budget`, the caller supplies the previous standing hash. Reuse the cached standing text when `unchanged` is true. The omitted cued item counts toward `left_out`. In `other-owner-recall`, the same event on a separate owner's socket returns no items.
 
 0.2 adds only: `source.mind` on each item, and the `mind` and `mind_name` attributes for an item from a shared mind. An answer that is valid under 0.1 is valid under 0.2, and an item from no shared mind renders to the same bytes.
 

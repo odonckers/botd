@@ -3,7 +3,7 @@ title: Memory protocol
 description: The HTTP routes a memory server offers to botd and to any front end, the file format it keeps, and how it answers a priming request.
 ---
 
-> **Draft specification.** Memory protocol version `0.1`. It can change before botd's first release. The reference server is [botd-mem](https://github.com/odonckers/memd), and the reference client is the `botd-memory` crate.
+> **Draft specification.** Memory protocol version `0.1`. The [v1 examples](#replaying-the-public-examples) freeze this revision for interoperability tests. The reference server is [botd-mem](https://github.com/odonckers/memd), and the reference client is the `botd-memory` crate.
 
 The memory protocol is how botd, `botd memory` and any other client talk to a memory server. It carries [Priming](./priming.md) (`prime` and `remember`) over HTTP, and adds the calls a person needs to see and fix what an agent remembers. Any server that offers these routes can stand in for botd-mem.
 
@@ -20,18 +20,33 @@ The protocol is HTTP/1.1 with JSON bodies (`content-type: application/json`). It
 
 | Way in | Who is calling | Rules |
 | --- | --- | --- |
-| A Unix socket | The kernel identifies the connecting user. The `Memory-Agent` header names the agent. | The socket must be readable and writable by its owner only. Only peers with the server's effective UID may connect. No bearer token is required. |
+| A Unix socket | The kernel identifies the connecting user. The `Memory-Agent` header names the agent. | The socket must be readable and writable by its owner only. Only peers with the server's effective UID may connect. On an unscoped socket the UID suffices. A [scoped socket](#scoped-unix-credentials-version-1) also requires a bearer token for data calls. |
 | TCP | A bearer token in `Authorization`, one per agent. | HTTPS, unless the host is a loopback address (`127.0.0.1`, `::1` or `localhost`). |
 
 An agent name is 1 to 64 characters of lowercase ASCII letters, digits and `-`. The name `person` is reserved for the person's mind.
 
-A request with no agent, or with a name that breaks this rule, is answered `400`. Over TCP, a missing or unknown token is answered `401`.
+On an unscoped Unix socket, a data request with no agent or an invalid name gets `400`. On a scoped socket, missing, invalid, expired or revoked credentials and disallowed operations all get `403 forbidden`. Over TCP, a missing or unknown token is answered `401`.
 
 On every accepted Unix connection, check the kernel peer credentials before reading any bytes. Close the connection without an HTTP response if the peer UID is unavailable or differs from the server's effective UID. This applies even to observers requesting capabilities without an agent header.
 
-The UID check identifies the local account. Any process running under that account can still choose the `Memory-Agent` header and act as any agent. Separate users and agents that do not trust one another need a stronger authorization boundary.
+The UID check identifies the local account. On an unscoped socket, any process running under that account can still choose the `Memory-Agent` header and act as any agent. Separate users and agents that do not trust one another need a stronger authorization boundary.
 
 On shutdown, the reference server stops accepting connections, closes persistent connections and releases the store before removing the socket. Reconnect after a restart. If a write loses its response, check the resulting state before retrying it.
+
+### First connection
+
+Connect to the configured socket path and verify the peer before sending credentials. Send this request with CRLF line endings and a final empty line.
+
+```http
+GET /v1/capabilities HTTP/1.1
+Host: localhost
+Connection: close
+
+```
+
+Check both [capability versions](#capabilities) before sending data. For this profile accept exactly `0.1` and `0.6-draft`. If either is missing or unsupported, report incompatibility and stop. The path prefix `/v1`, server package version, policy version and fixture version are separate identifiers. An advertised call can still be denied by a grant.
+
+For each data call open a fresh connection or reuse a verified one. Send exactly one `Memory-Agent` and, on scoped sockets, one `Authorization: Bearer <token>`. For JSON send `Content-Type: application/json` and a `Content-Length` in UTF-8 bytes. The Rust listener refuses bodies larger than 64 MiB with `400`. Successful reads, edits and primings return `200` with JSON. Creation returns `201` with an ID and forgetting returns `204` without a body.
 
 ## Errors
 
@@ -48,9 +63,10 @@ Every error answer has this body:
 | 403 | `forbidden` | The agent may not make this call. |
 | 404 | `not_found` | No such memory, mind or route. |
 | 409 | `conflict` | An import holds two files with one id, or a forget request targets an id held by more than one file in the same mind. |
+| 500 | `internal` | The server failed while handling the request. |
 | 501 | `unsupported` | The server knows the route but does not offer the call. It also leaves the call out of its capabilities. |
 
-`message` is one sentence for a person. A client shows it as it is.
+`message` is one sentence for a person. Use status and code for control flow. For authenticated Unix refusals follow the [body discard rule](#stable-bot-identities-on-a-scoped-socket).
 
 ## Capabilities
 
@@ -188,6 +204,45 @@ A file whose `id` the mind already holds replaces that memory, so importing the 
 ```
 
 Every file is checked before any is written. Two files with one id answer `409` and write nothing. A file that does not parse, or that the server could write only over another file that does not hold that memory, is listed in `refused`, and the others are imported.
+
+## Replaying the public examples
+
+[Memory exchanges v1](./fixtures/memory/v1/exchanges.json) contains 24 synthetic HTTP exchanges captured from two instances of the Rust service. The file stands alone. A client can encode each request and decode each expected reply without a store, a Rust package or a running botd. Markdown belongs to [file exchange](#the-file-format) and stays separate from this sequence.
+
+The fixture format is `version: 1`. The frozen pair is `protocol: "0.1"` and `priming: "0.6-draft"`. Keep these vectors available when publishing a new incompatible set in a new directory. Pin the repository commit for byte-for-byte reproduction.
+
+### Running the sequence
+
+1. Use two empty, private service homes and sockets, `a` and `b`. Both grant the same independent `agent` the top-level `calls`. Each has its own [scoped policy](#scoped-unix-credentials-version-1) and disposable token. `owner` selects the endpoint. Never send it as a header or query parameter.
+2. Run `steps` in order. Each `name` labels a test. Send `method` and `path` exactly, substituting generated IDs as described below. Use the selected agent and token on data requests. For `omit_token`, leave out Authorization. Before a step with `revoke`, atomically replace that owner's grants with an empty array.
+3. Send `body` as UTF-8 JSON, or send the decoded string in `raw` verbatim for malformed JSON. When neither exists, send zero bytes. Compare `expect.status` and the decoded `expect.body`. For `204`, the fixture's `null` means zero response bytes. Object key order is immaterial. Array order and rendered text matter.
+4. Bind each `201` example ID to the returned UUID. Substitute it in paths, lists, reads and Priming items, including the other owner's failed read. Bind each UTC timestamp independently by memory ID and field. Identical example timestamps can differ on replay. An edit preserves the ID and recording time and changes the update time. Subsequent reads must return the edited timestamp until the next change. Space writes beyond the clock resolution so newest-first ordering has no ties.
+5. Check each new Priming decision separately. Recompute the [refs, block, token counts and hashes](./priming.md#refs) using live IDs and dates. The Rust service chooses the shortest unique prefix across the available memories. The example's literal ref can change on replay.
+
+The pinned replay compares full responses, including the reference server's name, error wording and read policy. Independent implementations compare the negotiated versions, supported operations, status, error code and required fields. Allow server-specific metadata, wording and extra response fields. Search scores and selection rules belong to the service. The examples test a single unambiguous match.
+
+### Reference checks
+
+From the botd repository root with its pinned Rust toolchain, run the parser and rendering checks, then replay against a temporary executable. The replay starts and stops both services and replaces only their disposable policies.
+
+```sh
+cargo test --locked -p botd-memory-server --test memory_contract
+work=$(mktemp -d)
+git clone https://github.com/odonckers/memd.git "$work/memd"
+git -C "$work/memd" checkout --detach 08adc3d6d0cdd347f2790f8545426431956710a2
+cargo build --locked --manifest-path "$work/memd/Cargo.toml" --target-dir "$work/target" --bin botd-mem
+BOTD_MEM_BIN="$work/target/debug/botd-mem" cargo test --locked -p botd-memory-server --test memory_contract -- --include-ignored
+```
+
+The service pins [memlib](https://github.com/odonckers/memlib/tree/98afd67c13789e12dc063c4d248c9a732b49e7fe) and [the HTTP adapter](https://github.com/odonckers/botd/tree/65582302424c758eebd4ab4dd0959873c4c03a49/crates/botd-memory-server). The ordinary test uses this checkout's Rust parsers and renderer. The live test needs a Unix host and the reference executable. It covers the scoped socket only. TCP, TLS, MCP, storage migration and multiple readers need separate checks.
+
+### Qualifying replacements
+
+- **Public client (memlib).** Encode these calls and decode the responses against the reference service. Verify version refusal, scoped credentials, error handling and isolation without reading service files.
+- **Service (memd).** Serve the sequence to an independent client. Verify grant withdrawal, edits, ordering, recall, stable IDs and owner isolation. Check persistence, index rebuild and legacy Markdown IDs separately across restarts.
+- **Priming and transport.** Reproduce the rendered bytes, budgets, decision semantics and hashes. Verify peer identity, credential handling and revocation independently before replacing the trusted transport.
+
+The Rust implementations remain temporary references and rollback options until their replacements qualify. Keep the same protocol pair and existing data paths on rollback. Follow the [pending write precautions](#stable-bot-identities-on-a-scoped-socket). Running these examples requires no changes to a live installation.
 
 ## The file format
 

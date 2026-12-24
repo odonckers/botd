@@ -223,8 +223,18 @@
                     },
                     "id": {
                       "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      "not": { "pattern": "[^a-zA-Z0-9-]" },
+                      "anyOf": [
+                        {
+                          "description": "Memory protocol agent name, including bot-<uuid> on scoped sockets.",
+                          "pattern": "^[a-z0-9-]{1,64}$",
+                          "not": { "const": "person" }
+                        },
+                        {
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      ]
                     }
                   },
                   "required": [
