@@ -13,18 +13,19 @@ fn Log.ready(log: Log, task: str, finishing: bool) -> bool {
     true
 }
 
-fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     match kind {
         "bot_registered" | "bot_described" | "standing_thread_opened" | "bot_removed" => return,
         "task_submitted" => {
-            let id = event.field("task")?.as_str()?
+            let id = canonical(event.field("task")?.as_str()?)
             for task in log.tasks { expect(task.id != id, "duplicate task")? }
+            proof.titles.insert(id.clone(), event.str_or("title", "")?)
             log.tasks.push(Task { bot: bot.clone(), id })
             return
         },
         _ => {}
     }
-    let id = event.field("task")?.as_str()?
+    let id = canonical(event.field("task")?.as_str()?)
     let index = log.tasks.len()
     for i in 0..log.tasks.len() {
         if log.tasks[i].id == id && log.tasks[i].bot == bot { index = i }
@@ -34,7 +35,7 @@ fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor) fails { In
     expect(phase == "queued" || phase == "working", "task already closed")?
     match kind {
         "task_ordered" => {
-            let after = event.field("after")?.as_str()?
+            let after = canonical(event.field("after")?.as_str()?)
             let order = event.field("kind")?.as_str()?
             expect(order == "start_after" || order == "finish_after", "unknown task order")?
             let found = false
@@ -56,13 +57,15 @@ fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor) fails { In
         },
         "worker_started" => {
             expect(log.ready(id, false), "task waiting on predecessor")?
-            let parent = event.field("parent")?.as_str()?
-            let worker = event.field("thread")?.as_str()?
-            let turn = event.field("first")?.field("turn")?.as_str()?
+            let parent = canonical(event.field("parent")?.as_str()?)
+            let worker = canonical(event.field("thread")?.as_str()?)
+            let turn = canonical(event.field("first")?.field("turn")?.as_str()?)
             expect((log.routes.get("thread:$parent") ?? "") == bot, "wrong parent")?
+            expect(!log.routes.contains("thread:$worker"), "worker thread already exists")?
             for d in mut log.decisions {
                 if d.status == "approved" && d.task == id && d.thread == "thread:$parent" && d.tool == "start_worker" {
                     if minted(d.id, "worker")? == worker && minted(d.id, "turn")? == turn {
+                        proof.dispatch(d.id, worker, event.field("first")?)?
                         d.status = "dispatched"
                         d.worker = worker.clone()
                         d.turn = turn.clone()

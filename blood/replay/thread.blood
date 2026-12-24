@@ -3,16 +3,18 @@ namespace replay
 @derive(std.Json)
 struct Choice { id: str }
 
-fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fails { Invalid, std.json.Bad } {
+fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     match kind {
         "thread_created" => {
             expect(!log.routes.contains(thread), "duplicate thread")?
+            let expected = proof.workers.contains(thread)
             let owner = if event.get_field("role")? is .Some(role) {
-                let bot = role.field("bot")?.as_str()?
+                let bot = canonical(role.field("bot")?.as_str()?)
                 let role_name = role.field("type")?.as_str()?
+                expect((role_name == "worker") == expected, "unexpected worker role")?
                 if role_name == "worker" {
-                    let task = role.field("task")?.as_str()?
-                    let parent = role.field("parent")?.as_str()?
+                    let task = canonical(role.field("task")?.as_str()?)
+                    let parent = canonical(role.field("parent")?.as_str()?)
                     let bound = false
                     for d in log.decisions {
                         if d.status == "dispatched" && thread == "thread:${d.worker}" &&
@@ -22,7 +24,10 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fail
                     expect(bound, "unbound worker")?
                 } else { expect(role_name == "standing", "unsupported thread role")? }
                 "bot:$bot"
-            } else { "session" }
+            } else {
+                expect(!expected, "missing worker role")?
+                "session"
+            }
             log.titles.insert(thread.clone(), event.str_or("title", "")?)
             log.routes.insert(thread.clone(), owner)
             return
@@ -37,10 +42,10 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fail
         return
     }
     if kind.starts_with("decision_") || kind.starts_with("request_") {
-        log.decision(thread, kind, event)?
+        log.decision(thread, kind, event, mut proof)?
         return
     }
-    let id = event.field("turn")?.as_str()?
+    let id = canonical(event.field("turn")?.as_str()?)
     for turn in mut log.turns {
         if turn.thread != thread || turn.id != id { continue }
         let phase = turn.phase.clone()
@@ -68,18 +73,20 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fail
         return
     }
     expect(kind == "turn_queued", "unknown turn")?
+    proof.first_turn(thread, event)?
     log.turns.push(Turn { thread: thread.clone(), id })
 }
 
-fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fails { Invalid, std.json.Bad } {
+fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     let request = kind.starts_with("request_")
-    let id = event.field(if request { "request" } else { "decision" })?.as_str()?
+    let raw = event.field(if request { "request" } else { "decision" })?.as_str()?
+    let id = if request { canonical(raw) } else { std.Uuid.parse(raw)?.text() }
     for d in mut log.decisions {
         if d.thread != thread || d.id != id || d.request != request { continue }
         expect(d.status == "pending", "stale decision")?
         if kind == "decision_withdrawn" { d.status = "withdrawn"; return }
         let answer = if kind == "request_resolved" {
-            expect(d.turn == event.field("turn")?.as_str()?, "wrong request turn")?
+            expect(d.turn == canonical(event.field("turn")?.as_str()?), "wrong request turn")?
             let resolution = event.field("resolution")?
             let result = resolution.field("kind")?.as_str()?
             if result == "expired" || result == "withdrawn" { d.status = result; return }
@@ -90,6 +97,9 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fa
             event.field("answer")?
         }
         let how = answer.field("kind")?.as_str()?
+        if how == "choose" {
+            expect(answer.get_field("text")?.is_none() && answer.get_field("answers")?.is_none(), "conflicting answer")?
+        } else { expect(answer.get_field("option")?.is_none(), "conflicting answer")? }
         if how == "text" && !request { d.status = "answered"; return }
         expect(how == "choose", "unsupported answer")?
         let option = answer.field("option")?.as_str()?
@@ -108,7 +118,7 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fa
     }
     let d = Decision { thread: thread.clone(), id, request, options: [] }
     if kind == "request_opened" {
-        d.turn = event.field("turn")?.as_str()?
+        d.turn = canonical(event.field("turn")?.as_str()?)
         let running = false
         for turn in log.turns {
             if turn.thread == thread && turn.id == d.turn && turn.phase == "running" { running = true }
@@ -119,12 +129,16 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fa
         for option in details.field("options")?.decode<Vec<Choice>>()? { d.options.push(option.id.clone()) }
     } else {
         expect(kind == "decision_raised", "unknown decision")?
-        d.task = event.str_or("task", "")?
+        d.task = canonical(event.str_or("task", "")?)
         let category = event.field("kind")?.as_str()?
         expect(category == "approval" || category == "question", "unsupported decision")?
         if category == "approval" {
             d.tool = event.field("gate")?.field("tool")?.as_str()?
             d.options = ["approve", "deny"]
+            if event.get_field("options")? is .Some(options) {
+                expect(options.decode<Vec<str>>()? == d.options, "approval options mismatch")?
+            }
+            if d.tool == "start_worker" { proof.hold(event, d)? }
         } else if event.get_field("options")? is .Some(options) {
             d.options = options.decode<Vec<str>>()?
         }

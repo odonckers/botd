@@ -11,19 +11,19 @@ fn rejected(input: str) -> bool {
 
 fn pending() -> str {
     let text = row(1, "thread:t", 1, r#"{"type":"thread_created","role":{"type":"standing","bot":"b"}}"#)
-    text.push(row(2, "bot:b", 1, r#"{"type":"task_submitted","task":"a"}"#))
-    text.push(row(3, "thread:t", 2, r#"{"type":"decision_raised","decision":"00000000-0000-0000-0000-000000000001","kind":"approval","gate":{"tool":"start_worker"},"task":"a"}"#))
+    text.push(row(2, "bot:b", 1, r#"{"type":"task_submitted","task":"a","title":"Work"}"#))
+    text.push(row(3, "thread:t", 2, r#"{"type":"decision_raised","decision":"00000000-0000-0000-0000-00000000000a","kind":"approval","question":"Start a worker thread for task a (Work):\n\nCheck.","gate":{"tool":"start_worker","arguments":{"task":"a","prompt":"Check."}},"task":"a"}"#))
     text
 }
 
 fn approved() -> str {
     let text = pending()
-    text.push(row(4, "thread:t", 3, r#"{"type":"decision_answered","decision":"00000000-0000-0000-0000-000000000001","answer":{"kind":"choose","option":"approve"}}"#))
+    text.push(row(4, "thread:t", 3, r#"{"type":"decision_answered","decision":"00000000-0000-0000-0000-00000000000a","answer":{"kind":"choose","option":"approve"}}"#))
     text
 }
 
 fn start(seq: u64, version: u64) -> str {
-    row(seq, "bot:b", version, r#"{"type":"worker_started","task":"a","parent":"t","thread":"06bde80c-19f4-59aa-b14e-ee58e686bcce","first":{"turn":"2eace032-047d-5f93-886a-5744c5d3292f"}}"#)
+    row(seq, "bot:b", version, r#"{"type":"worker_started","task":"a","parent":"t","thread":"3cb082de-2cb3-5c48-967f-79c229fb8028","first":{"message":{"text":"Check."},"item":"dd3d1dfd-412a-5ae5-9f67-fa302f3a8761","turn":"7268b1c2-bec2-5cba-af83-2b68ec8cf4b7"}}"#)
 }
 
 test "a pending approval never dispatches a worker" {
@@ -32,6 +32,7 @@ test "a pending approval never dispatches a worker" {
     assert logs[0].decisions[0].worker == ""
     let text = pending()
     text.push(start(4, 2))
+    text.push(binding(5))
     assert rejected(text)
 }
 
@@ -39,35 +40,35 @@ test "a durable answer alone is not a dispatch and a restart cannot double it" {
     let text = approved()
     assert replay(text)?[0].decisions[0].status == "approved"
     text.push(start(5, 2))
+    text.push(binding(6))
     let before = replay(text)?
     assert before[0].decisions[0].status == "dispatched"
     assert replay(text)? == before
-    text.push(start(6, 3))
+    text.push(start(8, 3))
     assert rejected(text)
 }
 
 test "wrong worker or first turn cannot consume a grant" {
-    let text = approved()
-    text.push(start(5, 2))
-    assert rejected(text.replace("06bde80c", "06bde80d"))
-    assert rejected(text.replace("2eace032", "2eace033"))
+    let text = dispatched()
+    assert rejected(text.replace("3cb082de", "06bde80d"))
+    assert rejected(text.replace("7268b1c2", "2eace033"))
 }
 
 test "deny, withdrawal, wrong option and cancellation confer no grant" {
-    let text = approved()
-    text.push(start(5, 2))
+    let text = dispatched()
     assert rejected(text.replace("approve", "deny"))
     assert rejected(text.replace("approve", "other"))
     assert rejected(text.replace("decision_answered", "decision_withdrawn"))
     let cancelled = approved()
     cancelled.push(row(5, "bot:b", 2, r#"{"type":"task_cancelled","task":"a"}"#))
     cancelled.push(start(6, 3))
+    cancelled.push(binding(7))
     assert rejected(cancelled)
 }
 
 test "a second answer is stale even under a fresh sequence and version" {
     let text = approved()
-    text.push(row(5, "thread:t", 4, r#"{"type":"decision_answered","decision":"00000000-0000-0000-0000-000000000001","answer":{"kind":"choose","option":"deny"}}"#))
+    text.push(row(5, "thread:t", 4, r#"{"type":"decision_answered","decision":"00000000-0000-0000-0000-00000000000a","answer":{"kind":"choose","option":"deny"}}"#))
     assert rejected(text)
     assert rejected(text.replace("decision_answered", "decision_withdrawn"))
 }
@@ -80,6 +81,7 @@ test "concurrent sources never share grants or cursors" {
     assert logs[0].decisions[0].status == "approved"
     assert logs[1].decisions[0].status == "pending"
     text.push(start(4, 2).replace("lab", "other"))
+    text.push(binding(5).replace("lab", "other"))
     assert rejected(text)
 }
 
@@ -129,9 +131,11 @@ test "a start order requires a done predecessor, not a cancellation" {
     let held = text.clone()
     held.push(row(7, "bot:b", 4, r#"{"type":"task_cancelled","task":"p"}"#))
     held.push(start(8, 5))
+    held.push(binding(9))
     assert rejected(held)
     text.push(row(7, "bot:b", 4, r#"{"type":"task_finished","task":"p","outcome":{"result":"done"}}"#))
     text.push(start(8, 5))
+    text.push(binding(9))
     assert replay(text)?[0].decisions[0].status == "dispatched"
 }
 
@@ -146,7 +150,7 @@ test "queued cancellation is terminal" {
 test "a cancelled task no longer accepts a grant" {
     let text = pending()
     text.push(row(4, "bot:b", 2, r#"{"type":"task_cancelled","task":"a"}"#))
-    text.push(row(5, "thread:t", 3, r#"{"type":"decision_answered","decision":"00000000-0000-0000-0000-000000000001","answer":{"kind":"choose","option":"approve"}}"#))
+    text.push(row(5, "thread:t", 3, r#"{"type":"decision_answered","decision":"00000000-0000-0000-0000-00000000000a","answer":{"kind":"choose","option":"approve"}}"#))
     assert rejected(text)
 }
 
@@ -184,4 +188,70 @@ test "a rename needs an existing thread and a string title" {
     let text = row(1, "thread:a", 1, r#"{"type":"thread_created","title":"original"}"#)
     text.push(row(2, "thread:a", 2, r#"{"type":"thread_renamed","title":12}"#))
     assert rejected(text)
+}
+fn binding(seq: u64) -> str {
+    let worker = "thread:3cb082de-2cb3-5c48-967f-79c229fb8028"
+    let rows = row(seq, worker, 1, r#"{"type":"thread_created","role":{"type":"worker","parent":"t","task":"a","bot":"b"}}"#)
+    rows.push(row(seq + 1, worker, 2, r#"{"type":"turn_queued","turn":"7268b1c2-bec2-5cba-af83-2b68ec8cf4b7","message":{"text":"Check."},"item":"dd3d1dfd-412a-5ae5-9f67-fa302f3a8761"}"#))
+    rows
+}
+
+fn dispatched() -> str {
+    let text = approved()
+    text.push(start(5, 2))
+    text.push(binding(6))
+    text
+}
+
+test "conflicting or duplicate answer keys are invalid in either order" {
+    let text = dispatched()
+    let choice = r#""option":"approve""#
+    assert rejected(text.replace(choice, r#""option":"approve","option":"deny""#))
+    assert rejected(text.replace(choice, r#""option":"deny","option":"approve""#))
+    assert rejected(text.replace(choice, r#""option":"approve","opt\u0069on":"approve""#))
+    assert rejected(text.replace(choice, r#""option":"approve","text":"deny""#))
+    assert rejected(text.replace(choice, r#""option":"approve","option":"approve""#))
+}
+
+test "case changes to a decision UUID cannot dispatch a worker twice" {
+    let upper = approved().replace("00000000000a", "00000000000A")
+    let text = dispatched()
+    let lines = upper.lines()
+    text.push(lines[2].replace("\"sequence\":3", "\"sequence\":8").replace("\"version\":2", "\"version\":4"))
+    text.push("\n")
+    text.push(lines[3].replace("\"sequence\":4", "\"sequence\":9").replace("\"version\":3", "\"version\":5"))
+    text.push("\n")
+    text.push(start(10, 3))
+    assert rejected(text)
+    assert replay(dispatched().replace("00000000000a", "00000000000A"))? == replay(dispatched())?
+    assert replay(dispatched().replace("3cb082de", "3CB082DE"))? == replay(dispatched())?
+}
+
+test "a grant binds the task, question, prompt and offered choices" {
+    let text = dispatched()
+    assert rejected(text.replace(r#""arguments":{"task":"a""#, r#""arguments":{"task":"b""#))
+    assert rejected(text.replace(r#""prompt":"Check.""#, r#""prompt":"Other.""#))
+    assert rejected(text.replace("Work):", "Different):"))
+    assert rejected(text.replace(r#""kind":"approval""#, r#""kind":"approval","options":["deny"]"#))
+    assert rejected(text.replace(r#""text":"Check.""#, r#""text":"Other.""#))
+}
+
+test "the dispatched worker must bind the granted route and first message" {
+    let text = approved()
+    text.push(start(5, 2))
+    assert rejected(text)
+    let tail = binding(6)
+    for invalid in [
+        tail.replace(r#","role":{"type":"worker","parent":"t","task":"a","bot":"b"}"#, ""),
+        tail.replace("worker", "standing"),
+        tail.replace(r#""parent":"t""#, r#""parent":"s""#),
+        tail.replace(r#""task":"a""#, r#""task":"b""#),
+        tail.replace("7268b1c2", "7268b1c3"),
+        tail.replace("dd3d1dfd", "dd3d1dfe"),
+        tail.replace("Check.", "Other.")
+    ] {
+        let history = text.clone()
+        history.push(invalid)
+        assert rejected(history)
+    }
 }

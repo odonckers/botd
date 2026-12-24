@@ -56,15 +56,25 @@ from `Event::encode()` unchanged. For example, a synthetic first row is
   duplicates and unknown event types fail the batch. Wire subscriptions
   can omit events and cannot stand in for this full log.
 - Output is an array in first-seen host order. Each entry has the source
-  identity, last sequence, stream versions, thread routes and titles, tasks, dependency
-  orders, turns and decisions. A harness request is marked `request: true`.
+  identity, last sequence, stream versions, thread routes and titles,
+  tasks, dependency orders, turns and decisions. A harness request is marked `request: true`.
   A `thread_renamed` event replaces only the title for an existing thread.
   It advances both cursors without opening a turn or changing the route.
   A worker gate goes from `pending` to `approved` only on the offered
   `approve` choice. A matching `worker_started` consumes that grant as
-  `dispatched` once. Match the bot, parent, task and both UUIDv5 IDs from
+  `dispatched` once. Match the bot, parent, task and worker, turn and item IDs from
   [CallKey::mint](../../crates/botd-engine/src/tools/caller.rs). These IDs
   only correlate committed facts. They are never credentials.
+- Reject duplicate JSON keys at every depth before interpreting a row.
+  Compare UUIDs in canonical form. Only plain worker gates with a named
+  task and no preset are supported. Check the displayed question against
+  the task title and requested prompt using the reference daemon's wording.
+  If approval options are present, they must match Rust's approve and deny
+  choices. Check the same prompt in both the start and first queued message.
+  Temporary prompt comparisons stay out of the output.
+- A prefix can end with an open or approved gate. Once it contains a worker
+  start it must also contain that worker's creation and first queued turn.
+  A truncated dispatch fails closed until the remaining rows arrive.
 - Invalid input exits nonzero without a partial projection. This is a
   trusted synthetic fixture format, with linear searches and whole-file
   memory use. It is neither a store import API nor a validator for arbitrary
