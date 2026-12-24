@@ -119,7 +119,7 @@ impl Restricted {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "owner-check"))]
 impl Restricted {
     pub(super) fn owner(
         ledger: Arc<ProcessLedger>,
@@ -150,7 +150,7 @@ impl Restricted {
             }
         }
         Self {
-            account: AccountMode::Owner(model),
+            account: AccountMode::owner(model),
             command_limit: None,
             sample: None,
             ledger,

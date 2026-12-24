@@ -100,8 +100,7 @@ fn prompt(model: &str) -> TurnInput {
         model: ensure(model).model,
         permission_mode: PermissionMode::ApprovalRequired,
         message: UserMessage {
-            text: "Reply with the exact text BOTD_SMOKE_OK and nothing else. Do not invoke tools."
-                .into(),
+            text: super::super::owner::PROMPT.into(),
             attachments: vec![],
         },
     }
@@ -247,8 +246,14 @@ async fn signed_in(send: bool) {
         ModelId(model.clone()),
     );
     let driver = runtime::Driver::new(ProfileId("owner".into()), Arc::new(restriction));
+    let mut open = request(cwd);
+    open.skills.push(botd_harness::Skill {
+        name: "botd".into(),
+        description: "About the session".into(),
+        body: "You run as a plain session. You cannot change botd's settings.".into(),
+    });
     let mut session = driver
-        .open_session(request(cwd))
+        .open_session(open)
         .await
         .expect("signed-in ChatGPT account required");
     eprintln!("Codex reported a ChatGPT login through the session driver");

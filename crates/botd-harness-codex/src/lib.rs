@@ -16,10 +16,17 @@ mod protocol;
 mod transport;
 
 #[cfg_attr(
-    not(any(test, all(feature = "offline-codex", target_os = "macos"))),
+    not(any(
+        test,
+        feature = "owner-check",
+        all(feature = "offline-codex", target_os = "macos")
+    )),
     expect(dead_code, reason = "No Codex driver is registered yet")
 )]
 mod account;
 
 #[cfg(all(feature = "offline-codex", target_os = "macos"))]
 pub use protocol::driver::offline::Fixture;
+
+#[cfg(feature = "owner-check")]
+pub use protocol::driver::owner::owner_check;

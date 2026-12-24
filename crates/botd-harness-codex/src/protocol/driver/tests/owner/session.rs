@@ -31,7 +31,7 @@ read -r eof"#;
 fn driver(ledger: &Arc<ProcessLedger>, cwd: PathBuf, script: &'static str) -> runtime::Driver {
     let mut launch = Restricted::scripted(ledger.clone(), cwd, script);
     launch.command_limit = None;
-    launch.account = AccountMode::Owner(ModelId("selected".into()));
+    launch.account = AccountMode::owner(ModelId("selected".into()));
     runtime::Driver::new(ProfileId("owner".into()), Arc::new(launch))
 }
 
@@ -79,6 +79,12 @@ async fn owner_session_enforces_its_profile_before_sending() {
         session.runtime.start_turn(prompt("other")).await,
         Err(HarnessError::Unsupported)
     ));
+    let mut custom = prompt("selected");
+    custom.message.text = "different".into();
+    assert!(matches!(
+        session.runtime.start_turn(custom).await,
+        Err(HarnessError::Unsupported)
+    ));
     timeout(Duration::from_secs(5), exercise(&mut session, "selected"))
         .await
         .unwrap()
@@ -95,6 +101,10 @@ async fn owner_session_enforces_its_profile_before_sending() {
         .ensure_thread(ensure("selected"))
         .await
         .unwrap();
+    assert!(matches!(
+        next.runtime.start_turn(prompt("selected")).await,
+        Err(HarnessError::Unsupported)
+    ));
     finish(next).await;
     assert_eq!(ledger.entries().unwrap().len(), 0);
 }
@@ -120,4 +130,38 @@ read -r eof"#,
             .is_err()
     );
     assert_eq!(ledger.entries().unwrap().len(), 0);
+}
+
+#[test]
+fn owner_only_accepts_one_bounded_botd_skill() {
+    let instructions = super::super::super::owner::instructions;
+    let skill = botd_harness::Skill {
+        name: "botd".into(),
+        description: "help".into(),
+        body: "Ask for approval.".into(),
+    };
+    assert_eq!(instructions(&[]).unwrap(), None);
+    assert_eq!(
+        instructions(std::slice::from_ref(&skill))
+            .unwrap()
+            .as_deref(),
+        Some("<skill name=\"botd\">\nAsk for approval.\n</skill>")
+    );
+    assert!(instructions(&[skill.clone(), skill.clone()]).is_err());
+    for body in [" ".into(), "a\0b".into(), "s".repeat(32 * 1024 + 1)] {
+        assert!(
+            instructions(&[botd_harness::Skill {
+                body,
+                ..skill.clone()
+            }])
+            .is_err()
+        );
+    }
+    assert!(
+        instructions(&[botd_harness::Skill {
+            name: "other".into(),
+            ..skill
+        }])
+        .is_err()
+    );
 }

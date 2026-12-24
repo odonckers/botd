@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
+owner-check = []
 offline-codex = ["dep:tempfile"]
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -61,6 +61,8 @@ clap = { version = "4", default-features = false, features = ["std", "derive", "
 workspace = true
 
 [dev-dependencies]
+# Only the isolated server test can opt into the one-prompt owner probe.
+botd-harness-codex = { workspace = true, features = ["owner-check"] }
 tempfile = "3"
 # Renders the manual pages in man/man1/ from the command definitions.
 clap_mangen = "0.3.4"

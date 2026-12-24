@@ -24,7 +24,7 @@ type Reply<T> = oneshot::Sender<Result<T>>;
 type Commands = mpsc::UnboundedSender<Command>;
 
 enum Command {
-    Open(ThreadId, Commands, Reply<Session>),
+    Open(ThreadId, Commands, Option<String>, Reply<Session>),
     Ensure(EnsureThread, Reply<NativeThreadRef>),
     Start(TurnInput, Reply<()>),
     Interrupt(ThreadId, TurnId, Duration, Reply<()>),
@@ -191,11 +191,15 @@ impl HarnessDriver for Driver {
                 || (self.restriction.account.ephemeral()
                     && (r.cwd.to_str() != Some(self.restriction.home())
                         || r.trusted
-                        || !r.skills.is_empty()
                         || !super::known(self.restriction.account.model())))
             {
                 return Err(HarnessError::Unsupported);
             }
+            let skill = if self.restriction.account.ephemeral() {
+                super::owner::instructions(&r.skills)?
+            } else {
+                None
+            };
             let mut pool = self.commands.lock().await;
             let commands = if let Some(sender) = pool.as_ref().filter(|s| !s.is_closed()) {
                 sender.clone()
@@ -210,7 +214,7 @@ impl HarnessDriver for Driver {
             };
             let (tx, rx) = oneshot::channel();
             commands
-                .send(Command::Open(r.thread, commands.clone(), tx))
+                .send(Command::Open(r.thread, commands.clone(), skill, tx))
                 .map_err(|_| HarnessError::SessionStopped)?;
             rx.await.map_err(|_| HarnessError::SessionStopped)?
         })
@@ -278,12 +282,9 @@ impl Profile {
         if !r.message.attachments.is_empty() {
             return Err(HarnessError::Unsupported);
         }
-        self.start(
-            &self.native(r.thread).ok_or_else(invalid)?,
-            r.turn,
-            &r.message.text,
-        )
-        .await
+        let native = self.native(r.thread).ok_or_else(invalid)?;
+        self.restriction.account.reserve(&r.message.text)?;
+        self.start(&native, r.turn, &r.message.text).await
     }
 }
 
@@ -357,12 +358,13 @@ async fn run(mut profile: Profile, mut commands: mpsc::UnboundedReceiver<Command
             } => match command { Some(command) => command, None => break },
         };
         match command {
-            Command::Open(id, sender, reply) => {
+            Command::Open(id, sender, skill, reply) => {
                 if profile.restriction.single_thread() && !sessions.is_empty() {
                     let _ = reply.send(Err(HarnessError::ThreadInUse));
                 } else if let std::collections::hash_map::Entry::Vacant(slot) = sessions.entry(id) {
                     let (sink, events) = mpsc::channel(SESSION_EVENT_BUFFER);
                     slot.insert(sink);
+                    profile.routes.owner_skill = skill;
                     let runtime = Box::new(Runtime {
                         thread: id,
                         commands: sender,

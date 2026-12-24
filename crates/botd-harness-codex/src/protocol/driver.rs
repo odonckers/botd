@@ -22,7 +22,7 @@ mod approval;
 mod commands;
 #[cfg(all(feature = "offline-codex", target_os = "macos"))]
 pub(crate) mod offline;
-mod owner;
+pub(crate) mod owner;
 mod restricted;
 mod runtime;
 
@@ -67,26 +67,42 @@ fn failure(info: &Value) -> &'static str {
 
 enum AccountMode {
     Offline,
-    Owner(ModelId),
+    Owner(ModelId, std::sync::atomic::AtomicBool),
 }
 
 impl AccountMode {
+    #[cfg(any(test, feature = "owner-check"))]
+    fn owner(model: ModelId) -> Self {
+        Self::Owner(model, std::sync::atomic::AtomicBool::new(false))
+    }
+
+    // This reservation belongs to the launcher. A restarted worker must not
+    // accidentally submit the live check again after an uncertain outcome.
+    fn reserve(&self, text: &str) -> Result<()> {
+        if let Self::Owner(_, sent) = self
+            && (text != owner::PROMPT || sent.swap(true, std::sync::atomic::Ordering::AcqRel))
+        {
+            return Err(HarnessError::Unsupported);
+        }
+        Ok(())
+    }
+
     fn model(&self) -> &str {
         match self {
             Self::Offline => "gpt-5.4",
-            Self::Owner(model) => &model.0,
+            Self::Owner(model, _) => &model.0,
         }
     }
 
     fn ephemeral(&self) -> bool {
-        matches!(self, Self::Owner(_))
+        matches!(self, Self::Owner(..))
     }
 }
 
 fn check_account(frame: &str, id: i64, expected: &AccountMode) -> Result<()> {
     match (expected, account::status(frame, id)?) {
         (AccountMode::Offline, account::Status::NotRequired)
-        | (AccountMode::Owner(_), account::Status::ChatGpt) => Ok(()),
+        | (AccountMode::Owner(..), account::Status::ChatGpt) => Ok(()),
         (_, account::Status::SignedOut) => Err(HarnessError::SignInRequired),
         _ => Err(invalid()),
     }
@@ -100,6 +116,8 @@ struct Thread {
 
 #[derive(Default)]
 struct Routes {
+    // Owner checks admit only one session and retire on its close.
+    owner_skill: Option<String>,
     threads: HashMap<String, Thread>,
     events: VecDeque<HarnessEvent>,
     commands: commands::Reviews,
@@ -427,6 +445,9 @@ impl Profile {
             // Preserve the CLI's vendor instructions. Never install fixture tools.
             let mut params = self.settings(true);
             params["modelProvider"] = json!("openai");
+            if let Some(skill) = &self.routes.owner_skill {
+                params["developerInstructions"] = json!(skill);
+            }
             params["selectedCapabilityRoots"] = json!([]);
             return self.bind_new(id, params).await;
         }

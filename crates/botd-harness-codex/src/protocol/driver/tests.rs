@@ -167,7 +167,7 @@ fn live_account_mode_refuses_offline_and_api_key_backends() {
             check_account(
                 &reply.to_string(),
                 2,
-                &AccountMode::Owner(ModelId("chosen".into()))
+                &AccountMode::owner(ModelId("chosen".into()))
             )
             .is_err()
         );
@@ -177,7 +177,7 @@ fn live_account_mode_refuses_offline_and_api_key_backends() {
         check_account(
             &reply.to_string(),
             2,
-            &AccountMode::Owner(ModelId("chosen".into()))
+            &AccountMode::owner(ModelId("chosen".into()))
         )
         .is_ok()
     );
