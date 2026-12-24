@@ -26,8 +26,10 @@ export default defineConfig({
   content: { root: "../docs" },
   github: { owner: "odonckers", repo: "botd", branch: "main", dir: "docs" },
   theme: {
-    accent: { light: "#0b5cad", dark: "#5fafff" },
-    background: { light: "#ffffff", dark: "#0a0a0a" },
+    mode: "dark",
+    toggle: false,
+    accent: { light: "#0b5cad", dark: "#ff6577" },
+    background: { light: "#ffffff", dark: "#09090b" },
     radius: "md",
     fonts: { display: inter, body: inter, mono: jetbrainsMono },
   },

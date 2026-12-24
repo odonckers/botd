@@ -91,80 +91,52 @@ body {
   outline-offset: 2px;
 }
 
-/* Keep the service mark monochrome. Reserve Blood red for actions on the landing page. */
-.botd-home {
-  --pulse: #dc1f3a;
-  --blume-accent: var(--pulse);
-  font-size: 1rem;
-  max-inline-size: 64rem;
-  margin-inline: auto;
+/* Hudson Highlands uses the original display and terminal fonts. */
+@font-face {
+  font-family: "DM Mono";
+  src: url("/highlands/DMMono-Regular.ttf") format("truetype");
+  font-display: swap;
 }
-:root[data-theme='dark'] .botd-home {
-  --pulse: #ff6577;
-}
-.botd-home .botd-hero {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2rem;
-  padding-block: clamp(2rem, 5vw, 4rem);
-}
-.botd-home .botd-mark {
-  order: 1;
-  flex: none;
-  inline-size: clamp(9rem, 20vw, 15rem);
-  block-size: auto;
-  color: var(--botd-ink);
-  margin: 0;
-}
-.botd-home .botd-intro > p:first-child {
-  color: var(--pulse);
-  font: 550 .875rem/1.5 var(--blume-font-mono);
-  margin: 0 0 1rem;
-}
-.botd-home .botd-intro strong {
-  color: var(--botd-ink);
-}
-.botd-home h1 {
-  font-size: clamp(2rem, 4.3vw, 3.9rem);
-  line-height: 1.06;
-  letter-spacing: -.045em;
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("/highlands/BarlowCondensed-Bold.ttf") format("truetype");
   font-weight: 700;
-  margin: 0;
-  color: var(--botd-ink);
+  font-display: swap;
+}
+:root[data-theme='dark'] {
+  --blume-background: #09090b;
+  --blume-foreground: #f5f2ee;
+  --blume-muted-foreground: #bdaeb5;
+  --blume-border: #33272c;
+  --blume-accent: #ff6577;
+  --blume-font-mono: "DM Mono", monospace;
+  --blume-font-display: "Barlow Condensed", sans-serif;
+}
+body:has(.highlands) [data-blume-header] {
+  display: none;
+}
+#blume-content:has(.highlands) {
+  padding: 0;
+  min-width: 0;
+}
+.botd-home {
+  width: min(88%, 1496px);
+  margin: 0 auto;
+  padding-block: 2rem;
+  font: 1rem/1.65 "DM Mono", monospace;
 }
 .botd-home p {
   margin: .75rem 0 0;
-  line-height: 1.6;
+  max-width: 54ch;
   text-wrap: pretty;
 }
-.botd-home .botd-intro h1 + p {
-  max-inline-size: 50ch;
-  font-size: clamp(1.05rem, 1.4vw, 1.2rem);
-  margin-block: 1.25rem 1.75rem;
-  color: var(--blume-muted-foreground);
+.botd-home h2, article h1, article h2 {
+  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 700;
 }
-.botd-home .botd-intro p:last-child {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .75rem;
-}
-.botd-home .botd-intro p:last-child a:not([class]) {
-  color: var(--blume-foreground);
-  font-size: .975rem;
-  font-weight: 600;
-  padding: .65rem 1.2rem;
-  border: 1px solid var(--blume-border);
-  border-radius: var(--blume-radius);
-  text-decoration: none;
-}
-.botd-home .botd-intro p:last-child a:first-child {
-  background: #dc1f3a;
-  color: white;
-  border-color: transparent;
-}
-.botd-home .botd-intro p:last-child a:hover {
-  text-decoration: underline;
+.botd-home h2 {
+  font-size: 2rem;
+  color: #f7eee7;
 }
 .botd-home :is(.botd-paths, .botd-direction, .botd-more) {
   padding-block: 2rem;
@@ -187,7 +159,7 @@ body {
   margin: 0;
   padding: 0;
   border: none;
-  font-size: 1.375rem;
+
   letter-spacing: -.025em;
 }
 .botd-home .botd-direction p {
@@ -197,7 +169,7 @@ body {
   font-size: .9375rem;
 }
 .botd-home .botd-more h2 {
-  font-size: 1rem;
+  font-size: 1.5rem;
 }
 .botd-home .botd-more ul {
   margin: .75rem 0 0;
@@ -207,11 +179,6 @@ body {
 .botd-home .botd-more li {
   margin: .5rem 0 0;
   padding: 0;
-}
-@media (max-width: 23rem) {
-  .botd-home h1 {
-    font-size: 8.3vw;
-  }
 }
 @media (min-width: 46.01rem) {
   .botd-home .botd-more ul {
@@ -223,37 +190,14 @@ body {
   }
 }
 @media (max-width: 46rem) {
-  .botd-home .botd-hero {
-    flex-direction: column;
-    align-items: start;
-    gap: 1rem;
-    padding-block-start: .5rem;
-  }
-  .botd-home .botd-mark {
-    order: 0;
-    inline-size: 4rem;
-  }
   .botd-home :is(.botd-paths, .botd-more) {
     grid-template-columns: 1fr;
     gap: 2rem;
   }
-  .botd-home .botd-intro p:last-child a:not([class]) {
-    padding-inline: .9rem;
+  .botd-home {
+    font-size: .875rem;
   }
 }
-a[aria-label='botd'][href='/'] > span > svg {
-  color: var(--botd-ink);
-}
-
-/* Preserve the outlined lockup’s 201:66 aspect ratio. */
-a[aria-label='botd'][href='/'] > span:has(> svg) {
-  block-size: 2rem;
-}
-a[aria-label='botd'][href='/'] > span > svg {
-  block-size: 2rem;
-  inline-size: auto;
-}
-
 /* Quotes in these docs are notes (status, draft), so they read as a plain panel, not a quotation. */
 article blockquote {
   font-style: normal;
