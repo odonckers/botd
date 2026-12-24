@@ -1,4 +1,4 @@
-name: Offline Codex on macOS
+name: Offline Codex and peer checks on macOS
 
 on:
   pull_request:
@@ -7,6 +7,13 @@ on:
       - crates/botd-harness-codex/**
       - crates/botd/tests/codex_offline.rs
       - crates/botd-harness/**
+      - crates/botd-server/src/links.rs
+      - crates/botd-server/src/links/**
+      - crates/botd-server/tests/links*.rs
+      - crates/botd-server/tests/peer*.rs
+      - crates/botd-server/tests/peer_tls/**
+      - crates/botd-engine/src/peer.rs
+      - crates/botd-engine/src/peer/**
       - rust-toolchain.toml
       - Cargo.lock
   workflow_dispatch:
@@ -76,12 +83,12 @@ jobs:
             protocol::driver::tests::loopback --test-threads=1 \
             | tee "$RUNNER_TEMP/loopback.log"
           grep -E 'test result: ok\. (9|[1-9][0-9]+) passed; 0 failed;' "$RUNNER_TEMP/loopback.log"
-      - name: Verify a second client can deny and approve through the daemon
+      - name: Prepare PostgreSQL for the daemon and peer checks
         run: |
           # Use a fresh managed cluster with a short Unix socket path.
           test -z "${BOTD_TEST_DATABASE_URL+x}"
           TMPDIR="$(mktemp -d /private/tmp/botd.XXXXXX)"
-          export TMPDIR
+          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
           prefix="$(brew --prefix)"
           for version in 17 16 18; do
             bin="$prefix/opt/postgresql@$version/bin"
@@ -110,7 +117,18 @@ jobs:
             export PATH="$pg/install/bin:$PATH"
           fi
           postgres --version
+          dirname "$(command -v postgres)" >> "$GITHUB_PATH"
+      - name: Verify a second client can deny and approve through the daemon
+        run: |
           cargo test --locked -p botd --features offline-codex --test codex_offline -- \
             --ignored --exact second_client_answers_the_two_requests \
             | tee "$RUNNER_TEMP/daemon.log"
           grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/daemon.log"
+      - name: Check peer authentication, revocation, visibility and recovery
+        run: |
+          # Use disposable credentials, loopback and isolated test databases.
+          test -z "${BOTD_TEST_DATABASE_URL+x}"
+          cargo test --locked -p botd-server \
+            --test links --test links_process --test peer_enrollment \
+            --test peer_grants --test peer_tls --test peer_visibility \
+            -- --test-threads=1
