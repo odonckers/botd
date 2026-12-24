@@ -1,11 +1,11 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/lockup-dark.svg" />
-    <img src="./docs/brand/lockup-light.svg" height="64" alt="botd" />
-  </picture>
+  <img src="./site/public/highlands/botd-icon.png" width="128" height="128" alt="" /><br />
+  botd
 </h1>
 
-<p align="center">A self-hosted daemon for bots that keep working after you close the terminal.</p>
+<p align="center"><strong>One pulse across machines.</strong></p>
+
+botd is a self-hosted daemon for bots that keep working after you close the terminal.
 
 <a id="goals"></a>
 

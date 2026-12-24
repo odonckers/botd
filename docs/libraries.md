@@ -1,23 +1,24 @@
 ---
 title: Client libraries
-description: "Choose a client package for Rust, Swift, TypeScript, Go or Python, read a live botd snapshot and keep access scoped to one daemon."
+description: "Choose a client package for Blood, Rust, Swift, TypeScript, Go or Python, read a live botd snapshot and keep access scoped to one daemon."
 ---
 
 A client needs a running daemon. [Learn how a session and a thread differ](./concepts.md) before choosing an SDK. For a direct implementation start with [Write a front end](./protocols/front-end.md).
 
 ## Choose a client
 
-The table links to current source. For the released Rust daemon, use [`botd-client` v0.2.0](https://crates.io/crates/botd-client/0.2.0). The [Blood SDK and shared client](./architecture.md#repositories) are planned.
+The table links to current source. For the released Rust daemon, use [`botd-client` v0.2.0](https://crates.io/crates/botd-client/0.2.0). The [Blood preview](./ecosystem.md#clients) separates the Wire SDK from the shared thread client.
 
 | Language | Package and examples | Connection |
 | --- | --- | --- |
+| Blood | [`botlib` and `botlib.client`](https://github.com/odonckers/botlib/tree/main/blood) | Trusted bridge, source preview |
 | Rust | [`botd-client`](https://github.com/odonckers/botd/tree/main/crates/botd-client) | Local socket, bridge or paired TCP |
 | TypeScript | [`@botd/client`](https://github.com/odonckers/botlib/tree/main/typescript) | Socket or bridge |
 | Python | [`botd`](https://github.com/odonckers/botlib/tree/main/python) | Socket or bridge |
 | Go | [`github.com/odonckers/botlib/go`](https://github.com/odonckers/botlib/tree/main/go) | Socket or bridge |
 | Swift | [`BotdClient`](https://github.com/odonckers/botlib/tree/main/swift) | Explicit trusted socket on macOS or paired TLS on Apple platforms |
 
-The TypeScript name `@botd/client` identifies the source package. It is unavailable on the public npm registry. The four non-Rust clients live in [botlib](./architecture.md#botlib). Use the source tree and check its [schema revision](https://github.com/odonckers/botlib/blob/main/protocol/SOURCE) against the target server. A newer feature may be unavailable even when the wire version matches.
+The TypeScript name `@botd/client` identifies the source package. It is unavailable on the public npm registry. The Blood, TypeScript, Python, Go and Swift clients live in [botlib](./architecture.md#botlib). Use the source tree and check its [schema revision](https://github.com/odonckers/botlib/blob/main/protocol/SOURCE) against the target server. A newer feature may be unavailable even when the wire version matches.
 
 For the Go client, use the module path declared by your checkout. When
 updating from the previous repository, change imports from

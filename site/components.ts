@@ -3,6 +3,8 @@ import { defineComponents } from "blume";
 
 export default defineComponents({
   layout: {
+    Logo: "./components/Logo.astro",
+    PageHeader: "./components/Highlands.astro",
     PageFooter: "./components/MermaidFences.astro",
   },
 });

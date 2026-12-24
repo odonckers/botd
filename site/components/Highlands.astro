@@ -1,0 +1,481 @@
+---
+import Logo from "./Logo.astro";
+import Scene from "./Scene.astro";
+
+const scenes = {
+  "/ecosystem": ["botd", "The relay", "Radio dishes above the Hudson"],
+  "/clients": ["Pulse", "The console", "A terminal overlooking the river"],
+  "/server": ["Oxi", "The lookout", "A watchtower above the valley"],
+  "/harnesses": ["Heme", "The engine", "The drive inside the relay station"],
+  "/protocols/memory-server": ["memd", "The archive", "A record lights up in the archive"],
+  "/protocols": ["Wire", "The crossing", "Signals travelling across the river"],
+};
+const route = Astro.props.route;
+const scene = scenes[route];
+---
+{route === "/" && (
+  <botd-relay class="highlands">
+    <header>
+      <Logo home />
+      <nav aria-label="Product">
+        <button aria-pressed="true">botd</button>
+        <button aria-pressed="false">Pulse</button>
+        <button aria-pressed="false">Oxi</button>
+      </nav>
+    </header>
+    <section>
+      <div class="copy">
+        <h1>botd</h1>
+        <h2>One <mark>pulse</mark> across machines.</h2>
+        <p>Run agents on your own machines. Send a task to a worker and follow it home.</p>
+        <div class="controls">
+          <button id="run" aria-describedby="demo">Send a task<span aria-hidden="true">→</span></button>
+          <button id="pause">Pause</button>
+        </div>
+      </div>
+      <div class="stage">
+        <canvas width="720" height="394" role="img" aria-label="A signal passes between three radio dishes above the Hudson at night."></canvas>
+      </div>
+      <div class="tip">HUDSON HIGHLANDS &nbsp; / &nbsp; <span>01</span></div>
+    </section>
+    <footer>
+      <span id="route"><b>Mac</b><i></i>NAS<i></i>Linux</span>
+      <span id="status">Task sent from Mac</span>
+      <span><span id="demo">Demo</span> &nbsp; / &nbsp; <a href="/install">Install botd</a></span>
+    </footer>
+  </botd-relay>
+)}
+{scene && <Scene name={scene[0]} title={scene[1]} alt={scene[2]} />}
+
+<script>
+  import { relay } from "./relay.js";
+
+  // These actions only advance the illustration. The footer links open the guides.
+  const products = [
+    {
+      title: 'One <mark>pulse</mark> across machines.',
+      copy: 'Run agents on your own machines. Send a task to a worker and follow it home.',
+      action: 'Send a task', guide: 'Install botd', url: '/install',
+      stages: ['Task sent from Mac', 'Running on Linux', 'Returning result', 'Result received'],
+    },
+    {
+      title: 'Your bots in the <mark>terminal.</mark>',
+      copy: 'Try the Pulse source preview. Open a thread and review a request before a worker edits a file.',
+      action: 'Request an edit', guide: 'Try Pulse', url: '/clients#try-pulse',
+      stages: ['Edit requested', 'Waiting for approval'],
+    },
+    {
+      title: 'The same <mark>thread,</mark> in view.',
+      copy: 'The plan for Oxi on desktop and iOS is to pick up a thread from Pulse and review an edit.',
+      action: 'Approve once', guide: 'Oxi plans', url: '/ecosystem#clients',
+      stages: ['Approval sent', 'Applying edit', 'Returning result', 'Edit complete'],
+    }
+  ];
+
+  class Relay extends HTMLElement {
+    cleanup?: () => void;
+
+    connectedCallback() {
+      const frame = relay(this.querySelector("canvas"));
+      const tabs = [...this.querySelectorAll("nav button")];
+      const motion = matchMedia("(prefers-reduced-motion: reduce)");
+      const pause = this.querySelector<HTMLButtonElement>("#pause")!;
+      const run = this.querySelector<HTMLButtonElement>("#run")!;
+      const status = this.querySelector("#status")!;
+      const guide = this.querySelector("footer a")!;
+      let mode = 0, playing = !motion.matches, elapsed = 200, last = performance.now(), request = 0;
+
+      let awaitingApproval = false;
+      let lid = 0;
+      const draw = () => {
+        const t = (elapsed % 8000) / 8000;
+        frame(t, mode);
+        // One 240 ms blink at the handoff. Pausing always restores the original mark.
+        const distance = Math.abs(elapsed % 8000 - 3160);
+        const rows = !playing || motion.matches || distance >= 120 ? 0 : distance < 60 ? 2 : 1;
+        if (rows !== lid) {
+          this.style.setProperty("--relay-lid", rows + "px");
+          lid = rows;
+        }
+        const stage = t < .38 ? 0 : t < .58 ? 1 : t < .96 ? 2 : 3;
+        const next = awaitingApproval ? "Waiting for approval" : products[mode].stages[stage];
+        if (status.textContent !== next) status.textContent = next;
+      };
+
+      function tick(now: number) {
+        elapsed += Math.min(60, now - last);
+        last = now;
+        if (mode === 2 && elapsed >= 7900) {
+          elapsed = 7900;
+          play(false);
+          return;
+        }
+        if (mode === 1 && elapsed >= 4400) {
+          elapsed = 4400;
+          play(false);
+          return;
+        }
+        draw();
+        request = requestAnimationFrame(tick);
+      }
+
+      function play(value: boolean) {
+        cancelAnimationFrame(request);
+        playing = value;
+        pause.textContent = playing ? "Pause" : "Play";
+        pause.classList.toggle("stopped", !playing);
+        draw();
+        last = performance.now();
+        if (playing) request = requestAnimationFrame(tick);
+      }
+
+      tabs.forEach((tab, i) => {
+        tab.onclick = () => {
+          mode = i;
+          const product = products[i];
+          tabs.forEach((button, j) => button.setAttribute("aria-pressed", String(i === j)));
+          this.querySelector("h1")!.textContent = tab.textContent;
+          this.querySelector("h2")!.innerHTML = product.title;
+          this.querySelector("p")!.textContent = product.copy;
+          this.querySelector(".tip span")!.textContent = "0" + (i + 1);
+          run.firstChild!.textContent = product.action;
+          guide.textContent = product.guide;
+          guide.setAttribute("href", product.url);
+          awaitingApproval = i === 2;
+          pause.hidden = awaitingApproval;
+          if (awaitingApproval) {
+            elapsed = 4400;
+            play(false);
+            return;
+          }
+          elapsed = playing ? 200 : i === 1 ? 3900 : 7900;
+          draw();
+        };
+      });
+      pause.onclick = () => {
+        if (awaitingApproval) return;
+        if ((mode === 1 && elapsed >= 4400) || (mode === 2 && elapsed >= 7900)) elapsed = 0;
+        play(!playing);
+      };
+      run.onclick = () => {
+        if (mode === 2) {
+          awaitingApproval = false;
+          pause.hidden = false;
+          elapsed = motion.matches ? 7900 : 0;
+          play(!motion.matches);
+          return;
+        }
+        if (motion.matches && !playing) {
+          elapsed = elapsed < 3000 ? 3900 : mode === 1 ? 300 : elapsed < 5500 ? 7900 : 300;
+          draw();
+        } else {
+          elapsed = 0;
+          play(true);
+        }
+      };
+      const reduce = () => { if (motion.matches) play(false); };
+      motion.addEventListener("change", reduce);
+      this.cleanup = () => {
+        cancelAnimationFrame(request);
+        motion.removeEventListener("change", reduce);
+      };
+      if (!playing) elapsed = 7900;
+      play(playing);
+    }
+
+    disconnectedCallback() { this.cleanup?.(); }
+  }
+  customElements.define("botd-relay", Relay);
+</script>
+
+<style>
+.highlands {
+  margin: 0;
+  background: #09090b;
+  color: #f5f2ee;
+  font:
+    16px "DM Mono",
+    monospace;
+  --hot: #ff415a;
+  --ink: #dc1f3a;
+}
+button {
+  font: inherit;
+  line-height: normal;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+button:focus-visible {
+  outline: 2px solid #ff8192;
+  outline-offset: 6px;
+}
+.highlands {
+  margin: auto;
+  width: min(100%, 1700px);
+  position: relative;
+  isolation: isolate;
+}
+header,
+footer,
+nav,
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+header {
+  height: 84px;
+  position: absolute;
+  top: 0;
+  left: 6%;
+  right: 6%;
+  z-index: 5;
+}
+nav {
+  gap: 32px;
+}
+nav button {
+  font-size: 16px;
+  padding: 7px 0;
+  border-bottom: 2px solid transparent;
+  color: #b3aaaf;
+}
+nav button[aria-pressed="true"],
+nav button:hover {
+  color: #fff;
+  border-color: var(--hot);
+}
+.stage {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+}
+.stage:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, #09090b 0%, #09090bf7 21%, #09090bd6 30%, transparent 48%),
+    linear-gradient(0deg, #09090b 0%, transparent 15%);
+}
+canvas {
+  height: 100%;
+  width: 100%;
+  image-rendering: pixelated;
+}
+section {
+  height: clamp(620px, 54.72vw, 930px);
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 5% 6% 1%;
+}
+.copy {
+  width: 44%;
+  margin-bottom: 4%;
+}
+p {
+  min-height: 5.1em;
+}
+h1 {
+  font: 700 clamp(92px, 10vw, 165px)/0.93 "Barlow Condensed";
+  letter-spacing: -0.045em;
+  color: var(--hot);
+  margin: 0 0 24px;
+}
+h2 {
+  font: normal clamp(18px, 1.57vw, 27px)/1.6 "DM Mono";
+  margin: 0 0 18px;
+  letter-spacing: -0.05em;
+}
+h2 :global(mark) {
+  color: #09090b;
+  background: var(--hot);
+  padding: 0px 6px 1px;
+  white-space: nowrap;
+  clip-path: polygon(0 5%, 96% 0, 100% 5%, 99% 95%, 1% 100%);
+}
+p {
+  line-height: 1.7;
+  color: #c7bbc0;
+  margin: 0;
+  max-width: 24em;
+  font-size: clamp(15px, 1.22vw, 20px);
+}
+.controls {
+  gap: 26px;
+  margin-top: 36px;
+  justify-content: flex-start;
+}
+#run {
+  background: #f7eee7;
+  color: #130b0d;
+  padding: 13px 20px;
+  font-size: 15px;
+}
+#run:hover {
+  background: var(--hot);
+}
+#run span {
+  margin-left: 12px;
+}
+#pause[hidden] { display: none; }
+#pause {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  color: #ddd1d1;
+  font-size: 14px;
+  padding: 10px 0;
+}
+footer {
+  border-top: 1px solid #33272c;
+  margin: 0 6%;
+  height: 85px;
+  gap: 24px;
+  font-size: 14px;
+  color: #bdaeb5;
+}
+#route {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+#status {
+  color: #ff6577;
+}
+.tip {
+  letter-spacing: 0.08em;
+  font-size: 11px;
+  color: #bdaeb5;
+  position: absolute;
+  right: 6%;
+  bottom: 4%;
+}
+i {
+  height: 2px;
+  width: 18px;
+  background: #8b2334;
+  display: inline-block;
+}
+footer b {
+  font-weight: 400;
+  color: #f9f4ee;
+}
+#pause:hover {
+  color: white;
+}
+@media (max-width: 1000px) {
+  .copy {
+    width: 48%;
+  }
+  .stage {
+    left: -16%;
+    right: 0;
+  }
+  .stage:after {
+    background:
+      linear-gradient(90deg, #09090b 16%, #09090bd1 41%, transparent 61%),
+      linear-gradient(0deg, #09090b, transparent 15%);
+  }
+  footer {
+    font-size: 12px;
+  }
+}
+@media (max-width: 760px) {
+  header {
+    height: 64px;
+  }
+  nav {
+    gap: 16px;
+  }
+  nav button {
+    font-size: 14px;
+  }
+  section {
+    display: block;
+    padding: 96px 6% 0;
+    height: auto;
+  }
+  .copy {
+    width: 100%;
+    margin: 0;
+  }
+  h1 {
+    font-size: 85px;
+    margin-bottom: 15px;
+  }
+  h2 {
+    font-size: clamp(15px, 4.5vw, 21px);
+    margin-bottom: 10px;
+  }
+  p {
+    font-size: 14px;
+    max-width: 28em;
+    min-height: 4.9em;
+  }
+  .stage {
+    position: relative;
+    left: 0;
+    right: 0;
+    width: calc(100% / 0.88);
+    margin: -6vw 0 0 -6.82%;
+    height: 83vw;
+  }
+  .stage:after {
+    background: linear-gradient(0deg, #09090b, transparent 14%, transparent 80%, #09090b);
+  }
+  canvas {
+    position: absolute;
+    right: -4%;
+    width: 182%;
+    height: 100%;
+  }
+  .controls {
+    margin: 16px 0 0;
+    gap: 18px;
+  }
+  footer {
+    flex-direction: column;
+    justify-content: center;
+    align-items: start;
+    gap: 9px;
+    height: 78px;
+  }
+  .tip {
+    font-size: 10px;
+    bottom: 12px;
+  }
+  #run {
+    font-size: 14px;
+    padding: 10px 13px;
+  }
+  #route {
+    gap: 10px;
+  }
+}
+.highlands { display:block; min-height:100svh; }
+footer a { color:#ff6577; text-decoration:underline; text-underline-offset:.25em; }
+#pause::before {
+  content:"";
+  width: .6em;
+  height: .9em;
+  border-inline: .18em solid currentColor;
+}
+#pause.stopped::before {
+  border: .45em solid transparent;
+  border-left: .65em solid currentColor;
+  width: 0;
+  height: 0;
+}
+@media (max-width: 370px) {
+  nav { gap: 10px; }
+  .controls { gap: 12px; }
+  #run { padding-inline: 9px; }
+  .stage { margin-top: 0; }
+}
+</style>

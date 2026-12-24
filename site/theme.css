@@ -91,95 +91,115 @@ body {
   outline-offset: 2px;
 }
 
-/* The home page. */
-.botd-hero {
-  display: grid;
-  justify-items: center;
-  gap: 1.25rem;
-  max-inline-size: 42rem;
-  margin-inline: auto;
-  padding-block: 4rem 2.5rem;
-  text-align: center;
+/* Hudson Highlands uses the original display and terminal fonts. */
+@font-face {
+  font-family: "DM Mono";
+  src: url("/highlands/DMMono-Regular.ttf") format("truetype");
+  font-display: swap;
 }
-.botd-hero h1 {
-  margin: 0;
-  font-size: clamp(2.75rem, 7vw, 4.5rem);
-  line-height: 1;
-  text-wrap: balance;
-  overflow-wrap: break-word;
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("/highlands/BarlowCondensed-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+:root[data-theme='dark'] {
+  --blume-background: #09090b;
+  --blume-foreground: #f5f2ee;
+  --blume-muted-foreground: #bdaeb5;
+  --blume-border: #33272c;
+  --blume-accent: #ff6577;
+  --blume-font-mono: "DM Mono", monospace;
+  --blume-font-display: "Barlow Condensed", sans-serif;
+}
+body:has(.highlands) [data-blume-header] {
+  display: none;
+}
+#blume-content:has(.highlands) {
+  padding: 0;
   min-width: 0;
 }
-.botd-hero > p:first-of-type {
-  margin: 0;
-  font-size: 1.2rem;
-  line-height: 1.6;
-  color: var(--blume-muted-foreground);
-  text-wrap: balance;
+.botd-home {
+  width: min(88%, 1496px);
+  margin: 0 auto;
+  padding-block: 2rem;
+  font: 1rem/1.65 "DM Mono", monospace;
 }
-.botd-hero > p:last-of-type {
+.botd-home p {
+  margin: .75rem 0 0;
+  max-width: 54ch;
+  text-wrap: pretty;
+}
+.botd-home h2, article h1, article h2 {
+  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 700;
+}
+.botd-home h2 {
+  font-size: 2rem;
+  color: #f7eee7;
+}
+.botd-home :is(.botd-paths, .botd-direction, .botd-more) {
+  padding-block: 2rem;
+  border-block-start: 1px solid var(--blume-border);
+}
+.botd-home :is(.botd-paths, .botd-more) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3rem;
+}
+.botd-home .botd-paths > div {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 0.5rem 1.5rem;
-  margin: 0.5rem 0 0;
+  flex-direction: column;
 }
-.botd-hero > p:last-of-type a {
-  color: var(--blume-foreground);
-  font-weight: 600;
-  text-decoration: none;
+.botd-home .botd-paths p:last-child {
+  margin-block-start: auto;
+  padding-block-start: 1rem;
 }
-.botd-hero > p:last-of-type a:hover {
-  text-decoration: underline;
-}
-.botd-hero > p:last-of-type a:first-child {
-  padding: 0.7rem 1.4rem;
-  border-radius: var(--blume-radius);
-  background: var(--blume-action);
-  color: var(--blume-action-foreground);
-  transition: opacity 120ms ease-out, transform 120ms ease-out;
-}
-.botd-hero > p:last-of-type a:first-child:hover {
-  opacity: 0.88;
-  text-decoration: none;
-}
-.botd-hero > p:last-of-type a:first-child:active {
-  transform: translateY(1px);
-}
-.botd-hero ~ :is(p, blockquote, ul, ol, h2, h3, pre, div) {
-  max-inline-size: 42rem;
-  margin-inline: auto;
-}
+.botd-home h2 {
+  margin: 0;
+  padding: 0;
+  border: none;
 
-/* The mark and wordmark follow the page theme, including manual changes. */
-.botd-mark,
-.botd-hero h1,
-a[aria-label='botd'][href='/'] > span > svg {
-  color: var(--botd-ink);
+  letter-spacing: -.025em;
 }
-.botd-mark {
-  inline-size: min(9rem, 40vw);
-  block-size: auto;
+.botd-home .botd-direction p {
+  max-inline-size: 68ch;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .botd-hero > p:last-of-type a:first-child {
-    transition: none;
+.botd-home .botd-more {
+  font-size: .9375rem;
+}
+.botd-home .botd-more h2 {
+  font-size: 1.5rem;
+}
+.botd-home .botd-more ul {
+  margin: .75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.botd-home .botd-more li {
+  margin: .5rem 0 0;
+  padding: 0;
+}
+@media (min-width: 46.01rem) {
+  .botd-home .botd-more ul {
+    columns: 2;
+  }
+  .botd-home .botd-more li {
+    margin: 0 0 .5rem;
+    break-inside: avoid;
   }
 }
-
-/* Preserve the outlined lockup’s 201:66 aspect ratio. */
-a[aria-label='botd'][href='/'] > span:has(> svg) {
-  block-size: 2rem;
+@media (max-width: 46rem) {
+  .botd-home :is(.botd-paths, .botd-more) {
+    grid-template-columns: 1fr;
+    gap: 2rem;
+  }
+  .botd-home {
+    font-size: .875rem;
+  }
 }
-a[aria-label='botd'][href='/'] > span > svg {
-  block-size: 2rem;
-  inline-size: auto;
-}
-
 /* Quotes in these docs are notes (status, draft), so they read as a plain panel, not a quotation. */
-article blockquote,
-.botd-hero ~ blockquote {
+article blockquote {
   font-style: normal;
   quotes: none;
   border: 1px solid color-mix(in srgb, var(--botd-yellow) 45%, transparent);
@@ -188,18 +208,15 @@ article blockquote,
   padding: 0.75rem 1rem;
   color: var(--blume-foreground);
 }
-article blockquote :is(p, strong, em),
-.botd-hero ~ blockquote :is(p, strong, em) {
+article blockquote :is(p, strong, em) {
   font-style: normal;
 }
 article blockquote p::before,
-article blockquote p::after,
-.botd-hero ~ blockquote p::before,
-.botd-hero ~ blockquote p::after {
+article blockquote p::after {
   content: none;
 }
 
-/* Links in the text are blue, the one color the page uses for "you can go here". */
+/* Body links use the local accent. */
 article :is(p, li, td) a:not([class]) {
   color: var(--blume-accent);
   text-decoration-color: color-mix(in srgb, var(--blume-accent) 40%, transparent);

@@ -1,15 +1,36 @@
 ---
 title: Use clients
-description: "Open a local or remote conversation with botui, review tool output and decisions, or reach a local botd server from Raycast."
+description: "Try the Pulse terminal preview from source, open a conversation with botui, review a request or reach a local daemon from Raycast."
 ---
 
 The daemon runs tasks. Clients display them and send your decisions. On the same machine, use the daemon's local socket. For another machine, [pair a device or configure a bridge](./server.md#remote-access). A network route alone grants no access.
 
 Using **v0.2.0**? Run `bot` for its bundled terminal UI or `bot --help` for the CLI. The examples below are for current source.
 
+## Try Pulse
+
+Pulse is an opt-in Blood terminal preview. Try the offline fixture first. It shows sample messages and keeps your answers on this machine. You need Linux, Git, [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and Clang 19.
+
+```sh
+git clone https://github.com/odonckers/pulse.git
+cd pulse
+git switch --detach 9192484e10b50388a19985d01636be475733c848
+cd blood
+blood pkg fetch
+blood check
+blood build -o ./pulse
+./pulse --fixture
+```
+
+Look for **FIXTURE**. Press **Tab** to review the file request, **D** to select denial and **Enter** to confirm. Press **Ctrl-Q** to quit.
+
+For a live trial, use a disposable [source build](./install.md#build-from-source) with synthetic data and its matching `botd` on your `PATH`. Run [`botd bots`](./commands.md#botd-bots). If `chief` is missing, check the daemon’s [model setup](./setup.md#connect-a-model) before continuing.
+
+Once `chief` appears, run `./pulse attach chief` from the same directory. Live requests use numbered options. Follow the [Pulse guide](https://github.com/odonckers/pulse/blob/9192484e10b50388a19985d01636be475733c848/blood/README.md) for access, reconnects and uncertain outcomes. Keep [botui](#botui) installed to switch back.
+
 ## botui
 
-The [Pulse repository](https://github.com/odonckers/pulse) still builds `botui` from the Rust package `botd-tui`. The `pulse` command is planned. With [botd installed](./install.md#build-from-source) and the pinned Rust toolchain available, install the standalone terminal client from source.
+The [Pulse repository](https://github.com/odonckers/pulse) builds the Rust terminal client `botui` from the package `botd-tui`. With [botd installed](./install.md#build-from-source) and the pinned Rust toolchain available, install the standalone terminal client from source.
 
 ```sh
 cargo install --locked --git https://github.com/odonckers/pulse botd-tui
@@ -86,7 +107,7 @@ The [Raycast extension source](https://github.com/odonckers/raybot) offers **Ses
 
 ## Oxi
 
-See [Oxi](./architecture.md#oxi) for the current desktop and iOS clients. For a device connecting to a server, read [how pairing works](./specs/wire/tcp.md#pairing).
+See [Oxi](./architecture.md#oxi) for the existing desktop and iOS clients and the [ecosystem guide](./ecosystem.md#clients) for the planned Blood apps. For a device connecting to a server, read [how pairing works](./specs/wire/tcp.md#pairing).
 
 ## Command line
 

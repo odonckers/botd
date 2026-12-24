@@ -1,0 +1,45 @@
+---
+const { name, title, alt } = Astro.props;
+---
+<highlands-scene>
+  <img src={`/highlands/${name}.png`} alt={alt} width="832" height="488" />
+  <span>{name} / {title}</span>
+  <button hidden data-motion={`/highlands/${name}.gif`}>Play</button>
+</highlands-scene>
+<script>
+  // The static first frame costs much less than the GIF. Load motion only on request.
+  class Scene extends HTMLElement {
+    connectedCallback() {
+      const image = this.querySelector("img")!;
+      const poster = image.src;
+      const button = this.querySelector("button")!;
+      button.hidden = false;
+      button.onclick = () => {
+        const play = image.src === poster;
+        image.src = play ? button.dataset.motion! : poster;
+        button.textContent = play ? "Stop" : "Play";
+      };
+    }
+  }
+  customElements.define("highlands-scene", Scene);
+</script>
+<style>
+  highlands-scene {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: .4rem;
+    margin-block: 1rem;
+    font: .875rem/1.4 "DM Mono", monospace;
+    color: #ff6577;
+  }
+  img {
+    grid-column: 1/-1;
+    width: 100%;
+    height: auto;
+    max-height: 17rem;
+    object-fit: cover;
+    image-rendering: pixelated;
+  }
+  button { color: #f7eee7; cursor: pointer; padding: .5rem; }
+</style>
