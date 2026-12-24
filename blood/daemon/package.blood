@@ -3,9 +3,12 @@ Package {
   entry: "daemon.main"
   toolchain: "0.0.22"
   ffi: .Some { value: Ffi { symbols: ["gethostname"] } }
+  grants: [Grant { via: ["botd_cli", "botlib"], allow_ffi: true }]
   deps: [
+    Dep { name: "botd_cli", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "c97e0cb9a2f9d75db602a6caf9ae9954710a6537", path: "blood/cli" }, allow_ffi: true, caps: [.Stdio,.Env] },
+    Dep { name: "acp", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "9679ade2cf26e28317828e4dfb4eb86761ef460e", path: "blood/acp" }, caps: [.Process,.Clock] },
     Dep { name: "botd_store", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "637ce5c19d2b8d156d00114a9a3625bf673864f6", path: "blood/store" }, allow_ffi: true },
-    Dep { name: "auth", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "1dae126724f9f6af4c6f99ab6f613a85c95716f8", path: "blood/auth" }, caps: [.Fs, .Env], allow_ffi: true },
-    Dep { name: "engine", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "44dd749764d3fe6d08ffb5d05667181dd5fefd38", path: "blood/engine" } }
+    Dep { name: "auth", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "f7a49b5f2921de8549a9d5bd4ab613fb97081abe", path: "blood/auth" }, caps: [.Fs, .Env], allow_ffi: true },
+    Dep { name: "engine", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "9cbe5f9f2fabab13f33b2648c4f8094edd4768ba", path: "blood/engine" } }
   ]
 }

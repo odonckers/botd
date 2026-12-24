@@ -1,13 +1,33 @@
 Lock {
   deps: [
     LockedDep {
+      name: "acp"
+      url: "https://github.com/odonckers/botd.git"
+      version: "0.1.0"
+      commit: "9679ade2cf26e28317828e4dfb4eb86761ef460e"
+      hash: "blake3:cd1efbf3c215478fd82fc1105b9ca2a06c3a327e6302eb79f8c469f3ab2111ff"
+      path: "blood/acp"
+      caps: [.Clock, .Process]
+    }
+    LockedDep {
       name: "auth"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "1dae126724f9f6af4c6f99ab6f613a85c95716f8"
-      hash: "blake3:5e772334de3a9f0d043f119299e78560a32cd2493869370a037f648ef87c033f"
+      commit: "f7a49b5f2921de8549a9d5bd4ab613fb97081abe"
+      hash: "blake3:297302a18185aa78029112979a5d26ac83b3725aff93f6a192c3d057dc6348cb"
       path: "blood/auth"
       caps: [.Env, .Fs]
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "botd_cli"
+      url: "https://github.com/odonckers/botd.git"
+      version: "0.1.0"
+      commit: "c97e0cb9a2f9d75db602a6caf9ae9954710a6537"
+      hash: "blake3:9fcf5a33ff9d6092fe817e8712bd1e4a02b1ca648ac4af826940254f51899b04"
+      path: "blood/cli"
+      deps: ["botlib"]
+      caps: [.Env, .Stdio]
       allow_ffi: true
     }
     LockedDep {
@@ -20,11 +40,20 @@ Lock {
       allow_ffi: true
     }
     LockedDep {
+      name: "botlib"
+      url: "https://github.com/odonckers/botlib.git"
+      version: "0.1.0"
+      commit: "5b728f38171bedb7a7a38d5408e177248924e066"
+      hash: "blake3:f2855b8e174aeb7569b012ca75fafdd751cdbbc67dd8c9b03a0ae0cb8a04c980"
+      path: "blood"
+      allow_ffi: true
+    }
+    LockedDep {
       name: "engine"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "44dd749764d3fe6d08ffb5d05667181dd5fefd38"
-      hash: "blake3:7141aa701d7d0407f5e31e45b69639d6641f7874e4dab24dcaac3647527399e1"
+      commit: "9cbe5f9f2fabab13f33b2648c4f8094edd4768ba"
+      hash: "blake3:f13338d20d095e00f42d0b487f89ad91dcb2c470ae3e1a4ae9f44f9b64fec6b8"
       path: "blood/engine"
     }
   ]

@@ -34,11 +34,15 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
 }
 
 fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State)
-        needs { std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg } fails { Invalid, std.os.Errno } {
+        needs { std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg } fails { Invalid, std.os.Errno } {
+    let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else { fail Invalid {} }
+    defer { let _ = try signals.close() }
     let clients: Vec<Client> = []
     defer close_clients(clients)
     while true {
-        let timeout: i32 = if clients.is_empty() { 1000 } else { 10 }
+        let .Ok(signal) = try std.sys.Signals.try_recv(signals) else { fail Invalid {} }
+        if signal.is_some() { return }
+        let timeout: i32 = if clients.is_empty() { 100 } else { 10 }
         if std.os.term_poll(listener.borrow().raw_fd(), std.os.POLLIN, timeout) > 0 {
             let fd = std.os.unix_accept(listener)?
             let raw = std.os.into_raw(move fd)

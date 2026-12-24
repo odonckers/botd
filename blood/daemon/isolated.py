@@ -1,7 +1,7 @@
 """Run the synthetic Wire fixture with a known PID 1 ancestry boundary."""
 import os
 from pathlib import Path
-import subprocess
+import select
 import sys
 import time
 
@@ -13,7 +13,7 @@ def main():
     if child:
         os.close(write)
         os.waitpid(child, 0)
-        result = os.read(read, 1)
+        result = os.read(read, 1) if select.select([read], [], [], 180)[0] else b""
         os.close(read)
         return 0 if result == b"+" else 1
     os.close(read)
@@ -28,11 +28,9 @@ def main():
     os.setsid()
     # Only the temporary cluster and its private synthetic peers run here.
     # In particular, no external database URL or operator home is inherited.
-    result = subprocess.run([sys.executable, "live.py", schema],
-                            env={"PATH": os.environ["PATH"]}, timeout=150)
-    if result.returncode == 0:
-        os.write(write, b"+")
-    os._exit(result.returncode)
+    os.set_inheritable(write, True)
+    os.execve(sys.executable, [sys.executable, "live.py", str(schema), str(write)],
+              {"PATH": os.environ["PATH"]})
 
 
 if __name__ == "__main__":

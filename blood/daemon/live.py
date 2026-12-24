@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import struct
 import subprocess
@@ -86,12 +87,13 @@ def start(env, path):
 
 def stop(proc):
     proc.terminate()
-    proc.wait(timeout=5)
+    assert proc.wait(timeout=5) == 0
 
 
 def exercise(home, db):
-    env = dict(HOME=str(home), USER="tester", BOTD_DATABASE_URL=db)
-    path = home / ".local/state/botd/run/server.sock"
+    env = dict(HOME=str(home), USER="tester", XDG_STATE_HOME=str(home / "s"),
+               XDG_RUNTIME_DIR=str(home / "r"), BOTD_DATABASE_URL=db)
+    path = home / "r/botd/server.sock"
     proc = start(env, path)
     try:
         assert path.stat().st_mode & 0o777 == 0o600
@@ -100,6 +102,15 @@ def exercise(home, db):
                        env=dict(env, BOTD_AGENT="1"), check=True, timeout=6)
         # Positive controls before attributing pre-hello failures to parsing.
         subprocess.run([BIN, "status"], env=env, check=True, timeout=6)
+        with subprocess.Popen([BIN, "bridge"], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as bridge:
+            bridge.stdin.write(packet(HELLO))
+            bridge.stdin.flush()
+            assert select.select([bridge.stdout], [], [], 5)[0]
+            size, = struct.unpack(">I", bridge.stdout.read(4))
+            assert json.loads(bridge.stdout.read(size))["role"] == "operator"
+            bridge.stdin.close()
+            assert bridge.wait(timeout=5) == 0
         check = Client(path)
         check.hello()
         check.close()
@@ -169,6 +180,7 @@ def exercise(home, db):
             client.close()
     finally:
         stop(proc)
+    assert not path.exists()
     proc = start(env, path)
     try:
         client = Client(path)
@@ -216,3 +228,5 @@ if __name__ == "__main__":
     else:
         qualify(sys.argv[1])
         print("Wire live checks passed")
+        if len(sys.argv) == 3:
+            os.write(int(sys.argv[2]), b"+")
