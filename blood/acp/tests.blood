@@ -1,0 +1,15 @@
+namespace acp
+
+test "a live worker preserves the request id" {
+  provide { std.sys.Host } {
+    let worker = open("/bin/cat", Vec.new<str>(), ".")?
+    defer worker.close()
+    worker.send("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}")?
+    let reply = ""
+    for i in 0..100 {
+      reply = worker.poll()? ?? ""
+      if reply != "" { break }
+    }
+    assert reply.contains("\"id\":7")
+  }
+}
