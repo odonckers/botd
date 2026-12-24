@@ -44,6 +44,8 @@ jobs:
       - name: Check the scoped memory preview
         working-directory: blood/memory
         run: |
+          blood pkg fetch
+          git diff --exit-code HEAD -- package.lock
           blood pkg fetch --frozen
           blood check
           blood test --engine vm

@@ -31,7 +31,8 @@ python3 -B blood/memory/test_attachment.py "$PREVIEW" "$MEMD" "$BOTD_MEM" "$BOTD
 
 ## Interface
 
-Set `PREVIEW` to a private absolute output path. Build with `(cd blood/memory && blood pkg fetch --frozen && blood check &&
+Set `PREVIEW` to a private absolute output path. Build with `(cd blood/memory && blood pkg fetch &&
+git diff --exit-code HEAD -- package.lock && blood pkg fetch --frozen && blood check &&
 blood test --engine vm && blood build -o "$PREVIEW")` in a disposable
 environment. The executable takes `SOCKET AGENT OPERATION ARGS...` with
 `MEMORY_TEST_TOKEN` set to a synthetic grant. The harness generates these

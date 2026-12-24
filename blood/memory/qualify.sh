@@ -6,6 +6,10 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 rev=6177432d261918addc4fb81d694042693af026f4
 
+# A cold Blood 0.0.22 cache needs a provenance receipt before frozen verification.
+cp package.lock "$work/locked"
+blood pkg fetch
+cmp "$work/locked" package.lock
 blood pkg fetch --frozen
 blood check
 blood test --engine vm
