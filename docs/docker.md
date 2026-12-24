@@ -193,19 +193,21 @@ Check for the original marker, one thread, two prompts, two replies and two sett
 
 ## Test two locations on a Mac
 
-Use a clean clone on a Mac with Docker Desktop running on the `desktop-linux` context, Compose v5, Git, Bash, `timeout`, `uuidgen` and Rust from `rust-toolchain.toml`. Leave `DOCKER_HOST` unset. The first build needs internet access. Run this from the repository root.
+Use a clean clone on a Mac with Docker Desktop running on the `desktop-linux` context. Linux also works with the `default` context and a local Unix socket. Install Compose, Git, Bash, `timeout`, `uuidgen` and Rust from `rust-toolchain.toml`. Leave `DOCKER_HOST` unset. The first build needs internet access. Run this from the repository root.
 
 ```sh
 bash docker/test-routing.sh
 ```
 
-The script validates `docker/compose.yaml` with test settings and builds the image from the Git commit at `HEAD`. It prints the commit and image ID. The published `0.2.0` image with digest starting `9829bd19e20f` lacks `botd-mem` and rejects `botd serve`. The source build uses the repository's Dockerfile and its pinned memory server.
+The script validates `docker/compose.yaml` with test settings and builds the image from the Git commit at `HEAD`. It prints the commit and image ID. To check a local image you already built from the same source, pass its name, for example `bash docker/test-routing.sh botd-local:check`. This skips the image build. The published `0.2.0` image with digest starting `9829bd19e20f` lacks `botd-mem` and rejects `botd serve`. The source build uses the repository's Dockerfile and its pinned memory server.
 
 Each location gets a separate Compose project with fresh volumes for the home, projects and sockets. The override in `docker/routing.yaml` gives the containers unique names, disables restarts and publishes TLS on a temporary port on `127.0.0.1`. Check for PostgreSQL running and memory answering in both status reports.
 
-The host Rust client [pairs](./specs/wire/tcp.md#pairing) as an observer, keeps its credentials in memory and reconnects with each pinned certificate. The default bot is private, so the client [resolves each exact address](./specs/wire/contacts.md#choose-a-bot) and opens its standing thread. Expect `Opened chief@lab-nas` and `Opened chief@lab-local`. The bots and their standing threads must have different IDs. The last check points the first connection at the second daemon and expects a certificate rejection. No prompt or provider key is needed.
+The host Rust client [pairs](./specs/wire/tcp.md#pairing) as an observer, keeps its credentials in memory and reconnects with each pinned certificate. The default bot is private, so the client [resolves each exact address](./specs/wire/contacts.md#choose-a-bot) and opens its standing thread. Expect `Opened chief@lab-nas` and `Opened chief@lab-local`. The bots and their standing threads must have different IDs. The client rejects a connection to the other daemon with the original certificate pin.
 
-If startup fails, check `docker context show`, `docker info` and the service logs printed by the script. Rerun the same command to start fresh. On exit the script runs `down -v` for its two projects and keeps the image. After a hard stop, match the printed project names against `docker compose ls -a`. For each matching project, set `project` to its full `botd-test-…` name and run the following from the repository root.
+The script removes both sets of containers, keeps their volumes and starts them again. Even if the published ports change, the original observer credentials and pins must still work. Each bot and its standing thread must have the same IDs as before. The client checks certificate rejection in the opposite direction too. Look for `Both pairings, bot identities and standing threads survived container replacement`. This rehearsal exercises two containerized daemons. It sends no model prompt and needs no provider key.
+
+If startup fails, check `docker context show`, `docker info` and the service logs printed by the script. Rerun the same command to start fresh. On exit the script runs `down -v` for its two projects and keeps the image. After a hard stop, match the printed project names against `docker compose ls -a`. For each matching project, set `project` to its full `botd-test-…` name and run the following from the repository root. On Linux replace `desktop-linux` with `default`.
 
 ```sh
 if [[ $project =~ ^botd-test-[0-9a-f-]{36}-lab-(nas|local)$ ]]; then
