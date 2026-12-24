@@ -29,6 +29,8 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
                 expect(!expected, "missing worker role")?
                 "session"
             }
+            log.config.insert(thread.clone(), settings(event)?)
+            log.specs.insert(thread.clone(), spec(event)?)
             log.titles.insert(thread.clone(), event.str_or("title", "")?)
             log.routes.insert(thread.clone(), owner)
             return
@@ -54,17 +56,20 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
             "turn_starting" if phase == "queued" => {
                 turn.phase = "starting"
                 turn.profile = event.field("profile")?.as_str()?
+                turn.config = settings(event)?
             },
-            "turn_running" if phase == "starting" => { turn.phase = "running" },
-            "interrupt_requested" if phase == "running" || phase == "starting" => { turn.phase = "interrupting" },
+            "turn_running" if phase == "starting" => { turn.phase = "running"; turn.ran = true },
+            "interrupt_requested" if phase == "running" || phase == "starting" => { turn.interrupt = true },
             "turn_cancelled" if phase == "queued" => { turn.phase = "cancelled" },
             "turn_finishing" if phase == "running" || phase == "starting" || phase == "interrupting" => {
                 let result = event.field("outcome")?.field("kind")?.as_str()?
                 expect(result == "interrupted" || result == "failed" || result == "completed", "unknown outcome")?
-                turn.phase = result
+                turn.phase = "finishing"
+                turn.outcome = raw(event.field("outcome")?)?
             },
-            "turn_settled" if turn.checkpoint.is_empty() && (phase == "interrupted" || phase == "failed" || phase == "completed") => {
+            "turn_settled" if turn.checkpoint.is_empty() && phase == "finishing" => {
                 let checkpoint = event.field("checkpoint")?
+                turn.phase = std.json.Cursor.new(turn.outcome).field("kind")?.as_str()?
                 turn.checkpoint = checkpoint.field("kind")?.as_str()?
                 expect(turn.checkpoint == "captured" || turn.checkpoint == "failed" || turn.checkpoint == "not_captured", "unknown checkpoint")?
                 if turn.checkpoint == "captured" { turn.commit = checkpoint.field("commit")?.as_str()? }
@@ -76,7 +81,7 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
     expect(kind == "turn_queued", "unknown turn")?
     proof.consume_item(thread, event)?
     proof.first_turn(thread, event)?
-    log.turns.push(Turn { thread: thread.clone(), id })
+    log.turns.push(Turn { thread: thread.clone(), id, item: uuid(event, "item")?, message: raw(event.field("message")?)?, carries: event.str_or("carries", "")? })
 }
 
 fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {

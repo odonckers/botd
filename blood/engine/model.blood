@@ -41,6 +41,13 @@ struct Turn {
     id: str
     phase: str = "queued"
     profile: str = ""
+    item: str = ""
+    message: str = ""
+    carries: str = ""
+    interrupt: bool = false
+    outcome: str = ""
+    config: str = ""
+    ran: bool = false
     checkpoint: str = ""
     commit: str = ""
 }
@@ -51,6 +58,8 @@ struct Log {
     log_id: str
     sequence: u64 = 0
     versions: Map<str,i64> = Map.new<str,i64>()
+    config: Map<str,str> = Map.new<str,str>()
+    specs: Map<str,str> = Map.new<str,str>()
     titles: Map<str,str> = Map.new<str,str>()
     routes: Map<str,str> = Map.new<str,str>()
     orders: Vec<Order> = []

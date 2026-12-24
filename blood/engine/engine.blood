@@ -102,11 +102,7 @@ pub fn Engine.plan(state: Engine, body: str) -> Plan fails { Invalid, std.json.B
     let plan = Plan { stream: stream.clone(), expected: state.log.versions.get(stream) ?? 0i64 }
     let command = input.field("command")?
     let kind = command.field("type")?.as_str()?
-    if !state.log.routes.contains(stream) {
-        plan.reject(r#"{"type":"not_created"}"#)
-    } else if kind == "answer_request" {
-        plan.request(state.log, command)?
-    } else { fail Invalid { reason: "unsupported command" } }
+    plan.session(state.log, command, kind)?
     if plan.rejection.is_empty() { plan.accept(state.log.sequence) }
     plan
 }

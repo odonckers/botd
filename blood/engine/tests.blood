@@ -2,9 +2,9 @@ namespace engine
 
 fn waiting() -> Vec<str> {
     let events: Vec<str> = [
-        r#"{"type":"thread_created","title":"Lab","profile":"local","model":{"model":"lab"},"permission_mode":"approval_required"}"#,
+        r#"{"type":"thread_created","project":"00000000-0000-4000-8000-000000000008","title":"Lab","profile":"local","model":{"model":"lab"},"permission_mode":"approval_required"}"#,
         r#"{"type":"turn_queued","turn":"00000000-0000-4000-8000-000000000002","item":"00000000-0000-4000-8000-000000000003","message":{"text":"test"}}"#,
-        r#"{"type":"turn_starting","turn":"00000000-0000-4000-8000-000000000002","profile":"local"}"#,
+        r#"{"type":"turn_starting","turn":"00000000-0000-4000-8000-000000000002","profile":"local","model":{"model":"lab"},"permission_mode":"approval_required"}"#,
         r#"{"type":"turn_running","turn":"00000000-0000-4000-8000-000000000002"}"#,
         r#"{"type":"request_opened","turn":"00000000-0000-4000-8000-000000000002","request":"00000000-0000-4000-8000-000000000004","details":{"kind":"approval","action":"tool","summary":"Check","options":[{"id":"once","label":"Once"},{"id":"no","label":"No"}]}}"#
     ]
@@ -32,4 +32,19 @@ test "restart preserves denial and emits no second effect" {
     assert stale.rows.is_empty()
     assert stale.rejection == r#"{"type":"request_not_open","request":"00000000-0000-4000-8000-000000000004"}"#
     assert state.plan(answer("no"))?.rows.is_empty()
+}
+
+test "interrupt expires approval and recovery settles once" {
+    let state = restore(waiting())?
+    let thread = state.runnable()[0].clone()
+    let stop = state.plan(r#"{"method":"thread_command","thread":"00000000-0000-4000-8000-000000000001","command_id":"00000000-0000-4000-8000-000000000006","command":{"type":"interrupt","turn":"00000000-0000-4000-8000-000000000002"}}"#)?
+    assert stop.rows.len() == 3
+    assert state.recover(thread)?.rows.len() == 3
+    state.apply(envelopes(stop.rows, 5))?
+    assert !state.plan(answer("once"))?.rejection.is_empty()
+    let settle = state.recover(thread)?
+    assert settle.rows.len() == 1
+    state.apply(envelopes(settle.rows, 8))?
+    assert state.runnable().is_empty()
+    assert state.recover(thread)?.rows.is_empty()
 }
