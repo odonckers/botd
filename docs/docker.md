@@ -223,3 +223,19 @@ fi
 - **The entrypoint**, [`docker/entrypoint.sh`](https://github.com/odonckers/botd/blob/main/docker/entrypoint.sh), which runs before each container's command. It makes the `BOTD_USER` account from `PUID` and `PGID`, gives it the data folder when another owner has it and `/projects` when Docker made it for root, closes `keys/`, and runs the command as that account. It leaves nothing running.
 
 Inside the container, botd uses the same paths as on any Linux machine, under the home folder `/home/botd`, which is `BOTD_DATA`. [Configuration](./configuration.md#directory-layout) lists them.
+
+
+## Check memory in a local source image
+
+From a clean botd checkout with Docker Compose v2, Bash, jq and OpenSSL, run
+the following commands. They build locally and leave the published image unchanged.
+
+```sh
+docker build -t botd-local:check -f docker/Dockerfile .
+bash docker/check-memory.sh botd-local:check
+```
+
+The check starts only the memory service in a new Compose project. It writes a
+record, replaces the container, then checks that the original mind can still
+read it and a different mind cannot. The check removes its own volumes on exit.
+This covers memory persistence independently of provider access and bot pairing.

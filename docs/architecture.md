@@ -15,8 +15,8 @@ Each layer builds only on published packages and open protocols of the layers be
 | --- | --- | --- | --- | --- | --- |
 | Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Runs bots, enforces permissions and records events. Owns the protocols, harness adapters, `botd-client` and `botd-memory-server`. | bitloop (`botd-loop`, `botd-loop-tools`) and any memory server by protocol | v0.2.0 bundled, split on main |
 | Agent loop | bitloop | [bitloop](https://github.com/odonckers/bitloop) | Runs model conversations and tool calls in Rust and Swift. | Independent of botd | v0.3.0 |
-| Memory library | memlib | [memlib](https://github.com/odonckers/memlib) | Embed Markdown storage, indexing and priming in a trusted Rust process. | Memory protocol types | In review |
-| Memory server | memd | [memd](https://github.com/odonckers/memd) | Serves Markdown memories as the default server, `botd-mem`. | `botd-memory-server` | Source |
+| Memory library | memlib | [memlib](https://github.com/odonckers/memlib) | Embed Markdown storage, indexing and priming in a trusted Rust process. | Memory protocol types | Source |
+| Memory server | memd | [memd](https://github.com/odonckers/memd) | Serves Markdown memories as the default server, `botd-mem`. | memlib and `botd-memory-server` | Source |
 | Front end | botui | [botui](https://github.com/odonckers/botui) | Opens chats, follows tasks and handles decisions in a terminal. | Pinned `botd-client` and `botd-config` for hosts | Standalone source |
 | Front end | raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions, sends messages and handles decisions in Raycast. | Local wire protocol, moving to the TypeScript client | Source |
 | Front end | Botline | [botline](https://github.com/odonckers/botline) | Home for the macOS and iOS apps and shared SwiftUI components. | Swift client in draft | Draft only, no release |
@@ -38,9 +38,8 @@ Current source uses the standalone `botd-mem` server. [Install it from source](.
 
 ### memlib
 
-[The Rust library](https://github.com/odonckers/memlib) extracts the existing
-Markdown store from memd. The [implementation under review](https://github.com/odonckers/memlib/pull/1)
-keeps the priming log and rebuilds the search index from files. Embedded callers
+[The Rust library](https://github.com/odonckers/memlib) provides the
+Markdown store used by [memd](https://github.com/odonckers/memd). It keeps the priming log and rebuilds the search index from files. Embedded callers
 own the storage directory and decide which minds the caller may read.
 Use the [memory protocol](./specs/memory.md) when connecting a daemon or
 another process. The socket and access policy belong to memd.
@@ -104,7 +103,7 @@ flowchart TB
   acpagents -- "agent tool endpoint" --> engine
   agents -- "agent tool endpoint" --> engine
   engine -- "Priming and the memory protocol" --> memory
-  memory -. "memd integration in review" .-> library
+  memory -- "inside memd only" --> library
   store --> pg
   engine -- "checkpoints and worktrees" --> git
 ```
