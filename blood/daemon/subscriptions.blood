@@ -1,6 +1,6 @@
 namespace daemon
 
-struct Subscription { id: u64, thread: str, last: i64 }
+struct Subscription { id: u64, thread: str, last: i64, credit: u64 = 0 }
 struct Change { sequence: i64, stream: str, shell: str, record: str }
 
 fn change(row: str, shell: str) -> Change fails { std.json.Bad, std.Malformed } {

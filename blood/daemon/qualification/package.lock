@@ -1,0 +1,13 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "botlib"
+      url: "https://github.com/odonckers/botlib.git"
+      version: "0.1.0"
+      commit: "5b728f38171bedb7a7a38d5408e177248924e066"
+      hash: "blake3:f2855b8e174aeb7569b012ca75fafdd751cdbbc67dd8c9b03a0ae0cb8a04c980"
+      path: "blood"
+      allow_ffi: true
+    }
+  ]
+}

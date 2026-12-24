@@ -98,6 +98,11 @@ def exercise(home, db):
         assert subprocess.run([BIN, "serve"], env=env, timeout=4).returncode != 0
         subprocess.run([sys.executable, __file__, "marked", str(path)],
                        env=dict(env, BOTD_AGENT="1"), check=True, timeout=6)
+        # Positive controls before attributing pre-hello failures to parsing.
+        subprocess.run([BIN, "status"], env=env, check=True, timeout=6)
+        check = Client(path)
+        check.hello()
+        check.close()
         for first, code in [(dict(type="heartbeat"), "hello_required"),
                             (dict(HELLO, protocol=2), "version_mismatch")]:
             peer = Client(path)
@@ -115,6 +120,15 @@ def exercise(home, db):
         reader, writer = Client(path), Client(path)
         greeting = reader.hello()
         assert writer.hello() == greeting and "high_water" not in greeting
+        project = uid()
+        for index, op in enumerate(["create", "rename", "trust", "untrust"]):
+            command = dict(type=op)
+            if op == "create":
+                command.update(title="Highlands", root=str(home))
+            if op == "rename":
+                command.update(title="Hudson")
+            writer.request(10 + index, "project_command", project=project, command_id=uid(), command=command)
+            assert writer.result(10 + index)["through"] == index + 1
         reader.request(1, "subscribe", subscription=2, target=dict(kind="shell"))
         assert reader.read()["body"]["threads"] == []
         assert reader.result(1)["resumed"] is False
@@ -122,13 +136,14 @@ def exercise(home, db):
         assert writer.read()["code"] == "unknown_method"
         thread = uid()
         create = dict(thread=thread, command_id=uid(), command=dict(
-            type="create", project=uid(), title="Hudson", profile="local",
+            type="create", project=project, title="Hudson", profile="local",
             model=dict(model="test"), permission_mode="approval_required"))
         writer.request(2, "thread_command", **create)
         accepted = writer.result(2)
-        assert accepted["through"] == 1 and accepted["events"] == 1
+        assert accepted["through"] == 5 and accepted["events"] == 1
+        subprocess.run([BIN.parent / "qualification/probe", path, thread], env=env, check=True, timeout=10)
         event = reader.read()
-        assert event["sequence"] == 1 and event["body"]["kind"] == "shell"
+        assert event["sequence"] == 5 and event["body"]["kind"] == "shell"
         writer.request(3, "thread_command", **create)
         assert writer.result(3) == accepted
         writer.request(4, "thread_command", **dict(create, thread=uid()))
@@ -139,15 +154,16 @@ def exercise(home, db):
         reader.request(2, "subscribe", subscription=3, target=target)
         assert reader.read()["body"]["kind"] == "thread"
         assert reader.result(2)["resumed"] is False
+        reader.send(dict(type="credit", subscription=3, frames=64))
         reader.request(3, "unsubscribe", subscription=2)
         assert reader.result(3)["kind"] == "unsubscribed"
         send = dict(thread=thread, command_id=uid(), command=dict(
             type="send_message", turn=uid(), item=uid(), message=dict(text="Highlands")))
         writer.request(6, "thread_command", **send)
         sent = writer.result(6)
-        assert sent["through"] == 2, sent
+        assert sent["through"] == 6, sent
         queued = reader.read()
-        assert queued["previous"] == 1 and queued["subscription"] == 3
+        assert queued["previous"] == 5 and queued["subscription"] == 3
         assert queued["body"]["event"]["type"] == "turn_queued"
         for client in [reader, writer, stalled]:
             client.close()
@@ -157,8 +173,8 @@ def exercise(home, db):
     try:
         client = Client(path)
         hello = client.hello()
-        assert hello["log_id"] == greeting["log_id"] and hello["high_water"] == 2
-        client.request(7, "subscribe", subscription=3, target=target, after=1)
+        assert hello["log_id"] == greeting["log_id"] and hello["high_water"] == 6
+        client.request(7, "subscribe", subscription=3, target=target, after=5)
         assert client.read() == queued
         assert client.result(7)["resumed"] is True
         client.request(8, "thread_command", **send)
@@ -182,10 +198,16 @@ def qualify(schema):
         run("pg_ctl", "-D", pg, "-l", home / "postgres.log", "-o",
             f"-k '{home}' -c listen_addresses='' -c unix_socket_permissions=0700", "start")
         try:
-            run("psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", schema)
-            exercise(home, f"host='{home}' dbname=postgres")
+            run("psql", "-X", "-v", "ON_ERROR_STOP=1", "-c",
+                "CREATE ROLE writer LOGIN NOSUPERUSER;"
+                "REVOKE EXECUTE ON FUNCTION pg_try_advisory_lock(integer,integer),"
+                "pg_try_advisory_xact_lock(integer,integer) FROM PUBLIC;"
+                "GRANT CREATE ON SCHEMA public TO writer")
+            run("psql", "-X", "-U", "writer", "-v", "ON_ERROR_STOP=1", "-f", schema)
+            exercise(home, f"host='{home}' dbname=postgres user=writer")
         finally:
             run("pg_ctl", "-D", pg, "-m", "fast", "stop")
+
 
 
 if __name__ == "__main__":

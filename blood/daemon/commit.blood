@@ -33,11 +33,13 @@ fn command(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, bo
         reply(mut c, id, "{\"kind\":\"outcome\",\"result\":\"rejected\",\"rejection\":${receipt.rejection}}")?
         return
     }
+    let task = body.field("method")?.as_str()? == "submit_task"
     let count = receipt.end_sequence - receipt.first_sequence
     let through = receipt.end_sequence - 1
     if !receipt.duplicate && count > 0 {
         committed(mut state, s, through)?
     }
+    if task { reply(mut c, id, p.result)?; return }
     let cursor = if through == 0 { "" } else { ",\"through\":$through" }
     reply(mut c, id, "{\"kind\":\"outcome\",\"result\":\"accepted\",\"events\":$count$cursor}")?
 }

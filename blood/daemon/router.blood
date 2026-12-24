@@ -50,6 +50,19 @@ fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
     let doc = std.json.Cursor.new(json)
     let kind = doc.field("type")?.as_str()?
     if kind == "heartbeat" { return }
+    if kind == "credit" {
+        let key = doc.field("subscription")?.as_u64()?
+        let frames = doc.field("frames")?.as_u64()?
+        if frames > 4294967295 { fail Invalid {} }
+        for i in 0..c.subscriptions.len() {
+            if c.subscriptions[i].id == key {
+                let total = c.subscriptions[i].credit + frames
+                c.subscriptions[i].credit = if total > 4294967295 { 4294967295 } else { total }
+                break
+            }
+        }
+        return
+    }
     if kind != "request" { reject(mut c, "malformed")?; return }
     let id = doc.field("id")?.as_u64()?
     let body = doc.field("body")?
@@ -58,7 +71,7 @@ fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
     if head.log_id != state.log || head.high_water != state.high { error_reply(mut c, id, "unavailable")?; return }
     match method {
         "subscribe" | "subscribe_management" | "unsubscribe" => subscribe(mut c, s, state, id, body, method)?,
-        "thread_command" | "project_command" => command(mut c, mut s, mut state, id, body)?,
+        "thread_command" | "project_command" | "bot_command" | "submit_task" => command(mut c, mut s, mut state, id, body)?,
         "describe_server" => reply(mut c, id, "{\"kind\":\"server\",\"name\":\"${state.server}\",\"profiles\":[],\"defaults\":{\"model\":{\"model\":\"\"},\"permission_mode\":\"approval_required\"},\"asks\":\"\"}")?,
         _ => error_reply(mut c, id, "unknown_method")?,
     }

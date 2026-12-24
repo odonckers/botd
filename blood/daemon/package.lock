@@ -4,8 +4,8 @@ Lock {
       name: "auth"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "b0e4071b3927fa480640384eb492c3f136ed83f9"
-      hash: "blake3:adab9b591de5f01ebd70a81c33b1f321f14f43af2d2ec2653a54029629a09cb6"
+      commit: "1dae126724f9f6af4c6f99ab6f613a85c95716f8"
+      hash: "blake3:5e772334de3a9f0d043f119299e78560a32cd2493869370a037f648ef87c033f"
       path: "blood/auth"
       caps: [.Env, .Fs]
       allow_ffi: true
@@ -14,8 +14,8 @@ Lock {
       name: "botd_store"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "cbc26d42aff18c18f873edd9694adf82e1a07c11"
-      hash: "blake3:0eb1d69aca1f3856af36ed0a0cf2fc87b1ac09dc0263c5f023664d4445b13450"
+      commit: "637ce5c19d2b8d156d00114a9a3625bf673864f6"
+      hash: "blake3:8227bf27b458ac36a312ceacbbe3e72f6e501ad6edc72b32b6fda94ea3a6777f"
       path: "blood/store"
       allow_ffi: true
     }
@@ -23,8 +23,8 @@ Lock {
       name: "engine"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "b172a6b31697c501e7ee5f71ec214e652ea7a07e"
-      hash: "blake3:0a060ee7710daeef72eed7c6aef21aafa9cc327d849ef585bcbb9ca2983d5b8a"
+      commit: "44dd749764d3fe6d08ffb5d05667181dd5fefd38"
+      hash: "blake3:7141aa701d7d0407f5e31e45b69639d6641f7874e4dab24dcaac3647527399e1"
       path: "blood/engine"
     }
   ]

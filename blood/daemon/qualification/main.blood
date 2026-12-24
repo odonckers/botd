@@ -1,0 +1,19 @@
+namespace probe
+
+pub fn main() -> u8 needs { std.sys.Env, std.os.Libc, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 2 { return 2 }
+    let client = botlib.client.open(args[1])
+    let link = botlib.local.session(args[0], move client)
+    defer link.close()
+    if !link.connect() { return 3 }
+    for i in 0..12 {
+        let _ = link.poll(500)
+        if link.client.live && link.client.exists {
+            let _ = link.poll(150)
+            if link.client.live && link.client.title == "Hudson" { return 0 }
+        }
+    }
+    std.sys.Stdio.eprintln(link.client.error)
+    4
+}
