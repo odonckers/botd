@@ -14,6 +14,7 @@ pub enum LocalProfile {
     Edit,
     Check,
     Chat,
+    Task,
 }
 
 impl LocalProfile {
@@ -27,6 +28,7 @@ impl LocalProfile {
                 Self::Edit => "codex-edit",
                 Self::Check => "codex-check",
                 Self::Chat => "codex-chat",
+                Self::Task => "codex-task",
             }
             .into(),
         )

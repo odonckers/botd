@@ -75,6 +75,8 @@ pub(crate) enum Kind {
     /// `TurnRunning` of a turn that delivers a task: the bot's stream
     /// records that its standing thread took the task up.
     TaskTaken,
+    /// A local text task settled. Report its answer from the durable transcript.
+    OwnerTaskResult,
     /// `TurnSettled` on a worker thread: tell the thread that started it
     /// what the worker's turn came to.
     WorkerResult,
@@ -119,6 +121,7 @@ impl Kind {
             Self::ArchiveStanding => "thread.archive",
             Self::InboxQueue => "inbox.queue",
             Self::TaskTaken => "task.taken",
+            Self::OwnerTaskResult => "task.owner_result",
             Self::WorkerResult => "worker.result",
             Self::WorkerStop => "worker.stop",
             Self::WithdrawTask => "decision.withdraw_task",
@@ -149,6 +152,7 @@ impl Kind {
             Self::ArchiveStanding,
             Self::InboxQueue,
             Self::TaskTaken,
+            Self::OwnerTaskResult,
             Self::WorkerResult,
             Self::WorkerStop,
             Self::WithdrawTask,

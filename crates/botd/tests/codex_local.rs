@@ -141,7 +141,9 @@ async fn history_profile_recovers_the_same_native_thread_after_restart() {
 async fn exercise(profile: &str, restart: bool) {
     let home = Home::new();
     let cli = home.path().join("codex");
-    let script = if profile == "codex-chat" {
+    let script = if profile == "codex-task" {
+        task::script()
+    } else if profile == "codex-chat" {
         chat::script()
     } else {
         include_str!("support/codex-owner.sh").to_owned()
@@ -170,7 +172,9 @@ max_sessions = 1
     ));
     let mut child = botd(&home).arg("serve").spawn().unwrap();
     let result = timeout(Duration::from_secs(55), async {
-        if profile == "codex-chat" {
+        if profile == "codex-task" {
+            task::run(&home, &mut child).await;
+        } else if profile == "codex-chat" {
             chat::run(&home).await;
         } else if matches!(
             profile,
@@ -554,3 +558,5 @@ fn verify_edit_proposal(project: &std::path::Path, index: usize, summary: &str) 
 
 #[path = "support/codex-chat.rs"]
 mod chat;
+#[path = "support/codex-task.rs"]
+mod task;

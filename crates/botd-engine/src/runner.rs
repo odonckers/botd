@@ -433,6 +433,11 @@ impl Runner {
         // further turn. The claim comes last: it marks the session busy.
         let reusable = self.session.as_ref().is_some_and(|live| {
             &live.profile == profile
+                && !self
+                    .shared
+                    .drivers
+                    .get(profile)
+                    .is_some_and(|d| d.answers_owner_tasks())
                 && live.takes_turns()
                 && Some(live.trusted) == trusted
                 && live.state.slot.claim()

@@ -32,6 +32,7 @@ mod handout;
 mod inbox;
 mod memory;
 mod order;
+mod owner_task;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -759,6 +760,7 @@ impl Actor {
                 }))
             }
             (Kind::ArchiveStanding, Subject::Bot(bot)) => Some(self.archiving(bot).await?),
+            (Kind::OwnerTaskResult, Subject::Turn(turn)) => self.owner_task_result(turn).await?,
             (Kind::TaskTaken, Subject::Task(task)) => self
                 .role()
                 .standing_bot()

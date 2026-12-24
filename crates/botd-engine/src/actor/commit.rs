@@ -115,7 +115,8 @@ impl Actor {
                     identity: &self.shared.identity,
                     origin,
                 };
-                let owed = effects::owed(self.id, self.role(), &self.state, &events, &acting);
+                let mut owed = effects::owed(self.id, self.role(), &self.state, &events, &acting);
+                self.owe_owner_results(&events, &acting, &mut owed);
                 let rows = effects::rows(&owed);
                 let steps = steps::for_events(
                     &self.shared.steps,

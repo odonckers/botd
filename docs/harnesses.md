@@ -397,6 +397,21 @@ Restart botd. Run `botd bots` and find the standing thread ID of a bot using thi
 
 The bot's soul and instructions go to Codex with the message. With memory off, botd retains the transcript locally and starts a fresh CLI context when the old session ends. To test durable recall, start `botd-mem serve` under the same OS account, set `server = "botd-mem"` in the memory section and restart botd. Memory can include private information. Enable it only if you intend to send the selected memories to Codex. Use [botd memory](./commands.md#botd-memory) to inspect stored episodes.
 
+### Run a standalone text task
+
+Use the experimental `codex-task` profile when the local owner needs a recorded result from a single text request. In the [standing bot example](#talk-directly-to-a-standing-bot), replace both occurrences of `codex-chat` with `codex-task`. Start with a fresh test home and no pending inbox items. Restart botd, check the bot inventory with `botd bots`, then submit a task.
+
+```sh
+botd run --bot chief --wait "List three edge cases for a date parser."
+botd tasks --all
+```
+
+The first line of standard output is the task ID. Use `botd task <id>` to read the recorded result after restarting the daemon. To watch the standing thread, run `botui attach --thread <id>` with the **standing thread ID** from `botd bots`. Use Ctrl+X then l to focus Tasks.
+
+Each turn gets a fresh CLI session. The daemon verifies the original inbox sender and checks the task still belongs to the bot. Only independent tasks submitted through the local owner socket are eligible. The project associated with the task is a label for this workflow. The CLI has no access to its files, commands, workers or agent tools. The bot may receive its instructions and selected memories as in the chat example. A refused capture or delegation can leave an inbox item pending. Keep this profile separate from bots that process other inbox work.
+
+For a completed turn, the daemon takes a final reply beginning with `DONE:` as the result and `FAILED:` as a failure. Missing, empty, oversized or malformed results fail the task. Interruption and failed execution also fail the task. A task with prerequisites is refused before inference. A successful text result records the model's answer. It provides no evidence of changes to a project.
+
 ### Keep a Codex conversation across restarts
 
 To opt into native history, keep the server, memory and Claude settings above and replace the threads and Codex sections with these settings.

@@ -20,9 +20,10 @@ pub(super) fn local(
         "codex-edit" => LocalProfile::Edit,
         "codex-check" => LocalProfile::Check,
         "codex-chat" => LocalProfile::Chat,
+        "codex-task" => LocalProfile::Task,
         _ => {
             return Err(
-                "use codex, codex-history, codex-review, codex-create, codex-edit, codex-check or codex-chat for local Codex".into(),
+                "use codex, codex-history, codex-review, codex-create, codex-edit, codex-check, codex-chat or codex-task for local Codex".into(),
             );
         }
     };

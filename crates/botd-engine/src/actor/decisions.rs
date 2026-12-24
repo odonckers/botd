@@ -8,8 +8,8 @@ use botd_domain::{
 };
 
 use super::{Actor, Fatal, Handout};
+use crate::captures;
 use crate::effects::{self, Subject};
-use crate::{bots, captures};
 
 /// The most characters of a thought the item about it repeats.
 const THOUGHT_SHOWN: usize = 200;
@@ -37,7 +37,7 @@ impl Actor {
             Subject::Task(task) => bot
                 .local_task(task)
                 .filter(|t| t.phase() == TaskPhase::Queued)
-                .map(|t| bots::task_item(self.id, t, &self.shared.bots.directory())),
+                .map(|t| self.task_delivery(t)),
             Subject::Capture(capture) => self
                 .state
                 .thread()

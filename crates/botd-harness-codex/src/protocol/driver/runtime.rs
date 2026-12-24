@@ -185,7 +185,20 @@ impl HarnessDriver for Driver {
         ) {
             return true;
         }
-        !self.restriction.account.signed_in()
+        self.answers_owner_tasks() || !self.restriction.account.signed_in()
+    }
+    fn answers_owner_tasks(&self) -> bool {
+        #[cfg(feature = "local-codex")]
+        if matches!(
+            self.restriction.account,
+            super::AccountMode::Local {
+                mode: super::local::LocalProfile::Task,
+                ..
+            }
+        ) {
+            return true;
+        }
+        false
     }
     fn requires_direct_owner(&self) -> bool {
         self.restriction.account.signed_in()

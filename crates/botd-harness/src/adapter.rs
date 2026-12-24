@@ -46,6 +46,13 @@ pub trait HarnessDriver: Send + Sync {
         false
     }
 
+    /// Permit an owner-only standing thread to answer one local text task
+    /// per turn. The engine checks the original inbox sender, isolates the
+    /// session and records only an explicit final outcome. Never enables tools.
+    fn answers_owner_tasks(&self) -> bool {
+        false
+    }
+
     /// Starts a native process or connection.
     ///
     /// Bounded by the engine's call deadline, like the session calls (see
