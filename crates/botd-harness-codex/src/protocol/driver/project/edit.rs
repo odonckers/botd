@@ -29,8 +29,9 @@ impl Project {
         ticket: Ticket,
         text: &str,
     ) {
-        self.reviewed =
-            (matches!(self.policy, FilePolicy::Edit) && text.len() <= 4096).then(|| Reviewed {
+        self.reviewed = (matches!(self.policy, FilePolicy::Edit | FilePolicy::Check)
+            && text.len() <= 4096)
+            .then(|| Reviewed {
                 turn,
                 path: path.into(),
                 ticket,
@@ -70,7 +71,9 @@ impl Reviewed {
     ) -> io::Result<()> {
         use super::{AtFlags, File, Mode, OFlags, Write, fstat, openat, same_file, statat};
         use rustix::fs::{RenameFlags, fchmod, flistxattr_query, renameat_with, unlinkat};
-        if !matches!(project.policy, FilePolicy::Edit) || !self.permits(turn, path, content) {
+        if !matches!(project.policy, FilePolicy::Edit | FilePolicy::Check)
+            || !self.permits(turn, path, content)
+        {
             return Err(denied());
         }
         let (dir, name) = project.parent(path)?;

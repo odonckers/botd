@@ -124,6 +124,10 @@ impl AccountMode {
                 mode: local::LocalProfile::Edit,
                 ..
             } => Some(FilePolicy::Edit),
+            Self::Local {
+                mode: local::LocalProfile::Check,
+                ..
+            } => Some(FilePolicy::Check),
             _ => None,
         }
     }
@@ -215,14 +219,13 @@ impl Routes {
             id,
             path,
             content,
-            edit,
+            name,
             success,
             text,
         } = self.expected_file.take().ok_or_else(invalid)?;
-        let (name, args) = match &content {
-            None => ("botd_read", json!({"path":path})),
-            Some(text) if edit => ("botd_edit", json!({"path":path,"content":text})),
-            Some(text) => ("botd_create", json!({"path":path,"content":text})),
+        let args = match &content {
+            None => json!({"path":path}),
+            Some(text) => json!({"path":path,"content":text}),
         };
         if item["id"] != id
             || item["tool"] != name
@@ -234,7 +237,7 @@ impl Routes {
         }
         // A successful write is a local fact, emitted even if the CLI
         // disconnects before acknowledging the result.
-        if success && content.is_some() {
+        if name == "botd_check" || (success && content.is_some()) {
             return Ok(());
         }
         self.events.push_back(HarnessEvent::Item {
@@ -242,7 +245,7 @@ impl Routes {
             turn,
             item: ids::item(thread, turn, &id),
             content: HarnessContent::Tool {
-                name: name.into(),
+                name,
                 input: json!({"path":path}),
             },
             outcome: Some(ItemOutcome {
@@ -603,6 +606,9 @@ impl Profile {
                 }
                 crate::transport::FilePolicy::Edit => {
                     json!([project::tool(), project::edit_tool()])
+                }
+                crate::transport::FilePolicy::Check => {
+                    json!([project::tool(), project::edit_tool(), project::check_tool()])
                 }
                 crate::transport::FilePolicy::Source => json!([project::tool()]),
                 crate::transport::FilePolicy::Sample => return Err(invalid()),

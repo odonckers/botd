@@ -391,6 +391,28 @@ fn file_tools_require_the_matching_policy_and_exact_arguments() {
         r#""path":"sample""#,
         r#""path":"new.rs","content":"fn main() {}""#,
     );
+    let check = TOOL
+        .replace("botd_read", "botd_check")
+        .replace("sample", "test.sh");
+    assert!(begin(&check, FilePolicy::Check).is_ok());
+    for policy in [
+        FilePolicy::Source,
+        FilePolicy::Edit,
+        FilePolicy::Create,
+        FilePolicy::Sample,
+    ] {
+        assert!(begin(&check, policy).is_err());
+    }
+    for frame in [
+        check.replace("test.sh", "lib.rs"),
+        check.replace("botd_check", "exec_command"),
+        check.replace(r#""path""#, r#""args":["-c"],"path""#),
+        check.replace(r#""path""#, r#""command":"echo","path""#),
+        create.replace("botd_create", "botd_check"),
+        create.clone(),
+    ] {
+        assert!(begin(&frame, FilePolicy::Check).is_err());
+    }
     let edit = create.replace("botd_create", "botd_edit");
     assert!(begin(&edit, FilePolicy::Edit).is_ok());
     for policy in [FilePolicy::Source, FilePolicy::Create, FilePolicy::Sample] {

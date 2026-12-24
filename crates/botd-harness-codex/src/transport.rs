@@ -270,8 +270,22 @@ impl Transport {
         decision: Decision,
         perform: impl FnOnce(&str) -> std::io::Result<String>,
     ) -> Result<(), HarnessError> {
+        let path = prompt.path().to_owned();
+        self.answer_file_with(prompt, decision, || std::future::ready(perform(&path)))
+            .await
+    }
+
+    pub(crate) async fn answer_file_with<F: Future<Output = std::io::Result<String>>>(
+        &mut self,
+        prompt: Prompt,
+        decision: Decision,
+        perform: impl FnOnce() -> F,
+    ) -> Result<(), HarnessError> {
         let mut session = self.answering()?;
-        let frame = session.callbacks.resolve(&prompt, &decision, perform)?;
+        let frame = session
+            .callbacks
+            .resolve(&prompt, &decision, perform)
+            .await?;
         self.write(session, &frame).await
     }
 

@@ -165,7 +165,10 @@ max_sessions = 1
     ));
     let mut child = botd(&home).arg("serve").spawn().unwrap();
     let result = timeout(Duration::from_secs(55), async {
-        if matches!(profile, "codex-review" | "codex-create" | "codex-edit") {
+        if matches!(
+            profile,
+            "codex-review" | "codex-create" | "codex-edit" | "codex-check"
+        ) {
             review(&home, profile).await;
         } else {
             conversation(&home, &mut child, restart).await;
@@ -249,6 +252,11 @@ async fn edits_require_a_read_and_a_fresh_decision_on_unchanged_source() {
     exercise("codex-edit", false).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn syntax_checks_require_trust_and_a_fresh_approval_for_each_snapshot() {
+    exercise("codex-check", false).await;
+}
+
 async fn review(home: &Home, profile: &str) {
     let create = profile == "codex-create";
     let edit = profile == "codex-edit";
@@ -261,6 +269,7 @@ async fn review(home: &Home, profile: &str) {
     std::fs::write(project.join("private-project-marker"), "").unwrap();
     let source = project.join("src/lib.rs");
     std::fs::write(&source, "approved source").unwrap();
+    std::fs::write(project.join("src/test.sh"), "exit 9\n").unwrap();
     let client = Client::connect(ConnectOptions {
         routes: vec![Route::Socket(socket)],
         autostart: None,
@@ -281,7 +290,9 @@ async fn review(home: &Home, profile: &str) {
         let created = botd(home)
             .args(["new", "--project"])
             .arg(&project)
-            .arg(if edit {
+            .arg(if profile == "codex-check" {
+                "Check source"
+            } else if edit {
                 "Edit source"
             } else if create {
                 "Create source"
@@ -331,6 +342,25 @@ fn verify_file_results(
     let edit = profile == "codex-edit";
     assert_eq!(state.turns()[0].phase(), TurnPhase::Completed);
     assert_eq!(state.requests().len(), if edit { 6 } else { 3 });
+    if profile == "codex-check" {
+        let results: Vec<_> = state
+            .items()
+            .iter()
+            .filter_map(|i| match i.result()? {
+                ItemResult::Command { output, exit_code } => Some((output.as_str(), *exit_code)),
+                ItemResult::Tool { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            results,
+            [
+                ("denied", None),
+                ("syntax OK", Some(0)),
+                ("check failed", None)
+            ]
+        );
+        return;
+    }
     let results: Vec<_> = state
         .items()
         .iter()
@@ -405,28 +435,17 @@ async fn decide_files(client: &Client, id: ThreadId, project: &std::path::Path, 
         else {
             panic!("expected file approval")
         };
-        if edit && index % 2 == 1 {
+        if profile == "codex-check" {
+            assert_eq!(*action, ApprovalAction::Command);
+            assert_eq!(options[0].label, "Check syntax");
+            assert!(summary.contains("/bin/sh -n -s") && summary.contains("src/test.sh"));
+            if index == 2 {
+                std::fs::write(project.join("src/test.sh"), "exit 17\n").unwrap();
+            }
+        } else if edit && index % 2 == 1 {
             assert_eq!(*action, ApprovalAction::FileChange);
             assert_eq!(options[0].label, "Replace file");
-            assert!(summary.contains("src/lib.rs"));
-            assert!(!summary.contains("approved source"));
-            assert!(summary.contains(if index == 5 {
-                "later"
-            } else {
-                r#""replacement\n""#
-            }));
-            let path = project.join("src/lib.rs");
-            assert_eq!(
-                std::fs::read_to_string(&path).unwrap(),
-                if index == 5 {
-                    "replacement\n"
-                } else {
-                    "approved source"
-                }
-            );
-            if index == 5 {
-                std::fs::write(path, "concurrent work").unwrap();
-            }
+            verify_edit_proposal(project, index, summary);
         } else if create {
             assert_eq!(*action, ApprovalAction::FileChange);
             assert!(summary.contains(if index == 2 {
@@ -501,4 +520,26 @@ fn verify_change(
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].path, expected_path);
     assert_eq!(changes[0].change, expected_kind);
+}
+
+fn verify_edit_proposal(project: &std::path::Path, index: usize, summary: &str) {
+    assert!(summary.contains("src/lib.rs"));
+    assert!(!summary.contains("approved source"));
+    assert!(summary.contains(if index == 5 {
+        "later"
+    } else {
+        r#""replacement\n""#
+    }));
+    let path = project.join("src/lib.rs");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        if index == 5 {
+            "replacement\n"
+        } else {
+            "approved source"
+        }
+    );
+    if index == 5 {
+        std::fs::write(path, "concurrent work").unwrap();
+    }
 }

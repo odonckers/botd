@@ -15,7 +15,7 @@ pub(super) struct Restricted {
     // The offline fixture must never accept native command callbacks.
     pub(super) command_limit: Option<std::time::Duration>,
     pub(super) sample: Option<Sample>,
-    ledger: Arc<ProcessLedger>,
+    pub(super) ledger: Arc<ProcessLedger>,
     spec: Box<dyn Fn() -> ProgramSpec + Send + Sync>,
     home: String,
 }

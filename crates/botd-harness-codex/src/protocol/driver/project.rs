@@ -1,7 +1,9 @@
 //! Owner-approved source reads, exclusive file creation and reviewed replacement. The CLI never receives the project directory.
 //! Inspect metadata for review. Only open the file after a one-shot approval.
+mod check;
 mod edit;
 use crate::transport::FilePolicy;
+pub(super) use check::{check_tool, checkable};
 pub(super) use edit::{Reviewed, edit_tool};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, statat};
 use serde_json::{Value, json};

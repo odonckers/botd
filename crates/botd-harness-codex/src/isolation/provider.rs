@@ -63,7 +63,7 @@ pub(crate) fn request_with_body(listener: &TcpListener) -> (TcpStream, Value) {
 }
 
 pub(crate) fn serve_reads(listener: &TcpListener, responses: usize) {
-    serve_file(listener, responses, "sample", None, false);
+    serve_file(listener, responses, "sample", None, false, false);
 }
 
 pub(crate) fn serve_file(
@@ -72,8 +72,11 @@ pub(crate) fn serve_file(
     path: &str,
     content: Option<&str>,
     edit: bool,
+    check: bool,
 ) {
-    let (name, arguments, outcome) = if let Some(body) = content {
+    let (name, arguments, outcome) = if check {
+        ("botd_check", json!({"path":path}), "syntax OK")
+    } else if let Some(body) = content {
         (
             if edit { "botd_edit" } else { "botd_create" },
             json!({"path":path,"content":body}),
@@ -98,7 +101,11 @@ pub(crate) fn serve_file(
             tools.iter().any(|t| t["name"] == "botd_create"),
             content.is_some() && !edit
         );
-        assert_eq!(tools.iter().any(|t| t["name"] == "botd_edit"), edit);
+        assert_eq!(
+            tools.iter().any(|t| t["name"] == "botd_edit"),
+            edit || check
+        );
+        assert_eq!(tools.iter().any(|t| t["name"] == "botd_check"), check);
         assert!(!tools.iter().any(|t| matches!(
             t["name"].as_str(),
             Some("exec_command" | "shell" | "apply_patch")

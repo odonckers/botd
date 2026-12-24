@@ -79,7 +79,7 @@ mod loopback;
 fn denied_read_records_only_the_local_result() {
     let mut routes = running();
     routes.expected_file = Some(approval::FileResult {
-        edit: false,
+        name: "botd_read".into(),
         id: "call".into(),
         path: "sample".into(),
         content: None,

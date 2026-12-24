@@ -259,6 +259,13 @@ async fn replace_needs_a_separate_read_and_edit_approval() {
 }
 
 #[cfg(feature = "local-codex")]
+#[tokio::test]
+#[ignore = "requires pinned macOS Codex and sandbox-exec"]
+async fn syntax_check_returns_only_the_approved_status() {
+    file_operation(FilePolicy::Check).await;
+}
+
+#[cfg(feature = "local-codex")]
 async fn file_operation(policy: FilePolicy) {
     use crate::protocol::driver::project::Project;
     let create = matches!(policy, FilePolicy::Create);
@@ -272,9 +279,18 @@ async fn file_operation(policy: FilePolicy) {
     let root = project.path().canonicalize().unwrap();
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(root.join("src/lib.rs"), "original").unwrap();
-    let path = if create { "hello.rs" } else { "src/lib.rs" };
+    let check = matches!(policy, FilePolicy::Check);
+    let path = if check {
+        std::fs::write(root.join("src/test.sh"), "exit 9\n").unwrap();
+        "src/test.sh"
+    } else if create {
+        "hello.rs"
+    } else {
+        "src/lib.rs"
+    };
     let content = (create || edit).then_some("fn main() {}\n");
-    let server = std::thread::spawn(move || read::serve_file(&listener, 3, path, content, edit));
+    let server =
+        std::thread::spawn(move || read::serve_file(&listener, 3, path, content, edit, check));
     let mut profile = Profile::launch(Arc::new(Restricted::offline(ledger.clone(), isolation)))
         .await
         .unwrap();
@@ -319,19 +335,22 @@ async fn file_operation(policy: FilePolicy) {
             else {
                 panic!("missing read result")
             };
-            if (create || edit) && index == 1 {
+            if check {
+                check_result(outcome, index);
+            } else if (create || edit) && index == 1 {
                 assert_eq!(outcome.status, ClosedStatus::Completed);
                 assert!(outcome.result.is_none());
                 assert_eq!(
                     std::fs::read_to_string(root.join(path)).unwrap(),
                     content.unwrap()
                 );
-                continue;
+            } else {
+                let Some(botd_harness::domain::ItemResult::Tool { output, .. }) = outcome.result
+                else {
+                    panic!("missing read output")
+                };
+                assert_eq!(output, json!([{"type":"inputText","text":expected}]));
             }
-            let Some(botd_harness::domain::ItemResult::Tool { output, .. }) = outcome.result else {
-                panic!("missing read output")
-            };
-            assert_eq!(output, json!([{"type":"inputText","text":expected}]));
         }
         loop {
             match profile.next().await.unwrap() {
@@ -370,7 +389,13 @@ fn review_proposal(
         panic!("missing approval")
     };
     assert!(summary.contains(path));
-    if write {
+    if std::path::Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext == "sh")
+    {
+        assert_eq!(action, ApprovalAction::Command);
+        assert!(summary.contains("/bin/sh -n -s"));
+    } else if write {
         assert_eq!(action, ApprovalAction::FileChange);
         assert!(summary.contains(r#""fn main() {}\n""#));
         if edit {
@@ -386,4 +411,17 @@ fn review_proposal(
     }
 
     request
+}
+
+#[cfg(feature = "local-codex")]
+fn check_result(outcome: botd_harness::domain::ItemOutcome, index: usize) {
+    let Some(botd_harness::domain::ItemResult::Command { output, exit_code }) = outcome.result
+    else {
+        panic!("missing command status");
+    };
+    if index == 0 {
+        assert_eq!((output.as_str(), exit_code), ("denied", None));
+    } else {
+        assert_eq!((output.as_str(), exit_code), ("syntax OK", Some(0)));
+    }
 }

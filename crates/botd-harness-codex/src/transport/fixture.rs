@@ -69,6 +69,8 @@ pub(crate) enum FilePolicy {
     Create,
     #[cfg(feature = "local-codex")]
     Edit,
+    #[cfg(feature = "local-codex")]
+    Check,
 }
 
 impl FilePolicy {
@@ -76,7 +78,7 @@ impl FilePolicy {
         match self {
             Self::Sample => 4096,
             #[cfg(feature = "local-codex")]
-            Self::Source | Self::Create | Self::Edit => 32 * 1024,
+            Self::Source | Self::Create | Self::Edit | Self::Check => 32 * 1024,
         }
     }
 
@@ -89,13 +91,19 @@ impl FilePolicy {
                 if matches!(self, Self::Create) && content.len() <= 4096 => {}
             #[cfg(feature = "local-codex")]
             (Arguments::Write { content, .. }, "botd_edit")
-                if matches!(self, Self::Edit) && content.len() <= 4096 => {}
+                if matches!(self, Self::Edit | Self::Check) && content.len() <= 4096 => {}
+            #[cfg(feature = "local-codex")]
+            (Arguments::Read { .. }, "botd_check")
+                if matches!(self, Self::Check)
+                    && std::path::Path::new(path)
+                        .extension()
+                        .is_some_and(|ext| ext == "sh") => {}
             _ => return false,
         }
         match self {
             Self::Sample => path == "sample",
             #[cfg(feature = "local-codex")]
-            Self::Source | Self::Create | Self::Edit => {
+            Self::Source | Self::Create | Self::Edit | Self::Check => {
                 !path.is_empty() && path.len() <= 128 && !path.chars().any(char::is_control)
             }
         }
@@ -114,6 +122,13 @@ impl Prompt {
     }
     pub(crate) fn path(&self) -> &str {
         self.request.params.arguments.path()
+    }
+
+    pub(crate) fn tool(&self) -> &str {
+        &self.request.params.tool
+    }
+    pub(crate) fn is_check(&self) -> bool {
+        self.tool() == "botd_check"
     }
 
     pub(crate) fn is_edit(&self) -> bool {
@@ -193,19 +208,20 @@ impl Transport {
 }
 
 impl Calls {
-    pub(super) fn resolve(
+    pub(super) async fn resolve<F: Future<Output = io::Result<String>>>(
         &mut self,
         prompt: &Prompt,
         decision: &Decision,
-        perform: impl FnOnce(&str) -> io::Result<String>,
+        perform: impl FnOnce() -> F,
     ) -> Result<String, HarnessError> {
         let token = self.pending.take().ok_or_else(invalid)?;
         if !Arc::ptr_eq(&token, &prompt.token) {
             return Err(invalid());
         }
         let (success, text) = match decision {
-            Decision::Accept => match perform(prompt.path()) {
+            Decision::Accept => match perform().await {
                 Ok(text) if text.len() <= prompt.policy.limit() => (true, text),
+                _ if prompt.is_check() => (false, "check failed".into()),
                 _ if prompt.is_edit() => (false, "edit failed".into()),
                 _ if prompt.content().is_some() => (false, "create failed".into()),
                 _ => (false, "read failed".into()),

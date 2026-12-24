@@ -17,7 +17,7 @@ pub(super) struct FileResult {
     pub(super) id: String,
     pub(super) path: String,
     pub(super) content: Option<String>,
-    pub(super) edit: bool,
+    pub(super) name: String,
     pub(super) success: bool,
     pub(super) text: String,
 }
@@ -45,7 +45,9 @@ impl Pending {
     }
 
     fn opened(&self) -> HarnessEvent {
-        let (action, accept) = if self.prompt.is_edit() {
+        let (action, accept) = if self.prompt.is_check() {
+            (ApprovalAction::Command, "Check syntax")
+        } else if self.prompt.is_edit() {
             (ApprovalAction::FileChange, "Replace file")
         } else if self.prompt.content().is_some() {
             (ApprovalAction::FileChange, "Create file")
@@ -169,7 +171,7 @@ impl Profile {
                 )
             }
             #[cfg(feature = "local-codex")]
-            FilePolicy::Edit if prompt.is_edit() => {
+            FilePolicy::Edit | FilePolicy::Check if prompt.is_edit() => {
                 let content = prompt.content().ok_or_else(invalid)?;
                 let path = prompt.path();
                 if !reviewed
@@ -185,7 +187,17 @@ impl Profile {
                 )
             }
             #[cfg(feature = "local-codex")]
-            FilePolicy::Source | FilePolicy::Create | FilePolicy::Edit => {
+            FilePolicy::Check if prompt.is_check() => {
+                if !super::project::checkable(prompt.path()) {
+                    return Err(invalid());
+                }
+                format!(
+                    "Check {} once with /bin/sh -n -s? Parse only. Send status only to Codex.",
+                    prompt.path()
+                )
+            }
+            #[cfg(feature = "local-codex")]
+            FilePolicy::Source | FilePolicy::Create | FilePolicy::Edit | FilePolicy::Check => {
                 if !super::project::allowed(prompt.path()) {
                     return Err(invalid());
                 }
@@ -268,10 +280,15 @@ impl Profile {
         };
         let sample = self.restriction.sample.as_ref();
         let pending = self.pending.take().ok_or_else(invalid)?;
+        #[cfg(feature = "local-codex")]
+        if pending.prompt.is_check() {
+            return self.answer_check(pending, decision).await;
+        }
         let withdrawn = pending.withdrawn();
         let call_id = pending.prompt.call_id().to_owned();
         let path = pending.prompt.path().to_owned();
         let edit = pending.prompt.is_edit();
+        let name = pending.prompt.tool().to_owned();
         let content = pending.prompt.content().map(str::to_owned);
         let mut output = "denied".to_owned();
         let mut success = false;
@@ -325,7 +342,74 @@ impl Profile {
                 id: call_id,
                 path,
                 content,
-                edit,
+                name,
+                success,
+                text: output,
+            });
+        }
+        result
+    }
+
+    #[cfg(feature = "local-codex")]
+    async fn answer_check(&mut self, pending: Pending, decision: Decision) -> Result<()> {
+        use botd_harness::domain::{ClosedStatus, HarnessContent, ItemOutcome, ItemResult};
+        let withdrawn = pending.withdrawn();
+        let thread = pending.thread;
+        let call_id = pending.prompt.call_id().to_owned();
+        let path = pending.prompt.path().to_owned();
+        let mut output = "denied".to_owned();
+        let mut exit_code = None;
+        let result = self
+            .transport
+            .answer_file_with(pending.prompt, decision, || async {
+                "check failed".clone_into(&mut output);
+                let project = self
+                    .routes
+                    .owner
+                    .project
+                    .as_ref()
+                    .ok_or(std::io::ErrorKind::PermissionDenied)?;
+                let ticket = pending.ticket.ok_or(std::io::ErrorKind::PermissionDenied)?;
+                let code = project
+                    .check(&self.restriction.ledger, thread, &path, &ticket)
+                    .await?;
+                exit_code = Some(code);
+                if code != 0 {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                "syntax OK".clone_into(&mut output);
+                Ok(output.clone())
+            })
+            .await;
+        let success = exit_code == Some(0);
+        self.routes.events.push_back(HarnessEvent::Item {
+            thread,
+            turn: pending.turn,
+            item: ids::item(thread, pending.turn, &call_id),
+            content: HarnessContent::Command {
+                command: format!("/bin/sh -n -s < {path}"),
+            },
+            outcome: Some(ItemOutcome {
+                status: if success {
+                    ClosedStatus::Completed
+                } else {
+                    ClosedStatus::Failed
+                },
+                result: Some(ItemResult::Command {
+                    output: output.clone(),
+                    exit_code,
+                }),
+            }),
+        });
+        if result.is_err() {
+            self.routes.events.push_back(withdrawn);
+            self.retire().await;
+        } else {
+            self.routes.expected_file = Some(FileResult {
+                id: call_id,
+                path,
+                content: None,
+                name: "botd_check".into(),
                 success,
                 text: output,
             });

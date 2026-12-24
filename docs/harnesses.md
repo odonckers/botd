@@ -457,6 +457,19 @@ The source must meet the read rules above and fit in 4,096 bytes. The replacemen
 
 The daemon checks the file identity and approved bytes again, takes an advisory lock and exchanges the file with a prepared replacement. Stop other writers first. An editor can ignore an advisory lock. If another save races the exchange, a sync fails or the daemon stops unexpectedly, inspect both the source and any adjacent `.botd-edit-*` file before retrying. That file can contain the prior version or the proposal. Keep recovery files private and out of commits.
 
+### Check a shell script without running it
+
+The experimental `codex-check` profile adds one command to the read and replacement workflow. To opt in, replace both occurrences of `codex-review` in the review example with `codex-check`, restart botd and open a session in your trusted project. For example, with an existing `src/test.sh` file, run
+
+```sh
+session=$(botd new "Use botd_check on src/test.sh and tell me whether the syntax check passed")
+botui attach --thread "$session"
+```
+
+Choose **Check syntax** to let botd read that file once and pass its contents to the system parser. The command is fixed at `/bin/sh -n -s`. The file goes to standard input. The parser runs from `/` without the daemon's environment. It reports status only. A check does not send source or diagnostic text to Codex. A separate **Read once** decision would share the source.
+
+The file must follow the review rules and have a lowercase `.sh` extension. If the file changes during review, request a new check. **Deny** rejects one request and **Cancel turn** stops the turn. Each request expires after two minutes. The parser has a three-second limit. A failed check can also mean that botd could not read the snapshot or start the parser. A pass says nothing about runtime behavior or compatibility with a different shell.
+
 ### Offline Codex tests
 
 The offline tests use a pinned Codex App Server with a disposable home and a local scripted provider. They do not require an account.
