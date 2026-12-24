@@ -8,6 +8,9 @@ on:
       - .dockerignore
       - .github/scripts/check-build-context.sh
       - docker/Dockerfile
+      - docker/check-memory.sh
+      - docker/compose.yaml
+      - docker/routing.yaml
       - docker/entrypoint.sh
       - rust-toolchain.toml
       - Cargo.lock
@@ -63,3 +66,8 @@ jobs:
           timeout 120 docker run --rm --network none --hostname fixture --init -i \
             -e PUID=1500 -e PGID=1500 -e BOTD_USER=lab \
             botd-prebuilt:check bash -s < .github/scripts/container-status.sh
+      - name: Check Compose memory persistence and mind isolation
+        shell: bash
+        run: |
+          shellcheck docker/check-memory.sh
+          timeout 180 bash docker/check-memory.sh botd-prebuilt:check
