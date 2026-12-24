@@ -1,0 +1,54 @@
+namespace botd_cli
+
+pub extern service Streams {
+    fn input(fd: i32, mut bytes: [u8]) -> i64 = "read"
+    fn output(fd: i32, bytes: [u8]) -> i64 = "write"
+}
+
+fn relay(mut link: botlib.local.Link) -> u8 needs { std.os.Libc, Streams } {
+    let buf = std.bytes.Bytes.zeroed(65536)
+    loop {
+        let ready = std.os.term_poll(0, std.os.POLLIN, 0)
+        if ready < 0 && ready != -std.os.EINTR { return 1 }
+        if ready > 0 {
+            let n = Streams.input(0, mut buf.slice_mut(0, 65536))
+            if n == 0 { return 0 }
+            if n < 0 || !link.write(buf.view_of()[0..n.to_u64()], 5000) { return 1 }
+        }
+        match link.read(if ready > 0 { 0 } else { 10 }) {
+            .Timeout => {},
+            .Eof => return 0,
+            .Error => return 1,
+            .Data(data) => {
+                let at = 0u64
+                while at < data.len() {
+                    let n = Streams.output(1, data.view_of()[at..data.len()])
+                    if n <= 0 { return 1 }
+                    at += n.to_u64()
+                }
+            },
+        }
+    }
+}
+
+/// Dispatch a subcommand on the caller's selected local socket.
+pub fn run(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, Streams } {
+    if args.len() == 1 && args[0] == "bridge" {
+        let .Some(link) = botlib.local.open(socket) else {
+            std.sys.Stdio.eprintln("botd: no botd server at $socket")
+            return 1
+        }
+        defer botlib.local.Link.close(move link)
+        let code = relay(mut link)
+        if code != 0 { std.sys.Stdio.eprintln("botd: the bridge broke") }
+        return code
+    }
+    std.sys.Stdio.eprintln("botd: invalid command or arguments")
+    2
+}
+
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Env } {
+    provide { Streams } {
+        run(std.os.args(), std.sys.Env.var("BOTD_CLI_SOCKET") ?? "")
+    }
+}
