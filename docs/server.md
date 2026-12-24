@@ -62,90 +62,40 @@ listen = ["100.64.0.12:7443"]
 3. Share the invitation privately. Verify the certificate fingerprint separately. Run the printed [`botd host add` command](./commands.md#botd-host) on the device. For a host named `nas`, check `botd --host nas bots`.
 4. Check [`botd devices`](./commands.md#botd-devices) on the server. To remove access, run `botd devices revoke "$DEVICE"` with the listed device name. Confirm the device can no longer connect.
 
-## Sharing a contact directory
-
-Observers can read broadly. Operators can also make changes. Use a [directory guest](./specs/wire/tcp.md#directory-guests) to share selected contacts without conversation or memory access.
-
-Verify the person independently. Set `PERSON_ID` to their stable UUID. Set `BOT_ID` to the explicit UUID of a public or private bot from `botd bots --json`. This invitation grants one hour of access.
-
-```sh
-botd pair --role guest --person "$PERSON_ID" --bot "$BOT_ID" \
-  --expires-at "$(( ($(date +%s) + 3600) * 1000 ))"
-```
-
-Follow the pairing and revocation steps above. Public contacts appear in the list. Private contacts require an exact address lookup. Grants follow IDs through renames. Revoke access when sharing ends.
-
-## Requesting one task proposal
-
-Use an isolated test account and synthetic text. A proposal waits for review. It starts no work. On the server, set `DEVICE` to the guest device name. Reuse the person and bot IDs from pairing.
-
-```sh
-COMMAND=$(uuidgen | tr '[:upper:]' '[:lower:]')
-botd devices grant-proposal --command "$COMMAND" --device "$DEVICE" \
-  --person "$PERSON_ID" --bot "$BOT_ID"
-```
-
-Give the guest the command and bot IDs privately. On the paired device, set both variables and use its host alias.
-
-```sh
-printf '%s' 'Review the sample test failure' |
-  botd --host nas devices propose --command "$COMMAND" --bot "$BOT_ID"
-```
-
-On the server, run `botd devices read-proposal --command "$COMMAND"`. Treat the text as untrusted. Review an answer below or close the grant with `botd devices revoke-proposal --command "$COMMAND"`. Revocation retains history. Keep this registry away from older builds.
-
-## Reviewing a text answer
-
-Use a trusted local Chat Completions service with no forwarding, tools or private context. Set `SOCKET` to its absolute Unix socket path and `MODEL` to the model ID. The daemon owner must own both the private directory and socket. Use modes `0700` and `0600` respectively. Start the foreground daemon with these settings before the test.
-
-```sh
-BOTD_PROPOSAL_SOCKET="$SOCKET" BOTD_PROPOSAL_MODEL="$MODEL" botd serve
-```
-
-Review the entire prompt before approving a run. Press Enter alone to cancel.
-
-```sh
-botd devices run-proposal --command "$COMMAND" --model "$MODEL"
-botd devices read-proposal --command "$COMMAND"
-```
-
-If the result is uncertain, check the local service before trying again. To share the reviewed answer, run `botd devices release-proposal --command "$COMMAND"`. The original guest can then run `botd --host nas devices proposal-answer --command "$COMMAND" --bot "$BOT_ID"`. Close the grant after delivery. Revocation cannot recall delivered text.
-
 ## Memory
 
 Run `botd-mem paths` to locate [memd](./architecture.md#memd) data and settings. Keep bot IDs through renames. Assign a fresh ID to a replacement bot.
-
-### Scoped memory credentials
-
-For per-bot restrictions, prepare the [server policy and client credentials](./specs/memory.md#scoped-unix-credentials-version-1) using [stable agent names](./specs/memory.md#stable-bot-identities-on-a-scoped-socket). Keep both files outside projects. Set `PRIVATE` to their private directory in each terminal.
-
-Start memory with `BOTD_MEM_ACCESS_FILE="$PRIVATE/policy.json" botd-mem serve`. Start botd separately with `BOTD_MEM_SOCKET_CREDENTIALS="$PRIVATE/client.json" botd serve`.
-
-In an isolated account, check `botd memory list chief`. Remove its grant by replacing the policy atomically. Require the read to fail while another authorized bot still succeeds. Repeat after restart. Keep the policy configured on every launch. Without it the default service trusts the local account.
 
 ## Inspect and recover
 
 For stalled work, [trace the turn](./turn-lifecycle.md) before retrying. For lost data, [restore into an empty destination](./backup.md). Keep the original files intact.
 
-## Recover a local peer decision
+## Specialist references
 
-In the [peer lab](./peer-lab.md), run `botd peer-review <task-uuid> --status` on the receiver. Compare the review ID with your original decision. Missing status is inconclusive. Avoid sending the answer again.
+### Sharing a contact directory
 
-For offline history, use the original private journal and trusted receiver identity. Stop other writers first.
+[Directory guests](./specs/wire/tcp.md#directory-guests) can discover selected contacts. See `botd pair --help` for guest access.
 
-```sh
-botd serve --peer-history "$JOURNAL_DIRECTORY" \
-  --peer-issuer "$RECEIVER_UUID" --peer-key "$RECEIVER_KEY_SHA256"
-```
+### Requesting one task proposal
 
-This opens history without a peer listener. Ordinary daemon settings still apply.
+[Single-use proposals](./specs/wire/tcp.md#single-use-task-proposals) require a separate grant. See `botd devices --help` for submission, review and revocation.
 
-## Receive a handoff in an isolated local lab
+### Reviewing a text answer
 
-Use a private [receiver profile](./specs/peer.md#local-receiver-profile-version-1) with approved enrollment. Start `botd serve --peer-receiver "$PROFILE"` on loopback. Verify the recipient name and ID with `botd bots --json`. Review the returned task ID with `botd peer-review`. The receiver queues work for review without executing it.
+[Reviewed text runs](./specs/wire/tcp.md#reviewed-text-runs) require separate approval to run and to share the answer.
 
-Keep the listener private. Use [live revocation](./peer-lab.md#revoke-a-running-receiver-enrollment) to withdraw access. Editing files alone does not revoke a running enrollment.
+### Scoped memory credentials
 
-## Send from a local task
+See the [memory access policy](./specs/memory.md#scoped-unix-credentials-version-1) and [stable agent names](./specs/memory.md#stable-bot-identities-on-a-scoped-socket).
 
-After [preparing the sender](./peer-lab.md#dispatch-from-an-active-task), run `botd serve --peer-sender DIRECTORY`. Keep its outbox across restarts. Review the handoff with `botd peer-dispatch PARENT COMMAND` on the local socket.
+### Recover a local peer decision
+
+See [recovery after a restart](./peer-lab.md#recover-a-pending-review-after-a-restart) before retrying a decision.
+
+### Receive a handoff in an isolated local lab
+
+The [peer lab](./peer-lab.md) uses `botd serve --peer-receiver "$PROFILE"` with an enrolled [receiver profile](./specs/peer.md#local-receiver-profile-version-1). See [live revocation](./peer-lab.md#revoke-a-running-receiver-enrollment) to withdraw access.
+
+### Send from a local task
+
+See [dispatch from an active task](./peer-lab.md#dispatch-from-an-active-task).

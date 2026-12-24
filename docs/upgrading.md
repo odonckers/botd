@@ -27,13 +27,15 @@ Run `botd --help` on both installations. Use the command list to match clients, 
 
 ### When moving from the bundle to source
 
-Install [memd](./install.md#install-the-memory-server) separately. On first start it can move the old memory files and priming log. Give it only the restored copies.
+Install [memd](./install.md#install-the-memory-server) separately. Before starting it, put the [bundled memory copies](./backup.md#with-a-running-server-or-without-one) back under `botd/memory/minds` in the new account’s data directory and `botd/memory` in its state directory. Keep both paths separate from the live installation.
 
 Edit the copied `botd/config.toml` under your configuration directory.
 
 - Move `[tui]`, `[tools]` and `[notifications]` to `botui/config.toml`. Leave `[keys]` out of the new configuration.
 - Put the settings from `[botmemd]` under `[priming]` in `botd-mem/config.toml`.
 - Change `harness = "bitloop"` to `harness = "botd"` in profiles and bot declarations. Run `botd config check` before starting.
+
+On first start, memd moves the copied minds and priming log into its own folders. Check `botd-mem paths` and [read the saved memories by ID](./backup.md#see-the-database) before switching clients. Stop if any expected mind is missing.
 
 ### Roll back
 
