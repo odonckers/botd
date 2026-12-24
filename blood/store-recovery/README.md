@@ -32,6 +32,10 @@ It creates two private homes, runs managed PostgreSQL on local sockets with
 SCRAM and full commit durability, and drops the temporary tree on exit.
 It accepts no database URL. No model calls or agent turns are needed.
 
+The [Blood store recovery workflow](../../.github/workflows/blood-store-recovery.yml)
+runs the package checks and native append and retry cases as `store-recovery`
+when the package, drill or workflow changes. The PostgreSQL drill stays opt-in.
+
 ## Contract
 
 The planner receives positional arguments
