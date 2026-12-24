@@ -10,3 +10,6 @@ cp ./*.blood "$work/"
 cp tests/probe.blood.in "$work/probe.blood"
 (cd "$work" && blood build probe.main --release -o probe)
 python3 tests/live.py "$work/probe"
+if [ "$(uname -s)" = Darwin ]; then
+    python3 tests/darwin.py "$work/probe"
+fi

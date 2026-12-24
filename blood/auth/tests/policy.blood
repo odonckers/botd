@@ -7,9 +7,9 @@ test "marker is a complete environment entry" {
 }
 
 test "Darwin arguments do not count as environment" {
-    assert(clean_args("\x01\0\0\0/exe\0\0BOTD_AGENT=1\0OTHER=1\0"))
-    assert(!clean_args("\x01\0\0\0/exe\0\0arg\0BOTD_AGENT=1\0"))
-    assert(!clean_args("\x02\0\0\0/exe\0arg\0"))
+    assert(clean_args("\x01\0\0\0/exe\0\0\0\0BOTD_AGENT=1\0OTHER=1\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0BOTD_AGENT=1\0"))
+    assert(!clean_args("\x02\0\0\0/exe\0\0\0\0arg\0"))
 }
 
 test "Linux comm can contain closing parentheses" {
@@ -18,8 +18,8 @@ test "Linux comm can contain closing parentheses" {
 }
 
 test "Darwin hides the environment of some processes" {
-    assert(!clean_args("\x01\0\0\0/exe\0\0arg\0"))
-    assert(!clean_args("\0\0\0\0/exe\0\0arg\0BOTD_AGENT=1\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0"))
+    assert(!clean_args("\0\0\0\0/exe\0\0\0\0arg\0BOTD_AGENT=1\0"))
 }
 
 test "dead and incomplete Linux identities fail closed" {
@@ -37,4 +37,21 @@ test "ledger checks decoded keys, ids and complete records" {
         let result: Option<i32> = try leader("${prefix}${extra}")
         assert(result is .None)
     }
+}
+
+test "Darwin padding alone cannot prove environment visibility" {
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0\0\0"))
+}
+
+test "Darwin empty argv zero cannot hide the first environment marker" {
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0\0BOTD_AGENT=1\0OTHER=1\0"))
+}
+
+test "Darwin requires a complete aligned path and visible environment" {
+    assert(!clean_args("\x01\0\0\0/exe\0\0arg\0OTHER=1\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0junk\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0=1\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0seven77\0pfz=0x1234\0"))
+    assert(clean_args("\x02\0\0\0/sevens\0arg\0\0OTHER=1\0"))
+    assert(!clean_args("\x02\0\0\0/sevens\0arg\0\0OTHER=1\0BOTD_AGENT=1\0"))
 }

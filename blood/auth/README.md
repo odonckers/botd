@@ -40,6 +40,11 @@ The peer must belong to the effective account. Inspect up to 64 processes,
 stopping before PID 1. Deny the daemon and its descendants, inaccessible
 or foreign ancestors, exact BOTD_AGENT=1 environment entries, and changes
 in process start time, parent or group during the check. Linux uses procfs.
+On 64-bit macOS the executable path ends at an eight-byte boundary
+relative to the byte after argc. Count exactly argc strings from there.
+Reject an empty first argument, missing NAME=value evidence, padding alone
+and an Apple vector beginning with pfz in place of environment evidence.
+An exact marker in a verified argument remains an argument.
 macOS can withhold the environment even when it returns arguments. Such a
 chain fails closed, which can also exclude legitimate clients launched
 through protected programs.
@@ -62,7 +67,10 @@ blood --version
 ./qualify.sh
 ```
 
-Expect six tests each on VM and native and 25 passing live checks. The
+Expect nine tests each on VM and native and 25 passing socket checks.
+On macOS seven additional checks launch the probe with controlled argv
+and environment vectors. They read KERN_PROCARGS2 for each owned child
+and verify the requested layout before checking the authorization result. The
 script builds a release probe in a disposable directory. The live tests
 use private synthetic state and Unix sockets. Peers wait for reparenting
 to PID 1 before connecting so no invoking shell is inspected. A subreaper
