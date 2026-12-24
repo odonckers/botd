@@ -35,6 +35,7 @@ struct Decision {
     options: Vec<str>
     status: str = "pending"
     worker: str = ""
+    dispatch: str = ""
     turn: str = ""
 }
 

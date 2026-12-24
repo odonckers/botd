@@ -1,0 +1,183 @@
+namespace engine
+
+// Preserve effects::derived and effects::delivery, including little-endian
+// attempt numbers. A retry of the same transition keeps its store key.
+fn engine_name() -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u64_be(0x747974332d656e67)
+    bytes.push_u64_be(0x696e650000000001)
+    bytes
+}
+
+fn derived(purpose: str, thread: str, source: str) -> str fails { std.Malformed } {
+    let bytes = engine_name()
+    for text in [thread.clone(), source.clone()] {
+        let id = std.Uuid.parse(text)?
+        bytes.push_u64_be(id.hi)
+        bytes.push_u64_be(id.lo)
+    }
+    bytes.push_str(purpose)
+    version_five(bytes)
+}
+
+fn Inbox.pending(entry: Inbox, log: Log) -> bool {
+    if entry.dropped { return false }
+    if entry.carrier.is_empty() { return true }
+    for t in log.turns {
+        if t.thread == entry.thread && t.id == entry.carrier {
+            return (!t.ran || t.dropped) && !t.checkpoint.is_empty()
+        }
+    }
+    false
+}
+
+fn Engine.deliver(state: Engine, s: Session, entry: Inbox) -> Plan fails { Invalid, std.json.Bad, std.Malformed } {
+    let plan = state.target(s.stream)
+    if !entry.task.is_empty() {
+        for t in state.log.tasks {
+            if t.id == entry.task && !t.open() {
+                plan.command_id = derived("inbox.drop", s.id, entry.id)?
+                plan.rows.push("{\"type\":\"inbox_dropped\",\"item\":\"${entry.id}\"}")
+                plan.accept(state.log.sequence)
+                return plan
+            }
+        }
+    }
+    let bytes = engine_name()
+    let id = std.Uuid.parse(entry.id)?
+    bytes.push_u64_be(id.hi)
+    bytes.push_u64_be(id.lo)
+    expect(entry.attempts < 4294967296, "delivery attempts exhausted")?
+    bytes.push_u32_le(entry.attempts.to_u32())
+    let source = version_five(bytes)
+    let turn = derived("inbox.turn", s.id, source)?
+    let item = derived("inbox.prompt", s.id, source)?
+    let text = std.json.encode(entry.text)
+    plan.command_id = derived("inbox.deliver", s.id, source)?
+    plan.rows.push("{\"type\":\"turn_queued\",\"turn\":\"$turn\",\"item\":\"$item\",\"message\":{\"text\":$text},\"carries\":\"${entry.id}\"${entry.hops}}")
+    plan.accept(state.log.sequence)
+    plan
+}
+
+fn Engine.task_mail(state: Engine, task: Task, thread: str) -> Option<Plan> fails { Invalid, std.json.Bad, std.Malformed } {
+    let stream = "thread:$thread"
+    let item = derived("task", thread, task.id)?
+    for entry in state.log.inbox {
+        if entry.thread != stream || entry.id != item { continue }
+        for t in state.log.turns {
+            if t.thread == stream && t.carries == item && t.ran {
+                let plan = state.target(task.bot)
+                plan.command_id = derived("task.taken", thread, task.id)?
+                plan.rows.push("{\"type\":\"task_started\",\"task\":\"${task.id}\"}")
+                plan.accept(state.log.sequence)
+                return .Some(plan)
+            }
+        }
+        return .None
+    }
+    let title = state.proof.titles.get(task.id) ?? ""
+    let text = "New task ${task.id}: $title\n\n${task.brief}\n\n"
+    text.push("This task is yours. Start worker threads for it with start_worker (task \"${task.id}\"), ")
+    text.push("split it with create_subtask, report your progress with report_task, and report it ")
+    text.push("done or failed when it is over. A task is done only when its subtasks are. When one ")
+    text.push("piece of work must wait for another, order the tasks with order_task.")
+    for link in state.log.orders {
+        if link.task != task.id { continue }
+        let verb = if link.kind == "start_after" { "starts" } else { "finishes" }
+        text.push(" It $verb after task ${link.after}.")
+    }
+    let plan = state.target(stream)
+    plan.command_id = derived("inbox.queue", thread, task.id)?
+    plan.rows.push("{\"type\":\"inbox_queued\",\"item\":\"$item\",\"source\":{\"type\":\"task\",\"task\":\"${task.id}\"},\"text\":${std.json.encode(text)}}")
+    plan.accept(state.log.sequence)
+    .Some(plan)
+}
+
+fn Engine.bind_worker(state: Engine, d: Decision) -> Plan fails { Invalid, std.json.Bad, std.Malformed } {
+    let plan = state.batch(d.worker)?
+    let bot = state.log.routes.get(d.thread) ?? ""
+    expect(bot.starts_with("bot:"), "unknown worker bot")?
+    let owner = bot[4..bot.len()].clone()
+    let parent = d.thread[7..d.thread.len()].clone()
+    let role = "{\"type\":\"worker\",\"bot\":\"$owner\",\"task\":\"${d.task}\",\"parent\":\"$parent\"}"
+    let event = std.json.Cursor.new(d.dispatch)
+    let first = event.field("first")?
+    plan.command_id = derived("thread.open", d.worker, owner)?
+    plan.rows.push("{\"type\":\"thread_created\",${spec(event)?},\"role\":$role}")
+    plan.rows.push("{\"type\":\"turn_queued\",\"turn\":\"${d.turn}\",\"item\":\"${uuid(first, "item")?}\",\"message\":${raw(first.field("message")?)?}${optional(first, "hops")?}}")
+    plan.accept(state.log.sequence)
+    plan
+}
+
+fn Engine.stop_worker(state: Engine, s: Session) -> Plan fails { Invalid, std.Malformed } {
+    let plan = state.target(s.stream)
+    plan.command_id = derived("worker.stop", s.id, s.task)?
+    for t in state.log.turns {
+        if t.thread == s.stream && t.phase == "queued" { plan.stop(state.log, t.id, false)? }
+    }
+    for t in state.log.turns {
+        if t.thread == s.stream && (t.phase == "running" || t.phase == "starting") { plan.stop(state.log, t.id, true)? }
+    }
+    for entry in state.log.inbox {
+        if entry.thread == s.stream && entry.pending(state.log) {
+            plan.rows.push("{\"type\":\"inbox_dropped\",\"item\":\"${entry.id}\"}")
+        }
+    }
+    for d in state.log.decisions {
+        if d.thread == s.stream && !d.request && d.status == "pending" {
+            plan.rows.push("{\"type\":\"decision_withdrawn\",\"decision\":\"${d.id}\"}")
+        }
+    }
+    plan.accept(state.log.sequence)
+    plan
+}
+
+// Resolve one owed internal batch from committed facts. Never resume a live
+// harness or authorize a gated action from a replayed approval here.
+pub fn Engine.follow_up(state: Engine) -> Option<Plan> fails { Invalid, std.json.Bad, std.Malformed } {
+    for t in state.log.tasks {
+        if t.open() { continue }
+        for s in state.log.sessions {
+            if s.task == t.id {
+                let stop = state.stop_worker(s)?
+                if !stop.rows.is_empty() { return .Some(stop) }
+            } else if "bot:${s.bot}" == t.bot {
+                let plan = state.target(s.stream)
+                for d in state.log.decisions {
+                    if d.thread == s.stream && !d.request && d.status == "pending" && d.task == t.id {
+                        plan.rows.push("{\"type\":\"decision_withdrawn\",\"decision\":\"${d.id}\"}")
+                    }
+                }
+                if !plan.rows.is_empty() {
+                    plan.command_id = derived("decision.withdraw_task", s.id, t.id)?
+                    plan.accept(state.log.sequence)
+                    return .Some(plan)
+                }
+            }
+        }
+    }
+    for d in state.log.decisions {
+        if d.status == "dispatched" && !state.log.routes.contains("thread:${d.worker}") && state.log.active(d) {
+            return .Some(state.bind_worker(d)?)
+        }
+    }
+    for t in state.log.tasks {
+        if t.phase != "queued" { continue }
+        for b in state.log.bots {
+            if b.removed || "bot:${b.id}" != t.bot || !state.log.routes.contains("thread:${b.standing}") { continue }
+            if state.task_mail(t, b.standing)? is .Some(batch) { return .Some(batch.clone()) }
+        }
+    }
+    for s in state.log.sessions {
+        if s.archived { continue }
+        let busy = false
+        for t in state.log.turns {
+            if t.thread == s.stream && t.phase != "cancelled" && t.checkpoint.is_empty() { busy = true; break }
+        }
+        if busy { continue }
+        for entry in state.log.inbox {
+            if entry.thread == s.stream && entry.pending(state.log) { return .Some(state.deliver(s, entry)?) }
+        }
+    }
+    .None
+}

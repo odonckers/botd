@@ -79,6 +79,7 @@ fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof:
                     if minted(d.id, "worker")? == worker && minted(d.id, "turn")? == turn {
                         proof.dispatch(d.id, worker, event.field("first")?)?
                         d.status = "dispatched"
+                        d.dispatch = raw(event)?
                         d.worker = worker.clone()
                         d.turn = turn.clone()
                         return

@@ -134,7 +134,7 @@ pub fn Engine.start(state: Engine, thread: str) -> Plan fails { Invalid, std.jso
         }
         if t.phase == "queued" && next.is_empty() { next = t.id.clone() }
     }
-    if !next.is_empty() { plan.rows.push("{\"type\":\"turn_starting\",\"turn\":\"$next\",$config}") }
+    if !next.is_empty() { plan.command_id = derived("start", thread, next)?; plan.rows.push("{\"type\":\"turn_starting\",\"turn\":\"$next\",$config}") }
     plan.accept(state.log.sequence)
     plan
 }
@@ -147,6 +147,7 @@ pub fn Engine.recover(state: Engine, thread: str) -> Plan fails { Invalid, std.j
         if t.phase == "starting" || t.phase == "running" {
             plan.finish(state.log, t.id, r#"{"kind":"interrupted"}"#)
         } else if t.phase != "finishing" { continue }
+        plan.command_id = derived("recover", thread, t.id)?
         plan.rows.push("{\"type\":\"turn_settled\",\"turn\":\"${t.id}\",\"checkpoint\":{\"kind\":\"not_captured\"}}")
     }
     plan.accept(state.log.sequence)
@@ -171,6 +172,23 @@ pub fn Engine.fact(state: Engine, thread: str, payload: str) -> Plan fails { Inv
     let plan = state.batch(thread)?
     let event = std.json.Cursor.new(payload)
     let kind = event.field("type")?.as_str()?
+    if kind == "native_thread_bound" {
+        let profile = event.field("profile")?.as_str()?
+        let native = event.field("native")?.as_str()?
+        expect(!native.is_empty(), "empty native id")?
+        let active = false
+        for t in state.log.turns {
+            if t.thread == plan.stream && t.profile == profile && (t.phase == "starting" || t.phase == "running") { active = true }
+        }
+        expect(active, "binding outside active profile")?
+        for s in state.log.sessions {
+            if s.stream == plan.stream && (s.resume != native || s.bound_profile != profile) {
+                plan.rows.push(payload.clone())
+            }
+        }
+        plan.accept(state.log.sequence)
+        return plan
+    }
     let id = uuid(event, "turn")?
     for t in state.log.turns {
         if t.id != id || t.thread != plan.stream { continue }

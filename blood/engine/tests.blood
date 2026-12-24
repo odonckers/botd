@@ -133,3 +133,29 @@ test "bad suffix rolls back the complete apply and rejects ambiguous answers" {
     let bad: Option<Plan> = try state.plan(answer("once\",\"option\":\"no"))
     assert bad.is_none()
 }
+
+test "ACP dispatch requires a committed start and uses the matching profile binding" {
+    let rows: Vec<str> = [
+        r#"{"sequence":1,"version":1,"schema_version":4,"stream":"project:00000000-0000-4000-8000-000000000008","payload":{"type":"project_created","title":"Test","root":"/lab"}}"#,
+        r#"{"sequence":2,"version":2,"schema_version":4,"stream":"project:00000000-0000-4000-8000-000000000008","payload":{"type":"project_trusted"}}"#
+    ]
+    let state = restore(rows)?
+    let id = "00000000-0000-4000-8000-000000000001"
+    let history = waiting()
+    for i in 0..3 {
+        let value = std.json.Cursor.new(history[i])
+        let event = raw(value.field("payload")?)?
+        let seq = i + 3
+        let version = i + 1
+        state.apply(["{\"sequence\":$seq,\"version\":$version,\"schema_version\":4,\"stream\":\"thread:$id\",\"payload\":$event}"])?
+        if i < 2 { assert state.ready(id)?.is_none() }
+    }
+    let .Some(ready) = state.ready(id)? else { fail Invalid { reason: "missing start" } }
+    assert ready.trusted && ready.root == "/lab" && ready.turn == "00000000-0000-4000-8000-000000000002"
+    assert ready.text == "test" && ready.profile == "local" && ready.resume.is_empty()
+    let bind = state.fact(id, r#"{"type":"native_thread_bound","profile":"local","native":"test-session"}"#)?
+    state.apply(["{\"sequence\":6,\"version\":4,\"schema_version\":4,\"stream\":\"thread:$id\",\"payload\":${bind.rows[0]}}"])?
+    let .Some(bound) = state.ready(id)? else { fail Invalid { reason: "missing start" } }
+    assert bound.resume == "test-session"
+    assert state.fact(id, bind.rows[0])?.rows.is_empty()
+}

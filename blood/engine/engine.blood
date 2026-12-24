@@ -6,6 +6,7 @@ pub struct Engine {
 }
 
 pub struct Plan {
+    command_id: str = ""
     stream: str
     expected: i64
     rows: Vec<str> = []

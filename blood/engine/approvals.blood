@@ -88,6 +88,7 @@ pub fn Engine.worker(state: Engine, parent: str, decision: str) -> Plan fails { 
         expect(state.log.active(d) && state.log.ready(d.task, false), "inactive or blocked task")?
         let bot = state.log.routes.get(stream) ?? ""
         let plan = Plan { stream: bot.clone(), expected: state.log.versions.get(bot) ?? 0i64 }
+        plan.command_id = minted(id, "fact")?
         let worker = minted(id, "worker")?
         let turn = minted(id, "turn")?
         let item = minted(id, "prompt")?

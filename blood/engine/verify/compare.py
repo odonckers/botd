@@ -20,7 +20,7 @@ def run(rows, operation, arg="", deny=False):
         return
     assert result.returncode == 0, (operation, result.stderr)
     data = json.loads(result.stdout)
-    if operation in ("worker", "recover", "plan"):
+    if operation in ("worker", "recover", "plan", "follow", "start"):
         events = data if isinstance(data, list) else data["rows"]
         decoded = [json.loads(event) for event in events]
         if isinstance(data, list):
@@ -53,6 +53,26 @@ def verify(rows):
     ]
     for idx, row in enumerate(rows):
         fact = row["payload"]
+        if fact["type"] == "turn_starting":
+            assert run(rows[:idx], "start", row["stream"].split(":")[1]) == [fact]
+        if (fact["type"] in ("task_started", "interrupt_requested")
+                or (fact["type"] == "turn_queued" and "carries" in fact)
+                or (fact["type"] == "inbox_queued" and fact["source"]["type"] == "task")):
+            actual = run(rows[:idx], "follow")
+            # Different actors can owe a batch at the same global cursor.
+            # Consume the other stream's exact Rust rows first, keeping its
+            # local versions, then require the original transition.
+            prefix = rows[:idx]
+            while actual != [fact]:
+                candidates = [r for r in rows[idx + 1:] if r["payload"] == actual[0]]
+                assert candidates and candidates[0]["stream"] != row["stream"], (actual, fact)
+                sibling = candidates[0]["stream"]
+                future = [r for r in rows[idx + 1:] if r["stream"] == sibling]
+                assert [r["payload"] for r in future[:len(actual)]] == actual
+                for entry in future[:len(actual)]:
+                    prefix.append(dict(entry, sequence=len(prefix) + 1))
+                assert len(prefix) < len(rows)
+                actual = run(prefix, "follow")
         if fact["type"] == "task_cancelled":
             cancel = dict(method="bot_command", bot=row["stream"].split(":")[1],
                           command_id=command_id,
@@ -87,6 +107,8 @@ def verify(rows):
     assert not stale["rows"]
     assert run(rows[:j], "worker", key) == [worker]
     run(rows[:j + 1], "worker", key, deny=True)
+    binding = [r["payload"] for r in rows if r["stream"] == "thread:" + worker["thread"]][:2]
+    assert run(rows[:j + 1], "follow") == binding
     altered = json.loads(json.dumps(rows))
     altered[i]["payload"]["answer"]["option"] = "deny"
     run(altered, "shell", deny=True)

@@ -17,10 +17,12 @@ struct Session {
     origin: str = "session"
     extras: str = ""
     native: str = ""
+    bound_profile: str = ""
+    resume: str = ""
 }
 
 struct Item { thread: str, turn: str, id: str, content: str, outcome: str = "null" }
-struct Inbox { thread: str, id: str, fields: str, carrier: str = "", attempts: u64 = 0, dropped: bool = false }
+struct Inbox { text: str, task: str, hops: str, thread: str, id: str, fields: str, carrier: str = "", attempts: u64 = 0, dropped: bool = false }
 
 fn Log.project(mut log: Log, id: str, kind: str, e: std.json.Cursor) fails { Invalid, std.json.Bad } {
     for p in mut log.projects {
@@ -78,6 +80,8 @@ fn Log.track(mut log: Log, thread: str, kind: str, e: std.json.Cursor) fails { I
         s.updated = log.at
         if kind == "thread_archived" || kind == "thread_unarchived" { s.archived = kind == "thread_archived" }
         if kind == "native_thread_bound" {
+            s.bound_profile = e.field("profile")?.as_str()?
+            s.resume = e.field("native")?.as_str()?
             s.native = ",\"native\":{\"profile\":${raw(e.field("profile")?)?},\"native\":${raw(e.field("native")?)?}}"
         }
     }
@@ -85,7 +89,7 @@ fn Log.track(mut log: Log, thread: str, kind: str, e: std.json.Cursor) fails { I
         let id = uuid(e, "item")?
         for entry in log.inbox { expect(entry.thread != thread || entry.id != id, "duplicate inbox item")? }
         let fields = "\"source\":${raw(e.field("source")?)?},\"text\":${raw(e.field("text")?)?}${optional(e, "hops")?}"
-        log.inbox.push(Inbox { thread: thread.clone(), id, fields })
+        log.inbox.push(Inbox { thread: thread.clone(), id, fields, text: e.field("text")?.as_str()?, task: e.field("source")?.str_or("task", "")?, hops: optional(e, "hops")? })
     }
     if kind == "inbox_dropped" || (kind == "turn_queued" && e.get_field("carries")?.is_some()) {
         let id = uuid(e, if kind == "turn_queued" { "carries" } else { "item" })?
