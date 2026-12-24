@@ -1,23 +1,27 @@
 namespace acp
 
 fn envelope(n: u64, row: str) -> str {
-  "{\"sequence\":$n,\"version\":$n,\"schema_version\":4,\"stream\":\"thread:$THREAD\",\"payload\":$row}"
+  let seq = n + 2
+  "{\"sequence\":$seq,\"version\":$n,\"schema_version\":4,\"stream\":\"thread:$THREAD\",\"payload\":$row}"
 }
 
 test "Heme rows apply to the engine before any permission dispatch" {
   provide { std.sys.Host } {
     let lab = std.os.env("HEME_LAB")?
+    let state = engine.restore([
+      r#"{"sequence":1,"version":1,"schema_version":4,"stream":"project:00000000-0000-4000-8000-000000000008","payload":{"type":"project_created","title":"Test","root":"/lab"}}"#,
+      r#"{"sequence":2,"version":2,"schema_version":4,"stream":"project:00000000-0000-4000-8000-000000000008","payload":{"type":"project_trusted"}}"#,
+      envelope(1, r#"{"type":"thread_created","project":"00000000-0000-4000-8000-000000000008","title":"Lab","profile":"local","model":{"model":"lab"},"permission_mode":"approval_required"}"#),
+      envelope(2, "{\"type\":\"turn_queued\",\"turn\":\"$TURN\",\"item\":\"00000000-0000-4000-8000-000000000003\",\"message\":{\"text\":\"Read value.js, change 1 to 2 and run bun test.js.\"}}"),
+      envelope(3, "{\"type\":\"turn_starting\",\"turn\":\"$TURN\",\"profile\":\"local\",\"model\":{\"model\":\"lab\"},\"permission_mode\":\"approval_required\"}"),
+    ])?
+    let n = 3u64
+    let .Some(ready) = state.ready(THREAD)? else { fail Error.Invalid }
+    assert ready.trusted && ready.turn == TURN
     let worker = open("$lab/heme-acp", [], lab)?
     defer worker.close()
-    let state = engine.restore([
-      envelope(1, r#"{"type":"thread_created","project":"00000000-0000-4000-8000-000000000008","title":"Lab","profile":"local","model":{"model":"lab"},"permission_mode":"approval_required"}"#),
-      envelope(2, "{\"type\":\"turn_queued\",\"turn\":\"$TURN\",\"item\":\"00000000-0000-4000-8000-000000000003\",\"message\":{\"text\":\"test\"}}"),
-      envelope(3, "{\"type\":\"turn_starting\",\"turn\":\"$TURN\",\"profile\":\"local\",\"model\":{\"model\":\"lab\"},\"permission_mode\":\"approval_required\"}"),
-      envelope(4, "{\"type\":\"turn_running\",\"turn\":\"$TURN\"}")
-    ])?
-    let n = 4u64
     let s = session(THREAD)
-    worker.send(s.begin("/lab", "", "")?)?
+    worker.send(s.begin(ready.root, ready.resume, "")?)?
     let requests = 0u64
     let completed = 0u64
     let frames = 0u64
@@ -30,7 +34,14 @@ test "Heme rows apply to the engine before any permission dispatch" {
       if step.send != "" { worker.send(step.send)? }
       if step.ready {
         assert s.native_id() == "ses_runner_test"
-        worker.send(s.prompt(TURN, "", "Read value.js, change 1 to 2 and run bun test.js.")?)?
+        let bind = state.fact(THREAD, s.binding(ready.profile)?)?
+        n += 1
+        state.apply([envelope(n, bind.rows[0])])?
+        assert state.fact(THREAD, s.binding(ready.profile)?)?.rows.is_empty()
+        let running = state.fact(THREAD, "{\"type\":\"turn_running\",\"turn\":\"$TURN\"}")?
+        n += 1
+        state.apply([envelope(n, running.rows[0])])?
+        worker.send(s.prompt(ready.turn, "", ready.text)?)?
       }
       if step.delta != "" { deltas += 1 }
       for row in step.rows {

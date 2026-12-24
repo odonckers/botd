@@ -1,9 +1,16 @@
 namespace acp
 
-enum Phase { Fresh, Init, Opening, Mode, Ready, Running, Cancelling, Done }
+@derive(Copy)
+enum Phase { Fresh, Init, Opening, Mode, Config, Ready, Running, Cancelling }
 struct Pending { rpc: str, choices: Set<str> }
 
 pub struct Session {
+  priv ids: Map<str, str> = Map.new<str, str>()
+  priv current: Map<str, str> = Map.new<str, str>()
+  priv model: str = ""
+  priv thinking: str = ""
+  priv changing: str = ""
+  priv credential: str = ""
   priv thread: str
   priv stream: Turn = Turn {}
   priv phase: Phase = .Fresh
@@ -90,6 +97,10 @@ fn Session.initialized(mut s: Session, result: std.json.Cursor, url: str, token:
   if url != "" || token != "" {
     if url == "" || token == "" || token.contains("\n") || token.contains("\r") ||
         !caps.field("mcpCapabilities")?.bool_or("http", false)? { fail Error.Invalid }
+    for i in 0..token.len() {
+      if token.byte(i) < 33 || token.byte(i) > 126 { fail Error.Invalid }
+    }
+    s.credential = token.clone()
     let address = q(url)
     let auth = q("Bearer $token")
     servers = "{\"type\":\"http\",\"name\":\"botd\",\"url\":$address,\"headers\":[{\"name\":\"Authorization\",\"value\":$auth}]}"
@@ -109,6 +120,7 @@ fn Session.opened(mut s: Session, result: std.json.Cursor) -> Step fails { Error
       if !offered.insert(mode.field("id")?.as_str()?) { fail Error.Invalid }
     }
   }
+  s.options(result)?
   s.native = native.clone()
   if s.mode == "" && offered.is_empty() {
     s.phase = .Ready
@@ -136,6 +148,7 @@ pub fn Session.receive_tools(mut s: Session, frame: str, url: str, token: str) -
 fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str) -> Step fails { Error, std.json.Bad, std.Malformed } {
   if frame.len() > LIMIT || !valid(frame)? { fail Error.Invalid }
   let f = std.json.Cursor.new(frame)
+  if s.credential != "" && reflected(f, s.credential)? { fail Error.Invalid }
   if f.get_field("method")? is .Some(m) {
     let method = m.as_str()?
     if f.get_field("id")? is .Some(id) {
@@ -165,6 +178,7 @@ fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str)
   match s.phase {
     .Init => s.initialized(result, url, token)?
     .Opening => s.opened(result)?
+    .Config => s.configured(result)?
     .Mode => { s.phase = .Ready; Step { ready: true } }
     .Running | .Cancelling => {
       let reason = result.field("stopReason")?.as_str()?
@@ -178,4 +192,32 @@ fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str)
     }
     _ => fail Error.Invalid
   }
+}
+
+/// Never forward reflected endpoint credentials to the engine or Wire.
+fn reflected(value: std.json.Cursor, credential: str) -> bool fails { std.json.Bad } {
+  let cursor = value
+  match value.kind()? {
+    .Str => return value.as_str()?.contains(credential)
+    .Object => {
+      while cursor.next_field()? is .Some(field) {
+        if field.key_str()?.contains(credential) || reflected(field.value, credential)? { return true }
+      }
+    }
+    .Array => {
+      while cursor.next_elem()? is .Some(elem) {
+        if reflected(elem, credential)? { return true }
+      }
+    }
+    _ => {}
+  }
+  false
+}
+
+/// Submit through Engine.fact before the first prompt. H deduplicates unchanged bindings.
+pub fn Session.binding(s: Session, profile: str) -> str fails { Error } {
+  if !(s.phase is .Ready) || s.native == "" || profile == "" { fail Error.Invalid }
+  let name = q(profile)
+  let id = q(s.native)
+  "{\"type\":\"native_thread_bound\",\"profile\":$name,\"native\":$id}"
 }

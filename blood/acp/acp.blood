@@ -36,6 +36,12 @@ const LIMIT: u64 = 1048576
 fn valid(frame: str) -> bool fails { std.json.Bad } {
   let c = std.json.Cursor.new(std.bytes.of_str(frame))
   if !unique(c)? || c.field("jsonrpc")?.as_str()? != "2.0" { return false }
+  let method = c.get_field("method")?.is_some()
+  let success = c.get_field("result")?.is_some()
+  let error = c.get_field("error")?.is_some()
+  if method {
+    if success || error || c.field("method")?.as_str()? == "" { return false }
+  } else if success == error || c.get_field("id")?.is_none() { return false }
   c.skip_value()?
   c.at_end()
 }

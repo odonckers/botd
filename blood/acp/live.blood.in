@@ -66,3 +66,37 @@ test "native full pipe stays bounded" {
     assert w.poll()?.is_none()
   }
 }
+
+
+test "a live worker preserves the request id" {
+  provide { std.sys.Host } {
+    let worker = open("/bin/cat", Vec.new<str>(), ".")?
+    defer worker.close()
+    worker.send("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}")?
+    let reply = ""
+    for i in 0..100 {
+      reply = worker.poll()? ?? ""
+      if reply != "" { break }
+    }
+    assert reply.contains("\"id\":7")
+  }
+}
+
+test "native launch failure and frame injection are explicit errors" {
+  provide { std.sys.Host } {
+    let failed = try {
+      let w = open("/nonexistent/botd-fixture-no-worker", [], ".")?
+      w.close()
+      false
+    } catch {
+      Error.Launch => true
+      _ => false
+    }
+    assert failed
+    let w = open("/bin/cat", [], ".")?
+    defer w.close()
+    assert w.pid() > 0 && w.pid() == w.pgid()
+    assert (try w.send("$INIT\n$INIT")) is .Err(.Invalid)
+    assert (try w.send("{}")) is .Err(.Invalid)
+  }
+}

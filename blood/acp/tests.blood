@@ -1,19 +1,5 @@
 namespace acp
 
-test "a live worker preserves the request id" {
-  provide { std.sys.Host } {
-    let worker = open("/bin/cat", Vec.new<str>(), ".")?
-    defer worker.close()
-    worker.send("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}")?
-    let reply = ""
-    for i in 0..100 {
-      reply = worker.poll()? ?? ""
-      if reply != "" { break }
-    }
-    assert reply.contains("\"id\":7")
-  }
-}
-
 const THREAD: str = "00000000-0000-0000-0000-000000000001"
 const TURN: str = "00000000-0000-0000-0000-000000000002"
 const INIT: str = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}"#
@@ -39,11 +25,62 @@ test "protocol preserves request scope and consumes only a committed offered cho
 
 test "protocol rejects wrong correlation, unsupported resume and tools" {
   let s = session(THREAD)
-  let init = s.begin("/lab", "a", "")?
+  let _init = s.begin("/lab", "a", "")?
   assert (try s.receive(INIT)).is_err()
   assert (try s.receive(INIT.replace("\"id\":1", "\"id\":2"))).is_err()
   assert (try s.receive(INIT.replace("\"id\":1", "\"id\":2,\"id\":1"))).is_err()
   let other = session(THREAD)
-  let start = other.begin("/lab", "", "")?
+  let _start = other.begin("/lab", "", "")?
   assert (try other.receive_tools(INIT, "http://127.0.0.1", "fixture")).is_err()
+}
+
+test "protocol limits tool credentials to initialization and rejects reflected values" {
+  let s = session(THREAD)
+  let _ = s.begin("/lab", "saved", "")?
+  let init = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}},"mcpCapabilities":{"http":true}}}}"#
+  let address = "http://127.0.0.1:1234/mcp"
+  assert (try s.receive_tools(init, address, "bad\nvalue")).is_err()
+  let step = s.receive_tools(init, address, "fixture-key")?
+  assert step.send.contains("session/resume")
+  let server = std.json.Cursor.new(step.send).field("params")?.field("mcpServers")?.index(0)?
+  assert server.field("type")?.as_str()? == "http" && server.field("name")?.as_str()? == "botd"
+  assert server.field("headers")?.index(0)?.field("value")?.as_str()? == "Bearer fixture-key"
+  assert step.rows.is_empty() && step.update == ""
+  assert s.receive(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#)?.ready
+  assert !s.prompt(TURN, "", "hello")?.contains("fixture-key")
+  let reflected = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"saved","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fixture\u002dkey"}}}}"#
+  assert (try s.receive(reflected)).is_err()
+}
+
+test "protocol refreshes the thinking option after model selection" {
+  let s = session(THREAD)
+  let _ = s.begin("/lab", "", "")?
+  let _ = s.receive(INIT)?
+  let open = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"lab","configOptions":[{"category":"model","id":"m","currentValue":"old"}]}}"#
+  assert s.receive(open)?.ready
+  let model = s.configure("new", "high")?
+  assert model.send.contains("session/set_config_option") && model.send.contains("\"configId\":\"m\"")
+  assert (try s.prompt(TURN, "", "too soon")).is_err()
+  let reply = r#"{"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"category":"model","id":"m","currentValue":"new"},{"category":"thought_level","id":"effort","currentValue":"low"}]}}"#
+  assert s.receive(reply)?.send.contains("\"configId\":\"effort\"")
+  assert s.receive(r#"{"jsonrpc":"2.0","id":4,"result":{}}"#)?.ready
+  assert s.configure("new", "high")?.ready
+}
+
+test "protocol refuses mixed RPC envelopes and wrong session updates" {
+  let s = session(THREAD)
+  let _ = s.begin("/lab", "", "")?
+  assert (try s.receive(INIT.replace("\"id\":1", "\"id\":1,\"method\":\"initialize\""))).is_err()
+  let _ = s.receive(INIT)?
+  let _ = s.receive(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}"#)?
+  let _ = s.prompt(TURN, "", "test")?
+  let wrong = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"tool_call","toolCallId":"x"}}}"#
+  assert (try s.receive(wrong)).is_err()
+  let row = s.receive(wrong.replace("\"b\"", "\"a\""))?.rows
+  assert row.len() == 1 && row[0].contains("item_recorded")
+  assert s.receive(ASK)?.rows.len() == 1
+  let _ = s.cancel()?
+  assert (try s.resolve(THREAD, ROW)).is_err()
+  let end = s.receive(r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}"#)?
+  assert end.rows.len() == 2 && end.rows[0].contains("item_closed") && end.rows[1].contains("interrupted")
 }

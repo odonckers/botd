@@ -67,6 +67,14 @@ fn Session.project(mut s: Session, update: std.json.Cursor, mut step: Step) fail
     let item = s.item_id("tool:$id")?
     let turn = s.turn.clone()
     s.stream.tool(update, turn, item, mut step)?
+    if update.opt_field("_meta")? is .Some(meta) {
+      if meta.opt_field("terminal_output_delta")? is .Some(output) {
+        let data = output.field("data")?.as_str()?
+        let text = q(data)
+        let thread = s.thread
+        step.delta = "{\"thread\":\"$thread\",\"turn\":\"$turn\",\"item\":\"$item\",\"channel\":\"command_output\",\"text\":$text}"
+      }
+    }
   } else if kind == "plan" {
     s.settle(mut step)?
     let entries = update.field("entries")?
@@ -145,6 +153,7 @@ fn Call.outcome(c: Call, status: str) -> str fails { std.json.Bad } {
     if c.raw != "" {
       let raw = std.json.Cursor.new(c.raw)
       if raw.kind()? is .Object {
+        if c.output == "" { output = q(raw.str_or("formatted_output", "")?) }
         for key in ["exit_code", "exitCode"] {
           if raw.opt_field(key)? is .Some(value) {
             if (try value.as_i64()) is .Ok(n) && n >= -2147483648 && n <= 2147483647 {
@@ -165,8 +174,7 @@ fn Call.outcome(c: Call, status: str) -> str fails { std.json.Bad } {
 }
 
 fn Turn.tool(mut t: Turn, u: std.json.Cursor, turn: str, item: str, mut step: Step) fails { Error, std.json.Bad, std.Malformed } {
-  let known = false
-  for call in t.calls { if call.id == item { known = true; break } }
+  let known = for call in t.calls { if call.id == item { break true } } else { false }
   let content = ""
   if !known {
     if t.calls.len() >= 4096 { fail Error.Limit }

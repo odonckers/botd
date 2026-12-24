@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 test -x "$HEME_LAB/heme-acp"
 lab=$(mktemp -d)
 trap 'rm -rf -- "$lab"' EXIT
-rev=b172a6b31697c501e7ee5f71ec214e652ea7a07e
+rev=9cbe5f9f2fabab13f33b2648c4f8094edd4768ba
 if ! git cat-file -e "$rev^{commit}" 2>/dev/null; then
   git init -q "$lab/ref"
   git -C "$lab/ref" fetch --depth=1 https://github.com/odonckers/botd "$rev"

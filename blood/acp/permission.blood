@@ -1,7 +1,11 @@
 namespace acp
 
 fn rpc_id(id: std.json.Cursor) -> str fails { Error, std.json.Bad } {
-  if id.kind()? is .Str { return q(id.as_str()?) }
+  if id.kind()? is .Str {
+    let value = id.as_str()?
+    if value.len() > 4096 { fail Error.Limit }
+    return q(value)
+  }
   if !(id.kind()? is .Number) { fail Error.Invalid }
   std.json.encode(id.as_i64()?)
 }
@@ -76,7 +80,9 @@ pub fn Session.resolve(mut s: Session, thread: str, payload: str) -> str fails {
 fn Session.parse_resolve(mut s: Session, thread: str, payload: str) -> str fails { Error, std.json.Bad } {
   if thread != s.thread || !(s.phase is .Running) || payload.len() > LIMIT { fail Error.Invalid }
   let row = std.json.Cursor.new(payload)
-  if !unique(row)? || row.field("type")?.as_str()? != "request_resolved" ||
+  let end = row
+  end.skip_value()?
+  if !end.at_end() || !unique(row)? || row.field("type")?.as_str()? != "request_resolved" ||
       row.field("turn")?.as_str()? != s.turn { fail Error.Invalid }
   let request = row.field("request")?.as_str()?
   let .Some(p) = s.pending.lookup(request) else { fail Error.Invalid }
