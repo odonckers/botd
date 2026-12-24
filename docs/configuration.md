@@ -479,7 +479,7 @@ talk_to = ["manager"]
 ask_before = ["message_bot"]
 ```
 
-Access changes require approval. So do sensitive edits to commands, credentials, permissions and model settings. The [decision queue](./commands.md#botd-decide) shows the proposed action. Access is checked again before approval takes effect.
+botd writes valid operator edits immediately. An agent needs your approval to change access rules or make sensitive edits to commands, permissions or model settings. Only the operator can set secret values. The [decision queue](./commands.md#botd-decide) shows the proposed action. Access is checked again before approval takes effect.
 
 ## Preset files
 

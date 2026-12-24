@@ -28,7 +28,7 @@ Where installed, [manual pages](https://github.com/odonckers/botd/tree/main/man/
 | 1 | The operation failed. Check standard error. |
 | 2 | Invalid arguments or missing command. |
 | 3 | Invalid configuration, environment setting or soul content. |
-| 4 | Another process holds the profile lock. |
+| 4 | Another process holds the profile lock or the server socket is in use. |
 
 ## `botd help`
 
@@ -145,6 +145,28 @@ These commands use the [configured memory server](./configuration.md#memory). `-
 | `--json` | Print one JSON object per line. |
 | `-f`, `--follow` | Follow new steps. Omit time bounds, cursor, order and span options. |
 
+### Activity kinds
+
+Use `--kind` to filter the log. For example, `botd log --kind 'decision.*'` shows the history of decision requests.
+
+| Kind | Records |
+| --- | --- |
+| `prompt.sent`, `reply.received` | A prompt reached the harness or a reply finished. |
+| `model.wait`, `tool.call`, `turn` | Time spent waiting for a model, calling a tool or running a turn. |
+| `decision.raised` | A request opened for your response. |
+| `decision.answered`, `decision.withdrawn`, `decision.expired` | You answered, the harness withdrew the request or the turn ended without an answer. |
+| `session.started`, `session.stopped` | botd opened or closed a harness session. |
+| `memory.prime`, `memory.remember`, `memory.curate` | A call to retrieve context, store a turn or manage memories. |
+| `bot.soul_refused` | The turn ran without the soul file. The summary gives the reason. |
+| `bot.remember_dropped` | The memory server rejected the turn and botd stopped retrying. |
+| `bot.access_refused` | A bot’s access settings blocked an action. |
+| `config.changed` | A configuration or soul edit. The body includes the diff. |
+| `command.refused` | The server rejected a command. |
+| `notify.sent`, `notify.failed` | A notification reached a client or notifier, or delivery failed. |
+| `log.pruned`, `log.dropped` | Older steps were pruned or steps were lost while the database was unavailable. |
+
+Rows named `event.<type>` are domain events. They appear alongside steps in the log.
+
 ### Who wrote a step
 
 `--from ADDRESS` filters by author, for example `chief@home-mac`. In an [origin](./specs/wire/frames.md#origins), `author` identifies the writer, `via` identifies the route and `on_behalf_of` lists whom the writer represents.
@@ -226,7 +248,9 @@ schedule.missed = "skip"  # -c schedule.missed
 
 ## `botd host`
 
-`botd host add NAME URI` saves a paired route on this machine. `--device NAME` sets the device name. A changed certificate requires a fresh pairing. `botd host add NAME --ssh HOST` saves a bridge route instead.
+`botd host add NAME 'URI'` saves a paired route on this machine. Keep the single quotes around the pairing URI so the shell passes `&` as part of the address.
+
+`--device NAME` sets the device name. A changed certificate requires a fresh pairing. `botd host add NAME --ssh HOST` saves a bridge route instead.
 
 ## `botd devices`
 
