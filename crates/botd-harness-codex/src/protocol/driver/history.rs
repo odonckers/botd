@@ -77,7 +77,7 @@ impl Profile {
     pub(super) fn check_history(&self, raw: &str, provider: &str, restoring: bool) -> Result<()> {
         metadata(
             raw,
-            self.restriction.account.model(),
+            self.model(),
             provider,
             self.restriction.home(),
             restoring,
@@ -118,7 +118,7 @@ impl Profile {
         let (guard, mut frame) = Resume::request(self.id + 1, native).ok_or_else(invalid)?;
         let params = &mut frame["params"];
         params["cwd"] = json!(self.restriction.home());
-        params["model"] = json!(self.restriction.account.model());
+        params["model"] = json!(self.model());
         params["modelProvider"] = json!(provider);
         params["excludeTurns"] = json!(true);
         if let Some(skill) = &self.routes.owner.skill {

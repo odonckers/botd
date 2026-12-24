@@ -38,8 +38,13 @@ async fn conversation(home: &Home, child: &mut tokio::process::Child, restart: b
     let project = home.path().join("untrusted");
     std::fs::create_dir(&project).unwrap();
     std::fs::write(project.join("private-project-marker"), "").unwrap();
-    let created = botd(home)
-        .args(["new", "--project"])
+    let mut new = botd(home);
+    new.arg("new");
+    if restart {
+        new.args(["--model", "codex-history/gpt-5.4"]);
+    }
+    let created = new
+        .arg("--project")
         .arg(&project)
         .arg("First local question")
         .output()
@@ -138,12 +143,14 @@ async fn exercise(profile: &str, restart: bool) {
     let cli = home.path().join("codex");
     std::fs::write(&cli, include_str!("support/codex-owner.sh")).unwrap();
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // The scripted CLI accepts only gpt-5.4 on both start and resume.
+    let default = if restart { "other" } else { "gpt-5.4" };
     home.write_config(&format!(
         r#"
 [memory]
 server = "off"
 [threads]
-default_model = "{profile}/gpt-5.4"
+default_model = "{profile}/{default}"
 permission_mode = "approval_required"
 [profiles.claude]
 enabled = false

@@ -50,7 +50,7 @@ flowchart LR
 | `harness` | Runs | Signs in with | First models |
 | --- | --- | --- | --- |
 | `claude` | `claude`, stream-json | Claude Code's own sign-in, or an API key | Claude |
-| `codex` | [App Server](#codex) in an experimental build | Local owner’s CLI sign-in | One configured model |
+| `codex` | [App Server](#codex) in an experimental build | Local owner’s CLI sign-in | One model per session |
 | `pi` | `pi --mode rpc` | pi's own sign-in, or an API key | Every model pi supports |
 | `acp` | Any [Agent Client Protocol](https://agentclientprotocol.com) agent | The agent's own sign-in, or an API key | Mistral Vibe |
 | `botd` | Nothing: botd is the harness | A [provider](#providers), with your API key or none for a local server | Mistral, then any OpenAI-compatible server |
@@ -367,6 +367,8 @@ max_sessions = 1
 ```
 
 Start `target/debug/botd serve` and check `target/debug/botd status` in a second terminal using the same botd configuration. Registration requires an explicit profile, no TCP listeners, no custom arguments or environment settings and no default model options. Startup checks the effective CLI configuration too. Configured MCP servers, custom providers, a base URL override or notification commands can prevent a session from opening. Leave your regular settings intact if they are incompatible.
+
+Set a default model for the local profile. To choose another for a new conversation, run `botd new --model codex/gpt-5.4 "Explain this error"` or use the [botui model picker](./clients.md#choose-a-model-for-a-new-session). Substitute your enabled profile name and a model your account can use. The adapter checks that Codex confirms the requested model before sending the prompt. The choice stays fixed for the thread, including when resuming native history. Model options and mid-thread switches are unsupported.
 
 The CLI works in a temporary directory, outside the selected project. The local profile excludes bots, project commands and external tools. You can interrupt a turn and reconnect a client to the running session. With the configuration above, botd keeps its transcript and the native Codex thread ends when the session closes. Start a fresh thread after a daemon restart.
 

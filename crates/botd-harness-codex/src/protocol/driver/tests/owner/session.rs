@@ -192,3 +192,57 @@ fn owner_only_accepts_one_bounded_botd_skill() {
         .is_err()
     );
 }
+
+#[cfg(feature = "local-codex")]
+#[tokio::test]
+async fn local_model_is_chosen_once_and_confirmed_before_the_first_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let ledger = ProcessLedger::open(&cwd, ServerInstanceId::random()).unwrap();
+    let mut launch = Restricted::scripted(ledger.clone(), cwd.clone(), SCRIPT);
+    launch.command_limit = None;
+    launch.account = AccountMode::Local {
+        model: ModelId("default".into()),
+        mode: super::super::super::local::LocalProfile::Ephemeral,
+        _scratch: tempfile::tempdir().unwrap(),
+    };
+    let driver = runtime::Driver::new(ProfileId("codex".into()), Arc::new(launch));
+    assert!(!driver.accepts_bot_sessions());
+    let mut session = driver.open_session(request(cwd)).await.unwrap();
+    let mut escalation = ensure("other");
+    escalation.permission_mode = PermissionMode::AutoAcceptEdits;
+    assert!(matches!(
+        session.runtime.ensure_thread(escalation).await,
+        Err(HarnessError::Unsupported)
+    ));
+    for bad in ["", " ", "wrong\nmodel"] {
+        assert!(matches!(
+            session.runtime.ensure_thread(ensure(bad)).await,
+            Err(HarnessError::Unsupported)
+        ));
+    }
+    let native = session
+        .runtime
+        .ensure_thread(ensure("selected"))
+        .await
+        .unwrap();
+    let mut again = ensure("selected");
+    again.resume = Some(native);
+    session.runtime.ensure_thread(again).await.unwrap();
+    for other in ["default", "other"] {
+        assert!(matches!(
+            session.runtime.ensure_thread(ensure(other)).await,
+            Err(HarnessError::Unsupported)
+        ));
+        assert!(matches!(
+            session.runtime.start_turn(prompt(other)).await,
+            Err(HarnessError::Unsupported)
+        ));
+    }
+    timeout(Duration::from_secs(5), exercise(&mut session, "selected"))
+        .await
+        .unwrap()
+        .unwrap();
+    finish(session).await;
+    assert_eq!(ledger.entries().unwrap().len(), 0);
+}

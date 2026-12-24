@@ -208,6 +208,8 @@ impl HarnessDriver for Driver {
                 None
             };
             let owner = super::OwnerSession {
+                #[cfg(feature = "local-codex")]
+                selected_model: None,
                 skill,
                 #[cfg(feature = "local-codex")]
                 project: if self.restriction.account.reviews_source() {
@@ -246,8 +248,8 @@ impl HarnessDriver for Driver {
     }
 }
 
-fn check(expected: &str, model: &ModelSelection, mode: PermissionMode) -> Result<()> {
-    if model.model.0 != expected
+fn check(model: &ModelSelection, mode: PermissionMode) -> Result<()> {
+    if !super::known(&model.model.0)
         || !model.options.is_empty()
         || mode != PermissionMode::ApprovalRequired
     {
@@ -276,12 +278,19 @@ impl Profile {
         Ok(())
     }
     async fn ensure(&mut self, r: EnsureThread) -> Result<NativeThreadRef> {
-        check(
-            self.restriction.account.model(),
-            &r.model,
-            r.permission_mode,
-        )?;
+        check(&r.model, r.permission_mode)?;
         if !r.tools.is_all() {
+            return Err(HarnessError::Unsupported);
+        }
+        // Local workers own exactly one session. Bind its model before issuing
+        // any thread RPC, including a resume. Probes keep their fixed model.
+        #[cfg(feature = "local-codex")]
+        if matches!(self.restriction.account, super::AccountMode::Local { .. })
+            && self.routes.owner.selected_model.is_none()
+        {
+            self.routes.owner.selected_model = Some(r.model.model.clone());
+        }
+        if self.model() != r.model.model.0 {
             return Err(HarnessError::Unsupported);
         }
         #[cfg(feature = "local-codex")]
@@ -308,12 +317,8 @@ impl Profile {
         }
     }
     async fn turn(&mut self, r: TurnInput) -> Result<()> {
-        check(
-            self.restriction.account.model(),
-            &r.model,
-            r.permission_mode,
-        )?;
-        if !r.message.attachments.is_empty() {
+        check(&r.model, r.permission_mode)?;
+        if self.model() != r.model.model.0 || !r.message.attachments.is_empty() {
             return Err(HarnessError::Unsupported);
         }
         let native = self.native(r.thread).ok_or_else(invalid)?;

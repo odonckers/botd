@@ -164,6 +164,8 @@ struct Thread {
 
 #[derive(Default)]
 struct OwnerSession {
+    #[cfg(feature = "local-codex")]
+    selected_model: Option<ModelId>,
     skill: Option<String>,
     #[cfg(feature = "local-codex")]
     project: Option<project::Project>,
@@ -565,9 +567,17 @@ impl Profile {
         }
     }
 
+    fn model(&self) -> &str {
+        #[cfg(feature = "local-codex")]
+        if let Some(model) = &self.routes.owner.selected_model {
+            return &model.0;
+        }
+        self.restriction.account.model()
+    }
+
     fn settings(&self, ephemeral: bool) -> Value {
         json!({
-            "cwd":self.restriction.home(),"model":self.restriction.account.model(),"ephemeral":ephemeral,
+            "cwd":self.restriction.home(),"model":self.model(),"ephemeral":ephemeral,
             "approvalPolicy":"untrusted","approvalsReviewer":"user",
             "sandbox":"read-only","environments":self.environments()
         })
@@ -604,11 +614,7 @@ impl Profile {
             return Err(error);
         }
         if self.restriction.account.ephemeral()
-            && let Err(error) = owner::check(
-                &raw,
-                self.restriction.home(),
-                self.restriction.account.model(),
-            )
+            && let Err(error) = owner::check(&raw, self.restriction.home(), self.model())
         {
             self.retire().await;
             return Err(error);
