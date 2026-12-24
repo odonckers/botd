@@ -11,5 +11,5 @@ These pages describe botd as it is built, for looking something up while you wor
 - [Configuration](./configuration.md): where botd keeps its files, how settings are layered and reloaded, and every setting with its type and default.
 - [Souls](./souls.md): the soul file that gives a bot its voice, values and limits.
 - [Glossary](./glossary.md): every word botd gives a meaning to, defined once, and the words it retired.
-- [Harnesses](./harnesses.md): every harness botd attaches bots to, Claude Code, Codex, Mistral Vibe, pi and other ACP agents, and botd's own harness, with its providers: what each supports, how it signs in, and its terms.
+- [Harnesses](./harnesses.md) covers available agents, model providers, sign-in and account terms.
 - [memd](https://github.com/odonckers/memd): the memory server botd uses by default, where it keeps its files, and how it fills a priming.
