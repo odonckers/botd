@@ -24,7 +24,7 @@ fn command(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, bo
     let json = std.text.from_utf8_slice(body.raw()?)?
     let plan: Option<engine.Plan> = try state.projection.plan(json)
     let .Some(p) = plan else { error_reply(mut c, id, "malformed")?; return }
-    let request = batch(p, key.text(), state.origin)
+    let request = batch(p, key.text(), state.origin)?
     let receipt = try { s.commit(state.log, request)? } catch {
         botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
         _ => { error_reply(mut c, id, "unavailable")?; return }

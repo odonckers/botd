@@ -153,6 +153,8 @@ def exercise(home, db):
         accepted = writer.result(2)
         assert accepted["through"] == 5 and accepted["events"] == 1
         subprocess.run([BIN.parent / "qualification/probe", path, thread], env=env, check=True, timeout=10)
+        sessions = subprocess.check_output([BIN, "sessions", "--json"], env=env, timeout=8)
+        assert [row["id"] for row in json.loads(sessions)] == [thread]
         event = reader.read()
         assert event["sequence"] == 5 and event["body"]["kind"] == "shell"
         writer.request(3, "thread_command", **create)

@@ -50,7 +50,7 @@ fn serve(p: Paths) needs { std.sys.Signals, Host, std.sys.Clock, std.sys.Fs, aut
 pub fn main() -> u8 needs { std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc } {
     let args = std.os.args()
     if args.is_empty() || args[0] == "--help" {
-        let _ = try std.sys.Stdio.write_out("Usage: botd serve | status | bridge\n")
+        let _ = try std.sys.Stdio.write_out("Usage: botd serve | status | bridge | sessions\n")
         return 0
     }
     provide { botd_cli.Streams, Host, auth.Darwin, botd_store.Pg } {

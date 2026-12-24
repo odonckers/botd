@@ -1,9 +1,19 @@
 namespace daemon
 
-fn batch(plan: engine.Plan, id: str, origin: str) -> botd_store.Batch needs { std.sys.Clock } {
+fn batch(plan: engine.Plan, id: str, origin: str) -> botd_store.Batch needs { std.sys.Clock } fails { Invalid } {
+    let planned: Option<Vec<engine.Effect>> = try plan.effects()
+    let .Some(items) = planned else { fail Invalid {} }
+    let effects: Vec<botd_store.Effect> = []
+    for item in items {
+        effects.push(botd_store.Effect {
+            command_id: item.command_id.clone(), target: item.target.clone(),
+            kind: item.kind.clone(), schema_version: item.schema_version,
+            payload: item.payload.clone(), origin: origin.clone()
+        })
+    }
     botd_store.Batch {
         stream: plan.stream.clone(), expected: plan.expected, command_id: id.clone(),
         recorded_at: std.time.wall_ns() / 1000000, origin: origin.clone(),
-        events: plan.rows.clone(), rejection: plan.rejection.clone()
+        effects, events: plan.rows.clone(), rejection: plan.rejection.clone()
     }
 }
