@@ -12,7 +12,7 @@ mode: custom
 
 Give a [bot](./concepts.md#bots) a task. Close the terminal and come back to the same work while the daemon keeps running.
 
-[Get started](./basics.md) · [Run your first task](./first-task.md) · [Connect to a server](./server.md#remote-access)
+[Run your first task](./basics.md#choose-a-version) · [Connect to a server](./server.md#remote-access)
 
 </div>
 <div>
@@ -34,7 +34,7 @@ Connect a client to a running daemon. Start with a read-only [Wire](./wire.md) e
 
 [botd](./botd.md) keeps the work running. [Pulse](./pulse.md) puts the conversation in your terminal. The [Oxi](./oxi.md) preview shows a thread on your Mac.
 
-[Heme](./heme.md) handles model turns and tool calls. [memd](./memd.md) supplies memory. [Wire](./wire.md) carries requests and results between clients and the daemon.
+[Heme](./heme.md) is an experimental harness for model turns and tool calls. [memd](./memd.md) supplies memory. [Wire](./wire.md) carries requests and results between clients and the daemon.
 
 [Follow a request through the system](./ecosystem.md)
 
@@ -47,7 +47,7 @@ Connect a client to a running daemon. Start with a read-only [Wire](./wire.md) e
 
 - [Install botd](./install.md)
 - [Try Pulse offline](./clients.md#try-pulse)
-- [Choose a model](./setup.md#connect-a-model)
+- [Connect a model](./basics.md#choose-a-version)
 - [Browse the reference](./reference.md)
 
 </div>

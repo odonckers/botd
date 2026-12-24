@@ -17,7 +17,10 @@ Check which commands your shell uses.
 botd --help
 ```
 
-If you see `serve`, continue below. If your installation uses a separate `bot` command, follow the [bundled client tutorial](https://github.com/odonckers/botd/blob/v0.2.0/docs/first-task.md). If you see both, [check your installation](./upgrading.md#what-changed) first.
+- **Bundled client** with a separate `bot` command. [Connect a model](https://github.com/odonckers/botd/blob/v0.2.0/docs/setup.md#connect-a-model), then [run your first task](https://github.com/odonckers/botd/blob/v0.2.0/docs/first-task.md).
+- **Source build** with `botd serve`. [Continue below](#try-the-source-version).
+
+If you have both, [check your installation](./upgrading.md#what-changed) first.
 
 ## Try the source version
 

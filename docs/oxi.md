@@ -10,7 +10,7 @@ mode: custom
 
 ## Follow a thread on Mac
 
-Oxi is a native Mac client for [botd](./botd.md). Its unpublished preview can display a [thread](./concepts.md#tasks-and-threads). For daily work, [choose a terminal client](./clients.md).
+Oxi displays a [botd](./botd.md) [thread](./concepts.md#tasks-and-threads) on your Mac. The native preview is unpublished. For daily work, [choose a terminal client](./clients.md).
 
 ## Review an edit on another device
 

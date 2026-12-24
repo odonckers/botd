@@ -7,7 +7,9 @@ Ask [chief](./configuration.md#chief), the default bot, to write a ferry notice.
 
 ## What you need
 
-Use the [source commands](./basics.md#choose-a-version) on the daemon machine with operator access and a [configured model](./setup.md#connect-a-model). Sending the prompt may incur charges.
+Check that `botd --help` lists `serve`. If you have the separate `bot` command, [follow the bundled setup and tutorial](./basics.md#choose-a-version).
+
+Use a shell on the daemon machine with operator access and a [configured model](./setup.md#connect-a-model). Sending the prompt may incur charges.
 
 <a id="1-say-hello-to-chief"></a>
 
@@ -47,13 +49,15 @@ If the bot asks for permission, [inspect the request](./commands.md#botd-decide)
 
 <a id="4-see-every-step-it-took"></a>
 
-## 4. Check recent activity
+<a id="4-check-recent-activity"></a>
+
+## Check recent activity (optional)
+
+The [activity log](./commands.md#botd-log) can show other people’s work. Skip this step on a shared screen. For this task alone, use `botd task "$task"`.
 
 ```sh
 botd log
 ```
-
-The [activity log](./commands.md#botd-log) includes other work on the daemon. Look for your task.
 
 ## What you did
 
