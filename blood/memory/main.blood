@@ -1,0 +1,146 @@
+namespace memory_preview
+
+@derive(Copy)
+struct Invalid {}
+
+struct Endpoint { agent: str, socket: str, incoming: str }
+
+fn Endpoint.target(endpoint: Endpoint, head: str) -> str fails { Invalid } {
+  let lines = head.split("\r\n")
+  if lines.is_empty() { fail Invalid {} }
+  let first = lines[0].split(" ")
+  if first.len() != 3 || first[0] != "GET" || first[2] != "HTTP/1.1" { fail Invalid {} }
+  let path = first[1].clone()
+  for i in 0..path.len() {
+    if path.byte(i) < 33 || path.byte(i) > 126 { fail Invalid {} }
+  }
+  let headers = Map.new<str, str>()
+  for i in 1..lines.len() {
+    let line = lines[i].clone()
+    for j in 0..line.len() {
+      if line.byte(j) < 32 || line.byte(j) > 126 { fail Invalid {} }
+    }
+    let split = line.find(":") ?? 0
+    if split == 0 { fail Invalid {} }
+    let key = std.text.ascii_lower_str(line[0..split].clone())
+    if key != "host" && key != "connection" && key != "authorization" && key != "memory-agent" {
+      fail Invalid {}
+    }
+    if headers.contains(key) { fail Invalid {} }
+    headers.insert(move key, line[split+1..line.len()].trim())
+  }
+  if path == "/v1/capabilities" { return path }
+  if path != "/v1/memories" && !path.starts_with("/v1/memories?") {
+    let prefix = "/v1/memories/"
+    if !path.starts_with(prefix) || (try std.Uuid.parse(path[prefix.len()..path.len()])).is_err() {
+      fail Invalid {}
+    }
+  }
+  if (headers.lookup("memory-agent") ?? "") != endpoint.agent ||
+      (headers.lookup("authorization") ?? "") != "Bearer ${endpoint.incoming}" { fail Invalid {} }
+  path
+}
+
+@derive(std.Json)
+struct Offers { calls: Vec<str> }
+
+fn receive(fd: std.os.Fd) -> str needs { std.os.Libc } fails { Invalid, std.os.Errno, std.Malformed } {
+  let bytes = std.bytes.Bytes.new()
+  let chunk = [0u8; 2048]
+  while bytes.len() < 16384 {
+    let n = std.os.recv(fd, mut chunk)?
+    if n == 0 { fail Invalid {} }
+    bytes.push_bytes(chunk[0..n])
+    let end = std.bytes.find(bytes, 0, bytes.len(), std.bytes.of_str("\r\n\r\n"))
+    if end < bytes.len() {
+      if end + 4 != bytes.len() { fail Invalid {} }
+      return std.text.from_utf8_slice(bytes.view_of()[0..end])?
+    }
+  }
+  fail Invalid {}
+}
+
+fn respond(fd: std.os.Fd, status: u64, body: str) needs { std.os.Libc } fails { std.os.Errno } {
+  let header = "HTTP/1.1 $status \r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n"
+  std.os.send_all(fd, std.bytes.of_str("$header$body"))?
+}
+
+fn forward(fd: std.os.Fd, endpoint: Endpoint, client: memlib.Client)
+    needs { std.os.Libc, std.sys.Stdio }
+    fails { Invalid, memlib.Invalid, memlib.Rejection, std.os.Errno, std.Malformed, std.json.Bad } {
+  let .Some(uid) = std.os.current_euid() else { fail Invalid {} }
+  if std.os.unix_peer(fd)?.uid() != uid { fail Invalid {} }
+  let path = try { endpoint.target(receive(fd)?)? } catch {
+    Invalid {} => {
+      respond(fd, 403, "{\"error\":{\"code\":\"forbidden\",\"message\":\"Memory access denied.\"}}")?
+      return
+    },
+    _ => ?,
+  }
+  let reply = client.exchange("GET", path, "")?
+  if path == "/v1/capabilities" {
+    let offered = std.json.decode<Offers>(reply.body)?
+    if !offered.calls.contains("read") || !offered.calls.contains("list") { fail Invalid {} }
+    respond(fd, 200, "{\"protocol\":\"0.1\",\"priming\":\"0.6-draft\",\"server\":{\"name\":\"memory-preview\",\"version\":\"0.1.0\"},\"calls\":[\"list\",\"read\"]}")?
+    return
+  }
+  // Record only the operation and status, never query text, tokens or records.
+  let op = if path.starts_with("/v1/memories/") { "read" } else { "list" }
+  std.sys.Stdio.eprintln("memlib $op ${reply.status}")
+  if reply.status == 401 || reply.status == 403 {
+    respond(fd, reply.status, "")?
+    return
+  }
+  respond(fd, reply.status, reply.body)?
+}
+
+fn listen(endpoint: Endpoint, client: memlib.Client)
+    needs { std.os.Libc, std.sys.Stdio } fails { std.os.Errno, Invalid } {
+  if !endpoint.socket.starts_with("/") || endpoint.incoming.len() != 64 { fail Invalid {} }
+  let listener = std.os.unix_listen_with_mode(endpoint.socket, 8, 0o600)?
+  defer std.os.close_quiet(move listener)
+  while true {
+    let conn = std.os.unix_accept(listener)?
+    defer std.os.close_quiet(move conn)
+    try { forward(conn, endpoint, client)? } catch {
+      _ => std.sys.Stdio.eprintln("memory preview exchange failed"),
+    }
+  }
+}
+
+fn run() needs { std.sys.Env, std.sys.Stdio, std.os.Libc }
+    fails { Invalid, memlib.Invalid, memlib.Rejection, std.os.Errno, std.Malformed, std.json.Bad, std.sys.IoError } {
+  let args = std.os.args()
+  if args.len() < 4 { fail Invalid {} }
+  let token = std.sys.Env.var("MEMORY_TEST_TOKEN") ?? ""
+  let client = memlib.scoped(args[0], args[1], token)?
+  let answer = match args[2] {
+    "attach" => {
+      let incoming = std.sys.Env.var("MEMORY_TEST_INGRESS") ?? ""
+      if incoming == token { fail Invalid {} }
+      listen(Endpoint { agent: args[1].clone(), socket: args[3].clone(), incoming }, client)?
+      return
+    },
+    "create" => std.json.encode(client.remember("fact", args[3])?),
+    "read" => std.json.encode(client.read(std.Uuid.parse(args[3])?)?),
+    "edit" => {
+      if args.len() != 5 { fail Invalid {} }
+      std.json.encode(client.edit(std.Uuid.parse(args[3])?, args[4])?)
+    },
+    "recall" => std.json.encode(client.recall(args[3])?),
+    "prime" => std.json.encode(client.prime(args[3])?),
+    _ => fail Invalid {},
+  }
+  std.sys.Stdio.write_out(std.bytes.of_str("$answer\n"))?
+}
+
+/// Exercise synthetic scoped memory directly or attach a read-only daemon.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
+  try { run()?; 0 } catch {
+    memlib.Rejection { code, .. } => {
+      std.sys.Stdio.eprintln(code)
+      2
+    },
+    _ => { std.sys.Stdio.eprintln("memory preview failed"); 1 },
+  }
+}

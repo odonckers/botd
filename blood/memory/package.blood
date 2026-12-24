@@ -1,0 +1,7 @@
+Package {
+  name: "memory_preview"
+  entry: "memory_preview.main"
+  toolchain: "0.0.22"
+  ffi: .Some { value: Ffi { symbols: [] } }
+  deps: [Dep { name: "memlib", source: .Git { url: "https://github.com/odonckers/memlib.git", rev: "15eea5d7e0e118b1c6e65a66495ed8d8cc629109", path: "blood" }, allow_ffi: true }]
+}
