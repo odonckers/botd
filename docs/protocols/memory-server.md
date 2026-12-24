@@ -26,7 +26,7 @@ Compare the response with [capabilities](../specs/memory.md#capabilities). Check
 
 Implement [Priming](../specs/priming.md#the-request) for `POST /v1/prime`. Check the request against the published schema. Select memories that all channel readers can see. Render the layers and validate [the answer](../specs/priming.md#the-answer).
 
-Try the `invalid-budget` case in the [public exchanges](../specs/memory.md#replaying-the-public-examples). A cued budget of `20001` gives `400 bad_request`. A budget of zero is valid. Compare `no-budget` with `recall` to check the count of omitted items.
+Try the [invalid budget example](../specs/memory.md#reference-checks). Check that the server rejects it and accepts a budget of zero.
 
 ## 4. Remember each turn
 
@@ -34,7 +34,7 @@ Implement [episode creation](../specs/memory.md#priming). Store the episode befo
 
 ## 5. Point botd at your server
 
-First point the checker directly at the disposable socket. Use [the source CLI](../install.md#build-from-source) in the same shell.
+First point the checker directly at the disposable socket. Use [the botd CLI](../install.md#build-from-source) in the same shell.
 
 ```sh
 botd memory check "$SOCKET"
@@ -53,11 +53,11 @@ server = "/run/user/1000/mymemory.sock"
 
 Start or restart [botd](../install.md#run-the-daemon) under that profile. Run `botd status` and check the memory socket. If the server offers `list`, run `botd memory list <bot>` with a configured test bot's name. Confirm that your server receives the list request. An empty list is a valid result for a new bot.
 
-For loopback TCP, see [memory login](../commands.md#botd-memory) and the [transport requirements](../specs/memory.md#transport). Keep Unix credentials on their configured socket.
+For TCP credentials, see [memory login](../commands.md#botd-memory).
 
 ## Build it in Rust
 
-The [versioned server adapter](https://crates.io/crates/botd-memory-server/0.2.0) documents the interface for existing v0.2.0 integrations. Check the negotiated protocol versions independently of the package version.
+For an existing integration, see the [server adapter reference](https://crates.io/crates/botd-memory-server/0.2.0).
 
 ## Next
 

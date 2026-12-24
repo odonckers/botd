@@ -1,9 +1,9 @@
 ---
 title: Wire frames
-description: Every frame type, request method and error code in version 1 of the botd wire protocol, with the fields each one carries and its rules.
+description: Look up Wire requests and replies, match command IDs, follow subscription events and handle errors on a client or daemon.
 ---
 
-Each section names one frame by its `type`. Fields marked optional are left out when absent.
+Use the [Wire schema](./index.md) to encode each frame. Match `type` first, then `body.method` for requests or `body.kind` for responses. Fields marked optional are left out when absent. In examples with several messages, each line is a separate payload. [Frame each payload](./framing.md#frames) before sending it.
 
 ## Client to server
 
@@ -14,7 +14,7 @@ The client's first frame. See [Wire framing](./framing.md#hello).
 ### request
 
 ```json
-{"type":"request","id":7,"body":{"method":"describe_server"}}
+{"type":"request","id":7,"body":{"method":"unsubscribe","subscription":1}}
 ```
 
 The client picks `id`, and must not reuse it on a connection while that request is open. The server answers with a `response` or an `error` under the same `id`, in any order relative to other requests. `body.method` names the request:
@@ -24,14 +24,18 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `subscribe` | `subscription`, `target`, `after` (optional) | Starts a subscription. The client picks the subscription id, so frames for it can arrive before the response. Without `after`, or when the server cannot resume from it, a snapshot follows. Otherwise only the events after `after` follow. |
 | `list_contacts` | none | Lists only public bots for an authenticated reader. |
 | `resolve_contact` | `address` | Looks up one exact address. See [bot contacts](./contacts.md). |
-| `subscribe_management` | `subscription` | Starts the full administrative shell for operators only. |
+| `subscribe_management` | `subscription` | Starts the [operator inventory](./contacts.md#administrative-inventory). |
+| `configure` | `change` | Applies a single [settings change](#changing-settings). |
+| `read_bot_settings` | `bot` | Opens a [conditional form](./bot-editor.md#conditional-form-v1) for a managed bot UUID. |
+| `preview_bot_model` | `bot`, `expected_revision`, `choice` | [Checks the effect](./bot-editor.md#previewing-a-model-change) on the standing thread. |
+| `save_bot_settings` | `bot`, `expected_revision`, `edits` | Submits a conditional edit. A save attempt consumes the revision. |
 | `unsubscribe` | `subscription` | Ends a subscription. No frame for it follows the response. |
 | `inspect_turn` | `thread` | Read the current observation of a plain session. See [Turn observations](#turn-observations). |
 | `describe_server` | `project` (optional) | Asks what the server is and what it offers. With `project`, the defaults it answers are the ones a new thread in that project takes. See [Defaults by project](#defaults-by-project). |
 | `thread_command` | `thread`, `command_id`, `command` | Sends a command to a thread. |
 | `project_command` | `project`, `command_id`, `command` | Sends a command to a project. |
 | `bot_command` | `bot`, `command_id`, `command` | Sends a command to a bot. See [Tasks](#tasks). |
-| `submit_task` | `command_id`, `prompt`, `bot` (optional), `project` (optional), `title` (optional) | Hands a bot work, which the bot files as a task. See [Tasks](#tasks). |
+| `submit_task` | `command_id`, `prompt`, `bot` (optional), `project` (optional), `title` (optional), `after` (optional) | Hands a bot work, which the bot files as a task. See [Tasks](#tasks). |
 | `read_task` | `task` | Reads one task in full. See [Tasks](#tasks). |
 | `capture` | `command_id`, `text`, `bot` (optional), `project` (optional) | Hands a bot a loose thought, which the bot files. See [Captures](#captures). |
 | `item_output` | `thread`, `item` | Fetches the output of a command or tool item, which a thread snapshot leaves out. |
@@ -61,6 +65,8 @@ A subscription's `target` is one of:
 
 - `{"kind":"shell"}`: the [shell visible to this connection](./contacts.md#administrative-inventory). The full management inventory includes projects, threads, bots, tasks and decisions. The general paired view omits bot-owned records. It carries summary changes only, never transcripts.
 - `{"kind":"thread","thread":"…"}`: one thread's latest turns with their items and requests, then every event of the thread.
+
+Local operator requests for [peer task review](#local-peer-task-review), [dispatch](#dispatch-a-child-handoff-from-an-active-local-task), [link revocation](#live-peer-revocation) and [worker results](#presenting-work-and-receiving-a-reviewed-summary) have separate authorization rules. The [peer protocol](../peer.md) defines what travels between daemons.
 
 ### Curating memory
 
@@ -117,7 +123,7 @@ Use only for the returned thread and turn. Discard on mismatch, cancellation, tu
 
 A new thread takes its profile, model, model options and permission mode from the server's configuration, and a configuration can set the first three for one project: a `[[folders]]` entry of `config.toml` holds the projects under its folder, and a project's own `.botd.toml` sets keys for itself. `describe_server` answers the global `defaults` unless it names a project. `project` has the shape of `submit_task`'s: `{"kind":"name","name":"…"}`, the title of a project the server knows (the oldest such project when several share it), or `{"kind":"path","path":"…"}`, an absolute path to a directory on the server's machine.
 
-With `project`, the `defaults` in the response are the ones a new thread in that project takes. The server layers `config.toml`, the `[[folders]]` entries that hold the project's root from the widest to the narrowest, and the project's `.botd.toml`, project-scoped keys only. A `.botd.toml` the server rejects is ignored, as it is when a thread starts. Environment variables and the flags the server was started with apply over all of them. The server reads the files for each request, so a change to one shows in the next answer. Nothing else in the response changes, and a path that no project has yet opens no project. The answer is `project_not_found` when `project` names a project the server does not know or a path that is not a directory on the server's machine, When the configuration does not load, the server answers the global defaults it last loaded, as it keeps its last valid configuration for everything else. Only an operator may name a project, since the answer says which directories exist on the server's machine; an observer or an agent gets `forbidden`, and may still ask without one.
+With `project`, the `defaults` in the response are the ones a new thread in that project takes. The server layers `config.toml`, the `[[folders]]` entries that hold the project's root from the widest to the narrowest, and the project's `.botd.toml`, project-scoped keys only. A `.botd.toml` the server rejects is ignored, as it is when a thread starts. Environment variables and the flags the server was started with apply over all of them. The server reads the files for each request, so a change to one shows in the next answer. Nothing else in the response changes, and a path that no project has yet opens no project. The answer is `project_not_found` when `project` names a project the server does not know or a path that is not a directory on the server's machine, When the configuration does not load, the server answers the global defaults it last loaded, as it keeps its last valid configuration for everything else. Only an operator may name a project, since the answer says which directories exist on the server's machine. An observer or an agent gets `forbidden`, and may still ask without one.
 
 A client that starts a thread in a project asks with `project` and takes `defaults` from the answer. A server that does not know the field ignores it and answers its global defaults, so a client can send it to any server.
 
@@ -131,11 +137,26 @@ A client that starts a thread in a project asks with `project` and takes `defaul
 
 A task is a described chunk of work that one bot owns. [Architecture](../../concepts.md#tasks-and-threads) says what the bot does with it. The server keeps a task on its bot's own stream, so a task's events are the bot's events.
 
-`submit_task` hands the bot work. `bot` is the name of a bot. When it is absent the server uses its configured default. Outside local administration `describe_server` omits a private default. `project` says where the work happens, and is one of `{"kind":"name","name":"…"}`, the title of a project the server knows (the oldest such project when several share it), and `{"kind":"path","path":"…"}`, an absolute path to a directory on the server's machine. A path names the project whose root it is, and the server opens a project for it when it has none. When `project` is absent the task has no project of its own, and the worker threads the bot starts for it run in the bot's home. `prompt` is the work, in the person's words. `title` is a line to show for the task, and defaults to the first line of the prompt, cut at 120 characters. `after` lists tasks of the same bot that this one comes after, each as `{"task":id,"kind":"start_after"}` or `{"task":id,"kind":"finish_after"}`; it is absent when the task comes after none, and [task order](../agent-tools.md#task-order) says what each kind holds back. A title of more than 120 characters, or a prompt of more than 20,000, fails with `malformed`. The answer is `task_submitted`, with the `task` id and the `bot` id. The task id is derived from `command_id`, so a client that sends the request again under the same id gets the same task, and the server files one task. The task starts in the `queued` phase (a task the bot makes when it files a capture, and a subtask, start `working`, since the bot has already taken them), and the response says nothing about whether the bot has taken it up: the task's phase does, in the shell.
+`submit_task` hands work to a bot. The server returns `task_submitted` with the task and bot IDs. It derives the task ID from `command_id`. Retrying with the same command ID returns the same task and files it once.
 
-`read_task` answers with a `task` response: `task`, the task's detail, which holds `summary` (the same object the shell carries), `brief` (the prompt), `journal` (each line the bot reported or noted, as `at`, `line` and, for a note, `kind` of `note`, oldest first; a line with no `kind` is a status line), `outcome` (absent while the task is open, then `{"result":"done","summary":"…"}`, `{"result":"failed","reason":"…"}` or `{"result":"cancelled"}`) `subtasks` (the ids of the task's direct subtasks) and `before` (the ids of the open tasks that come after this one, absent when there are none).
+| Field | Server behavior |
+| --- | --- |
+| `bot` | Select the named bot or the configured default if omitted. Outside local administration, `describe_server` omits a private default. |
+| `project` | For `{"kind":"name","name":"shop"}`, select the oldest project with that title. For `{"kind":"path","path":"/home/me/shop"}`, use the absolute directory on the server. Open a project there if none exists. Without a project, workers run in the bot's home. |
+| `prompt` | Accept up to 20,000 characters of work in the person's words. Return `malformed` for a longer prompt. |
+| `title` | Default to the first line of the prompt cut at 120 characters. Return `malformed` for a supplied title over 120 characters. |
+| `after` | List dependencies on tasks of the same bot. Each entry has `task` and a `kind` of `start_after` or `finish_after`. Omit when empty. See [task order](../agent-tools.md#task-order). |
 
-`bot_command` sends a command to a bot, answered with an `outcome` as `thread_command` is. There are two commands. `order_task` links `task` to come after the task `after`, with a `kind` of `start_after` (the default) or `finish_after`; with `"remove":true` it drops the link instead. Linking twice changes only the kind, and removing a link that is not there records nothing. It is rejected with `order_loop` when the link would make a task wait on itself, through links, subtasks or parents, with `too_many_links` when the task already comes after 16 others, and with `task_not_open` when either task is finished, or `after` failed or was cancelled. `cancel_task` names the `task` to cancel. It cancels the task and every open subtask under it, and the bot's open worker threads for them stop their turns. Cancelling a task that is already cancelled is accepted and records nothing, so a retry under a new id converges. Cancelling one that is done or failed is rejected with `task_not_open`, which names the task's phase. The other rejection is `no_such_task`.
+A submitted task starts `queued`. Tasks from filed captures and subtasks start `working` because the bot has already taken them. Read the phase in the shell to learn whether the bot picked up a submission.
+
+`read_task` returns a `task` response with these fields inside `task`.
+
+- `summary` is the shell summary. `brief` is the original prompt.
+- `journal` lists entries oldest first. Each has `at` and `line`. Notes add `"kind":"note"`. An absent kind means a status line.
+- `outcome` is absent while open. A closed task has `{"result":"done","summary":"…"}`, `{"result":"failed","reason":"…"}` or `{"result":"cancelled"}`.
+- `subtasks` lists direct subtask IDs. `before` lists open tasks that depend on this one and is absent when none do.
+
+`bot_command` sends a command to a bot, answered with an `outcome` as `thread_command` is. There are two commands. `order_task` links `task` to come after the task `after`, with a `kind` of `start_after` (the default) or `finish_after`. With `"remove":true` it drops the link instead. Linking twice changes only the kind, and removing a link that is not there records nothing. It is rejected with `order_loop` when the link would make a task wait on itself, through links, subtasks or parents, with `too_many_links` when the task already comes after 16 others, and with `task_not_open` when either task is finished, or `after` failed or was cancelled. `cancel_task` names the `task` to cancel. It cancels the task and every open subtask under it, and the bot's open worker threads for them stop their turns. Cancelling a task that is already cancelled is accepted and records nothing, so a retry under a new id converges. Cancelling one that is done or failed is rejected with `task_not_open`, which names the task's phase. The other rejection is `no_such_task`.
 
 An operator may send all three. An observer may send `read_task` only. An agent may send none of them. The requests fail with `no_such_bot` when `bot` names no bot the server has, `no_default_bot` when `bot` is absent and the server has no default bot, `project_not_found` when `project` names no project or a path that is not a directory, and `no_such_task` when `read_task` names no task. A `submit_task` whose prompt is empty fails with `malformed`, one whose `command_id` an earlier command on another stream used, or an earlier `submit_task` used for another prompt, title or project, fails with `command_id_taken`, and one for a bot that has no standing thread yet fails with `unavailable`, and can be sent again. A `bot_command` for a bot id the server does not know fails with `no_such_bot`.
 
@@ -166,12 +187,12 @@ The answer is `command_result` with the tool's `result`, the object the tool ans
 
 Only an agent that the server can tie to a bot's own thread may send it, as for any agent: a worker may not, and neither may an operator or an observer, who change settings with `configure` and open a session with a thread command. Every refusal is an `error` whose `message` is the sentence the tool would give an agent, and whose `code` is one of: `forbidden` (the bot's access, or the kind of thread, does not allow it, naming the key that would), `malformed` (a value or text over its limit, an empty prompt, a project that is not an absolute folder path, or arguments that do not fit the tool), `project_not_found` (a `start_session` for a folder that does not exist), `invalid_config` (a `configure` change that is not valid, as for the `configure` request) and `unavailable` (botd could not do it now: send it again).
 
-`configure` replaced an agent's use of the `configure` request in this version, which is not yet released: an agent that sends the `configure` request is now refused.
+The server refuses a direct `configure` request from an agent. Use the `configure` tool through `agent_command`.
 
 ### Decisions agents raise
 
 ```json
-{"type":"request","id":17,"body":{"method":"thread_command","thread":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01","command_id":"01938a6e-aa1e-7c60-b174-5d8e9f0a1b23","command":{"type":"answer_decision","decision":"0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01","answer":{"kind":"choose","option":"ship it"}}}}}
+{"type":"request","id":17,"body":{"method":"thread_command","thread":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01","command_id":"01938a6e-aa1e-7c60-b174-5d8e9f0a1b23","command":{"type":"answer_decision","decision":"0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01","answer":{"kind":"choose","option":"ship it"}}}}
 ```
 
 An agent raises a decision with the [`raise_decision` tool](../agent-tools.md#raise_decision). The decision is an event on the stream of the thread that raised it, and stays open across restarts until it is answered or withdrawn. Its answer reaches the thread as a message in its inbox, whether or not the turn that raised it is still running. A decision has a `question`, `options` (strings, possibly none) and, when it belongs to a task, the `task`. Its `kind` is `{"kind":"question"}` for one an agent raised. A step an agent's bot gates with `ask_before` is an approval, of the kind `{"kind":"approval","gate":{…}}`. The `gate` holds the `tool` that is held (`start_worker`, `start_session`, `read_session`, `message_session`, `stop_session`, `message_bot`, `hand_off_task`, `escalate`, `create_bot` or `configure`, or `unknown` for a tool this botd does not know, which a newer botd wrote and which is only shown), its `arguments` as the agent sent them, and the `hops` of the step, left out when it is 0. An approval's `question` says what the step would do, in the words and with the text the agent gave, whole, which can run to the length of a message, and its `options` are `approve` and `deny`, so a client that does not read `gate` still shows two options that answer it correctly. Any answer but the option `approve` is a `deny`, and a text answer says why. Only `approve` lets the step happen, and an approval queues no message for the thread at once: botd does the step and tells the thread what came of it. A question that an agent raised itself, with the options `approve` and `deny`, is still a question and no approval: answering it does nothing but tell the agent. A decision that botd raised itself to say something needs the person to act has the kind `{"kind":"attention","cause":"…"}`, and cannot be answered, except an attention item of the cause `hop_limit`, which offers the option `ok` and goes when it is answered. Its `cause` is `memory_unreachable`, `capture_unfiled`, which names the `capture` that the bot went idle without filing, or `hop_limit`, which names the `bot` whose chain of bot-to-bot steps passed `max_hops` and was stopped. `memory_unreachable` says that the memory server could not be reached for a turn of a bot, or refused the bot's credentials, so the turn ran without its memory. It is raised when the server fails, and not when the server is only slow, since a slow server's answer is missed and the turn goes on. There is at most one open for a thread, and it leaves the queue when the server next answers that thread. Such an item leaves the queue when the cause is gone.
@@ -218,15 +239,15 @@ The answer is an `activity` response. Its `answer.answer` names the shape:
 
 | `answer` | Answers | Fields |
 | --- | --- | --- |
-| `rows` | `filter` | `rows`, each with `id`, `at`, `written`, `kind`, `phase`, `origin`, `summary`, `has_body` and, when the row has them, `bot`, `session`, `thread`, `task`, `turn` and `span`; and `next`, the cursor of the next page, absent on the last. A listing leaves bodies out. The cursor that continues after a row, going by `written`, is its `written` and its `id` joined by `|`. A domain event is a row whose kind is `event.` and its type. |
-| `spans` | `filter` with `select` of `spans` or `open_spans` | `spans`, each with `span`, `kind`, `origin`, `summary`, `started`, `open`, `start_id` and, when it has them, `bot`, `session`, `thread`, `task`, `turn`, `ended`, `duration_ms` and `end_id`; and `next`. |
+| `rows` | `filter` | `rows`, each with `id`, `at`, `written`, `kind`, `phase`, `origin`, `summary`, `has_body` and, when the row has them, `bot`, `session`, `thread`, `task`, `turn` and `span`, and `next`, the cursor of the next page, absent on the last. A listing leaves bodies out. The cursor that continues after a row, going by `written`, is its `written` and its `id` joined by `|`. A domain event is a row whose kind is `event.` and its type. |
+| `spans` | `filter` with `select` of `spans` or `open_spans` | `spans`, each with `span`, `kind`, `origin`, `summary`, `started`, `open`, `start_id` and, when it has them, `bot`, `session`, `thread`, `task`, `turn`, `ended`, `duration_ms` and `end_id`, and `next`. |
 | `row` | `show` | `row`, as above, with its `body`, read back from the attachment file when the body was too large for its row, and `body_attachment`, the file's hash. When the file cannot be read, `body_unreadable` says why. |
 | `span` | `show` | `span`, as above, with `start_body` and `end_body`, and `start_attachment`, `end_attachment`, `start_body_unreadable` and `end_body_unreadable` as a row has them. |
 | `sql` | `sql` | `columns`, the column names, `rows`, each an array of values in column order, and `truncated`, true when the statement had more rows than `limit`. |
 
-Times in an answer are RFC 3339 in UTC, to the microsecond, as `2026-06-01T10:00:01.123456Z`. Every statement runs in a read-only transaction with a statement timeout of 10 seconds, and a `sql` statement returns at most 1000 rows. A statement that is not a `select`, `with`, `values` or `table` query, or that tries to write or to change its role, fails with `not_read_only` and nothing runs. One that runs past its timeout fails with `timed_out`. A filter or statement that does not parse fails with `invalid_query`, and the message says where. When the database cannot give a connection's role a login, the request fails with `log_unavailable`. So does an agent's request that finds eight questions from agents already waiting; asking again a moment later can succeed.
+Times in an answer are RFC 3339 in UTC, to the microsecond, as `2026-06-01T10:00:01.123456Z`. Every statement runs in a read-only transaction with a statement timeout of 10 seconds, and a `sql` statement returns at most 1000 rows. A statement that is not a `select`, `with`, `values` or `table` query, or that tries to write or to change its role, fails with `not_read_only` and nothing runs. One that runs past its timeout fails with `timed_out`. A filter or statement that does not parse fails with `invalid_query`, and the message says where. When the database cannot give a connection's role a login, the request fails with `log_unavailable`. So does an agent's request that finds eight questions from agents already waiting. Asking again a moment later can succeed.
 
-A local operator may send both requests. An observer may send neither. An agent may send `query_activity`, and the server answers as the role of the session the agent runs in; it fails with `forbidden` when the server cannot tell which session that is. An agent cannot send `prune_activity`. The `pruned` response says how many steps `prune_activity` deleted.
+A local operator may send both requests. An observer may send neither. An agent may send `query_activity`, and the server answers as the role of the session the agent runs in. It fails with `forbidden` when the server cannot tell which session that is. An agent cannot send `prune_activity`. The `pruned` response says how many steps `prune_activity` deleted.
 
 ### credit
 
@@ -256,6 +277,10 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 
 | Kind | Answers | Contents |
 | --- | --- | --- |
+| `configured` | `configure` | `outcome` as defined under [Changing settings](#changing-settings). |
+| `bot_settings` | `read_bot_settings` | `settings` holds the authorized projection and revision. |
+| `bot_model_impact` | `preview_bot_model` | `bot` and `replace_thread`. |
+| `bot_settings_saved` | `save_bot_settings` | Confirms persistence. Check reload separately. |
 | `contacts` | `list_contacts`, `resolve_contact` | `entries` holds the ID, name and optional standing thread of each match. |
 | `subscribed` | `subscribe`, `subscribe_management` | `resumed`: true when the events after `after` follow, false when a snapshot follows. |
 | `unsubscribed` | `unsubscribe` | Nothing. |
@@ -335,7 +360,7 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 ### snapshot
 
 ```json
-{"type":"snapshot","subscription":1,"sequence":42,"body":{"kind":"shell", …}}
+{"type":"snapshot","subscription":1,"sequence":42,"body":{"kind":"shell","projects":[],"threads":[],"decisions":[]}}
 ```
 
 A subscription's state at `sequence`, which is absent for an empty log. Every event frame that follows on the subscription comes after it. `body.kind` is `shell` or `thread`.
@@ -365,7 +390,7 @@ The `task` of an entry of `decisions` or `agent_decisions` is the task the entry
 
 A task summary is derived from the bot's and the task's threads' events, and is never written by a command. `phase` is `queued`, `working`, `done`, `failed` or `cancelled`. `doing` is the latest status line the bot reported while the task is open, and is absent before the first and once the task is finished. `parent` is the id of the task this one is a subtask of. `project` is the id of the project the task's worker threads run in, absent when the task has none. `open_decisions` is the number of entries of `decisions` and `agent_decisions` whose `task` is this task, and is zero once the task is done, failed or cancelled. `needs_user` is true when it is more than zero. `after` holds the task's links, as `submit_task` takes them, and `waiting_on` the links still holding it back: those whose task is not done, together with the start links of the task's parents. Both are absent when empty, and `waiting_on` is absent once the task has ended. `threads` holds the ids of the threads whose `task` it is, in the order they were created. `updated_at` is the time of the task's latest event or of the latest event of one of its threads. The additive `journal_len` field counts entries in the task journal. Older senders omit it and readers default it to zero. An identical status repeated in the same millisecond still grows this count and produces a change. A worker's events move the timestamp without a `task_upserted` of their own: the shell sends the task again when the task's own record changes, or when any other field of the summary does.
 
-The shell's changes are `project_upserted`, `project_removed`, `thread_upserted`, `decision_opened`, `decision_closed`, `agent_decision_opened` (`decision`, the whole entry, which joins the end of `agent_decisions`), `agent_decision_closed` (`decision`, an id), `bot_upserted` (`bot`, the whole entry, which replaces any with its id), `bot_removed` (`bot`, an id), `task_upserted` (`task`, the whole entry, which replaces any with its id) and `task_removed` (`task`, an id). The server sends `task_removed` only when a task is archived, which no version of it does yet, but a front end folds it today. A bot is removed from the shell when its file is gone and its threads stay in `threads`. A change of a kind a client does not know folds as nothing.
+The shell's changes are `project_upserted`, `project_removed`, `thread_upserted`, `decision_opened`, `decision_closed`, `agent_decision_opened` (`decision`, the whole entry, which joins the end of `agent_decisions`), `agent_decision_closed` (`decision`, an id), `bot_upserted` (`bot`, the whole entry, which replaces any with its id), `bot_removed` (`bot`, an id), `task_upserted` (`task`, the whole entry, which replaces any with its id) and `task_removed` (`task`, an id). Handle `task_removed` for archived tasks even if the server never emits it. A bot is removed from the shell when its file is gone and its threads stay in `threads`. A change of a kind a client does not know folds as nothing.
 
 ### Origins
 
@@ -379,7 +404,7 @@ Every event and every step of the activity log carries an origin, which says who
 | Field | Meaning |
 | --- | --- |
 | `author` | The address of whoever wrote it, as `name@daemon`. A name is 1 to 64 lowercase letters, digits and `-`, and so is a daemon's name. A person's address names the daemon's owner, and a bot's names the bot. The address `botd@<daemon>` stands for the daemon itself, and for the agent of a session that has no bot. `botd` is never a bot's name, and nor is the name of the person who runs the daemon, so no bot has the address of the daemon or of the person. |
-| `via` | How it came in, an object whose `type` is one of: `device`, typed in a front end, with `device` naming where (`local` for a front end on the server's own socket, or the name of a [paired device](./tcp.md#roles)); `tool`, the call of a bot's agent to the [agent tool endpoint](../agent-tools.md); `harness`, what a thread's agent wrote or did in its own turn; `daemon`, the server itself acted, as it does when it starts a turn or settles one. A reader skips a `type` it does not know. |
+| `via` | How it came in, an object whose `type` is one of: `device`, typed in a front end, with `device` naming where (`local` for a front end on the server's own socket, or the name of a [paired device](./tcp.md#roles)). `tool`, the call of a bot's agent to the [agent tool endpoint](../agent-tools.md). `harness`, what a thread's agent wrote or did in its own turn. `daemon`, the server itself acted, as it does when it starts a turn or settles one. A reader skips a `type` it does not know. |
 | `on_behalf_of` | The people and bots the author acts for, the first one a person, in the order the work passed through them. Empty for a person typing and for the daemon's own housekeeping. A bot that answers what a person typed acts for that person. A bot that answers another bot's message acts for the chain that message acted for, and for that bot. An address is in the list once: a bot that answers a message that came through it closes the loop, and the list goes back to where that bot stood. The list holds at most 16 addresses, keeping the first and the latest. |
 
 A fact the server carries from one stream to another, such as a message one bot sent to another or a task it handed over, keeps the origin of the fact it carries: the receiving bot's event names the sending bot as its author, not the daemon. A fact the server adds on its own, such as the start of a turn, has the daemon as its author and acts for the chain of the fact that led to it.
@@ -394,12 +419,10 @@ Three rules keep the chain true:
 
 A row written before origins existed has no author. Its step has `{"via":"daemon"}`, `{"via":"user"}` or `{"via":"harness"}`, and its event has `{}`.
 
-`via` will gain `link`, for a message carried by a daemon link, and `routine`, `script` and `webhook`. None of them exists yet.
-
 ### event
 
 ```json
-{"type":"event","subscription":1,"sequence":43,"previous":42,"body":{"kind":"shell","changes":[…]}}
+{"type":"event","subscription":1,"sequence":43,"previous":42,"body":{"kind":"shell","changes":[{"kind":"task_removed","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}]}}
 ```
 
 One change on a subscription. `sequence` is the log sequence of the event that caused it. `previous` is the sequence of the previous event on this subscription, of its snapshot, or the `after` it resumed from. It is absent when that snapshot was of an empty log. A client whose last applied sequence differs from `previous` has missed an event, and subscribes again.
@@ -409,7 +432,7 @@ A thread event's body is the event as the log recorded it: its `version` in the 
 ### delta
 
 ```json
-{"type":"delta","subscription":1,"delta":{…}}
+{"type":"delta","subscription":1,"delta":{"thread":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01","turn":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a02","item":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a03","channel":"assistant_text","text":"Hello"}}
 ```
 
 Streaming output on a thread subscription. Best effort: the server sends it only against credit and never stores it. The settled item replaces it.

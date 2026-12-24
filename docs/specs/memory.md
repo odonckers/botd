@@ -3,9 +3,9 @@ title: Memory protocol
 description: The HTTP routes a memory server offers to botd and to any front end, the file format it keeps, and how it answers a priming request.
 ---
 
-> **Draft specification.** Memory protocol version `0.1`. The [v1 examples](#replaying-the-public-examples) freeze this revision for interoperability tests. The reference server is [botd-mem](https://github.com/odonckers/memd), and the reference client is the `botd-memory` crate.
+This draft defines the memory REST API. A client discovers [capabilities](#capabilities), then sends [Priming](./priming.md) or [curation](#curation) requests. The server identifies the caller and checks access for each operation. [memd](https://github.com/odonckers/memd) is the reference service.
 
-The memory protocol is how botd, `botd memory` and any other client talk to a memory server. It carries [Priming](./priming.md) (`prime` and `remember`) over HTTP, and adds the calls a person needs to see and fix what an agent remembers. Any server that offers these routes can stand in for botd-mem.
+The [first connection](#first-connection) defines the supported version pair. The [public exchanges](#replaying-the-public-examples) give exact requests and replies.
 
 ## Words
 
@@ -46,7 +46,7 @@ Connection: close
 
 Check both [capability versions](#capabilities) before sending data. For this profile accept exactly `0.1` and `0.6-draft`. If either is missing or unsupported, report incompatibility and stop. The path prefix `/v1`, server package version, policy version and fixture version are separate identifiers. An advertised call can still be denied by a grant.
 
-For each data call open a fresh connection or reuse a verified one. Send exactly one `Memory-Agent` and, on scoped sockets, one `Authorization: Bearer <token>`. For JSON send `Content-Type: application/json` and a `Content-Length` in UTF-8 bytes. The Rust listener refuses bodies larger than 64 MiB with `400`. Successful reads, edits and primings return `200` with JSON. Creation returns `201` with an ID and forgetting returns `204` without a body.
+For each data call open a fresh connection or reuse a verified one. Send exactly one `Memory-Agent` and, on scoped sockets, one `Authorization: Bearer <token>`. For JSON send `Content-Type: application/json` and a `Content-Length` in UTF-8 bytes. The reference listener refuses bodies larger than 64 MiB with `400`. Successful reads, edits and primings return `200` with JSON. Creation returns `201` with an ID and forgetting returns `204` without a body.
 
 ## Errors
 
@@ -179,9 +179,9 @@ Pins a memory, so it stands in every priming of the agent, or lets it go. Answer
 
 ### `DELETE /v1/memories/{id}`
 
-If several active files in the target mind have the requested memory id, botd-mem returns `409 conflict` without moving any file. Resolve the duplicates before retrying. A matching id in a different mind does not cause a conflict.
+If several active files in the target mind have the requested memory id, memd returns `409 conflict` without moving any file. Resolve the duplicates before retrying. A matching id in a different mind does not cause a conflict.
 
-On success this call forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice; botd-mem keeps the file in a `forgotten/` folder.
+On success this call forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice. memd keeps the file in a `forgotten/` folder.
 
 ### `GET /v1/export`
 
@@ -207,7 +207,7 @@ Every file is checked before any is written. Two files with one id answer `409` 
 
 ## Replaying the public examples
 
-[Memory exchanges v1](./fixtures/memory/v1/exchanges.json) contains 24 synthetic HTTP exchanges captured from two instances of the Rust service. The file stands alone. A client can encode each request and decode each expected reply without a store, a Rust package or a running botd. Markdown belongs to [file exchange](#the-file-format) and stays separate from this sequence.
+[Memory exchanges v1](./fixtures/memory/v1/exchanges.json) contains 24 synthetic HTTP exchanges captured from two isolated service instances. The file stands alone. A client can encode each request and decode each expected reply without a store, a running botd. Markdown belongs to [file exchange](#the-file-format) and stays separate from this sequence.
 
 The fixture format is `version: 1`. The frozen pair is `protocol: "0.1"` and `priming: "0.6-draft"`. Keep these vectors available when publishing a new incompatible set in a new directory. Pin the repository commit for byte-for-byte reproduction.
 
@@ -217,24 +217,26 @@ The fixture format is `version: 1`. The frozen pair is `protocol: "0.1"` and `pr
 2. Run `steps` in order. Each `name` labels a test. Send `method` and `path` exactly, substituting generated IDs as described below. Use the selected agent and token on data requests. For `omit_token`, leave out Authorization. Before a step with `revoke`, atomically replace that owner's grants with an empty array.
 3. Send `body` as UTF-8 JSON, or send the decoded string in `raw` verbatim for malformed JSON. When neither exists, send zero bytes. Compare `expect.status` and the decoded `expect.body`. For `204`, the fixture's `null` means zero response bytes. Object key order is immaterial. Array order and rendered text matter.
 4. Bind each `201` example ID to the returned UUID. Substitute it in paths, lists, reads and Priming items, including the other owner's failed read. Bind each UTC timestamp independently by memory ID and field. Identical example timestamps can differ on replay. An edit preserves the ID and recording time and changes the update time. Subsequent reads must return the edited timestamp until the next change. Space writes beyond the clock resolution so newest-first ordering has no ties.
-5. Check each new Priming decision separately. Recompute the [refs, block, token counts and hashes](./priming.md#refs) using live IDs and dates. The Rust service chooses the shortest unique prefix across the available memories. The example's literal ref can change on replay.
+5. Check each new Priming decision separately. Recompute the [refs, block, token counts and hashes](./priming.md#refs) using live IDs and dates. The reference service chooses the shortest unique prefix across the available memories. The example's literal ref can change on replay.
 
 The pinned replay compares full responses, including the reference server's name, error wording and read policy. Independent implementations compare the negotiated versions, supported operations, status, error code and required fields. Allow server-specific metadata, wording and extra response fields. Search scores and selection rules belong to the service. The examples test a single unambiguous match.
 
 ### Reference checks
 
-From the botd repository root with its pinned Rust toolchain, run the parser and rendering checks, then replay against a temporary executable. The replay starts and stops both services and replaces only their disposable policies.
+Compare the [public examples](#replaying-the-public-examples) with the following negative cases. For the budget case, send this body to `POST /v1/prime` as an authorized agent.
 
-```sh
-cargo test --locked -p botd-memory-server --test memory_contract
-work=$(mktemp -d)
-git clone https://github.com/odonckers/memd.git "$work/memd"
-git -C "$work/memd" checkout --detach 08adc3d6d0cdd347f2790f8545426431956710a2
-cargo build --locked --manifest-path "$work/memd/Cargo.toml" --target-dir "$work/target" --bin botd-mem
-BOTD_MEM_BIN="$work/target/debug/botd-mem" cargo test --locked -p botd-memory-server --test memory_contract -- --include-ignored
+```json
+{"event":{"text":"violet"},"budget":{"cued":20001}}
 ```
 
-The service pins [memlib](https://github.com/odonckers/memlib/tree/98afd67c13789e12dc063c4d248c9a732b49e7fe) and [the HTTP adapter](https://github.com/odonckers/botd/tree/65582302424c758eebd4ab4dd0959873c4c03a49/crates/botd-memory-server). The ordinary test uses this checkout's Rust parsers and renderer. The live test needs a Unix host and the reference executable. It covers the scoped socket only. TCP, TLS, MCP, storage migration and multiple readers need separate checks.
+| Case | Expected response |
+| --- | --- |
+| `invalid-budget` | `400 bad_request`. The cued budget exceeds the maximum. |
+| `no-token` | `403 forbidden` on the scoped socket. |
+| `other-owner-read` | `404 not_found` for the first owner's ID on the second socket. |
+| `revoked-write` | `403 forbidden` after owner A withdraws the grant. Owner B retains access. |
+
+The [client](https://github.com/odonckers/memlib/tree/98afd67c13789e12dc063c4d248c9a732b49e7fe) and [HTTP adapter](https://github.com/odonckers/botd/tree/65582302424c758eebd4ab4dd0959873c4c03a49/crates/botd-memory-server) used for the examples cover the scoped socket. Test TCP, TLS, MCP, storage migration and multiple readers separately.
 
 ### Qualifying replacements
 
@@ -242,7 +244,7 @@ The service pins [memlib](https://github.com/odonckers/memlib/tree/98afd67c13789
 - **Service (memd).** Serve the sequence to an independent client. Verify grant withdrawal, edits, ordering, recall, stable IDs and owner isolation. Check persistence, index rebuild and legacy Markdown IDs separately across restarts.
 - **Priming and transport.** Reproduce the rendered bytes, budgets, decision semantics and hashes. Verify peer identity, credential handling and revocation independently before replacing the trusted transport.
 
-The Rust implementations remain temporary references and rollback options until their replacements qualify. Keep the same protocol pair and existing data paths on rollback. Follow the [pending write precautions](#stable-bot-identities-on-a-scoped-socket). Running these examples requires no changes to a live installation.
+Keep the protocol pair and data paths unchanged on rollback. Follow the [pending write precautions](#stable-bot-identities-on-a-scoped-socket). Run the examples only against disposable stores.
 
 ## The file format
 

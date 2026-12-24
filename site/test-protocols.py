@@ -1,11 +1,15 @@
-"""Run with Python 3.9+ and jsonschema 4.18+ from a botd checkout."""
+"""Run with Python 3.9+ and jsonschema 4.18+ from a botd checkout.
+Set BOTD_TEST_BIN to a built botd path with PostgreSQL tools on PATH for the live test.
+"""
 
 import json
+import os
 import re
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -41,10 +45,48 @@ def send(stream, frame):
     stream.write(len(data).to_bytes(4, "big") + data)
 
 
+def tutorial():
+    page = (DOCS / "protocols/front-end.md").read_text()
+    return re.search(r"```python\n(.*?)\n```", page, re.S)[1]
+
+
 class Manual(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("BOTD_TEST_BIN"), "requires botd and PostgreSQL tools")
+    def test_daemon(self):
+        binary = Path(os.environ["BOTD_TEST_BIN"]).resolve()
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            env = dict(HOME=temp, XDG_RUNTIME_DIR=temp, PATH=os.environ["PATH"], LANG="C.UTF-8")
+            config = home / ".config/botd"
+            (config / "bots").mkdir(parents=True)
+            (config / "config.toml").write_text(
+                '[server]\nname = "home"\n[hosts.local]\nautostart = false\n'
+                '[profiles.claude]\nbinary = "/usr/bin/false"\n')
+            for name in ("public", "private"):
+                (config / f"bots/{name}.toml").write_text(
+                    f'instructions = "Test fixture"\ncontact = "{name}"\n')
+            script = home / "directory.py"
+            script.write_text(tutorial())
+            path = home / "botd/server.sock"
+            with subprocess.Popen([binary, "serve"], cwd=temp, env=env) as proc:
+                try:
+                    deadline = time.monotonic() + 20
+                    while not (home / "botd/server.json").exists():
+                        self.assertIsNone(proc.poll())
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.05)
+                    status = subprocess.check_output([binary, "status"], cwd=temp, env=env,
+                                                     timeout=10, text=True)
+                    self.assertIn(str(path), status)
+                    result = subprocess.check_output([sys.executable, script, path],
+                                                     cwd=temp, env=env, timeout=10, text=True)
+                    self.assertEqual(result.strip(), "home (operator): 1 public bot")
+                finally:
+                    proc.terminate()
+                    proc.wait(timeout=15)
+
     def exercise(self, reply, expected, success=True):
-        page = (DOCS / "protocols/front-end.md").read_text()
-        script = re.search(r"```python\n(.*?)\n```", page, re.S)[1]
+        script = tutorial()
         with tempfile.TemporaryDirectory() as temp, socket.socket(socket.AF_UNIX) as server:
             path = temp + "/server.sock"
             server.bind(path)
@@ -85,6 +127,29 @@ class Manual(unittest.TestCase):
         self.exercise(b"\x01\x00\x00\x01", "Invalid frame length", False)
         self.exercise(b"\x00\x00\x00\x02{", "Incomplete frame", False)
 
+    def test_management_fields(self):
+        fixture = ROOT / "crates/botd-server/tests/fixtures/form-fields.json"
+        editor = (DOCS / "specs/wire/bot-editor.md").read_text()
+        table = editor.split("## Coverage", 1)[1].split("## ", 1)[0]
+        self.assertCountEqual(re.findall(r"^\| `([^`]+)` \|", table, re.M),
+                              json.loads(fixture.read_text()).keys())
+
+    def test_wire_examples(self):
+        wire = DOCS / "specs/wire"
+        catalog = (wire / "frames.md").read_text()
+        for entry in CLIENT.schema["$defs"]["RequestBody"]["oneOf"]:
+            self.assertIn(entry["properties"]["method"]["const"], catalog)
+        for path in wire.glob("*.md"):
+            for block in re.findall(r"```json\n(.*?)\n```", path.read_text(), re.S):
+                for line in block.splitlines():
+                    if path.name == "tcp.md" and "…" in line:
+                        continue  # Abbreviated pairing material.
+                    frame = json.loads(line)
+                    if "type" in frame:
+                        with self.subTest(page=path.name, frame=frame):
+                            if not CLIENT.is_valid(frame):
+                                SERVER.validate(frame)
+
     def test_memory(self):
         specs = DOCS / "specs"
         data = json.loads((specs / "fixtures/memory/v1/exchanges.json").read_text())
@@ -94,6 +159,14 @@ class Manual(unittest.TestCase):
         answer = schema(specs / "priming/answer.schema.json")
         steps = {step["name"]: step for step in data["steps"]}
         self.assertEqual(len(steps), 24)
+        cases = (specs / "priming.md").read_text()
+        for title, value in (("request", steps["other-owner-recall"]["body"]),
+                             ("answer", steps["other-owner-recall"]["expect"]["body"])):
+            block = cases.split("## The " + title + "\n", 1)[1].split("```json", 1)[1]
+            self.assertEqual(json.loads(block.split("```", 1)[0]), value)
+        memory = (specs / "memory.md").read_text().split("### Reference checks", 1)[1]
+        invalid = json.loads(memory.split("```json", 1)[1].split("```", 1)[0])
+        self.assertEqual(invalid, steps["invalid-budget"]["body"])
         for name in ("recall", "no-budget", "other-owner-recall"):
             request.validate(steps[name]["body"])
             answer.validate(steps[name]["expect"]["body"])

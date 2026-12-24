@@ -7,7 +7,7 @@ Build a small [Wire](../specs/wire/index.md) client. It prints the daemon name, 
 
 ## What you need
 
-Use Python 3.9 or later on a Unix system. Run the example under the account that runs [botd built from source](../install.md#build-from-source). The daemon needs to support [directory requests](../specs/wire/contacts.md#choose-a-bot). No SDK or model account is needed for this read.
+Use Python 3 on a Unix system. Run the example under the account that runs [botd](../install.md#build-from-source). Check that your server supports [directory requests](../specs/wire/contacts.md#choose-a-bot).
 
 ## 1. Find the socket
 
@@ -15,7 +15,7 @@ Run `botd status`. Under `botd`, check that the daemon is running and copy its s
 
 ## 2. Read and write frames
 
-Save this as `directory.py`. The reader checks the [length prefix](../specs/wire/framing.md#frames) before reading the payload. A buffered read can collect bytes from several socket writes.
+Save this as `directory.py`. The reader checks the [length prefix](../specs/wire/framing.md#frames) before reading the payload.
 
 ### The script
 
@@ -64,7 +64,9 @@ with socket.socket(socket.AF_UNIX) as conn:
                 body = frame["body"]
                 if body.get("kind") != "contacts" or not isinstance(body.get("entries"), list):
                     sys.exit("Expected contacts")
-                print(f"{hello['server']} ({hello['role']}): {len(body['entries'])} public bots")
+                count = len(body["entries"])
+                label = "bot" if count == 1 else "bots"
+                print(f"{hello['server']} ({hello['role']}): {count} public {label}")
                 break
 ```
 
@@ -88,14 +90,14 @@ This is a one-request client. A count of zero means the server returned an empty
 
 If you see `unknown_method`, this server lacks directory support. If you see `forbidden`, check the connection role. Neither error is an empty list. Keep the directory unavailable in both cases. The administrative shell can contain private records.
 
-## Next
-
 [Open a conversation](../specs/wire/contacts.md#open-an-existing-conversation) to follow a single contact. For a persistent connection, implement the [heartbeat timer](../specs/wire/framing.md#heartbeats) even when the server sends no traffic.
 
-## 4. Hand over the work
+## Next
+
+### 4. Hand over the work
 
 For a client that also sends work, see [Tasks](../specs/wire/frames.md#tasks). Keep the command ID across retries of the same submission.
 
-## 5. Follow the task
+### 5. Follow the task
 
 Use the [appropriate shell](../specs/wire/contacts.md#administrative-inventory) for your role. Apply the snapshot and subsequent events for that subscription. See [Wire frames](../specs/wire/frames.md) for ordering and recovery.
