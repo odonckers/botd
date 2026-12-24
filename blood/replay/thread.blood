@@ -23,6 +23,7 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fail
                 } else { expect(role_name == "standing", "unsupported thread role")? }
                 "bot:$bot"
             } else { "session" }
+            log.titles.insert(thread.clone(), event.str_or("title", "")?)
             log.routes.insert(thread.clone(), owner)
             return
         },
@@ -30,6 +31,11 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor) fail
         _ => {}
     }
     expect(log.routes.contains(thread), "unknown thread")?
+    // A rename belongs to the thread stream, outside any turn.
+    if kind == "thread_renamed" {
+        log.titles.insert(thread.clone(), event.field("title")?.as_str()?)
+        return
+    }
     if kind.starts_with("decision_") || kind.starts_with("request_") {
         log.decision(thread, kind, event)?
         return

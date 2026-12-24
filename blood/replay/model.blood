@@ -49,6 +49,7 @@ struct Log {
     log_id: str
     sequence: u64 = 0
     versions: Map<str,u64> = Map.new<str,u64>()
+    titles: Map<str,str> = Map.new<str,str>()
     routes: Map<str,str> = Map.new<str,str>()
     orders: Vec<Order> = []
     decisions: Vec<Decision> = []

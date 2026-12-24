@@ -161,3 +161,27 @@ test "a pending request is bound to its turn and expires without a grant" {
     text.push(row(7, "thread:s", 7, r#"{"type":"request_resolved","turn":"x","request":"r","resolution":{"kind":"answered","answer":{"kind":"choose","option":"allow_once"}}}"#))
     assert rejected(text)
 }
+
+test "a rename changes the recovered title without a turn or route change" {
+    let text = row(1, "thread:a", 1, r#"{"type":"thread_created","title":"original"}"#)
+    text.push(row(2, "thread:a", 2, r#"{"type":"thread_renamed","title":"committed"}"#))
+    text.push(row(3, "thread:b", 1, r#"{"type":"thread_created","title":"other"}"#))
+    text.push(row(4, "thread:a", 3, r#"{"type":"thread_renamed","title":"recovered"}"#))
+    let logs = replay(text)?
+    assert logs[0].titles.get("thread:a")? == "recovered"
+    assert logs[0].titles.get("thread:b")? == "other"
+    assert logs[0].sequence == 4
+    assert logs[0].versions.get("thread:a")? == 3
+    assert logs[0].versions.get("thread:b")? == 1
+    assert logs[0].routes.get("thread:a")? == "session"
+    assert logs[0].routes.get("thread:b")? == "session"
+    assert logs[0].turns.is_empty()
+    assert logs[0].decisions.is_empty()
+}
+
+test "a rename needs an existing thread and a string title" {
+    assert rejected(row(1, "thread:a", 1, r#"{"type":"thread_renamed","title":"early"}"#))
+    let text = row(1, "thread:a", 1, r#"{"type":"thread_created","title":"original"}"#)
+    text.push(row(2, "thread:a", 2, r#"{"type":"thread_renamed","title":12}"#))
+    assert rejected(text)
+}

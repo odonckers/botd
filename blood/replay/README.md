@@ -56,8 +56,10 @@ from `Event::encode()` unchanged. For example, a synthetic first row is
   duplicates and unknown event types fail the batch. Wire subscriptions
   can omit events and cannot stand in for this full log.
 - Output is an array in first-seen host order. Each entry has the source
-  identity, last sequence, stream versions, thread routes, tasks, dependency
+  identity, last sequence, stream versions, thread routes and titles, tasks, dependency
   orders, turns and decisions. A harness request is marked `request: true`.
+  A `thread_renamed` event replaces only the title for an existing thread.
+  It advances both cursors without opening a turn or changing the route.
   A worker gate goes from `pending` to `approved` only on the offered
   `approve` choice. A matching `worker_started` consumes that grant as
   `dispatched` once. Match the bot, parent, task and both UUIDv5 IDs from
