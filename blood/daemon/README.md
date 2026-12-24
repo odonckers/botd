@@ -27,7 +27,7 @@ store=9b99f906bc443d5b99844756c96aeeaa31d5d351
 git fetch origin "$store"
 schema=$(mktemp)
 git show "$store:blood/store/initialize.sql" > "$schema"
-python3 isolated.py "$schema"
+python3 test_wire_isolated.py "$schema"
 ```
 
 The test uses a fresh temporary cluster, local sockets only and a non-superuser schema owner denied advisory locks. Use a short checkout path to fit the UNIX socket limit. The synthetic launcher starts the fixture under PID 1 to make the ancestry reproducible. It tests rejection of a marked peer, then verifies operator access before testing invalid hellos. A forbidden response in a positive control means peer verification failed. Keep the checks enabled.

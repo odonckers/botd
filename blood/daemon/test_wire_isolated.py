@@ -29,7 +29,7 @@ def main():
     # Only the temporary cluster and its private synthetic peers run here.
     # In particular, no external database URL or operator home is inherited.
     os.set_inheritable(write, True)
-    os.execve(sys.executable, [sys.executable, "live.py", str(schema), str(write)],
+    os.execve(sys.executable, [sys.executable, "test_wire.py", str(schema), str(write)],
               {"PATH": os.environ["PATH"]})
 
 
