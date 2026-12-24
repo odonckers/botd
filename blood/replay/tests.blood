@@ -1,0 +1,163 @@
+namespace replay
+
+fn row(sequence: u64, stream: str, version: u64, payload: str) -> str {
+    "{\"host\":\"lab\",\"log_id\":\"a\",\"sequence\":$sequence,\"stream\":\"$stream\",\"version\":$version,\"schema_version\":4,\"payload\":$payload}\n"
+}
+
+fn rejected(input: str) -> bool {
+    let result: Option<Vec<Log>> = try replay(input)
+    result.is_none()
+}
+
+fn pending() -> str {
+    let text = row(1, "thread:t", 1, r#"{"type":"thread_created","role":{"type":"standing","bot":"b"}}"#)
+    text.push(row(2, "bot:b", 1, r#"{"type":"task_submitted","task":"a"}"#))
+    text.push(row(3, "thread:t", 2, r#"{"type":"decision_raised","decision":"00000000-0000-0000-0000-000000000001","kind":"approval","gate":{"tool":"start_worker"},"task":"a"}"#))
+    text
+}
+
+fn approved() -> str {
+    let text = pending()
+    text.push(row(4, "thread:t", 3, r#"{"type":"decision_answered","decision":"00000000-0000-0000-0000-000000000001","answer":{"kind":"choose","option":"approve"}}"#))
+    text
+}
+
+fn start(seq: u64, version: u64) -> str {
+    row(seq, "bot:b", version, r#"{"type":"worker_started","task":"a","parent":"t","thread":"06bde80c-19f4-59aa-b14e-ee58e686bcce","first":{"turn":"2eace032-047d-5f93-886a-5744c5d3292f"}}"#)
+}
+
+test "a pending approval never dispatches a worker" {
+    let logs = replay(pending())?
+    assert logs[0].decisions[0].status == "pending"
+    assert logs[0].decisions[0].worker == ""
+    let text = pending()
+    text.push(start(4, 2))
+    assert rejected(text)
+}
+
+test "a durable answer alone is not a dispatch and a restart cannot double it" {
+    let text = approved()
+    assert replay(text)?[0].decisions[0].status == "approved"
+    text.push(start(5, 2))
+    let before = replay(text)?
+    assert before[0].decisions[0].status == "dispatched"
+    assert replay(text)? == before
+    text.push(start(6, 3))
+    assert rejected(text)
+}
+
+test "wrong worker or first turn cannot consume a grant" {
+    let text = approved()
+    text.push(start(5, 2))
+    assert rejected(text.replace("06bde80c", "06bde80d"))
+    assert rejected(text.replace("2eace032", "2eace033"))
+}
+
+test "deny, withdrawal, wrong option and cancellation confer no grant" {
+    let text = approved()
+    text.push(start(5, 2))
+    assert rejected(text.replace("approve", "deny"))
+    assert rejected(text.replace("approve", "other"))
+    assert rejected(text.replace("decision_answered", "decision_withdrawn"))
+    let cancelled = approved()
+    cancelled.push(row(5, "bot:b", 2, r#"{"type":"task_cancelled","task":"a"}"#))
+    cancelled.push(start(6, 3))
+    assert rejected(cancelled)
+}
+
+test "a second answer is stale even under a fresh sequence and version" {
+    let text = approved()
+    text.push(row(5, "thread:t", 4, r#"{"type":"decision_answered","decision":"00000000-0000-0000-0000-000000000001","answer":{"kind":"choose","option":"deny"}}"#))
+    assert rejected(text)
+    assert rejected(text.replace("decision_answered", "decision_withdrawn"))
+}
+
+test "concurrent sources never share grants or cursors" {
+    let text = approved()
+    text.push(pending().replace("lab", "other"))
+    let logs = replay(text)?
+    assert logs.len() == 2
+    assert logs[0].decisions[0].status == "approved"
+    assert logs[1].decisions[0].status == "pending"
+    text.push(start(4, 2).replace("lab", "other"))
+    assert rejected(text)
+}
+
+test "reject gaps, duplicates, changed logs, trailing data and unknown schema" {
+    let text = approved()
+    assert rejected(text.replace("\"sequence\":2", "\"sequence\":1"))
+    assert rejected(text.replace("\"version\":3", "\"version\":4"))
+    assert rejected(text.replace("\"schema_version\":4", "\"schema_version\":5"))
+    text.push(start(5, 2).replace("\"log_id\":\"a\"", "\"log_id\":\"b\""))
+    assert rejected(text)
+    assert rejected("{}{}")
+}
+
+fn running() -> str {
+    let text = row(1, "thread:s", 1, r#"{"type":"thread_created"}"#)
+    text.push(row(2, "thread:s", 2, r#"{"type":"turn_queued","turn":"x"}"#))
+    text.push(row(3, "thread:s", 3, r#"{"type":"turn_starting","profile":"heme","turn":"x"}"#))
+    text.push(row(4, "thread:s", 4, r#"{"type":"turn_running","turn":"x"}"#))
+    text
+}
+
+test "a harness answer must identify an open request and its original turn" {
+    let text = running()
+    text.push(row(5, "thread:s", 5, r#"{"type":"request_opened","turn":"x","request":"r","details":{"kind":"approval","options":[{"id":"allow_once"}]}}"#))
+    text.push(row(6, "thread:s", 6, r#"{"type":"request_resolved","turn":"x","request":"r","resolution":{"kind":"answered","answer":{"kind":"choose","option":"allow_once"}}}"#))
+    let logs = replay(text)?
+    assert logs[0].decisions[0].status == "answered"
+    assert logs[0].decisions[0].worker == ""
+    text.push(row(7, "thread:s", 7, r#"{"type":"request_resolved","turn":"x","request":"r","resolution":{"kind":"expired"}}"#))
+    assert rejected(text)
+}
+
+test "record the session profile, interruption and checkpoint without checking out files" {
+    let text = running()
+    text.push(row(5, "thread:s", 5, r#"{"type":"interrupt_requested","turn":"x"}"#))
+    text.push(row(6, "thread:s", 6, r#"{"type":"turn_finishing","turn":"x","outcome":{"kind":"interrupted"}}"#))
+    text.push(row(7, "thread:s", 7, r#"{"type":"turn_settled","turn":"x","checkpoint":{"kind":"captured","commit":"abc"}}"#))
+    let logs = replay(text)?
+    assert logs[0].turns[0].profile == "heme"
+    assert logs[0].turns[0].phase == "interrupted"
+    assert logs[0].turns[0].commit == "abc"
+}
+test "a start order requires a done predecessor, not a cancellation" {
+    let text = approved()
+    text.push(row(5, "bot:b", 2, r#"{"type":"task_submitted","task":"p"}"#))
+    text.push(row(6, "bot:b", 3, r#"{"type":"task_ordered","task":"a","after":"p","kind":"start_after"}"#))
+    let held = text.clone()
+    held.push(row(7, "bot:b", 4, r#"{"type":"task_cancelled","task":"p"}"#))
+    held.push(start(8, 5))
+    assert rejected(held)
+    text.push(row(7, "bot:b", 4, r#"{"type":"task_finished","task":"p","outcome":{"result":"done"}}"#))
+    text.push(start(8, 5))
+    assert replay(text)?[0].decisions[0].status == "dispatched"
+}
+
+test "queued cancellation is terminal" {
+    let text = running()
+    text.push(row(5, "thread:s", 5, r#"{"type":"turn_queued","turn":"later"}"#))
+    text.push(row(6, "thread:s", 6, r#"{"type":"turn_cancelled","turn":"later"}"#))
+    assert replay(text)?[0].turns[1].phase == "cancelled"
+    text.push(row(7, "thread:s", 7, r#"{"type":"turn_starting","turn":"later","profile":"heme"}"#))
+    assert rejected(text)
+}
+test "a cancelled task no longer accepts a grant" {
+    let text = pending()
+    text.push(row(4, "bot:b", 2, r#"{"type":"task_cancelled","task":"a"}"#))
+    text.push(row(5, "thread:t", 3, r#"{"type":"decision_answered","decision":"00000000-0000-0000-0000-000000000001","answer":{"kind":"choose","option":"approve"}}"#))
+    assert rejected(text)
+}
+
+test "a pending request is bound to its turn and expires without a grant" {
+    let text = running()
+    text.push(row(5, "thread:s", 5, r#"{"type":"request_opened","turn":"x","request":"r","details":{"kind":"approval","options":[{"id":"allow_once"}]}}"#))
+    let wrong = text.clone()
+    wrong.push(row(6, "thread:s", 6, r#"{"type":"request_resolved","turn":"y","request":"r","resolution":{"kind":"answered","answer":{"kind":"choose","option":"allow_once"}}}"#))
+    assert rejected(wrong)
+    text.push(row(6, "thread:s", 6, r#"{"type":"request_resolved","turn":"x","request":"r","resolution":{"kind":"expired"}}"#))
+    assert replay(text)?[0].decisions[0].status == "expired"
+    text.push(row(7, "thread:s", 7, r#"{"type":"request_resolved","turn":"x","request":"r","resolution":{"kind":"answered","answer":{"kind":"choose","option":"allow_once"}}}"#))
+    assert rejected(text)
+}

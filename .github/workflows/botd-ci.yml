@@ -36,6 +36,11 @@ jobs:
         run: |
           blood check
           blood test --engine vm
+      - name: Check offline daemon replay
+        working-directory: blood/replay
+        run: |
+          blood check
+          blood test --engine vm
 
   rust:
     runs-on: ubuntu-latest
