@@ -62,7 +62,7 @@ fn Session.permission(mut s: Session, params: std.json.Cursor, rpc: str) -> Step
   let fact = "{\"type\":\"request_opened\",\"turn\":\"$turn\",\"request\":\"$request\",\"details\":$details}"
   s.seen.insert(request.clone())
   s.pending.insert(request, Pending { rpc: rpc.clone(), choices: move choices })
-  Step { fact: move fact }
+  Step { rows: [fact.clone()], fact: move fact }
 }
 
 /// Only D may call this, with a freshly committed resolution from H.

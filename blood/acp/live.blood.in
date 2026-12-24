@@ -1,0 +1,68 @@
+namespace acp
+
+fn peer(name: str) -> Worker needs { std.sys.Process, std.sys.Env } fails { std.NotFound, Error } {
+  let python = std.os.env("ACP_PYTHON")?
+  let root = std.os.env("ACP_ROOT")?
+  open(python, ["-I", "-B", "peer.py", name.clone(), "space ; $$(false)", ""], root)?
+}
+
+fn wait_request(mut w: Worker, mut s: Session) needs { std.sys.Clock } fails { Error } {
+  w.send(s.begin("/lab", "saved", "read-only")?)?
+  let start = std.sys.Clock.now()
+  let streamed = false
+  while std.sys.Clock.now() - start < 3000000000 {
+    let .Some(line) = w.poll()? else { continue }
+    let step = s.receive(line)?
+    if step.send != "" { w.send(step.send)? }
+    if step.ready { w.send(s.prompt(TURN, "", "test")?)? }
+    if step.update.contains("🩸") { streamed = true }
+    if step.fact != "" && streamed && step.send == "" && step.fact.contains("command") { return }
+  }
+  fail Error.Transport
+}
+
+test "native resume exact argv split unicode and bounded cancellation" {
+  provide { std.sys.Host } {
+    for name in ["ignore", "cancel"] {
+      let w = peer(name)?
+      let s = session(THREAD)
+      let outcome = try wait_request(mut w, mut s)
+      if outcome.is_err() { w.close(); fail Error.Transport }
+      let start = std.sys.Clock.now()
+      assert w.interrupt(mut s)? == (name == "cancel")
+      assert std.sys.Clock.now() - start < 1500000000
+    }
+  }
+}
+
+test "native malformed bytes, long lines and unexpected EOF fail closed" {
+  provide { std.sys.Host } {
+    for name in ["bad", "oversize", "exit"] {
+      let w = peer(name)?
+      defer w.close()
+      let failed = false
+      for i in 0..1000 {
+        let result = try w.poll()
+        if result is .Err(e) {
+          failed = (name == "bad" && e is .Invalid) || (name == "oversize" && e is .Limit) ||
+              (name == "exit" && e is .Closed)
+          break
+        }
+      }
+      assert failed
+    }
+  }
+}
+
+test "native full pipe stays bounded" {
+  provide { std.sys.Host } {
+    let w = peer("blocked")?
+    defer w.close()
+    let text = "aaaaaaaa"
+    for i in 0..16 { text = "$text$text" }
+    let frame = "{\"jsonrpc\":\"2.0\",\"method\":\"test\",\"params\":{\"text\":\"$text\"}}"
+    w.send(frame)?
+    assert (try w.send(frame)) is .Err(.Busy)
+    assert w.poll()?.is_none()
+  }
+}

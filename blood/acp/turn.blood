@@ -1,0 +1,232 @@
+namespace acp
+
+struct Call {
+  id: str
+  kind: str
+  output: str = ""
+  raw: str = ""
+  closed: bool = false
+}
+
+struct Turn {
+  run: u64 = 0
+  channel: str = ""
+  text: str = ""
+  plan: str = ""
+  calls: Vec<Call> = []
+  retained: u64 = 0
+}
+
+fn recorded(turn: str, item: str, content: str, suffix: str) -> str {
+  "{\"type\":\"item_recorded\",\"turn\":\"$turn\",\"item\":\"$item\",\"content\":$content$suffix}"
+}
+
+fn closed(turn: str, item: str, outcome: str) -> str {
+  "{\"type\":\"item_closed\",\"turn\":\"$turn\",\"item\":\"$item\",\"outcome\":$outcome}"
+}
+
+const COMPLETE: str = ",\"outcome\":{\"status\":\"completed\"}"
+
+fn Session.text_id(s: Session) -> str fails { std.Malformed } {
+  let prefix = if s.stream.channel == "reasoning" { "thought" } else { "message" }
+  let run = s.stream.run
+  s.item_id("$prefix:$run")?
+}
+
+fn Session.settle(mut s: Session, mut step: Step) fails { std.Malformed } {
+  if s.stream.text == "" { return }
+  let kind = if s.stream.channel == "reasoning" { "reasoning" } else { "assistant_message" }
+  let text = q(s.stream.text)
+  step.rows.push(recorded(s.turn, s.text_id()?, "{\"kind\":\"$kind\",\"text\":$text}", COMPLETE))
+  s.stream.run += 1
+  s.stream.text = ""
+  s.stream.channel = ""
+}
+
+fn Session.project(mut s: Session, update: std.json.Cursor, mut step: Step) fails { Error, std.json.Bad, std.Malformed } {
+  let kind = update.field("sessionUpdate")?.as_str()?
+  if kind == "agent_message_chunk" || kind == "agent_thought_chunk" {
+    let content = update.field("content")?
+    if content.field("type")?.as_str()? != "text" { return }
+    let text = content.field("text")?.as_str()?
+    if text == "" { return }
+    let channel = if kind == "agent_message_chunk" { "assistant_text" } else { "reasoning" }
+    if channel != s.stream.channel { s.settle(mut step)? }
+    if s.stream.text.len() + text.len() > 8 * LIMIT { fail Error.Limit }
+    s.stream.channel = channel.clone()
+    s.stream.text.push(text)
+    let item = s.text_id()?
+    let turn = s.turn
+    let thread = s.thread
+    let value = q(text)
+    step.delta = "{\"thread\":\"$thread\",\"turn\":\"$turn\",\"item\":\"$item\",\"channel\":\"$channel\",\"text\":$value}"
+  } else if kind == "tool_call" || kind == "tool_call_update" {
+    s.settle(mut step)?
+    let id = update.field("toolCallId")?.as_str()?
+    if id == "" || id.len() > 4096 { fail Error.Invalid }
+    let item = s.item_id("tool:$id")?
+    let turn = s.turn.clone()
+    s.stream.tool(update, turn, item, mut step)?
+  } else if kind == "plan" {
+    s.settle(mut step)?
+    let entries = update.field("entries")?
+    let plan = ""
+    while entries.next_elem()? is .Some(entry) {
+      let mark = match entry.field("status")?.as_str()? {
+        "completed" => "x"
+        "in_progress" => "~"
+        _ => " "
+      }
+      if plan != "" { plan.push("\n") }
+      let line = entry.field("content")?.as_str()?
+      plan.push("- [$mark] $line")
+    }
+    if plan == s.stream.plan { return }
+    s.stream.plan = plan.clone()
+    s.stream.run += 1
+    let n = s.stream.run
+    let value = q(plan)
+    step.rows.push(recorded(s.turn, s.item_id("plan:$n")?, "{\"kind\":\"plan\",\"text\":$value}", COMPLETE))
+  }
+}
+
+fn file_list(u: std.json.Cursor, kind: str) -> str fails { std.json.Bad } {
+  let files = ""
+  let paths = Set.new<str>()
+  for key in ["content", "locations"] {
+    let .Some(entries) = u.opt_field(key)? else { continue }
+    while entries.next_elem()? is .Some(entry) {
+      if key == "content" && entry.str_or("type", "")? != "diff" { continue }
+      let .Some(path) = entry.opt_str("path")? else { continue }
+      if !paths.insert(path.clone()) { continue }
+      let change = if kind == "delete" { "delete" }
+        else if key == "content" && entry.opt_field("oldText")?.is_none() { "add" }
+        else { "modify" }
+      if files != "" { files.push(",") }
+      let name = q(path)
+      files.push("{\"change\":\"$change\",\"path\":$name}")
+    }
+  }
+  "{\"kind\":\"file_change\",\"files\":[$files]}"
+}
+
+fn tool_content(u: std.json.Cursor, kind: str) -> str fails { std.json.Bad, std.Malformed } {
+  let title = u.str_or("title", "")?
+  if kind == "edit" || kind == "delete" || kind == "move" { return file_list(u, kind)? }
+  if kind == "execute" {
+    let command = title.clone()
+    if u.opt_field("rawInput")? is .Some(raw) && raw.kind()? is .Object {
+      if raw.opt_field("command")? is .Some(cmd) {
+        if cmd.kind()? is .Str { command = cmd.as_str()? }
+        if cmd.kind()? is .Array {
+          command = ""
+          let parts = cmd
+          while parts.next_elem()? is .Some(part) {
+            if !(part.kind()? is .Str) { continue }
+            if command != "" { command.push(" ") }
+            command.push(part.as_str()?)
+          }
+        }
+      }
+    }
+    let encoded = q(command)
+    return "{\"kind\":\"command\",\"command\":$encoded}"
+  }
+  let name = q(if title == "" { kind.clone() } else { title.clone() })
+  let input = if u.opt_field("rawInput")? is .Some(raw) { std.text.from_utf8_slice(raw.raw()?)? } else { "{}" }
+  "{\"kind\":\"tool\",\"name\":$name,\"input\":$input}"
+}
+
+fn Call.outcome(c: Call, status: str) -> str fails { std.json.Bad } {
+  let result = ""
+  if c.kind == "execute" {
+    let output = q(c.output)
+    let code = ""
+    if c.raw != "" {
+      let raw = std.json.Cursor.new(c.raw)
+      if raw.kind()? is .Object {
+        for key in ["exit_code", "exitCode"] {
+          if raw.opt_field(key)? is .Some(value) {
+            if (try value.as_i64()) is .Ok(n) && n >= -2147483648 && n <= 2147483647 {
+              code = ",\"exit_code\":$n"
+            }
+            break
+          }
+        }
+      }
+    }
+    result = ",\"result\":{\"kind\":\"command\",\"output\":$output$code}"
+  } else if c.kind != "edit" && c.kind != "move" && c.kind != "delete" {
+    let output = if c.raw != "" { c.raw.clone() } else { q(c.output) }
+    let failed = if status == "failed" { "true" } else { "false" }
+    result = ",\"result\":{\"kind\":\"tool\",\"output\":$output,\"is_error\":$failed}"
+  }
+  "{\"status\":\"$status\"$result}"
+}
+
+fn Turn.tool(mut t: Turn, u: std.json.Cursor, turn: str, item: str, mut step: Step) fails { Error, std.json.Bad, std.Malformed } {
+  let known = false
+  for call in t.calls { if call.id == item { known = true; break } }
+  let content = ""
+  if !known {
+    if t.calls.len() >= 4096 { fail Error.Limit }
+    let kind = u.str_or("kind", "tool")?
+    if kind.len() > 128 { fail Error.Invalid }
+    content = tool_content(u, kind)?
+    t.calls.push(Call { id: item.clone(), kind: move kind })
+  }
+  for call in mut t.calls {
+    if call.id != item || call.closed { continue }
+    t.retained -= call.output.len() + call.raw.len()
+    if u.opt_field("content")? is .Some(list) {
+      call.output = ""
+      let blocks = list
+      while blocks.next_elem()? is .Some(block) {
+        if block.str_or("type", "")? != "content" { continue }
+        let .Some(text) = block.field("content")?.opt_str("text")? else { continue }
+        if call.output != "" { call.output.push("\n") }
+        call.output.push(text)
+      }
+    }
+    if u.opt_field("rawOutput")? is .Some(raw) { call.raw = std.text.from_utf8_slice(raw.raw()?)? }
+    t.retained += call.output.len() + call.raw.len()
+    if t.retained > 8 * LIMIT { fail Error.Limit }
+    let status = u.str_or("status", "")?
+    let suffix = ""
+    if status == "completed" || status == "failed" {
+      let outcome = call.outcome(status)?
+      if known { step.rows.push(closed(turn, item, outcome)) }
+      suffix = ",\"outcome\":$outcome"
+      call.closed = true
+      t.retained -= call.output.len() + call.raw.len()
+      call.output = ""
+      call.raw = ""
+    }
+    if !known { step.rows.push(recorded(turn, item, content, suffix)) }
+    return
+  }
+}
+
+fn Session.finish(mut s: Session, result: std.json.Cursor, mut step: Step) fails { std.json.Bad, std.Malformed } {
+  s.settle(mut step)?
+  let turn = s.turn.clone()
+  for c in s.stream.calls {
+    if !c.closed { step.rows.push(closed(turn, c.id, r#"{"status":"interrupted"}"#)) }
+  }
+  if result.opt_field("usage")? is .Some(u) {
+    let a = u.u64_or("inputTokens", 0)?
+    let b = u.u64_or("outputTokens", 0)?
+    let c = u.u64_or("cachedReadTokens", 0)?
+    let d = u.u64_or("cachedWriteTokens", 0)?
+    let usage = "{\"input_tokens\":$a,\"output_tokens\":$b,\"cache_read_tokens\":$c,\"cache_write_tokens\":$d}"
+    step.rows.push("{\"type\":\"usage_recorded\",\"turn\":\"$turn\",\"usage\":$usage}")
+  }
+  let outcome = match step.stop {
+    "end_turn" => r#"{"kind":"completed"}"#
+    "cancelled" => r#"{"kind":"interrupted"}"#
+    "max_tokens" => r#"{"kind":"failed","message":"the model reached its token limit"}"#
+    "max_turn_requests" => r#"{"kind":"failed","message":"the agent reached its limit of model requests for one turn"}"#
+    _ => r#"{"kind":"failed","message":"the agent refused to continue"}"#
+  }
+  step.rows.push("{\"type\":\"turn_finishing\",\"turn\":\"$turn\",\"outcome\":$outcome}")
+}

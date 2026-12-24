@@ -114,3 +114,25 @@ fn unique(value: std.json.Cursor) -> bool fails { std.json.Bad } {
   }
   true
 }
+
+/// Consume the worker even when the peer never reads stdin or keeps flooding stdout.
+/// True means the matching prompt acknowledged cancellation within the grace period.
+pub fn Worker.interrupt(move worker: Worker, mut s: Session) -> bool needs { std.sys.Process, std.sys.Clock } fails { Error } {
+  defer worker.close()
+  let cancel = s.cancel()?
+  let start = std.sys.Clock.now()
+  let next = 0u64
+  while std.sys.Clock.now() - start < 250000000 {
+    let elapsed = std.sys.Clock.now() - start
+    if elapsed >= next && worker.output == "" {
+      worker.send(cancel)?
+      next = elapsed + 75000000
+    }
+    if worker.poll()? is .Some(frame) {
+      let step = s.receive(frame)?
+      if step.stop != "" { return step.stop == "cancelled" }
+      if step.send != "" && worker.output == "" { worker.send(step.send)? }
+    }
+  }
+  false
+}

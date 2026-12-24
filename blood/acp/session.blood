@@ -5,6 +5,7 @@ struct Pending { rpc: str, choices: Set<str> }
 
 pub struct Session {
   priv thread: str
+  priv stream: Turn = Turn {}
   priv phase: Phase = .Fresh
   priv seq: u64 = 0
   priv cwd: str = ""
@@ -16,6 +17,8 @@ pub struct Session {
 }
 
 pub struct Step {
+  rows: Vec<str> = []
+  delta: str = ""
   send: str = ""
   fact: str = ""
   update: str = ""
@@ -47,6 +50,7 @@ pub fn Session.begin(mut s: Session, cwd: str, resume: str, mode: str) -> str fa
 pub fn Session.prompt(mut s: Session, turn: str, intro: str, text: str) -> str fails { Error } {
   if !(s.phase is .Ready) || (try std.Uuid.parse(turn)).is_err() || s.turn == turn { fail Error.Invalid }
   s.turn = turn.clone()
+  s.stream = Turn {}
   s.phase = .Running
   s.pending = Map.new<str, Pending>()
   s.seen = Set.new<str>()
@@ -150,7 +154,10 @@ fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str)
     if params.field("sessionId")?.as_str()? != s.native || s.native == "" { fail Error.Invalid }
     let update = params.field("update")?
     if update.field("sessionUpdate")?.as_str()? == "" { fail Error.Invalid }
-    return Step { update: std.text.from_utf8_slice(update.raw()?)? }
+    if !(s.phase is .Running) && !(s.phase is .Cancelling) { return Step {} }
+    let step = Step { update: std.text.from_utf8_slice(update.raw()?)? }
+    s.project(update, mut step)?
+    return step
   }
   if f.field("id")?.as_u64()? != s.seq || f.get_field("error")?.is_some() { fail Error.Invalid }
   let result = f.field("result")?
@@ -165,7 +172,9 @@ fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str)
           reason != "max_turn_requests" && reason != "refusal" { fail Error.Invalid }
       s.pending = Map.new<str, Pending>()
       s.phase = .Ready
-      Step { stop: move reason }
+      let step = Step { stop: move reason }
+      s.finish(result, mut step)?
+      step
     }
     _ => fail Error.Invalid
   }
