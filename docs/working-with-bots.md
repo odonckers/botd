@@ -1,9 +1,9 @@
 ---
 title: Follow a task from start to finish
-description: Give chief work, review a request and find the outcome after closing your terminal.
+description: Give chief a task from your project folder, answer a request and check the outcome from another terminal. Save a follow-up for later.
 ---
 
-With [current source](./install.md#build-from-source), [connect a model](./setup.md#connect-a-model). Open a terminal in the folder where you want chief to work. For a first run, choose a scratch folder with a short README and no private files.
+Start with a [source installation](./install.md#build-from-source) and a [connected model](./setup.md#connect-a-model). Open a terminal in the folder where you want chief to work. For a first run, choose a scratch folder with a short README and no private files.
 
 <a id="the-shape-of-a-day"></a>
 
@@ -37,13 +37,13 @@ Use the choices shown for each request. A question may need a written reply. If 
 
 ## Pick up where you left off
 
-After reopening your shell, find **Check setup steps** in the full list. Finished tasks disappear from the open list.
+After reopening your shell, find **Check setup steps** in the full list, which includes finished tasks.
 
 ```sh
 botd tasks --all
 ```
 
-Copy the task ID or a unique prefix and run `botd task` followed by that value. Read the journal and outcome. If the title appears twice, compare the briefs and IDs before acting. If a submission lost its connection, check this list before submitting again.
+Replace `TASK_ID` in `botd task TASK_ID` with the ID or a unique prefix from that list. Read the journal and outcome. If the title appears twice, compare the briefs and IDs before acting. If a submission lost its connection, check this list before submitting again.
 
 <a id="your-own-tools"></a>
 

@@ -1,9 +1,9 @@
 ---
 title: Open a bot conversation
-description: Choose a client, review a request and return to the same conversation after a disconnect.
+description: Open a conversation with chief in botui, review a request and reconnect after a lost connection. Try Pulse offline with sample data.
 ---
 
-Check [which commands you installed](./install.md) with `botd --help`. If you have the bundled release, run `bot` to open the terminal or `bot --help` for commands.
+Run `botd --help`. If the list lacks `serve`, you have the [bundled release](./install.md). In that case, run `bot` to open the terminal or `bot --help` for commands.
 
 With current source, use [botui](#botui) for daily work. [Try Pulse](#try-pulse) with sample data.
 
@@ -57,9 +57,9 @@ Pulse is a terminal preview. Follow the [Pulse guide](https://github.com/odoncke
 2. Press **Tab**, then **D**. Check **Deny? Enter confirms**.
 3. Press **Enter**. Look for **Reviewed**. Press **Ctrl+Q** to quit.
 
-For a live trial, use a disposable local daemon with sample data. Check that `botd --help` lists `bridge` and `botd bots` lists `chief`. Run `./pulse attach chief`.
+For a live trial, use a disposable local daemon with sample data. Put its matching `botd` on your `PATH`. Check that `botd --help` lists `bridge` and `botd bots` lists `chief`. Run `./pulse attach chief`.
 
-Press **Tab** to review a live request. Choose the displayed number and check the label and ID before pressing **Enter**. If Pulse asks you to review in botui, open the same thread there.
+Press **Tab** to review a live request. Choose the number beside your choice and check the label and ID before pressing **Enter**. If Pulse says **Review in botui**, quit with **Ctrl+Q**. Use `botui attach chief` on the same server.
 
 Pulse tries to reconnect once. If you see **Outcome unknown**, **do not resend**. Save the command ID, thread ID and server name. Ask the operator to verify that command in the server history. A matching message alone can’t confirm it.
 

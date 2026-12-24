@@ -1,13 +1,13 @@
 ---
 title: Harnesses and providers
-description: Compare model connections, account requirements and approval controls for botd profiles.
+description: Compare direct model connections, ACP agents and personal command line tools. See how each profile signs in and when it asks for approval.
 ---
 
 A **harness** runs the conversation and tools. A **profile** names one configuration of a harness. In `desk/default`, `desk` is the profile and `default` selects its default model.
 
 ## The harnesses
 
-For [current source](./install.md#build-from-source), `botd status` lists profiles registered on the local daemon. A profile can still need a working account or model.
+With [current source](./install.md#build-from-source), `botd status` lists profiles registered on the local daemon. A profile can still need a working account or model.
 
 | Choose | When you have | What controls tool use |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ botd sends the conversation to the selected provider and runs tool calls itself.
 | Mistral or OpenAI | Name the provider `mistral` or `openai` for the built-in address and format. Supply `key_file` and `model`. |
 | Another chat completions service | Set `api = "openai"` and the service’s HTTPS base URL. Use its exact model ID. |
 
-For example, this profile uses a Mistral account. The key file must already exist, belong to the daemon user and be private. Store only the key in it. Check the destination before sending work. A hosted provider receives prompts and tool results.
+For Mistral, use these tables in place of the local provider and profile in [setup](./setup.md#connect-a-model). Use a private file owned by the daemon user with permissions set to `600`. Store only the key in it. Check the destination before sending work. A hosted provider receives prompts and tool results.
 
 ```toml
 [providers.mistral]

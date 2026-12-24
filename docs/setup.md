@@ -1,6 +1,6 @@
 ---
 title: Connect a model to botd
-description: Set up a local model and check that chief can answer.
+description: Connect botd to a local model in Ollama. Check the profile, test a reply and fix common connection errors before giving chief a task.
 ---
 
 Use [current source](./install.md#build-from-source) for these steps. Check [which commands you have](./install.md) before changing any settings.
@@ -30,7 +30,7 @@ default_model = "desk/default"
 permission_mode = "approval_required"
 ```
 
-The [provider](./harnesses.md#providers) holds the address and model. The `desk` profile connects botd to that provider. The choice `desk/default` uses the model you just named.
+The [provider](./harnesses.md#providers) holds the address and model. The `desk` profile connects botd to that provider. Here, `desk/default` selects the model you just named.
 
 ## Check the connection
 
@@ -48,7 +48,7 @@ botd ask "Reply with just the word ready."
 
 Look for `desk` on the sessions line and `chief` in the bot list. A reply such as `ready` confirms a model answered in a separate session.
 
-- **Missing profile?** Check the startup output. The profile’s `provider` must match the name after `providers.`.
+- **Missing profile?** Check the startup output. Check that `provider` names the table you added under `providers`.
 - **Connection refused?** If botd is running, check that Ollama is listening at the configured address.
 - **Model rejected?** Check the full name and tag in `ollama list`. Check that the model accepts tools.
 
