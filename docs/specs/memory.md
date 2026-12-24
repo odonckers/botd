@@ -238,6 +238,8 @@ Compare the [public examples](#replaying-the-public-examples) with the following
 
 The [client](https://github.com/odonckers/memlib/tree/98afd67c13789e12dc063c4d248c9a732b49e7fe) and [HTTP adapter](https://github.com/odonckers/botd/tree/65582302424c758eebd4ab4dd0959873c4c03a49/crates/botd-memory-server) used for the examples cover the scoped socket. Test TCP, TLS, MCP, storage migration and multiple readers separately.
 
+For existing integrations, see the [server adapter reference](https://crates.io/crates/botd-memory-server/0.2.0).
+
 ### Qualifying replacements
 
 - **Public client (memlib).** Encode these calls and decode the responses against the reference service. Verify version refusal, scoped credentials, error handling and isolation without reading service files.

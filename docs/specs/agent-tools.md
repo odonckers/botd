@@ -222,7 +222,17 @@ A `status` report is kept in the task's journal, and the latest one is the `doin
 
 Lists the bots this bot may reach, and the bot's own access.
 
-It takes no arguments. It answers with `you`, an object that holds the bot's `name` and its `reports_to` (null when it reports to the person), and with `bots`, one entry for each bot the caller may reach in any way. An entry has the bot's `name`, its `description` and `may`, a list of what the caller may do with it: `message` (it is in `talk_to`), `message_about_task` (it is the bot the caller reports to, with `escalate` on, or a bot the caller oversees: the caller may message it about a task they share, and no other time), `hand_off` (it is in `delegate_to`), `escalate` (it is the bot the caller reports to, and `escalate` is on) and `oversee`. A bot the caller may not reach in any way is not listed, and the list is not a way to learn which bots exist.
+The caller supplies no arguments. The response includes `you` with the caller's `name` and `reports_to`. A null manager means the bot reports to the person.
+
+`bots` lists only bots reachable through the caller's access settings. Each entry includes `name`, `description` and `may`. The latter lists the permissions below. A reply or an open handoff can also authorize a particular [message](#message_bot) without a standing messaging grant.
+
+| Permission | When listed |
+| --- | --- |
+| `message` | The recipient is in `talk_to`. |
+| `message_about_task` | Without `message`, the recipient is the caller's manager with escalation enabled or a bot the caller oversees. |
+| `hand_off` | The recipient is in `delegate_to`. |
+| `escalate` | The recipient is the caller's manager and the caller has escalation enabled. |
+| `oversee` | The caller oversees the recipient. |
 
 ### message_bot
 
@@ -241,13 +251,16 @@ For a public or private recipient, the server allows a bot message only in one o
 
 - The sender's `talk_to` includes the recipient.
 - `reply_to` identifies a message the sender received from the recipient.
-- The recipient manages the sender or reports to it, and `task` names a shared task.
+- `task` identifies an open [handoff](#hand_off_task) between the two bots. Either bot can message the other about it, even when neither manages the other. The delegating bot can use the handed-off task ID or the parent task ID it supplied. The receiving bot uses its own open task ID.
+- `task` names an open task of either bot and the sender has `message_about_task` for the recipient. This requires the sender to oversee the recipient or to report to it with `escalate` enabled.
 
-A handoff from one bot to the other makes the task shared. For a manager and report, any open task of either also counts. The person can message any public or private bot.
+The person can message any public or private bot.
 
 The receiving thread reads it framed, as `Message from botd <name> (message <id>, step <n> of <max_hops>):` and then the text, with `about task <id>` after the name when `task` is given, so that it knows who sent it, how to answer it, and that it is not the person's own words. It waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own. The call answers with `queued: true`. A call sent again within the same turn of the caller with the same arguments queues no second message. The `text` is at most 20,000 characters, so that it fits the receiver's inbox once framed, and the approval of the step once described, whether or not the step is gated.
 
-It refuses when the caller's access does not reach the receiver, and says which key would allow it, when no bot the caller can reach has that name, or the bot has no standing thread yet, when the receiver is the sender, when `task` is not a task they share, when `reply_to` is not a message the caller received from the receiver, and when the step would pass `max_hops`. A refusal does not say whether a bot exists that the caller may not reach in any way: it answers that no bot the caller can reach has that name, as it does for a name no bot has. A step that `ask_before` gates answers `waiting: true` and the `decision`, as [Steps that wait for the person](#steps-that-wait-for-the-person) says, and its approval shows the text, the `task` and the `reply_to` the person is asked about.
+The server refuses messages to the sender itself, recipients without a standing thread, messages beyond `max_hops` and calls without an applicable permission. A task or reply reference cannot grant access unless it matches the relationship above. For a reachable bot, the refusal identifies the missing access setting. For an unreachable bot, the server gives the same answer as for an unknown name.
+
+When `ask_before` applies, the response includes `waiting: true` and the `decision`. Show the text, `task` and `reply_to` for [approval](#steps-that-wait-for-the-person).
 
 ### hand_off_task
 

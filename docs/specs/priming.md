@@ -97,7 +97,7 @@ sequenceDiagram
 
 ## The request
 
-This request and the answer below reproduce `other-owner-recall` from the [public exchanges](./memory.md#replaying-the-public-examples). The second owner has no matching memory.
+In [`other-owner-recall`](./memory.md#replaying-the-public-examples), the second owner has no matching memory. This example uses a sample `policy_version`. All other fields match the captured exchange.
 
 ```json
 {
@@ -150,7 +150,7 @@ The full rules are in [`priming/request.schema.json`](./priming/request.schema.j
   "token_estimate": "characters / 4, rounded up",
   "decision_id": "01a2a99e-2f81-771c-a516-5d0ca39cc020",
   "context_hash": "3d1453bfb73ce00ca2fa6157b4575207c95115ea79dc30cdf1bcb651bdd8fbd1",
-  "policy_version": "botmemd.one-reader.v1"
+  "policy_version": "example.one-reader.v1"
 }
 ```
 

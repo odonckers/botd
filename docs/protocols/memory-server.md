@@ -55,9 +55,7 @@ Start or restart [botd](../install.md#run-the-daemon) under that profile. Run `b
 
 For TCP credentials, see [memory login](../commands.md#botd-memory).
 
-## Build it in Rust
-
-For an existing integration, see the [server adapter reference](https://crates.io/crates/botd-memory-server/0.2.0).
+<a id="build-it-in-rust"></a>
 
 ## Next
 

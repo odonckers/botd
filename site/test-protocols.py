@@ -25,7 +25,7 @@ def schema(path):
 
 CLIENT = schema(ROOT / "crates/botd-protocol/schema/client-frame.json")
 SERVER = schema(ROOT / "crates/botd-protocol/schema/server-frame.json")
-HELLO = dict(type="hello", protocol=1, server="home", role="observer",
+HELLO = dict(type="hello", protocol=1, server="home", role="operator",
              heartbeat_ms=10000, log_id="0190a000-0000-7000-8000-000000000000")
 ENTRY = dict(id="00000000-0000-4000-8000-000000000007", name="helper")
 
@@ -39,10 +39,14 @@ def receive(stream):
     return frame
 
 
+def encoded(frame):
+    data = json.dumps(frame).encode()
+    return len(data).to_bytes(4, "big") + data
+
+
 def send(stream, frame):
     SERVER.validate(frame)
-    data = json.dumps(frame).encode()
-    stream.write(len(data).to_bytes(4, "big") + data)
+    stream.write(encoded(frame))
 
 
 def tutorial():
@@ -80,12 +84,14 @@ class Manual(unittest.TestCase):
                     self.assertIn(str(path), status)
                     result = subprocess.check_output([sys.executable, script, path],
                                                      cwd=temp, env=env, timeout=10, text=True)
-                    self.assertEqual(result.strip(), "home (operator): 1 public bot")
+                    page = (DOCS / "protocols/front-end.md").read_text()
+                    expected = page.split("```text\n", 1)[1].split("```", 1)[0]
+                    self.assertEqual(result, expected)
                 finally:
                     proc.terminate()
                     proc.wait(timeout=15)
 
-    def exercise(self, reply, expected, success=True):
+    def exercise(self, reply, expected, success=True, *, greeting=None):
         script = tutorial()
         with tempfile.TemporaryDirectory() as temp, socket.socket(socket.AF_UNIX) as server:
             path = temp + "/server.sock"
@@ -100,24 +106,58 @@ class Manual(unittest.TestCase):
                     conn.settimeout(3)
                     hello = receive(stream)
                     self.assertEqual((hello["type"], hello["protocol"]), ("hello", 1))
-                    send(stream, HELLO)
-                    request = receive(stream)
-                    self.assertEqual(request["body"], {"method": "list_contacts"})
-                    send(stream, {"type": "heartbeat"})
-                    self.assertEqual(receive(stream), {"type": "heartbeat"})
-                    if isinstance(reply, bytes):
-                        stream.write(reply)
+                    if greeting is not None:
+                        stream.write(encoded(greeting))
+                        self.assertEqual(stream.read(1), b"", "request after invalid hello")
                     else:
-                        send(stream, dict(id=request["id"], **reply))
+                        send(stream, HELLO)
+                        request = receive(stream)
+                        self.assertEqual(request["body"], {"method": "list_contacts"})
+                        send(stream, {"type": "heartbeat"})
+                        self.assertEqual(receive(stream), {"type": "heartbeat"})
+                        if isinstance(reply, bytes):
+                            stream.write(reply)
+                        else:
+                            send(stream, dict(id=request["id"], **reply))
                 out, err = proc.communicate(timeout=5)
                 self.assertEqual(proc.returncode == 0, success, (out, err))
+                if not success:
+                    self.assertEqual(out, "")
                 self.assertIn(expected, out if success else err)
 
     def test_directory(self):
-        for entries in ([], [ENTRY]):
+        for entries in ([], [ENTRY], [dict(ENTRY, standing_thread=None)]):
             with self.subTest(entries=entries):
                 self.exercise(dict(type="response", body=dict(kind="contacts", entries=entries)),
-                              f"home (observer): {len(entries)} public")
+                              f"home (operator): {len(entries)} public")
+
+    def test_invalid_hello(self):
+        for change in (dict(type="heartbeat"), dict(protocol=True), dict(protocol=2),
+                       dict(role=None), dict(server=42), dict(log_id="bad"),
+                       dict(heartbeat_ms=False), dict(high_water=-1)):
+            with self.subTest(change=change):
+                self.exercise(None, "Expected Wire v1 hello", False, greeting={**HELLO, **change})
+
+    def test_invalid_reply_id(self):
+        for value in (None, 2, True, 1.0, "1"):
+            with self.subTest(value=value):
+                frame = dict(type="response", id=value, body=dict(kind="contacts", entries=[]))
+                self.exercise(encoded(frame), "Unexpected response ID", False)
+
+    def test_invalid_body(self):
+        for body in (None, [], {}, dict(kind="other", entries=[])):
+            with self.subTest(body=body):
+                frame = dict(type="response", id=1, body=body)
+                self.exercise(encoded(frame), "Expected contacts", False)
+
+    def test_invalid_contacts(self):
+        for entries in (None, {}, [None], [ENTRY, None], [{}], [{"name": "helper"}],
+                        [{"id": ENTRY["id"]}], [dict(ENTRY, name="person")],
+                        [dict(ENTRY, id="bad")], [dict(ENTRY, standing_thread=42)],
+                        [dict(ENTRY, avatar=False)]):
+            with self.subTest(entries=entries):
+                frame = dict(type="response", id=1, body=dict(kind="contacts", entries=entries))
+                self.exercise(encoded(frame), "Invalid contacts", False)
 
     def test_refusal(self):
         for code in ("forbidden", "unknown_method"):
@@ -160,8 +200,10 @@ class Manual(unittest.TestCase):
         steps = {step["name"]: step for step in data["steps"]}
         self.assertEqual(len(steps), 24)
         cases = (specs / "priming.md").read_text()
-        for title, value in (("request", steps["other-owner-recall"]["body"]),
-                             ("answer", steps["other-owner-recall"]["expect"]["body"])):
+        recall = steps["other-owner-recall"]
+        example = dict(recall["expect"]["body"], policy_version="example.one-reader.v1")
+        answer.validate(example)
+        for title, value in (("request", recall["body"]), ("answer", example)):
             block = cases.split("## The " + title + "\n", 1)[1].split("```json", 1)[1]
             self.assertEqual(json.loads(block.split("```", 1)[0]), value)
         memory = (specs / "memory.md").read_text().split("### Reference checks", 1)[1]

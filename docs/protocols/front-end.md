@@ -21,8 +21,29 @@ Save this as `directory.py`. The reader checks the [length prefix](../specs/wire
 
 ```python
 import json
+import re
 import socket
 import sys
+
+
+def uint(value):
+    return type(value) is int and 0 <= value < 2**64
+
+
+def uuid(value):
+    pattern = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+    return isinstance(value, str) and re.fullmatch(pattern, value, re.I)
+
+
+def contact(entry):
+    if not isinstance(entry, dict) or not uuid(entry.get("id")):
+        return False
+    name = entry.get("name")
+    thread = entry.get("standing_thread")
+    return (isinstance(name, str) and name != "person"
+            and re.fullmatch(r"[a-z0-9-]{1,64}", name)
+            and (thread is None or uuid(thread))
+            and (entry.get("avatar") is None or isinstance(entry["avatar"], str)))
 
 
 def send(conn, frame):
@@ -52,7 +73,13 @@ with socket.socket(socket.AF_UNIX) as conn:
     with conn.makefile("rb") as stream:
         send(conn, {"type": "hello", "protocol": 1, "client": "directory 1"})
         hello = receive(stream)
-        if hello["type"] != "hello" or hello.get("protocol") != 1:
+        water = hello.get("high_water")
+        if not (hello["type"] == "hello"
+                and uint(hello.get("protocol")) and hello["protocol"] == 1
+                and isinstance(hello.get("server"), str)
+                and isinstance(hello.get("role"), str)
+                and uuid(hello.get("log_id")) and uint(hello.get("heartbeat_ms"))
+                and (water is None or uint(water))):
             sys.exit("Expected Wire v1 hello")
         send(conn, {"type": "request", "id": 1,
                     "body": {"method": "list_contacts"}})
@@ -60,11 +87,16 @@ with socket.socket(socket.AF_UNIX) as conn:
             frame = receive(stream)
             if frame["type"] == "heartbeat":
                 send(conn, {"type": "heartbeat"})
-            elif frame["type"] == "response" and frame.get("id") == 1:
-                body = frame["body"]
-                if body.get("kind") != "contacts" or not isinstance(body.get("entries"), list):
+            elif frame["type"] == "response":
+                if not uint(frame.get("id")) or frame["id"] != 1:
+                    sys.exit("Unexpected response ID")
+                body = frame.get("body")
+                if not isinstance(body, dict) or body.get("kind") != "contacts":
                     sys.exit("Expected contacts")
-                count = len(body["entries"])
+                entries = body.get("entries")
+                if not isinstance(entries, list) or not all(map(contact, entries)):
+                    sys.exit("Invalid contacts")
+                count = len(entries)
                 label = "bot" if count == 1 else "bots"
                 print(f"{hello['server']} ({hello['role']}): {count} public {label}")
                 break
@@ -78,10 +110,10 @@ Replace the path with the one you copied. Run the script once.
 python3 directory.py /path/to/server.sock
 ```
 
-The script checks the [server hello](../specs/wire/framing.md#hello) and sends `list_contacts` on the same connection. It waits for the response to request `1`. For an observer on a server called `home` with no public bots, the result is
+The script checks the [server hello](../specs/wire/framing.md#hello) and sends `list_contacts` on the same connection. It waits for the response to request `1`. On a local server named `home` with one public bot, an operator sees
 
 ```text
-home (observer): 0 public bots
+home (operator): 1 public bot
 ```
 
 ## What you built
