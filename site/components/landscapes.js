@@ -71,9 +71,9 @@ export function painter(name, view) {
     for (let i = 0; i < n; i++)
       b(I(w), I(h), 1, 1, rand() < 0.53 ? "#04041722" : "#ffb9b51d");
   }
-  function text(s, x, y, k = warm, size = 9) {
+  function text(s, x, y, k, size, family = "DM Mono, monospace") {
     p.fillStyle = k;
-    p.font = size + "px DM Mono, monospace";
+    p.font = size + "px " + family;
     p.fillText(s, x, y);
   }
   function sky(x, y, R, hy) {
@@ -179,9 +179,9 @@ export function painter(name, view) {
     noise(19700);
     p = view.getContext("2d");
     p.imageSmoothingEnabled = false;
-    return (t) => {
+    return (t, progress) => {
       p.drawImage(field, 0, 0);
-      action(t);
+      action(t, progress);
     };
   }
   // Pulse / hillside console
@@ -238,7 +238,8 @@ export function painter(name, view) {
       for (let j = 77; j <= 166; j += 3) b(70, j, 128, 1, "#11061077");
       b(76, 82, 114, 1, clay);
       b(76, 88, 3, 3, light);
-      text("chief / mac", 84, 92, light, 8);
+      // The original console label was baked into the field before DM Mono loaded.
+      text("chief / mac", 84, 92, light, 8, "monospace");
       lamp(192, 179, 5);
       // keyboard
       for (let i = 0; i < 35; i++) {
@@ -263,8 +264,14 @@ export function painter(name, view) {
       for (let j = 0; j < 21; j++)
         ring(249 + j * 5, 209 + 8 * si(j / 5), 7, black);
       for (let i = 0; i < 3; i++) shelf(373, 128 + i * 24, 62, 21);
-      let lines = ["> pulse", "  linked to nas", "> run tests", "  24 passed"];
-      return (t) => {
+      const idle = ["> pulse", "  linked to nas", "> run tests", "  24 passed"];
+      const request = [
+        "> pulse",
+        "> request edit",
+        "  waiting for",
+        "  approval",
+      ];
+      return (t, progress) => {
         let u = t * tau;
         for (let i = 0; i < 3; i++)
           for (let j = 0; j < 28; j++) {
@@ -274,10 +281,15 @@ export function painter(name, view) {
         p.globalAlpha = 1;
         let index = 0,
           cols = 0;
+        const lines = progress === undefined ? idle : request;
+        const typing = progress === undefined ? t : 0.12 + 0.88 * progress;
         lines.forEach((line, j) => {
-          let n = Math.max(0, Math.min(line.length, F((t - j * 0.213) * 88)));
+          let n = Math.max(
+            0,
+            Math.min(line.length, F((typing - j * 0.213) * 88)),
+          );
           text(line.slice(0, n), 78, 108 + j * 14, j % 2 ? light : snow, 10);
-          if (t >= j * 0.213) {
+          if (typing >= j * 0.213) {
             index = j;
             cols = n;
           }
@@ -369,11 +381,13 @@ export function painter(name, view) {
         let x = I(435);
         if (x < 86 || x > 330) pine(x, 246, 10 + I(x > 330 ? 102 : 53), black);
       }
-      return (t) => {
+      return (t, progress) => {
         shine(t, 100, 149);
         blink(t, 304, 15, 3);
         blink(t + 0.14, 254, 39, 2);
-        let angle = 3.07 + 0.34 * si(t * tau),
+        // Sweep from the lookout to the far bank when the request is answered.
+        const sweep = progress === undefined ? 0 : 1 - progress;
+        let angle = 3.07 + 0.34 * si((t + sweep * sweep) * tau),
           x = 224,
           y = 83;
         p.save();
@@ -389,7 +403,7 @@ export function painter(name, view) {
         p.fillStyle = z;
         p.fill();
         p.restore();
-        beacon(x, y, 22);
+        beacon(x, y, 22 + sweep * 36);
         for (let j = 0; j < 9; j++) {
           let xx = 229 + j * 11;
           p.globalAlpha = 0.36 + 0.28 * si(j - t * tau * 2);
@@ -495,8 +509,11 @@ export function painter(name, view) {
           (tau * j) / 14,
           (tau * (j + 0.55)) / 14,
         );
-      return (t) => {
-        let q = t * tau,
+      return (t, progress) => {
+        // Add one turn, easing back into the original rotation.
+        const extra =
+          progress === undefined ? 0 : tau * progress - si(tau * progress);
+        let q = t * tau + extra,
           pulse = pw(0.5 + 0.5 * co(4 * q), 4);
         for (let j = 0; j < 16; j++) {
           let a = q * 0.5 + (j * tau) / 16;
@@ -619,7 +636,7 @@ export function painter(name, view) {
           y = 133 + I(111);
         b(x, y, 1 + I(5), 1, "#fa273e45");
       }
-      return (t) => {
+      return (t, progress) => {
         for (let [x, y, r, s] of led) {
           let z = si((2 * t + r) * tau);
           if (z > 0.41) {
@@ -643,6 +660,15 @@ export function painter(name, view) {
           b(208 - dx * 0.62, 126 + dx, dx * 1.24, 1, light);
         }
         p.globalAlpha = 1;
+        if (progress !== undefined) {
+          const depth = 182 - 161 * progress;
+          for (const side of [-1, 1]) {
+            const x = 208 + side * depth;
+            b(x, 111 - depth * 0.81, 2, depth * 1.55, warm);
+            halo(x, 111, 38);
+          }
+          if (progress === 1) halo(208, 106, 36);
+        }
         blink(t, 208, 81, 2);
       };
     });
@@ -720,8 +746,17 @@ export function painter(name, view) {
         if (x < 125 || x > 300)
           pine(x, 251, 12 + I(35) + ab(x - 208) * 0.18, black);
       }
-      return (t) => {
+      return (t, progress) => {
         shine(t, 218, 167);
+        // Send the demo signal over the second cable between the visible towers.
+        if (progress !== undefined) {
+          const position = 1 + progress * 3;
+          const segment = Math.floor(position);
+          const [x, y] = cable(segment, 1, position - segment);
+          halo(x, y, 42);
+          dot(x, y, 4, snow);
+          ring(x, y, 8, warm);
+        }
         for (let [x, y] of towers) blink(t + x / 460, x, y - 15, 3);
         for (let j of [0, 1, 3]) {
           let speed = j === 1 ? 2 : 1;

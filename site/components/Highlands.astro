@@ -20,28 +20,28 @@ const products = [
   },
   {
     guide: "/clients", title: "Your bots in the <mark>terminal.</mark>",
-    copy: "Try the Pulse source preview. Open a thread and review a request before a worker edits a file.",
+    copy: "Open a thread in the Pulse preview. Review an edit before a worker changes the file.",
     action: "Request an edit", link: "Try Pulse", url: "/clients#try-pulse",
   },
   {
     guide: "/server", title: "The same <mark>thread,</mark> in view.",
-    copy: "The plan for Oxi on desktop and iOS is to pick up a thread from Pulse and review an edit.",
+    copy: "Review a request from Pulse in this demo of the planned Oxi app.",
     action: "Approve once", link: "Oxi plans", url: "/ecosystem#clients",
   },
   {
     guide: "/harnesses", title: "Inside a <mark>turn.</mark>",
-    copy: "Heme is an experimental Blood port of the OpenCode runner. The daemon supervises each turn.",
-    link: "Read about Heme", url: "/ecosystem#harnesses",
+    copy: "Follow a turn through Heme, the experimental port of the OpenCode runner.",
+    action: "Spin the engine", link: "Read about Heme", url: "/ecosystem#harnesses",
   },
   {
     guide: "/protocols/memory-server", title: "What bots <mark>recall.</mark>",
-    copy: "The memory server stores and indexes memories. Priming brings relevant context into a turn.",
-    link: "Memory protocol", url: "/protocols/memory-server",
+    copy: "Explore how the memory server finds context for the next turn.",
+    action: "Scan the archive", link: "Memory protocol", url: "/protocols/memory-server",
   },
   {
     guide: "/protocols", title: "Connect a <mark>client.</mark>",
-    copy: "Start with hello. Subscribe to a thread and follow its events over the open Wire protocol.",
-    link: "Try Wire", url: "/protocols#connect-a-client",
+    copy: "Connect to the daemon, subscribe to a thread and follow its events.",
+    action: "Send a signal", link: "Try Wire", url: "/protocols#connect-a-client",
   },
 ].map(product => {
   const [name, label, alt] = scenes[product.guide];
@@ -66,23 +66,19 @@ const product = products[index];
         <h2 set:html={product.title} />
         <p>{product.copy}</p>
         <div class="controls">
-          {product.action
-            ? <button id="run" aria-describedby="demo">{product.action}<span aria-hidden="true">→</span></button>
-            : <a id="run" href={product.url}>{product.link}<span aria-hidden="true">→</span></a>}
-          <button id="pause" hidden>Pause</button>
+          <button id="run" aria-describedby="demo status">
+            {product.action}<span aria-hidden="true">→</span>
+          </button>
         </div>
       </div>
       <Scene hero name={product.name} title={product.label} alt={product.alt} />
       <div class="tip">HUDSON HIGHLANDS &nbsp; / &nbsp; <span>0{index + 1}</span></div>
     </section>
     <footer>
-      <span id="route">{product.action ? <><b>Mac</b><i></i>NAS<i></i>Linux</> : product.name}</span>
+      <span id="route">{index < 3 ? <><b>Mac</b><i></i>NAS<i></i>Linux</> : product.name}</span>
       <span id="status">{product.label}</span>
-      <span>
-        {product.action
-          ? <><span id="demo">Demo</span> &nbsp; / &nbsp; <a href={product.url}>{product.link}</a></>
-          : <a href="/">All guides</a>}
-      </span>
+      <span class="guide"><span id="demo">Demo</span> / <a href={product.url}>{product.link}</a></span>
+      <button id="pause" hidden>Pause motion</button>
     </footer>
   </botd-relay>
 )}
@@ -97,7 +93,6 @@ const product = products[index];
     16px "DM Mono",
     monospace;
   --hot: #ff415a;
-  --ink: #dc1f3a;
 }
 button {
   font: inherit;
@@ -138,8 +133,8 @@ header {
 nav {
   gap: 32px;
 }
-nav a, a#run { text-decoration: none; }
 nav a {
+  text-decoration: none;
   font-size: 16px;
   padding: 7px 0;
   border-bottom: 2px solid transparent;
@@ -190,7 +185,6 @@ p {
   font-size: clamp(15px, 1.22vw, 20px);
 }
 .controls {
-  gap: 26px;
   margin-top: 36px;
   justify-content: flex-start;
 }
@@ -211,15 +205,16 @@ p {
   display: flex;
   align-items: center;
   gap: 0.6em;
+  min-height: 44px;
   color: #ddd1d1;
-  font-size: 14px;
+  font-size: 13px;
   padding: 10px 0;
 }
 footer {
   border-top: 1px solid #33272c;
   margin: 0 var(--gutter);
   height: 85px;
-  gap: 24px;
+  gap: 16px;
   font-size: 14px;
   color: #bdaeb5;
 }
@@ -253,26 +248,28 @@ footer b {
   color: white;
 }
 @media (min-width: 901px) and (max-width: 1150px) {
-  .controls { gap: 16px; }
   footer { font-size: 12px; }
 }
 @media (max-width: 900px) {
   header { height: 70px; }
   section {
-    --horizon: calc(228px + 32vw);
+    --air: clamp(0px, (100svh - 64vw - 445px) / 6, 28px);
+    --heading: clamp(76px, 22vw, 98px);
+    --subhead: clamp(15px, 4.5vw, 23px);
+    --horizon: calc(106px + .93 * var(--heading) + 1.6 * var(--subhead) + 32vw + 2 * var(--air));
     display: grid;
-    grid-template-rows: auto auto 64vw auto auto;
+    grid-template-rows: auto auto calc(64vw + 2 * var(--air)) auto auto;
     align-content: start;
     min-height: 0;
-    padding: 95px var(--gutter) 18px;
+    padding: calc(90px + var(--air)) var(--gutter) calc(18px + var(--air));
   }
   .copy { display: contents; }
   h1 {
-    font-size: clamp(76px, 19vw, 98px);
+    font-size: var(--heading);
     margin-bottom: 10px;
   }
   h2 {
-    font-size: clamp(15px, 4.5vw, 23px);
+    font-size: var(--subhead);
     margin-bottom: 6px;
   }
   p {
@@ -283,8 +280,7 @@ footer b {
   }
   .controls {
     grid-row: 5;
-    margin-top: 16px;
-    gap: 18px;
+    margin-top: calc(16px + var(--air) / 2);
   }
   footer {
     height: 80px;
@@ -292,7 +288,7 @@ footer b {
   }
   .tip {
     font-size: 10px;
-    top: calc(var(--horizon) + 26vw);
+    top: calc(var(--horizon) + 26vw + var(--air) / 2);
     bottom: auto;
     text-shadow: 0 1px 3px black;
   }
@@ -303,22 +299,24 @@ footer b {
   header { height: 64px; }
   nav { display: grid; grid-template-columns: repeat(3, auto); gap: 0 16px; }
   nav a { padding: 3px 0; font-size: 14px; }
-}
-@media (max-width: 560px) {
-  section { --horizon: calc(206px + 32vw); padding-top: 86px; }
+
   footer {
-    flex-direction: column;
-    justify-content: center;
-    align-items: start;
-    gap: 8px;
-    height: 86px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 8px;
+    min-height: 90px;
+    height: auto;
+    padding-block: .5rem;
   }
+  #status { justify-self: end; }
+  .guide, #pause { font-size: clamp(10.5px, 3vw, 12px); }
+  #pause { justify-self: end; }
 }
-.highlands { display:block; min-height:100svh; }
+.highlands { display: block; }
 footer a { color:#ff6577; text-decoration:underline; text-underline-offset:.25em; }
 #pause::before {
   content:"";
-  width: .6em;
+  width: .65em;
   height: .9em;
   border-inline: .18em solid currentColor;
 }
@@ -330,8 +328,7 @@ footer a { color:#ff6577; text-decoration:underline; text-underline-offset:.25em
 }
 @media (max-width: 370px) {
   nav { gap: 0 10px; }
-  .controls { gap: 12px; }
-  #run { padding-inline: 9px; }
-
+  #run { padding-inline: 10px; }
+  #route { gap: 6px; }
 }
 </style>
