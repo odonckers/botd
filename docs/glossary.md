@@ -1,6 +1,6 @@
 ---
 title: Glossary
-description: Find the meaning of a botd term in a command, file or activity log.
+description: Look up terms used in botd commands, configuration files and activity logs. See how profiles, harnesses and providers fit together.
 ---
 
 ## Where a bot's thinking comes from

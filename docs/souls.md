@@ -1,6 +1,6 @@
 ---
 title: Souls
-description: Look up the Markdown file for a bot’s voice, how botd selects it and which edits need approval.
+description: Find the Markdown file that gives a bot its voice. Check how botd selects the file, handles missing text and controls agent edits.
 ---
 
 A soul is an optional Markdown file. It describes how a bot should sound and what it should value. The bot’s job belongs in `instructions` in its [bot file](./configuration.md#bot-files). Learned facts belong in [memory](./configuration.md#memory).
@@ -55,7 +55,7 @@ In the bot’s own thread, the soul precedes the bot’s instructions. [Priming]
 
 ## How a soul grows
 
-`botd soul edit writer` replaces the entire file. It reads standard input from a pipe or opens `$EDITOR` on a terminal. Keep a copy before replacing text you want to retain.
+`botd soul edit writer` replaces the entire file. It reads standard input from a pipe or opens `$EDITOR` on a terminal. An edit over the limit returns 3 with `the soul is longer than 16000 characters.` The previous file stays intact.
 
 An agent needs permission to configure the target bot. It can edit only that bot’s own `bots/<name>.soul.md` through botd. The target’s `[access].soul` policy controls the edit. The [access table](./configuration.md#access) lists the policies and additional approval rules.
 

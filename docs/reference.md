@@ -1,6 +1,6 @@
 ---
 title: Reference
-description: Find a botd command, a configuration key, a bot file or the meaning of a term.
+description: Find botd commands, settings, bot files and terms. Follow links to the harness guide, memory server setup and protocol specifications.
 ---
 
 | What you have | Where to look |
