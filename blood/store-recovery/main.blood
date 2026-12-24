@@ -1,0 +1,80 @@
+namespace recovery
+
+test "append after interleaved stream versions" {
+    assert plan(["a", "a", "2", "x", "c", "2", "1 x 1 a", "2 y 1 b"]) == "append 3 2"
+}
+
+test "recover only the original commit after a lost reply" {
+    assert plan(["a", "a", "0", "x", "c", "1", "1 x 1 c"]) == "committed 1 1"
+    assert plan(["a", "a", "0", "x", "c", "1", "1 y 1 c"]) == "reject"
+    assert plan(["a", "a", "0", "x", "c", "1", "1 x 1 b"]) == "reject"
+    assert plan(["a", "a", "1", "x", "c", "1", "1 x 1 c"]) == "reject"
+}
+
+test "reject replacement, truncation, sequence gaps and version regressions" {
+    assert plan(["a", "b", "0", "x", "c", "0"]) == "reject"
+    assert plan(["a", "a", "1", "x", "c", "1"]) == "reject"
+    assert plan(["a", "a", "1", "x", "c", "1", "2 x 1 a"]) == "reject"
+    assert plan(["a", "a", "2", "x", "c", "2", "1 y 1 a", "2 y 1 b"]) == "reject"
+}
+
+test "malformed and repeated command records fail closed" {
+    assert plan([]) == "reject"
+    assert plan(["a", "a", "1", "x", "c", "1", "1 x 1"]) == "reject"
+    assert plan(["a", "a", "2", "x", "c", "2", "1 x 1 b", "2 x 2 b"]) == "reject"
+    assert plan(["a", "a", "0", "x", "c", "2", "1 x 1 c", "2 y 1 b"]) == "reject"
+}
+
+priv struct Append {
+    after: str
+    stream: str
+    command: str
+}
+
+/// Plan one event against a complete snapshot. The caller holds the server
+/// lock and must compare the actual commit receipt with the predicted range.
+pub fn plan(args: Vec<str>) -> str {
+    if args.len() < 6 || args[0] == "" || args[0] != args[1] || args[3] == "" || args[4] == "" {
+        return "reject"
+    }
+    let request = Append { after: args[2].clone(), stream: args[3].clone(), command: args[4].clone() }
+    let high = args.len() - 6
+    if args[5] != "$high" {
+        return "reject"
+    }
+    let versions: Map<str, u64> = Map.new()
+    let seen: Set<str> = Set.new()
+    let recovered: str = ""
+    for i in 0..high {
+        let row = args[i + 6].split(" ")
+        if row.len() != 4 || row[0] != "${i + 1}" || row[1] == "" || row[3] == "" || seen.contains(row[3]) {
+            return "reject"
+        }
+        seen.insert(row[3].clone())
+        let version = (versions.get(row[1]) ?? 0) + 1
+        if row[2] != "$version" {
+            return "reject"
+        }
+        versions.insert(row[1].clone(), version)
+        if row[3] == request.command {
+            if row[1] != request.stream || request.after != "$i" || i + 1 != high {
+                return "reject"
+            }
+            recovered = "committed $high $version"
+        }
+    }
+    if recovered != "" {
+        return recovered
+    }
+    if request.after != "$high" {
+        return "reject"
+    }
+    let next = (versions.get(request.stream) ?? 0) + 1
+    "append ${high + 1} $next"
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let result = plan(std.os.args())
+    std.sys.Stdio.write_out("$result\n")?
+    if result == "reject" { 1 } else { 0 }
+}
