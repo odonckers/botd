@@ -91,7 +91,7 @@ fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut 
 fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     let request = kind.starts_with("request_")
     let identifier = event.field(if request { "request" } else { "decision" })?.as_str()?
-    let id = if request { canonical(identifier) } else { std.Uuid.parse(identifier)?.text() }
+    let id = std.Uuid.parse(identifier)?.text()
     for d in mut log.decisions {
         if d.thread != thread || d.id != id || d.request != request { continue }
         expect(d.status == "pending", "stale decision")?
@@ -132,7 +132,7 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mu
     let d = Decision { thread: thread.clone(), id, request, options: [] }
     d.raised = log.at
     if kind == "request_opened" {
-        d.turn = canonical(event.field("turn")?.as_str()?)
+        d.turn = uuid(event, "turn")?
         let running = false
         for turn in log.turns {
             if turn.thread == thread && turn.id == d.turn && turn.phase == "running" { running = true }
@@ -148,7 +148,7 @@ fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mu
         let category = event.field("kind")?.as_str()?
         d.details = "{\"kind\":\"$category\"${optional(event, "gate")?}${optional(event, "cause")?}}"
         d.question = event.field("question")?.as_str()?
-        expect(category == "approval" || category == "question", "unsupported decision")?
+        expect(category == "approval" || category == "question" || category == "attention", "unsupported decision")?
         if category == "approval" {
             d.tool = event.field("gate")?.field("tool")?.as_str()?
             d.options = ["approve", "deny"]

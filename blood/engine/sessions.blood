@@ -49,6 +49,7 @@ fn Plan.session(mut plan: Plan, log: Log, command: std.json.Cursor, kind: str) f
     if !log.routes.contains(plan.stream) { plan.reject(r#"{"type":"not_created"}"#); return }
     match kind {
         "answer_request" => plan.request(log, command)?,
+        "answer_decision" => plan.decision(log, command)?,
         "send_message" => plan.send(log, command)?,
         "cancel_queued_turn" | "interrupt" => plan.stop(log, uuid(command, "turn")?, kind == "interrupt")?,
         "rename" => {

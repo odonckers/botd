@@ -36,7 +36,8 @@ fn Task.summary(t: Task, log: Log, proof: Evidence) -> str {
     let text = "{\"id\":\"${t.id}\",\"bot\":\"$bot\",\"title\":$title,\"phase\":\"${t.phase}\""
     text.push(field("project", t.project))
     text.push(field("parent", t.parent))
-    text.push(",\"after\":${array(links)},\"waiting_on\":${array(waiting)},\"journal_len\":0")
+    if t.open() { text.push(field("doing", t.doing)) }
+    text.push(",\"after\":${array(links)},\"waiting_on\":${array(waiting)},\"journal_len\":${t.journal}")
     text.push(",\"threads\":${std.json.encode(threads)},\"open_decisions\":$pending,\"needs_user\":$needs_user")
     text.push(",\"created_at\":${t.created},\"updated_at\":${t.updated}}")
     text

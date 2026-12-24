@@ -86,3 +86,50 @@ test "project trust transitions and rename survive store replay" {
     assert shell.contains("Highlands")
     assert !shell.contains("Hudson")
 }
+
+fn session_command(command: str) -> str {
+    "{\"method\":\"thread_command\",\"thread\":\"00000000-0000-4000-8000-000000000001\",\"command_id\":\"00000000-0000-4000-8000-000000000011\",\"command\":$command}"
+}
+
+test "queued, cancelled and running turns obey FIFO and repeated commands" {
+    let state = restore([])?
+    let id = "00000000-0000-4000-8000-000000000001"
+    let create = session_command(r#"{"type":"create","project":"00000000-0000-4000-8000-000000000009","title":"Lab","profile":"acp","model":{"model":"lab"},"permission_mode":"approval_required"}"#)
+    let first = session_command(r#"{"type":"send_message","turn":"00000000-0000-4000-8000-000000000002","item":"00000000-0000-4000-8000-000000000003","message":{"text":"one"}}"#)
+    let second = session_command(r#"{"type":"send_message","turn":"00000000-0000-4000-8000-000000000004","item":"00000000-0000-4000-8000-000000000005","message":{"text":"two"}}"#)
+    let cancel = session_command(r#"{"type":"cancel_queued_turn","turn":"00000000-0000-4000-8000-000000000002"}"#)
+    assert state.plan(first)?.rejection.contains("not_created")
+    let created = state.plan(create)?
+    state.apply(envelopes(created.rows, 0))?
+    assert state.plan(create)?.rows.is_empty()
+    let queued = state.plan(first)?
+    state.apply(envelopes(queued.rows, 1))?
+    assert state.plan(first)?.rows.is_empty()
+    let next = state.plan(second)?
+    state.apply(envelopes(next.rows, 2))?
+    assert state.start(id)?.rows[0].contains("000000000002")
+    let cancelled = state.plan(cancel)?
+    state.apply(envelopes(cancelled.rows, 3))?
+    assert state.plan(cancel)?.rows.is_empty()
+    assert state.plan(first)?.rejection.contains("cancelled")
+    let start = state.start(id)?
+    assert start.rows[0].contains("000000000004")
+    state.apply(envelopes(start.rows, 4))?
+    assert state.start(id)?.rejection.contains("another_turn_unsettled")
+    let running = state.fact(id, r#"{"type":"turn_running","turn":"00000000-0000-4000-8000-000000000004"}"#)?
+    state.apply(envelopes(running.rows, 5))?
+    assert state.snapshot(id)?.contains("running")
+}
+
+test "bad suffix rolls back the complete apply and rejects ambiguous answers" {
+    let state = restore(waiting())?
+    let before = state.snapshot("")?
+    let rows = envelopes([r#"{"type":"thread_renamed","title":"bad batch"}"#, r#"{"type":"turn_settled","turn":"00000000-0000-4000-8000-000000000002","checkpoint":{"kind":"not_captured"}}"#], 5)
+    let rejected = false
+    try { state.apply(rows)? } catch { _ => { rejected = true } }
+    assert rejected
+    assert state.snapshot("")? == before
+    assert state.plan(answer("bad"))?.rejection.contains("answer_does_not_fit")
+    let bad: Option<Plan> = try state.plan(answer("once\",\"option\":\"no"))
+    assert bad.is_none()
+}

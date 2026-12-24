@@ -99,14 +99,27 @@ fn normalized(answer: std.json.Cursor) -> str fails { Invalid, std.json.Bad } {
 pub fn Engine.plan(state: Engine, body: str) -> Plan fails { Invalid, std.json.Bad, std.Malformed } {
     validate(body)?
     let input = std.json.Cursor.new(body)
-    expect(input.field("method")?.as_str()? == "thread_command", "unsupported method")?
-    let _ = std.Uuid.parse(input.field("command_id")?.as_str()?)?
-    let thread = std.Uuid.parse(input.field("thread")?.as_str()?)?.text()
-    let stream = "thread:$thread"
-    let plan = Plan { stream: stream.clone(), expected: state.log.versions.get(stream) ?? 0i64 }
+    let method = input.field("method")?.as_str()?
+    let command_id = uuid(input, "command_id")?
+    expect(command_id.byte(14) != 53, "reserved command id")?
+    if method == "submit_task" { return state.submit(input, command_id)? }
+    let target = match method {
+        "thread_command" => "thread",
+        "project_command" => "project",
+        "bot_command" => "bot",
+        _ => fail Invalid { reason: "unsupported method" }
+    }
+    let id = uuid(input, target)?
     let command = input.field("command")?
-    let kind = command.field("type")?.as_str()?
-    plan.session(state.log, command, kind)?
+    let plan = state.target("$target:$id")
+    if target == "thread" {
+        plan.session(state.log, command, command.field("type")?.as_str()?)?
+    } else if target == "project" {
+        plan.project_command(state.log, id, command)?
+    } else {
+        expect(plan.expected != 0, "no_such_bot")?
+        plan.bot_command(state.log, command)?
+    }
     if plan.rejection.is_empty() { plan.accept(state.log.sequence) }
     plan
 }

@@ -10,6 +10,10 @@ fn minted(decision: str, purpose: str) -> str fails { std.Malformed } {
     name.push_u64_be(id.hi)
     name.push_u64_be(id.lo)
     name.push_str(purpose)
+    version_five(name)
+}
+
+fn version_five(name: std.bytes.Bytes) -> str {
     let digest = std.crypto.sha1(name.view_of())
     let hi = (std.bytes.load_u64_be(digest, 0) & 0xffffffffffff0fff) | 0x5000
     let lo = (std.bytes.load_u64_be(digest, 8) & 0x3fffffffffffffff) | 0x8000000000000000
@@ -34,7 +38,7 @@ struct Decision {
     turn: str = ""
 }
 
-struct Task { bot: str, id: str, phase: str = "queued", created: i64, updated: i64, project: str = "", parent: str = "" }
+struct Task { brief: str, journal: u64 = 0, doing: str = "", bot: str, id: str, phase: str = "queued", created: i64, updated: i64, project: str = "", parent: str = "" }
 
 struct Turn {
     thread: str

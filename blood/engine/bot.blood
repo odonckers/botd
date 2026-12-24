@@ -1,9 +1,10 @@
 namespace engine
 
-// The fixture has flat tasks. A failed or cancelled predecessor is not done.
+// Children inherit start constraints. A failed or cancelled predecessor is not done.
 fn Log.ready(log: Log, task: str, finishing: bool) -> bool {
     for link in log.orders {
-        if link.task != task || (!finishing && link.kind == "finish_after") { continue }
+        if link.task != task && !(link.kind == "start_after" && log.below(task, link.task)) { continue }
+        if !finishing && link.kind == "finish_after" { continue }
         let done = false
         for other in log.tasks {
             if other.id == link.after && other.phase == "done" { done = true }
@@ -16,11 +17,11 @@ fn Log.ready(log: Log, task: str, finishing: bool) -> bool {
 fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     match kind {
         "bot_registered" | "bot_described" | "standing_thread_opened" | "bot_removed" => return,
-        "task_submitted" => {
+        "task_submitted" | "subtask_created" => {
             let id = canonical(event.field("task")?.as_str()?)
             for task in log.tasks { expect(task.id != id, "duplicate task")? }
             proof.titles.insert(id.clone(), event.str_or("title", "")?)
-            log.tasks.push(Task { bot: bot.clone(), id, created: log.at, updated: log.at, project: event.str_or("project", "")?, parent: event.str_or("parent", "")? })
+            log.tasks.push(Task { brief: event.field("brief")?.as_str()?, phase: if kind == "subtask_created" { "working" } else { "queued" }, bot: bot.clone(), id, created: log.at, updated: log.at, project: event.str_or("project", "")?, parent: event.str_or("parent", "")? })
             return
         },
         _ => {}
@@ -35,15 +36,25 @@ fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof:
     let phase = log.tasks[index].phase.clone()
     expect(phase == "queued" || phase == "working", "task already closed")?
     match kind {
-        "task_ordered" => {
+        "task_reported" => {
+            log.tasks[index].doing = event.field("line")?.as_str()?
+            log.tasks[index].journal += 1
+        },
+        "task_ordered" | "task_unordered" => {
             let after = canonical(event.field("after")?.as_str()?)
+            let kept: Vec<Order> = []
+            for entry in log.orders {
+                if entry.task != id || entry.after != after { kept.push(entry.clone()) }
+            }
+            log.orders = kept
+            if kind == "task_unordered" { return }
             let order = event.field("kind")?.as_str()?
             expect(order == "start_after" || order == "finish_after", "unknown task order")?
             let found = false
             for task in log.tasks {
                 if task.id == after && task.bot == bot && after != id { found = true }
             }
-            expect(found, "invalid predecessor")?
+            expect(found && !log.cycle(id, after, order), "invalid predecessor")?
             log.orders.push(Order { task: id, after, kind: order })
         },
         "task_started" => {

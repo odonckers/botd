@@ -1,0 +1,132 @@
+namespace engine
+
+fn characters(text: str) -> u64 {
+    let count = 0u64
+    for i in 0..text.len() { if (text.byte(i) & 192) != 128 { count += 1 } }
+    count
+}
+
+fn title_of(text: str) -> str {
+    for line in text.lines() {
+        let title = line.trim()
+        if title.is_empty() { continue }
+        if characters(title) <= 120 { return title }
+        let count = 0u64
+        for i in 0..title.len() {
+            if (title.byte(i) & 192) == 128 { continue }
+            if count == 119 { return "${title[0..i]}…" }
+            count += 1
+        }
+    }
+    ""
+}
+
+fn Plan.decision(mut plan: Plan, log: Log, command: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    let id = uuid(command, "decision")?
+    let answer = command.field("answer")?
+    let encoded = normalized(answer)?
+    let choose = answer.field("kind")?.as_str()? == "choose"
+    let said = answer.field(if choose { "option" } else { "text" })?.as_str()?
+    for d in log.decisions {
+        if d.request || d.id != id || d.thread != plan.stream { continue }
+        if d.status != "pending" {
+            if d.answer == encoded { return }
+            let ended = if d.status == "withdrawn" { "withdrawn" } else { "answered" }
+            plan.reject("{\"type\":\"decision_not_open\",\"decision\":\"$id\",\"ended\":\"$ended\"}")
+            return
+        }
+        let category = std.json.Cursor.new(d.details).field("kind")?.as_str()?
+        if category == "attention" && d.options.is_empty() {
+            plan.reject("{\"type\":\"decision_not_answerable\",\"decision\":\"$id\"}")
+            return
+        }
+        if choose && !d.options.contains(said) {
+            plan.reject("{\"type\":\"option_not_offered\",\"decision\":\"$id\",\"option\":${std.json.encode(said)}}")
+            return
+        }
+        if !choose && said.trim().is_empty() { plan.reject(r#"{"type":"empty_message"}"#); return }
+        if !choose && characters(said) > 20000 {
+            plan.reject(r#"{"type":"too_long","field":"answer","limit":20000}"#)
+            return
+        }
+        let approved = category == "approval" && choose && said == "approve"
+        if approved && d.tool == "start_worker" {
+            expect(log.active(d), "inactive worker grant")?
+        }
+        plan.rows.push("{\"type\":\"decision_answered\",\"decision\":\"$id\",\"answer\":$encoded}")
+        if approved || category == "attention" { return }
+        let question = d.question.split("\n")[0].clone()
+        let text = if category == "approval" {
+            "The person did not approve your step (decision $id, \"$question\"): $said. Nothing was done."
+        } else { "The person answered your decision $id (\"$question\"): $said" }
+        plan.rows.push("{\"type\":\"inbox_queued\",\"item\":\"$id\",\"source\":{\"type\":\"answer\",\"decision\":\"$id\"},\"text\":${std.json.encode(text)}}")
+        return
+    }
+    plan.reject("{\"type\":\"no_such_decision\",\"decision\":\"$id\"}")
+}
+
+fn Log.active(log: Log, d: Decision) -> bool {
+    for task in log.tasks {
+        if task.id != d.task || (task.phase != "working" && task.phase != "queued") { continue }
+        if (log.routes.get(d.thread) ?? "") != task.bot { continue }
+        for b in log.bots {
+            if "bot:${b.id}" == task.bot && !b.removed { return true }
+        }
+    }
+    false
+}
+
+// The caller must recheck operator and bot access before committing this
+// separate bot-stream batch. A duplicate receipt never launches a worker.
+pub fn Engine.worker(state: Engine, parent: str, decision: str) -> Plan fails { Invalid, std.json.Bad, std.Malformed } {
+    let thread = std.Uuid.parse(parent)?.text()
+    let id = std.Uuid.parse(decision)?.text()
+    let stream = "thread:$thread"
+    for d in state.log.decisions {
+        if d.thread != stream || d.id != id || d.request { continue }
+        expect(d.status == "approved" && d.tool == "start_worker" && d.choice == "approve", "worker without unused grant")?
+        expect(state.log.active(d) && state.log.ready(d.task, false), "inactive or blocked task")?
+        let bot = state.log.routes.get(stream) ?? ""
+        let plan = Plan { stream: bot.clone(), expected: state.log.versions.get(bot) ?? 0i64 }
+        let worker = minted(id, "worker")?
+        let turn = minted(id, "turn")?
+        let item = minted(id, "prompt")?
+        let .Some(prompt) = state.proof.prompts.lookup(id) else { fail Invalid { reason: "missing prompt" } }
+        let gate = std.json.Cursor.new(d.details).field("gate")?
+        let args = gate.field("arguments")?
+        expect(args.opt_str("permission_mode")?.is_none(), "worker permission override requires policy")?
+        let title = title_of(prompt)
+        if args.opt_str("title")? is .Some(label) { if !label.trim().is_empty() { title = label.clone() } }
+        expect(characters(title) <= 120 && characters(prompt) <= 20000, "worker text too long")?
+        let amount = 0u64
+        for prior in state.log.decisions {
+            if prior.status == "dispatched" && prior.task == d.task { amount += 1 }
+        }
+        expect(amount < 32, "too many workers")?
+        let ancestor = thread.clone()
+        for depth in 0..3 {
+            for s in state.log.sessions {
+                if s.id != ancestor { continue }
+                ancestor = s.parent.clone()
+                break
+            }
+            if ancestor.is_empty() { break }
+        }
+        expect(ancestor.is_empty(), "worker depth exceeded")?
+        for s in state.log.sessions {
+            if s.stream != stream { continue }
+            let project = s.project.clone()
+            for task in state.log.tasks {
+                if task.id == d.task && !task.project.is_empty() { project = task.project.clone() }
+            }
+            expect(project == s.project, "worker requires project defaults")?
+            let config = state.log.config.get(stream) ?? ""
+            let fields = "\"project\":\"$project\",\"title\":${std.json.encode(title)},$config,\"tools\":${s.tools},\"origin\":\"session\"${s.extras}"
+            let first = "{\"turn\":\"$turn\",\"item\":\"$item\",\"message\":{\"text\":${std.json.encode(prompt)}}${optional(gate, "hops")?}}"
+            plan.rows.push("{\"type\":\"worker_started\",\"task\":\"${d.task}\",\"parent\":\"$thread\",\"thread\":\"$worker\",$fields,\"first\":$first}")
+            plan.accept(state.log.sequence)
+            return plan
+        }
+    }
+    fail Invalid { reason: "unknown worker decision" }
+}

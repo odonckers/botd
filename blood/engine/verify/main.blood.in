@@ -1,0 +1,34 @@
+namespace trace
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 3 { return 2 }
+        try {
+            let rows: Vec<str> = []
+            for line in std.sys.Fs.read_text(args[0])?.lines() { rows.push(line.clone()) }
+            let state = engine.restore(rows)?
+            let result = match args[1] {
+                "shell" => state.snapshot("")?,
+                "thread" => state.snapshot(args[2])?,
+                "recover" => std.json.encode(state.recover(args[2])?.rows),
+                "worker" => {
+                    let parts = args[2].split(":")
+                    std.json.encode(state.worker(parts[0], parts[1])?.rows)
+                },
+                "plan" => {
+                    let plan = state.plan(args[2])?
+                    let rows = std.json.encode(plan.rows)
+                    "{\"rows\":$rows,\"result\":${plan.result}}"
+                },
+                _ => return 2
+            }
+            std.sys.Stdio.write_out(result)?
+            std.sys.Stdio.write_out("\n")?
+            0
+        } catch {
+            engine.Invalid { reason } => { std.sys.Stdio.eprintln(reason); 1 },
+            _ => { std.sys.Stdio.eprintln("bad trace"); 1 }
+        }
+    }
+}
