@@ -50,6 +50,16 @@ A long command or proposed file can extend above the visible conversation. With 
 
 Number keys cannot answer while you are in review. Press **Esc** to return to the conversation, check that the same request is still open, then press the number beside your choice or tap its label. Options depend on the harness. An observer can read a request but cannot answer it.
 
+### Approve or deny a bot’s next step
+
+When a bot needs permission to start a worker or hand off a task, open **Tasks** with **Ctrl+X** then **l**. Pending decisions appear above the tasks. Press **gg** for the first row, then **j** or **k** to select a decision. Press **Enter** or tap the row to open the review.
+
+Check the tool name and read the full question. Use **j**, **k** or the mouse wheel to scroll, **gg** to return to the beginning and **G** to reach the end. Check who receives the work and what information it contains.
+
+Press **a** to select approval or **d** to select denial. Check the choice at the bottom of the review. Press **Enter** or tap **confirm** to send it. **Esc** closes the review without sending. Resizing clears the selection. Observers can only read.
+
+A changed request or lost connection closes the review. If the outcome is unconfirmed, check the conversation and run [`botd decide`](./commands.md#botd-decide) before taking further action. Botui keeps that decision locked while it remains open.
+
 ### Interrupt a turn or reconnect
 
 Press **Ctrl+C** to interrupt the running turn. Wait for its outcome and check the project before retrying. An interruption can leave work already done in place.
