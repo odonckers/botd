@@ -51,15 +51,19 @@ Press **Ctrl+O** to expand previews. For **output omitted**, press **o**, select
 
 ## Try Pulse
 
-Pulse is a terminal preview. Follow the [Pulse guide](https://github.com/odonckers/pulse) to build it on Linux. From the build directory, run `./pulse --fixture`. This works offline.
+Pulse is a terminal preview for Apple silicon Macs and Linux. Use sample data and keep your everyday client installed. Follow the [Pulse build guide](https://github.com/odonckers/pulse/blob/44cd288c412c8fa9530479183c2933a58bb1a409/blood/README.md#build). Start offline with `./pulse --fixture` from the build directory.
 
 1. Look for **FIXTURE** and **Allow file access?**
 2. Press **Tab**, then **D**. Check **Deny? Enter confirms**.
 3. Press **Enter**. Look for **Reviewed**. Press **Ctrl+Q** to quit.
 
-For a live trial, use a disposable local daemon with sample data. Put its matching `botd` on your `PATH`. Check that `botd --help` lists `bridge` and `botd bots` lists `chief`. Run `./pulse attach chief`.
+For a live trial, start a disposable botd on the same machine. Run `./pulse attach chief` as the same user. Pulse connects directly to the local socket. You don’t need a bridge or `botd` on Pulse’s `PATH`.
 
-Press **Tab** to review a live request. Choose the number beside your choice and check the label and ID before pressing **Enter**. If Pulse says **Review in botui**, quit with **Ctrl+Q**. Use `botui attach chief` on the same server.
+To open a specific thread, set `THREAD_ID` to its full UUID and run `./pulse attach --thread "$THREAD_ID"`.
+
+If `subscribe_management` returns `unknown_method`, the running daemon may be too old even if `botd --help` lists `serve` and `bridge`. Restart the disposable daemon with a current source build and reconnect.
+
+Press **Tab** to review a live request. Choose the number beside your choice and check the label and ID before pressing **Enter**. If Pulse says **Review in botui**, quit with **Ctrl+Q**. Open the same conversation with `botui attach chief` or `botui attach --thread "$THREAD_ID"` on that server.
 
 Pulse tries to reconnect once. If you see **Outcome unknown**, **do not resend**. Save the command ID, thread ID and server name. Ask the operator to verify that command in the server history. A matching message alone can’t confirm it.
 
