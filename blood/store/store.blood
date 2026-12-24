@@ -1,0 +1,141 @@
+namespace botd_store
+
+fn check_version(expected: i64, actual: i64) fails { Error } {
+    if expected != actual { fail Error.Conflict }
+}
+
+pub struct Batch {
+    pub stream: str
+    pub command_id: str
+    pub expected: i64
+    pub recorded_at: i64
+    pub origin: str
+    pub events: Vec<str>
+    pub rejection: str = ""
+}
+
+pub struct Receipt {
+    pub first_sequence: i64
+    pub end_sequence: i64
+    pub rejection: str
+    pub duplicate: bool
+}
+
+pub struct Head { pub log_id: str, pub high_water: i64 }
+
+fn number(text: str) -> i64 fails { Error } {
+    let parsed: Option<i64> = try std.num.parse_i64(text)
+    let .Some(n) = parsed else { fail Error.Invalid }
+    n
+}
+
+fn uuid(text: str) -> bool {
+    let .Ok(id) = try std.Uuid.parse(text) else { return false }
+    id.text() == text
+}
+
+fn kind(payload: str) -> str fails { Error } {
+    let .Ok(doc) = try std.json.Doc.parse(payload) else { fail Error.Invalid }
+    let .Some(field) = doc.root().get("type") else { fail Error.Invalid }
+    let name = field.as_str() ?? ""
+    if name.is_empty() { fail Error.Invalid }
+    name
+}
+
+pub fn open(conninfo: str) -> Store needs { Pg } fails { Error } {
+    let s = connect(conninfo)?
+    errdefer { s.close() }
+    query(s, "SET search_path = pg_catalog, public, pg_temp", [])?
+    query(s, "SET client_encoding = 'UTF8'", [])?
+    query(s, "SET synchronous_commit = on", [])?
+    query(s, "SET lock_timeout = '5s'", [])?
+    query(s, "SET statement_timeout = '30s'", [])?
+    let lock = query(s, "SELECT pg_try_advisory_lock(1651471460, 5)", [])?
+    if lock[0][0] != "t" { fail Error.Busy }
+    s.head()?
+    move s
+}
+
+pub fn Store.head(s: Store) -> Head needs { Pg } fails { Error } {
+    let rows = query(s, r"SELECT value, coalesce((SELECT max(sequence) FROM public.events),0)
+        FROM public.meta WHERE key='log_id'
+        AND (SELECT value FROM public.meta WHERE key='schema_version')='5'
+        AND (SELECT value FROM public.meta WHERE key='event_schema_version')='4'
+        AND (SELECT value FROM public.meta WHERE key='read_model_version') IN ('6','0')", [])?
+    if rows.len() != 1 || !uuid(rows[0][0]) { fail Error.Invalid }
+    Head { log_id: rows[0][0].clone(), high_water: number(rows[0][1])? }
+}
+
+pub fn Store.log_id(s: Store) -> str needs { Pg } fails { Error } {
+    s.head()?.log_id
+}
+
+pub fn Store.replay(s: Store, log: str, after: i64, limit: i64) -> Vec<str> needs { Pg } fails { Error } {
+    if after < 0 || limit < 1 || limit > 4096 { fail Error.Invalid }
+    let head = s.head()?
+    if log != head.log_id || after > head.high_water { fail Error.WrongLog }
+    let rows = query(s, r"SELECT sequence, json_build_object('log_id',$1::text,
+        'sequence',sequence,'stream',stream,'version',version,'command_id',command_id,
+        'recorded_at',recorded_at,'schema_version',schema_version,'origin',origin,
+        'payload',payload::json) FROM public.events WHERE sequence > $2 AND sequence <= $3
+        ORDER BY sequence LIMIT $4", [log.clone(), "$after", "${head.high_water}", "$limit"])?
+    let out: Vec<str> = []
+    for row in rows {
+        if number(row[0])? != after + out.len().to_i64() + 1 { fail Error.Invalid }
+        out.push(row[1].clone())
+    }
+    if out.len().to_i64() < limit && after + out.len().to_i64() != head.high_water { fail Error.Invalid }
+    out
+}
+
+pub fn Store.commit(mut s: Store, log: str, batch: Batch) -> Receipt needs { Pg } fails { Error } {
+    query(s, "BEGIN ISOLATION LEVEL READ COMMITTED", [])?
+    errdefer { let _ = try query(s, "ROLLBACK", []) }
+    query(s, "LOCK TABLE public.botd_write_lock IN EXCLUSIVE MODE", [])?
+    let head = s.head()?
+    if head.log_id != log { fail Error.WrongLog }
+    let receipt = append(s, head.high_water, batch)?
+    if (try query(s, "COMMIT", [])).is_err() { fail Error.Unknown }
+    receipt
+}
+
+fn append(s: Store, high: i64, b: Batch) -> Receipt needs { Pg } fails { Error } {
+    let parts = b.stream.split(":")
+    if parts.len() != 2 || (parts[0] != "thread" && parts[0] != "bot" && parts[0] != "project") ||
+        !uuid(parts[1]) || !uuid(b.command_id) || b.expected < 0 { fail Error.Invalid }
+    let old = query(s, r"SELECT stream, coalesce(first_sequence,0), coalesce(end_sequence,0), rejection,
+        EXISTS(SELECT FROM public.peer_receipts WHERE local_command=$1)
+        FROM public.command_receipts WHERE command_id=$1", [b.command_id.clone()])?
+    if !old.is_empty() {
+        if old[0][0] != b.stream || old[0][4] == "t" { fail Error.Taken }
+        return Receipt { first_sequence: number(old[0][1])?, end_sequence: number(old[0][2])?,
+            rejection: old[0][3].clone(), duplicate: true }
+    }
+    let version = query(s, r"SELECT coalesce(max(version),0) FROM public.events WHERE stream=$1", [b.stream.clone()])?
+    check_version(b.expected, number(version[0][0])?)?
+    let first: i64 = 0
+    let end: i64 = 0
+    if b.rejection != "" {
+        if !b.events.is_empty() || (try std.json.Doc.parse(b.rejection)).is_err() { fail Error.Invalid }
+        query(s, r"INSERT INTO public.command_receipts(command_id,stream,recorded_at,rejection)
+            VALUES($1,$2,$3,$4)", [b.command_id.clone(), b.stream.clone(), "${b.recorded_at}", b.rejection.clone()])?
+    } else {
+        if high >= 9223372036854775807 - b.events.len().to_i64() { fail Error.Invalid }
+        first = high + 1
+        end = first
+        for event in b.events {
+            let version = b.expected + (end - first) + 1
+            query(s, r"INSERT INTO public.events(sequence,stream,version,command_id,recorded_at,schema_version,type,payload,origin)
+                VALUES($1,$2,$3,$4,$5,4,$6,$7,$8::jsonb)", ["$end", b.stream.clone(), "$version",
+                b.command_id.clone(), "${b.recorded_at}", kind(event)?, event.clone(), b.origin.clone()])?
+            end += 1
+        }
+        query(s, r"INSERT INTO public.command_receipts(command_id,stream,recorded_at,first_sequence,end_sequence)
+            VALUES($1,$2,$3,$4,$5)", [b.command_id.clone(), b.stream.clone(), "${b.recorded_at}", "$first", "$end"])?
+        if end != first {
+            query(s, "UPDATE public.meta SET value='0' WHERE key='read_model_version' AND value <> '0'", [])?
+        }
+    }
+    query(s, r"DELETE FROM public.pending_effects WHERE command_id=$1", [b.command_id.clone()])?
+    Receipt { first_sequence: first, end_sequence: end, rejection: b.rejection.clone(), duplicate: false }
+}

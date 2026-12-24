@@ -1,0 +1,6 @@
+namespace botd_store
+
+test "stale stream cannot advance the log" {
+    assert (try check_version(0, 1)).is_err()
+    check_version(1, 1)?
+}

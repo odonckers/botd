@@ -1,0 +1,9 @@
+Package {
+    name: "botd_store"
+    toolchain: "0.0.22"
+    ffi: Ffi {
+        symbols: ["PQconnectdb", "PQstatus", "PQfinish", "PQexecParams", "PQresultStatus", "PQclear", "PQntuples", "PQnfields", "PQgetvalue", "PQcmdStatus"]
+        linux: Link { libs: ["pq"] }
+        macos: Link { libs: ["pq"] }
+    }
+}
