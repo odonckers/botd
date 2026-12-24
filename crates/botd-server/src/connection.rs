@@ -522,7 +522,17 @@ async fn read(
                 let (context, outbox) = (Arc::clone(context), outbox.clone());
                 let state = Arc::clone(&state);
                 let by = by.clone();
-                requests.spawn(async move {
+                // Subscription changes and credit share the same per-connection
+                // order. The client may grant credit in the very next frame,
+                // before the subscribe reply. A spawned request could let
+                // that credit reach the hub before its subscription exists.
+                let ordered = matches!(
+                    body,
+                    RequestBody::Subscribe { .. }
+                        | RequestBody::SubscribeManagement { .. }
+                        | RequestBody::Unsubscribe { .. }
+                );
+                let handle = async move {
                     let frame = if local_thread(&context, caller, &body).await {
                         request(&context, conn, &outbox, (caller, by), &state, id, body).await
                     } else {
@@ -530,7 +540,12 @@ async fn read(
                     };
                     outbox.send(frame).await;
                     drop(permit);
-                });
+                };
+                if ordered {
+                    Box::pin(handle).await;
+                } else {
+                    requests.spawn(handle);
+                }
             }
         }
     }

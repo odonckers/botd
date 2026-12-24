@@ -81,6 +81,12 @@ impl Running {
                 fake_driver(ledger, Some(log.clone())),
                 named_driver(ledger, Some(log.with_file_name("other.log")), "other"),
             ],
+            Harness::Streaming => vec![scripted_driver(
+                ledger,
+                Some(log),
+                "fake",
+                "started\nstream first second\nhang",
+            )],
             Harness::Held => vec![fake_driver(ledger, Some(log))],
         })
         .await
@@ -181,6 +187,8 @@ pub enum Harness {
     Held,
     /// Two held fake profiles with independent session logs.
     HeldPair,
+    /// A fake that sends two word deltas and stays open.
+    Streaming,
 }
 
 /// Runs this test binary as the fake harness when it was started as one.
@@ -204,6 +212,15 @@ fn named_driver(
     log: Option<std::path::PathBuf>,
     name: &str,
 ) -> std::sync::Arc<dyn botd_engine::HarnessDriver> {
+    scripted_driver(ledger, log, name, "started\nhang")
+}
+
+fn scripted_driver(
+    ledger: &std::sync::Arc<botd_engine::ProcessLedger>,
+    log: Option<std::path::PathBuf>,
+    name: &str,
+    script: &str,
+) -> std::sync::Arc<dyn botd_engine::HarnessDriver> {
     let (program, script) = match log {
         Some(_) => (
             botd_engine::fake::FakeProgram {
@@ -212,7 +229,7 @@ fn named_driver(
                     .map(str::to_owned)
                     .to_vec(),
             },
-            "started\nhang",
+            script,
         ),
         None => (
             botd_engine::fake::FakeProgram {

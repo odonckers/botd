@@ -1860,3 +1860,80 @@ async fn shell_updates_before_the_subscribe_reply_are_applied_in_order() {
     assert_eq!(shell.projects[0].title, "second");
     assert!(matches!(recv(&mut client).await, ServerFrame::Event(e) if e.sequence == Sequence(16)));
 }
+
+// A client grants credit directly after subscribing, before it sees a
+// snapshot. Send both frames in a single write on a single-thread runtime.
+#[tokio::test]
+async fn a_pipelined_credit_reaches_the_thread_before_the_first_delta() {
+    use botd_domain::{ItemId, ThreadCommand, TurnId, UserMessage};
+    use botd_protocol::Credit;
+    use tokio::io::AsyncWriteExt;
+
+    let db = TestDatabase::new();
+    let (dir, paths, config) = setup(Some(&db), &[]);
+    let running = Running::boot(dir, Some(db), paths, &config, Harness::Streaming).await;
+    let shell = shell_snapshot(&mut running.connect().await, 1).await;
+    let thread = shell.bots[0].standing_thread.unwrap();
+    let subscription = SubscriptionId(7);
+    let mut viewer = running.connect().await;
+    let mut frames = codec::encode(&request(
+        1,
+        RequestBody::Subscribe {
+            subscription,
+            target: Target::Thread { thread },
+            after: None,
+        },
+    ))
+    .unwrap();
+    frames.extend(
+        codec::encode(&ClientFrame::Credit(Credit {
+            subscription,
+            frames: 1,
+        }))
+        .unwrap(),
+    );
+    viewer.write_all(&frames).await.unwrap();
+    loop {
+        match recv(&mut viewer).await {
+            ServerFrame::Snapshot(_) => {}
+            ServerFrame::Response(r) if r.body == (ResponseBody::Subscribed { resumed: false }) => {
+                break;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let turn = TurnId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0101);
+    let result = ask(
+        &running,
+        RequestBody::ThreadCommand {
+            thread,
+            command_id: command(2),
+            command: ThreadCommand::SendMessage {
+                turn,
+                item: ItemId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0102),
+                message: UserMessage {
+                    text: "stream".into(),
+                    attachments: vec![],
+                },
+            },
+        },
+    )
+    .await;
+    assert!(
+        matches!(result, ServerFrame::Response(ref r) if matches!(r.body, ResponseBody::Outcome(CommandOutcome::Accepted { .. }))),
+        "{result:?}"
+    );
+    let first = tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            if let ServerFrame::Delta(frame) = recv(&mut viewer).await {
+                break frame;
+            }
+        }
+    })
+    .await;
+    running.stop().await;
+    let frame = first.expect("initial credit must not be lost");
+    assert_eq!(frame.subscription, subscription);
+    assert_eq!((frame.delta.thread, frame.delta.turn), (thread, turn));
+    assert_eq!(frame.delta.text, "first ");
+}
