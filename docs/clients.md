@@ -36,6 +36,14 @@ decision. Press **Ctrl+X** then **c** to close one of several tabs.
 The task keeps running on the daemon. Tabs and drafts stay in the current
 client process.
 
+### Choose a model for a new session
+
+1. Press **Ctrl+X** then **p** and select **New session** in the project. The draft uses the project default until you choose a model.
+2. Before sending the first message, press **Ctrl+X** then uppercase **M**. Type `profile/model`, such as `work/vendor/model`, and press **Enter**. Check the choice above the composer. This step sends no message.
+3. Write your prompt and press **Enter**. If the profile is unavailable, correct the choice in the same draft. If the client reports **Send unconfirmed**, check the session list and history before trying again.
+
+**Esc** cancels a change. To restore the project default, open the model picker again and press **Enter** with the field empty. Only an operator can choose a model. A different profile or model starts without the default model’s options. To choose from a shell, use [botd new](./commands.md#botd-new). Check `botd status` on the selected host for registered profiles. The harness determines which models are available.
+
 ### Review a request before answering
 
 A long command or proposed file can extend above the visible conversation. With the conversation focused, press **v** or tap **review** to start at the first line. The title shows which rows are visible. Scroll with **j** and **k**, the arrow keys or the mouse wheel. Press **gg** for the beginning or **G** for the end.
