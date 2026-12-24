@@ -94,3 +94,8 @@ pub fn Worker.poll(mut worker: Worker) -> Option<str> fails { Error } {
   }
   .None
 }
+
+/// The process is spawned as group leader. Register before sending initialize.
+pub fn Worker.pid(worker: Worker) -> u32 { worker.child.pid() }
+
+pub fn Worker.pgid(worker: Worker) -> u32 { worker.child.pid() }
