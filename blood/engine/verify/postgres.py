@@ -110,9 +110,26 @@ def main():
             run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "postgres",
                 input=f"CREATE ROLE writer LOGIN NOSUPERUSER PASSWORD '{password}';")
             run("createdb", "-O", "writer", "lab")
+            run("createdb", "-O", "writer", "golden")
             os.environ["PGUSER"] = "writer"
             run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "lab",
                 "-f", work / "store/initialize.sql")
+            run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "golden",
+                "-f", work / "store/initialize.sql")
+            golden = json.loads((ROOT.parents[1] / "crates/botd-domain/tests/golden/events-v4.json").read_text())
+            versions, rows = {}, []
+            for index in [0, 1, 5, 2, 3, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 20, 21, 22,
+                          23, 24, 25, 26, 30, 38, 43, 49, 53, 54, 57]:
+                stream = golden[index]["stream"]
+                expected = versions.get(stream, 0)
+                rows.append(json.dumps(dict(stream=stream, command_id=str(uuid.uuid4()), expected=expected,
+                                            payload=json.dumps(golden[index]["payload"]))))
+                versions[stream] = expected + 1
+            shell = json.loads(run(work / "consumer", work / "socket", "golden", *rows))
+            assert shell["bots"][0]["name"] == "boss"
+            assert shell["bots"][0]["standing_thread"] == golden[10]["payload"]["thread"]
+            assert shell["threads"][0]["status"] == "idle" and not shell["decisions"]
+            print("PASS 29 committed store events, incremental and cold replay")
             exercise(work, control)
         finally:
             run(*control, "-m", "fast", "stop")
