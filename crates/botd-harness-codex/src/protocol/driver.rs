@@ -1,4 +1,4 @@
-//! One restricted App Server per profile. The only launcher is the offline fixture.
+//! One restricted App Server per profile. Owner preflight is test-only.
 use super::{Connection, Environment, Resume, State, known};
 use crate::{account, transport::Transport};
 use botd_harness::{
@@ -431,7 +431,11 @@ impl Profile {
         let raw = self
             .exchange(json!({"id":request_id,"method":"thread/start","params":params}))
             .await?;
-        let reply: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        self.bind_started(id, request_id, &raw)
+    }
+
+    fn bind_started(&mut self, id: ThreadId, request_id: i64, raw: &str) -> Result<String> {
+        let reply: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
         let native = identity(&reply["result"]["thread"]["id"])?;
         let guard = Resume {
             id: request_id,
@@ -440,7 +444,7 @@ impl Profile {
         self.routes.bind(
             id,
             guard
-                .finish_at(&raw, self.command_root())
+                .finish_at(raw, self.command_root())
                 .ok_or_else(invalid)?,
         )
     }
