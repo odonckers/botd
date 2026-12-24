@@ -40,7 +40,7 @@ flowchart LR
 
 ## Why not Claude Code or Codex
 
-botd can fall back to Claude Code and Codex on their vendor's sign-in. A plan login serves only the person who signed in, and the agent runs its own loop under its vendor's rules. That fits one person working on their own machine. It does not fit bots a family shares. Household bots run on botd's own loop, or an ACP agent, with an API key the household holds. [Harnesses](./harnesses.md#fallbacks) says more.
+Claude Code can use a personal plan login. The [native Codex profile](./harnesses.md#codex) is still unavailable. A plan login serves only the person who signed in, and the agent runs its own loop under its vendor's rules. That fits one person working on their own machine. It does not fit bots a family shares. Household bots run on botd's own loop, or an ACP agent, with an API key the household holds. [Harnesses](./harnesses.md#fallbacks) says more.
 
 ## A household bot, in files
 

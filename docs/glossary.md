@@ -20,7 +20,7 @@ flowchart LR
   harness --> vendor[("the vendor's models, through your sign-in")]
 ```
 
-- A **harness** is the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. botd ships its own, drives any ACP agent such as Mistral Vibe, and falls back to Claude Code, Codex and pi.
+- A **harness** is the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. botd ships its own, drives any ACP agent such as Mistral Vibe, and falls back to Claude Code and pi.
 - A **profile** is one setup of one harness, with its own sign-in and settings. `claude-work` and `claude-home` can be two profiles of Claude Code, each signed in to a different account. A bot names a model as `profile/model`, such as `claude-work/opus`.
 - botd's own harness, the **botd harness**, is the main one. It has no sign-in of its own, so a profile that runs it names a **provider**: an inference service and your API key for it, such as Mistral, Fireworks AI or a model server on your own network.
 
@@ -45,7 +45,7 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | daemon | `botd`, the long-lived process that owns all the work. |
 | decision | A question that waits on you, from an agent or a harness, in the decision queue. Answer with `botd decide`. |
 | front end | Any program that attaches to the daemon, such as [botui](https://github.com/odonckers/botui) or the Raycast extension. |
-| harness | The program that runs an agent: Claude Code, Codex, pi, an ACP agent, or the botd harness. See [Harnesses](./harnesses.md). |
+| harness | The program that runs an agent: Claude Code, pi, an ACP agent, or the botd harness. See [Harnesses](./harnesses.md). |
 | memory server | The service a bot remembers through, botd-mem unless you name another. See [memd](https://github.com/odonckers/memd). |
 | model | What a harness runs a turn on, named as `profile/model`, such as `claude/opus`. |
 | origin | Who wrote an event or a step (its author's address), how it came in, and whom it acts for. botd fills it in, and a client or an agent cannot set it. See [Who wrote a step](./commands.md#who-wrote-a-step). |

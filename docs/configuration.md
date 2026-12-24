@@ -248,7 +248,7 @@ writer_model = "claude/haiku"
 
 Read by the server. Each table is one [profile](./glossary.md#where-a-bots-thinking-comes-from): one setup of one [harness](./harnesses.md), with its own sign-in and settings. Two profiles share no session, credential, model catalog or environment, so you can keep a work account and a personal account apart, even on the same harness.
 
-Two profiles exist without any configuration: `claude` (harness `claude`) and `codex` (harness `codex`). A table with either name changes it. A profile with no table runs only when its harness is on `PATH`, so with Claude Code installed, `botd new` works with no config file and runs on Claude Code's own default model. `mistral` (harness `acp`, running `vibe-acp`) needs no `harness` either, and exists once its table has a key. Any other name needs a `harness`. A `botd` profile names a `provider` too.
+The configuration defines `claude` and `codex` by default. With Claude Code on `PATH`, `botd new` can use its default model without a config file. This build skips the [native Codex profile](./harnesses.md#codex) even when the CLI is installed. Check the available profiles with `botd status`. `mistral` (harness `acp`, running `vibe-acp`) needs no `harness` either, and exists once its table has a key. Any other name needs a `harness`. A `botd` profile names a `provider` too.
 
 <!-- generated from the schema: config.profiles -->
 
@@ -281,11 +281,6 @@ harness = "claude"
 display_name = "Claude (work)"
 home = "~/.config/claude-work"
 env_files = { ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic-work" }
-
-[profiles.codex]
-args = ["-c", "model_reasoning_summary=detailed"]
-inherit_env = ["HTTPS_PROXY"]
-hidden_models = ["gpt-4.1"]
 ```
 
 ### `[providers.<provider>]`
@@ -557,7 +552,7 @@ create_bots = "ask"
 configure = ["self", "settings", "all"]
 ```
 
-The file names no model, so chief runs on `threads.default_model`: by default the first enabled profile, Claude Code or Codex. Its `[access]` lets it message and hand tasks to every bot, read the bots below it, and write new bots, which you see whole in the decision queue first. Its `sessions` lets it open plain sessions on a project with `botd new`. Its `configure` lets it change any setting, any bot's file and its own soul through `botd`, though a change to any `[access]` table, `ask_before` list or permission mode waits for your yes, and chief can never give any bot more access than it has itself. A soul it changes waits for your yes too, because `soul` is `ask` by default. See [Set up your bots](./setup.md).
+The file names no model, so chief runs on `threads.default_model`: by default the first registered [profile](./harnesses.md). Its `[access]` lets it message and hand tasks to every bot, read the bots below it, and write new bots, which you see whole in the decision queue first. Its `sessions` lets it open plain sessions on a project with `botd new`. Its `configure` lets it change any setting, any bot's file and its own soul through `botd`, though a change to any `[access]` table, `ask_before` list or permission mode waits for your yes, and chief can never give any bot more access than it has itself. A soul it changes waits for your yes too, because `soul` is `ask` by default. See [Set up your bots](./setup.md).
 
 ### Access
 
@@ -661,7 +656,7 @@ A gated step is an approval in the [decision queue](./commands.md#botd-decide), 
 
 ```toml ~/.config/botd/presets/reviewer.toml
 description = "Reads the working tree changes and reports bugs, without editing."
-model = "codex/gpt-5-codex"
+# Use the model and profile selected by threads.default_model.
 permission_mode = "approval_required"
 plan = true
 instructions = "You are a code reviewer. Report bugs and missing tests, most serious first. Do not edit files."

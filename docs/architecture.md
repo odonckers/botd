@@ -90,7 +90,7 @@ flowchart TB
   subgraph below["What botd drives"]
     providers["providers: model APIs you choose, for the botd harness"]
     acpagents["ACP agents: Mistral Vibe, Goose, Gemini CLI"]
-    agents["fallback harnesses: Claude Code, Codex, pi"]
+    agents["fallback harnesses: Claude Code, pi"]
     memory["memd (botd-mem) or a compatible server"]
     library["memlib • Markdown, index and priming"]
     pg["PostgreSQL"]
@@ -125,8 +125,8 @@ The engine runs bots, the tasks handed to them, the threads that do the work, an
 | Agent and daemon | Agent tool endpoint | An agent's calls back to botd: start a thread, message a thread, raise a decision, file a capture, create a subtask and report a task. MCP over HTTP on loopback, one token per thread | [Agent tool endpoint](./specs/agent-tools.md) |
 | Daemon and memory server | Priming | What a bot reads before each turn, and the record of the turn after it | [Priming](./specs/priming.md) |
 | Anyone and memory server | Memory protocol | Priming over HTTP, plus the calls to list, read, edit, pin and forget memories | [Memory protocol](./specs/memory.md) |
-| Daemon and harness | Harness adapters | Each harness's own protocol: `claude` stream-json, `codex app-server` JSON-RPC, the Agent Client Protocol, or a provider's chat completions API for the botd harness | In the code, behind one Rust interface |
-| Daemon and daemon | Daemon links | Messages and hand-offs between bots on linked daemons | Planned for milestone 10 |
+| Daemon and harness | Harness adapters | Each harness's own protocol: `claude` stream-json, pi RPC, the Agent Client Protocol, or a provider's chat completions API for the botd harness | In the code, behind one Rust interface |
+| Daemon and daemon | Daemon links | Authenticated task handoffs and reviewed results over mutual TLS | [Peer protocol draft](./specs/peer.md) and [local handoff guide](./peer-lab.md) |
 
 One turn of a bot's thread uses most of them:
 
@@ -222,7 +222,7 @@ flowchart LR
 
 - **domain** holds the shared types: ids, events and the reducers that fold events into state. Every other crate depends on it, and it depends on nothing.
 - **protocol** is the wire protocol's frames and their JSON Schema. **server** speaks it to front ends, and **client** speaks it for `botd`.
-- **engine** runs bots, tasks and turns. It reaches agents only through **harness_api**, the interface that every harness adapter implements: **harness_claude**, **harness_codex**, **harness_acp** and **harness_botd**, the botd harness.
+- **engine** runs bots, tasks and turns. It reaches agents only through **harness_api**, the interface that every harness adapter implements: **harness_botd**, **harness_acp**, **harness_pi** and **harness_claude**. The crate map also includes **harness_codex**, which is [under test](./harnesses.md#codex).
 - **store** keeps the event log, **memory** is the client for the memory server, **vcs** runs Git for checkpoints and worktrees, and **config** reads and checks the TOML files.
 - **cli** builds the `botd` binary and is the one place that wires adapters into the engine. **memory_server_package**, `botd-memory-server`, is the package any Rust memory server can build on. [memd](https://github.com/odonckers/memd), the default memory server, is built on it in its own repository and shares no code with botd.
 
