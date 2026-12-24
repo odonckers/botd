@@ -15,9 +15,9 @@ When the thread is ready, the [harness](./harnesses.md) runs the turn. The agent
 
 Closing the client stops updates to that window. It sends no instruction to interrupt the turn. A request for approval can still be waiting when you return.
 
-A [Wire client](./specs/wire/index.md) can catch up from a saved position in the same event log. If the log changed or the client missed records it cannot recover, it needs a fresh snapshot. The snapshot shows recent conversation history. Live fragments of command output disappear. A client can request a stored result by thread and item ID.
+When you reconnect, the client catches up or loads a fresh view of the thread. Live output can disappear even when the command succeeded. [Wire](./specs/wire/index.md) lets clients fetch a stored result separately.
 
-A daemon failure has different consequences. On restart, botd marks a lost starting, running or waiting turn as interrupted. If the turn had already reached the finishing step, recovery keeps its outcome.
+If the daemon itself stops, a turn in progress can be interrupted. A turn that was already finishing keeps its outcome.
 
 **An interruption can leave changes on disk.** The server creates no automatic Git checkpoint at the end of a turn. Check the report itself before you retry, even if the agent never sent a final reply.
 

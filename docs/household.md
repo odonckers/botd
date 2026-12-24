@@ -11,19 +11,23 @@ Imagine a bot named `ledger`. You ask it how much is left for a family trip. You
 
 Running [botd on your own server](./server.md) lets you choose where the files live. A model request can still carry file contents to a [provider](./harnesses.md#providers). A local file path tells you where the data starts. Follow the request to see who else receives it.
 
-## A household bot, in files
+<a id="a-household-bot-in-files"></a>
+
+## Share just the balance
 
 Suppose the family started with $500 and spent $125. The only figure everyone needs is **$375 remaining**. For that audience, share a separate summary containing just the balance. Keep the purchase list and the conversation that produced the summary private.
 
 A [bot file](./configuration.md#bot-files) can tell `ledger` to answer briefly. Its [access rules](./configuration.md#access) govern requests through botd. Neither prevents a shell command from reading files available to the account running it. Keep private files out of reach of any process that should see only the summary.
 
-## Why not Claude Code or Codex
+<a id="why-not-claude-code-or-codex"></a>
+
+## Who signed in?
 
 A personal sign-in identifies the account running an agent. It cannot tell which family member picked up the tablet. The same problem applies to a shared API key. Check the [harness and account terms](./harnesses.md#fallbacks) separately from device access.
 
 ## What works today
 
-An ordinary [paired device](./commands.md#botd-pair) acts for its owner. An operator can send work using the daemon’s accounts. An observer can also read memories unless the daemon uses [scoped memory credentials](./specs/memory.md#stable-bot-identities-on-a-scoped-socket). Neither role limits the view to a single figure.
+An ordinary [paired device](./commands.md#botd-pair) acts for its owner. An operator can send work using the daemon’s accounts. An observer may even be able to [read memories](./specs/wire/tcp.md#roles). Neither role limits the view to a single figure.
 
 [Wire guest invitations](./specs/wire/tcp.md#directory-guests) identify a separate person and restrict which bots they can find. The invitation alone grants no chat, history or memory access. A [single-use proposal](./specs/wire/tcp.md#single-use-task-proposals) needs a separate grant.
 

@@ -27,9 +27,9 @@ A **thread** holds one conversation. Each exchange in it takes a turn. A thread 
 
 ### Task order
 
-Suppose one task collects file sizes and another writes the report. With [`--after`](./commands.md#botd-task), work on the report waits for the measurements. With `--finish-after`, the bot can draft the outline immediately. It still needs the measurements to mark the report done.
+Suppose one task collects file sizes and another writes the report. You can [set the order](./commands.md#botd-task) so the report waits for the measurements before it starts. Or let the bot draft the outline right away and require the measurements before it finishes.
 
-Only a completed prerequisite (`done`) satisfies either link. If collection fails or you cancel it, the report still waits. Waiting describes the dependency. The task keeps its phase.
+If collection fails or you cancel it, the report still waits. Only successful completion satisfies the dependency.
 
 ## Bots working together
 

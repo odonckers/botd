@@ -22,7 +22,7 @@ For an independent implementation, start with the [protocol specifications](./pr
 | Goal | Interface |
 | --- | --- |
 | Display a thread or answer a decision | [Connect a client over Wire](./protocols/index.md#connect-a-client) |
-| Let an agent ask botd to start a worker | [Agent tool endpoint](./specs/agent-tools.md) over MCP on the loopback interface |
+| Let an agent ask botd to start a worker | [Agent tool endpoint](./specs/agent-tools.md) |
 | Supply context before a turn or record it afterward | [Priming](./specs/priming.md) |
 | Read or edit a memory | [Memory HTTP API](./specs/memory.md) |
 | Exchange a handoff between daemons | [Peer protocol draft](./specs/peer.md) and [local handoff guide](./peer-lab.md) |
@@ -31,57 +31,46 @@ For an independent implementation, start with the [protocol specifications](./pr
 
 Use the [repository map](https://github.com/odonckers/botd#repositories) to find the source for each component.
 
-### botd
+<a id="botd"></a>
 
-The [daemon and command line](https://github.com/odonckers/botd) share the name `botd`. [`botd serve`](./server.md) runs the server. A command like [`botd task`](./commands.md#botd-task) acts as a client.
+[botd](https://github.com/odonckers/botd) provides both sides of a command line request. [`botd serve`](./server.md) runs the daemon. [`botd task`](./commands.md#botd-task) asks it about work.
 
 <a id="bitloop"></a>
+<a id="heme"></a>
 
-### Heme
+[Heme](https://github.com/odonckers/heme) is an experimental harness. See [Harnesses](./harnesses.md) for the options you can use with botd.
 
-[Heme](https://github.com/odonckers/heme) is an experimental harness based on the [OpenCode fork](https://github.com/odonckers/opencode). The built-in botd harness uses [`botd-loop`](https://crates.io/crates/botd-loop/0.3.0) and [`botd-loop-tools`](https://crates.io/crates/botd-loop-tools/0.3.0). The loop’s [conversation file](https://github.com/odonckers/heme/blob/main/docs/conversation.md) lets it resume a model conversation. Clients follow the daemon’s event history.
+<a id="memd"></a>
+<a id="memlib"></a>
 
-### memd
+[memd](https://github.com/odonckers/memd) provides the default memory service. [memlib](https://github.com/odonckers/memlib) lets applications call it. You can also [implement a memory server](./protocols/memory-server.md). Check the [installation reference](./reference.md) to see when you need the separate `botd-mem` program.
 
-[memd](https://github.com/odonckers/memd) provides the default memory service. In the [source install](./install.md#install-the-memory-server), look for the separate program `botd-mem`. On Linux, botd looks for `botd.service` and `botd-mem.service`. Their launchd labels on macOS are `sh.botd.botd` and `sh.botd.botd-mem`. Check the [installation reference](./reference.md) for bundle differences.
+<a id="botlib"></a>
 
-### memlib
-
-[memlib](https://github.com/odonckers/memlib) lets an application call the memory service without opening its files. To provide the service yourself, see [Implement a memory server](./protocols/memory-server.md).
-
-### botlib
-
-[botlib](https://github.com/odonckers/botlib) separates Wire calls from shared client behavior such as reconnecting. [Choose a client library](./libraries.md) for your implementation.
+[botlib](https://github.com/odonckers/botlib) separates Wire calls from shared client behavior such as reconnecting. [Compare client libraries](./libraries.md).
 
 <a id="botui"></a>
-
-### Pulse
-
-[Pulse](https://github.com/odonckers/pulse) is a terminal client. [Try the offline fixture](./clients.md#try-pulse) to see how it presents a request. The [`botui` guide](./clients.md#botui) covers the separate `botui` executable.
-
-### raybot
-
-The [Raycast extension](https://github.com/odonckers/raybot) uses the local socket. See [raybot](./clients.md#raybot) for its commands.
-
+<a id="pulse"></a>
+<a id="raybot"></a>
 <a id="botline"></a>
+<a id="oxi"></a>
 
-### Oxi
-
-[Oxi](https://github.com/odonckers/oxi) is the app project. For device connections, [Wire pairing](./specs/wire/tcp.md#pairing) defines how a client joins a daemon and which role it receives.
+[Pulse](https://github.com/odonckers/pulse), the [Raycast extension](https://github.com/odonckers/raybot) and [Oxi](https://github.com/odonckers/oxi) are client projects. [Try Pulse](./clients.md#try-pulse) to see how a terminal client presents a request.
 
 <a id="botbook"></a>
+<a id="manual"></a>
+<a id="distribution"></a>
 
-### Manual
-
-The [site](https://github.com/odonckers/botd/tree/main/site) renders the [manual and protocol specifications](https://github.com/odonckers/botd/tree/main/docs) from this repository.
-
-### Distribution
-
-The [Homebrew formula](https://github.com/odonckers/homebrew-tap/blob/main/Formula/botd.rb) identifies the programs and dependencies installed by the tap.
+The [manual](https://github.com/odonckers/botd/tree/main/docs) lives with botd. The [Homebrew formula](https://github.com/odonckers/homebrew-tap/blob/main/Formula/botd.rb) lists what the tap installs.
 
 ## The crates
 
-The [architecture specification](https://github.com/odonckers/botd/tree/main/.ael) defines which components may depend on each other. An arrow points to a permitted dependency. The diagram omits arrows to domain and config for readability. It shows code boundaries. A permitted dependency alone does not mean the server uses it at runtime.
+The [architecture specification](https://github.com/odonckers/botd/tree/main/.ael) defines which components may depend on each other.
+
+<details>
+<summary>Show the crate dependencies</summary>
+
+An arrow points to a permitted dependency. The diagram omits arrows to domain and config.
 
 <!-- generated from .ael by .github/scripts/ael-diagram.sh -->
 
@@ -151,3 +140,5 @@ flowchart LR
 ```
 
 <!-- end of generated diagram -->
+
+</details>
