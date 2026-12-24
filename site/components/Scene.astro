@@ -223,6 +223,13 @@ const relay = name === "botd";
   }
   .hero[data-product="botd"] canvas { mask-image: linear-gradient(transparent, black 12%, black 86%, transparent); }
 
+  /* On ultrawide screens the right edge of the relay is inside the viewport. */
+  @container (aspect-ratio > 1.82) {
+    .hero[data-product="botd"] .art {
+      mask-image: linear-gradient(90deg, transparent 16%, black 49%, black 93%, transparent);
+    }
+  }
+
   /* Guides keep the same moving landscape behind their section link. */
   .ambient {
     margin-block: .75rem 1.25rem;
