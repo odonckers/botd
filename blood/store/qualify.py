@@ -19,6 +19,7 @@ START = json.dumps(GOLDEN[5]["payload"])
 
 
 def build(work):
+    sp.run(["blood", "build", "-o", str(work / "admin")], cwd=ROOT / "admin", check=True)
     # Exercise a second package through the same public port the daemon uses.
     (work / "workspace.blood").write_text(
         'Workspace { members: ["store", "drill"], toolchain: "0.0.22" }\n')
@@ -114,6 +115,42 @@ def drill(work, socket):
     return rows
 
 
+def recovery(work, socket, rows):
+    def admin(db, *args, ok=True):
+        proc = sp.run([work / "admin", *args], env=dict(os.environ, PGDATABASE=db),
+                      text=True, capture_output=True)
+        assert (proc.returncode == 0) == ok, (proc.returncode, proc.stderr)
+
+    def restore(db, name, archive, ok=False):
+        admin(db, "restore", archive, work / name, ROOT / "admin", ok=ok)
+
+    # Simulate a dump that contains the activity login cache.
+    sql("insert into meta values ('log_login_password','fixture')")
+    admin("lab", "backup", work / "archive")
+    dump = work / "archive/store.dump"
+    admin("lab", "backup", work / "archive", ok=False)
+    restore("lab", "busy", dump)
+    assert run(work / "writer", socket, "read") == rows
+    run("createdb", "fresh")
+    run("createdb", "bad")
+    sql("create table unrelated(id int)", "bad")
+    run("pg_dump", "-Fc", "-f", work / "bad.dump", "bad")
+    restore("fresh", "rollback", work / "bad.dump")
+    assert sql("select count(*) from pg_class where relnamespace='public'::regnamespace", "fresh") == "0"
+    restore("fresh", "restore", dump, ok=True)
+    assert sql("select count(*) from meta where key='log_login_password'", "fresh") == "0"
+    assert sql("select count(*) from pg_proc where proname='botd_make_reader' and proacl is not null", "fresh") == "1"
+    assert sql("select count(*) from command_receipts", "fresh") == "6"
+    # Switch only disposable database names, retaining the original for comparison.
+    sql("alter database lab rename to original", "postgres")
+    sql("alter database fresh rename to lab", "postgres")
+    assert run(work / "writer", socket, "read") == rows
+    assert run(work / "writer", socket, PROJECT, str(uuid.UUID(int=7)), "4", "", "return",
+               TRUST) == "6 7 false"
+    assert sql("select max(sequence) from events", "original") == "5"
+    print("PASS nonempty refusal, invalid archive rollback, restore, prefix equality, next write")
+
+
 def main():
     if not __debug__ or os.getuid() == 0:
         raise SystemExit("Run as a non-root user with Python assertions enabled")
@@ -144,6 +181,7 @@ def main():
             run(*control, "-m", "immediate", "restart")
             assert run(work / "writer", socket, "read") == rows
             print("PASS WAL recovery after immediate server stop")
+            recovery(work, socket, rows)
         finally:
             run(*control, "-m", "fast", "stop")
 

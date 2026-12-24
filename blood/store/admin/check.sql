@@ -1,0 +1,42 @@
+-- A custom dump omits privileges. Repair them before publishing any rows.
+SET LOCAL search_path = pg_catalog, public, pg_temp;
+DO $$
+BEGIN
+    IF (SELECT value FROM public.meta WHERE key='schema_version') IS DISTINCT FROM '5'
+       OR (SELECT value FROM public.meta WHERE key='event_schema_version') IS DISTINCT FROM '4'
+       OR (SELECT value::uuid FROM public.meta WHERE key='log_id') IS NULL
+       OR coalesce((SELECT value FROM public.meta WHERE key='read_model_version'),'') NOT IN ('0','6')
+       OR EXISTS (SELECT FROM public.events GROUP BY stream
+                  HAVING min(version) <> 1 OR max(version) <> count(*))
+       OR EXISTS (SELECT FROM public.events HAVING min(sequence) <> 1 OR max(sequence) <> count(*))
+    THEN
+        RAISE EXCEPTION 'incompatible or incomplete botd store';
+    END IF;
+END
+$$;
+DELETE FROM public.meta WHERE key='log_login_password';
+REVOKE ALL ON FUNCTION botd_prune_steps(timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION botd_role_tag() FROM PUBLIC;
+REVOKE ALL ON FUNCTION botd_ensure_log_roles(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION botd_make_reader(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION botd_ensure_session_role(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION botd_ensure_bot_role(text, text[]) FROM PUBLIC;
+
+DO $$
+DECLARE
+    f regprocedure;
+BEGIN
+    FOR f IN
+        SELECT p.oid::regprocedure FROM pg_proc p
+        WHERE p.pronamespace = 'pg_catalog'::regnamespace
+          AND p.proname IN ('pg_advisory_lock', 'pg_advisory_lock_shared',
+                            'pg_try_advisory_lock', 'pg_try_advisory_lock_shared',
+                            'pg_advisory_xact_lock', 'pg_advisory_xact_lock_shared',
+                            'pg_try_advisory_xact_lock', 'pg_try_advisory_xact_lock_shared')
+    LOOP
+        EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
+    END LOOP;
+EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+END
+$$;
