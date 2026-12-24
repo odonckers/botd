@@ -11,6 +11,8 @@ on:
       - docker/check-memory.sh
       - docker/compose.yaml
       - docker/routing.yaml
+      - docker/test-routing.sh
+      - crates/botd-client/examples/docker_routing.rs
       - docker/entrypoint.sh
       - rust-toolchain.toml
       - Cargo.lock
@@ -71,3 +73,10 @@ jobs:
         run: |
           shellcheck docker/check-memory.sh
           timeout 180 bash docker/check-memory.sh botd-prebuilt:check
+
+      - name: Reconnect to both Compose daemons with the original credentials
+        shell: bash
+        run: |
+          shellcheck docker/test-routing.sh
+          rustup toolchain install
+          timeout 1000 bash docker/test-routing.sh botd-prebuilt:check
