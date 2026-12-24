@@ -3,7 +3,7 @@ namespace acp
 test "native codex-acp v1 captured command approval" {
   provide { std.sys.Host } {
     let python = std.os.env("ACP_PYTHON")?
-    let w = open(python, ["-I", "-B", "codex_peer.py"], std.os.env("ACP_CASE")?)?
+    let w = open(python, ["-I", "-B", "test_codex_peer.py"], std.os.env("ACP_CASE")?)?
     defer w.close()
     let s = session(THREAD)
     w.send(s.begin("/lab", "", "read-only")?)?

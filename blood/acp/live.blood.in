@@ -3,7 +3,7 @@ namespace acp
 fn peer(name: str) -> Worker needs { std.sys.Process, std.sys.Env } fails { std.NotFound, Error } {
   let python = std.os.env("ACP_PYTHON")?
   let root = std.os.env("ACP_ROOT")?
-  open(python, ["-I", "-B", "peer.py", name.clone(), "space ; $$(false)", ""], root)?
+  open(python, ["-I", "-B", "test_peer.py", name.clone(), "space ; $$(false)", ""], root)?
 }
 
 fn wait_request(mut w: Worker, mut s: Session) needs { std.sys.Clock } fails { Error } {
