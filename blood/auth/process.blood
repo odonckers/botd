@@ -60,7 +60,7 @@ fn clean_args(b: [u8]) -> bool {
         if end == b.len() { return false }
         at = end + 1
     }
-    clean_environment(b, at)
+    at < b.len() && clean_environment(b, at)
 }
 
 fn unmarked(pid: i32) -> bool needs { Darwin, std.sys.Fs } fails { std.sys.IoError } {
@@ -72,7 +72,7 @@ fn unmarked(pid: i32) -> bool needs { Darwin, std.sys.Fs } fails { std.sys.IoErr
     }
     if std.os.target() is .MacOs {
         let mib: [i32; 3] = [1, 49, pid]
-        let size: [u64; 1] = [1048576]
+        let size: [u64; 1] = [262148]
         let buf = std.bytes.Bytes.zeroed(size[0])
         defer buf.zeroize()
         if Darwin.args(mib, 3, mut buf.slice_mut(0, buf.len()), mut size, 0, 0) != 0 || size[0] > buf.len() { return false }
