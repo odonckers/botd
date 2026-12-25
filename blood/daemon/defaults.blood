@@ -1,0 +1,35 @@
+namespace daemon
+
+// The engine's shell contains current titles only, excluding removed projects.
+fn project_error(state: State, selector: std.json.Cursor) -> str fails { std.json.Bad, std.Malformed } {
+    if selector.kind()? is .Null { return "" }
+    match selector.field("kind")?.as_str()? {
+        "name" => {
+            let name = selector.field("name")?.as_str()?
+            let snapshot: Option<str> = try state.projection.snapshot("")
+            let .Some(shell) = snapshot else { return "unavailable" }
+            let projects = std.json.Cursor.new(shell).field("projects")?
+            loop {
+                let .Some(project) = projects.next_elem()? else { break }
+                if project.field("title")?.as_str()? == name { return "" }
+            }
+            "project_not_found"
+        },
+        "path" => {
+            let path = selector.field("path")?.as_str()?
+            // request has no filesystem authority to verify a live directory.
+            if path.starts_with("/") { "unavailable" } else { "project_not_found" }
+        },
+        _ => "malformed",
+    }
+}
+
+fn describe_local(mut c: Client, state: State, id: u64, body: std.json.Cursor)
+        fails { Invalid, std.json.Bad, std.Malformed } {
+    if body.get_field("project")? is .Some(selector) {
+        let code = project_error(state, selector)?
+        if code != "" { error_reply(mut c, id, code)?; return }
+    }
+    // This daemon has one fixed set of defaults and no configured profiles.
+    reply(mut c, id, "{\"kind\":\"server\",\"name\":\"${state.server}\",\"profiles\":[],\"defaults\":{\"model\":{\"model\":\"\"},\"permission_mode\":\"approval_required\"},\"asks\":\"\"}")?
+}

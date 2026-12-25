@@ -37,3 +37,13 @@ fn read_thread(mut c: Client, s: botd_store.Store, state: State, id: u64, body: 
     let result = std.text.from_utf8_slice(raw)?
     reply(mut c, id, "{\"kind\":\"item_output\",\"result\":$result}")?
 }
+
+// Called only after tick verifies the local operator and request checks the log head.
+fn wire_readers(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor, method: str)
+        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    match method {
+        "describe_server" => describe_local(mut c, state, id, body)?,
+        "query_activity" | "prune_activity" => error_reply(mut c, id, activity_error(body, method)?)?,
+        _ => error_reply(mut c, id, "unknown_method")?,
+    }
+}
