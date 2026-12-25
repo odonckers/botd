@@ -1,5 +1,6 @@
 namespace peer
 
+@derive(Copy)
 struct Invalid {}
 
 fn read() -> str needs { std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
@@ -47,5 +48,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Stdio, std.os.Li
       send(r#""id":3,"result":{"stopReason":"end_turn"}"#)?
     }
     0u8
-  } catch { _ => 1u8 }
+  } catch {
+    std.sys.IoError { .. } => 1u8
+    std.Malformed { .. } => 2u8
+    std.json.Bad { .. } => 2u8
+    std.NotFound { .. } => 3u8
+    Invalid { .. } => 4u8
+  }
 }

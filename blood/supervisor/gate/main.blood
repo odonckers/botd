@@ -27,6 +27,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.os.Libc } {
         return 1
       }
       1u8
-    } catch { _ => 1u8 }
+    } catch {
+      std.sys.IoError { .. } => 1u8
+      std.Malformed { .. } => 2u8
+      std.json.Bad { .. } => 2u8
+      std.os.Errno { .. } => 3u8
+    }
   }
 }
