@@ -4,8 +4,8 @@ Lock {
       name: "acp"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "bfc9afd525db26359c2cf55927ef7ab83fca6ee2"
-      hash: "blake3:8860b4e012f165013cd4eed2e6b2fcd5f21d044a00c099117bfee410e6d2edcc"
+      commit: "5ff13ce6cbad1856f4b242e1bda41f44688c3e26"
+      hash: "blake3:a6e2ea6f113b008d414aab2a6788469a5567718f75f6979975b5746652f1af72"
       path: "blood/acp"
       caps: [.Clock, .Process]
     }
@@ -52,16 +52,16 @@ Lock {
       name: "engine"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "d703a186e439384e4dbbcd86f67573717494bc06"
-      hash: "blake3:8a43ecb832e8a7cc4dd1bec916a29ce6af4e06d4afe4e1d0d9e934a32a8c2475"
+      commit: "5ff13ce6cbad1856f4b242e1bda41f44688c3e26"
+      hash: "blake3:d7007f6a64ad1a31151489a3351b875f30c51ee9f88a37386960a78ff86a7409"
       path: "blood/engine"
     }
     LockedDep {
       name: "supervisor"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "af1f61dc10ba99823a3a0208f995efc10c973b12"
-      hash: "blake3:7037985e7af30d8657daf7a86ac052280314c0c700f3233145abcea17f5f8ba0"
+      commit: "8576182a66dd1bd51dcc6180af5dc8010acbc65e"
+      hash: "blake3:f018ac30a383ba0701ed718c8038ee7525ab49e3ca03009c3254b5e097c4e7dc"
       path: "blood/supervisor"
       deps: ["acp", "engine"]
       caps: [.Clock, .Process]

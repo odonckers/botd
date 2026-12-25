@@ -1,6 +1,6 @@
 namespace daemon
 
-// Linux lab only. BOTD_HEME_ROOT is a private disposable project.
+// Linux and macOS lab only. BOTD_HEME_ROOT is a private disposable project.
 // BOTD_HEME_GATE and BOTD_HEME_BIN are host executables outside it.
 // BOTD_HEME_PROFILE and BOTD_HEME_MODEL must match the Wire session.
 // BOTD_HEME_PORT selects unauthenticated IPv4 loopback Chat. One prompt,
@@ -39,7 +39,7 @@ fn lab() -> Option<Lab> needs { std.sys.Env, std.os.Libc } fails { Invalid } {
     let port = std.sys.Env.var_non_empty("BOTD_HEME_PORT") ?? ""
     if root == "" && gate == "" && binary == "" && name == "" && model == "" && port == "" { return .None }
     let endpoint = loopback(port)
-    if !(std.os.target() is .Linux) || !controlled_path(root) || name == "" ||
+    if (!(std.os.target() is .Linux) && !(std.os.target() is .MacOs)) || !controlled_path(root) || name == "" ||
         model == "" || endpoint == "" || gate == binary { fail Invalid {} }
     let .Ok(dir) = try std.os.lstat(root) else { fail Invalid {} }
     if std.sys.stat_mode(dir) & 0o170077 != 0o040000 || std.os.current_euid() != .Some(std.sys.stat_uid(dir)) { fail Invalid {} }

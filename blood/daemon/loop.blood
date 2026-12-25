@@ -37,17 +37,12 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
     !c.closing || c.output.len() > 0
 }
 
-fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State)
+fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State, config: Option<Lab>)
         needs { std.sys.Process, std.sys.Random, Groups, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg } fails { Invalid, std.os.Errno } {
     let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else { fail Invalid {} }
     defer { let _ = try signals.close() }
     let clients: Vec<Client> = []
     defer close_clients(clients)
-    let config = lab()?
-    state.ledger.retire()?
-    let recovered: Option<()> = try recover_dispatch(mut store, mut state, config)
-    if recovered.is_none() { fail Invalid {} }
-    state.changes.clear()
     while true {
         let .Ok(signal) = try std.sys.Signals.try_recv(signals) else { fail Invalid {} }
         if signal.is_some() { return }

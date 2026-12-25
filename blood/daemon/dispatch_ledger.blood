@@ -1,7 +1,7 @@
 namespace daemon
 
 extern service Groups {
-    fn probe(group: i32, signal: i32) -> i32 fails { std.os.Errno } = "kill"
+    fn signal(group: i32, signal: i32) -> i32 fails { std.os.Errno } = "kill"
 }
 
 fn leader_ticks(stat: str, pid: u32) -> str {
@@ -17,18 +17,44 @@ fn leader_ticks(stat: str, pid: u32) -> str {
 }
 
 
+// Same 64-bit PROC_PIDTBSDINFO layout as auth.identity.
+fn darwin_start(b: [u8], pid: u32, owner: u32) -> str {
+    if b.len() != 136 || std.bytes.load_u32_le(b, 4) == 5 ||
+        std.bytes.load_u32_le(b, 12) != pid || std.bytes.load_u32_le(b, 20) != owner ||
+        std.bytes.load_u32_le(b, 100) != pid { return "" }
+    let seconds = std.bytes.load_u64_le(b, 120)
+    let micros = std.bytes.load_u64_le(b, 128)
+    if seconds == 0 || micros >= 1000000 { return "" }
+    "darwin:$seconds:$micros"
+}
+
+fn group_start(pid: u32) -> str needs { auth.Darwin, std.sys.Fs, std.os.Libc }
+        fails { Invalid, std.sys.IoError, std.Malformed, std.os.Errno } {
+    if pid <= 1 || pid > 2147483647 { fail Invalid {} }
+    let .Some(owner) = std.os.current_euid() else { fail Invalid {} }
+    if std.os.target() is .MacOs {
+        let buf = std.bytes.Bytes.zeroed(136)
+        if auth.Darwin.info(pid.to_i32(), 3, 0, mut buf.slice_mut(0, 136), 136) != 136 { fail Invalid {} }
+        return darwin_start(buf.view_of(), pid, owner)
+    }
+    if !(std.os.target() is .Linux) || std.sys.stat_uid(std.os.lstat("/proc/$pid")?) != owner { fail Invalid {} }
+    let ticks = leader_ticks(std.sys.Fs.read_text("/proc/$pid/stat")?, pid)
+    let boot = std.Uuid.parse(std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id")?.trim())?.text()
+    if ticks.is_empty() { fail Invalid {} }
+    "linux:$boot:$ticks"
+}
+
 fn Ledger.register(ledger: Ledger, thread: str, turn: str, pid: u32, pgid: u32)
-        needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Random } fails { Invalid } {
+        needs { auth.Darwin, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Random } fails { Invalid } {
     try {
         ledger.check()?
         if pid != pgid || std.Uuid.parse(thread)?.text() != thread || std.Uuid.parse(turn)?.text() != turn { fail Invalid {} }
-        let ticks = leader_ticks(std.sys.Fs.read_text("/proc/$pid/stat")?, pid)
-        let boot = std.Uuid.parse(std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id")?.trim())?.text()
+        let start = group_start(pid)?
         let program = std.sys.Env.var_non_empty("BOTD_HEME_BIN") ?? ""
-        if ticks.is_empty() || !program.starts_with("/") { fail Invalid {} }
+        if start.is_empty() || !program.starts_with("/") { fail Invalid {} }
         let path = "${ledger.dir}/dispatch-$thread-$turn.json"
         let server = std.Uuid.v4()?.text()
-        let record = "{\"pid\":$pid,\"pgid\":$pgid,\"thread\":\"$thread\",\"turn\":\"$turn\",\"start_time\":\"linux:$boot:$ticks\",\"server\":\"$server\",\"program\":${std.json.encode(program)}}"
+        let record = "{\"pid\":$pid,\"pgid\":$pgid,\"thread\":\"$thread\",\"turn\":\"$turn\",\"start_time\":\"$start\",\"server\":\"$server\",\"program\":${std.json.encode(program)}}"
         if record.len() > 65536 { fail Invalid {} }
         let fd = std.os.open(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o600)?
         defer std.os.close_quiet(move fd)
@@ -41,11 +67,16 @@ fn Ledger.register(ledger: Ledger, thread: str, turn: str, pid: u32, pgid: u32)
 
 fn gone(pid: i32) -> bool needs { Groups } {
     if pid <= 1 { return false }
-    try { let _ = Groups.probe(-pid, 0)?; false } catch { std.os.Errno { code } => code == std.os.ESRCH }
+    try { let _ = Groups.signal(-pid, 0)?; false } catch { std.os.Errno { code } => code == std.os.ESRCH }
 }
 
 fn Ledger.revoke(ledger: Ledger, thread: str, turn: str)
-        needs { std.os.Libc, std.sys.Fs, Groups } fails { Invalid } {
+        needs { std.os.Libc, std.sys.Fs, Groups, std.sys.Clock, auth.Darwin } fails { Invalid } {
+    ledger.remove(thread, turn, "")?
+}
+
+fn Ledger.remove(ledger: Ledger, thread: str, turn: str, stale_program: str)
+        needs { std.os.Libc, std.sys.Fs, Groups, std.sys.Clock, auth.Darwin } fails { Invalid } {
     try {
         ledger.check()?
         if std.Uuid.parse(thread)?.text() != thread || std.Uuid.parse(turn)?.text() != turn { fail Invalid {} }
@@ -53,10 +84,33 @@ fn Ledger.revoke(ledger: Ledger, thread: str, turn: str)
         let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
         defer std.sys.Fs.close_quiet(move fd)
         let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 65536)?
-        let row = std.json.Cursor.new(bytes.view_of())
+        let meta = fd.fstat()?
+        if std.sys.stat_nlink(meta) != 1 || std.sys.stat_mode(meta) & 0o170077 != 0o100000 ||
+            std.os.current_euid() != .Some(std.sys.stat_uid(meta)) { fail Invalid {} }
+        let text = bytes.to_str()?
+        validate(text)?
+        let row = std.json.Cursor.new(text)
+        let _ = std.Uuid.parse(row.field("server")?.as_str()?)?
+        let start = row.field("start_time")?.as_str()?
+        let program = row.field("program")?.as_str()?
+        if start == "" || !program.starts_with("/") { fail Invalid {} }
         let pid = row.field("pid")?.as_i64()?
         if row.field("thread")?.as_str()? != thread || row.field("turn")?.as_str()? != turn ||
-            row.field("pgid")?.as_i64()? != pid || pid <= 1 || pid > 2147483647 || !gone(pid.to_i32()) { fail Invalid {} }
+            row.field("pgid")?.as_i64()? != pid || pid <= 1 || pid > 2147483647 { fail Invalid {} }
+        let group = pid.to_i32()
+        if !gone(group) {
+            if stale_program != program { fail Invalid {} }
+            ledger.check()?
+            if group_start(pid.to_u32())? != start { fail Invalid {} }
+            // Only an orphan from an independently verified outstanding
+            // start. Never target a bare PID or retry a signal on reuse.
+            let _ = Groups.signal(-group, 9)?
+            for _ in 0..200 {
+                if gone(group) { break }
+                std.sys.Clock.sleep(std.time.millis(10))
+            }
+            if !gone(group) { fail Invalid {} }
+        }
         let st = std.os.lstat(path)?
         if std.sys.stat_ino(st) != std.sys.stat_ino(fd.fstat()?) || std.sys.stat_dev(st) != std.sys.stat_dev(fd.fstat()?) { fail Invalid {} }
         std.os.unlink(path)?
@@ -65,8 +119,8 @@ fn Ledger.revoke(ledger: Ledger, thread: str, turn: str)
     } catch { _ => fail Invalid {} }
 }
 
-// Do not signal a potentially reused group. A surviving group blocks restart.
-fn Ledger.retire(ledger: Ledger) needs { std.os.Libc, std.sys.Fs, Groups } fails { Invalid } {
+fn Ledger.retire(ledger: Ledger, config: Option<Lab>, pending: Vec<str>, restricted: Set<str>)
+        needs { std.os.Libc, std.sys.Fs, Groups, std.sys.Clock, auth.Darwin } fails { Invalid, std.json.Bad } {
     let .Ok(files) = try std.sys.Fs.list(ledger.dir) else { fail Invalid {} }
     for file in files {
         let name = file.name.clone()
@@ -75,6 +129,18 @@ fn Ledger.retire(ledger: Ledger) needs { std.os.Libc, std.sys.Fs, Groups } fails
         let thread = name[9..45].clone()
         let turn = name[46..82].clone()
         if name != "dispatch-$thread-$turn.json" { fail Invalid {} }
-        ledger.revoke(thread, turn)?
+        let program = ""
+        if config is .Some(lab) {
+            for entry in pending {
+                let e = std.json.Cursor.new(entry)
+                if !restricted.contains(thread) && e.field("target")?.as_str()? == "thread:$thread" &&
+                    e.field("kind")?.as_str()? == "harness.start_turn" &&
+                    e.field("payload")?.field("turn")?.as_str()? == turn &&
+                    e.str_or("last_error", "")? == "dispatch claimed" && e.field("attempts")?.as_i64()? == 1 {
+                    program = lab.binary.clone()
+                }
+            }
+        }
+        ledger.remove(thread, turn, program)?
     }
 }

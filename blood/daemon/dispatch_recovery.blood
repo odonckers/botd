@@ -60,3 +60,11 @@ fn recover_dispatch(mut store: botd_store.Store, mut state: State, config: Optio
         consume(mut store, mut state, thread, start.field("command_id")?.as_str()?)?
     }
 }
+
+fn reconcile(mut store: botd_store.Store, mut state: State, config: Option<Lab>)
+        needs { botd_store.Pg, std.sys.Clock, std.os.Libc, std.sys.Fs, Groups, auth.Darwin }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid } {
+    state.ledger.retire(config, pending_harness(store, state.log)?, state.restricted)?
+    recover_dispatch(mut store, mut state, config)?
+    state.changes.clear()
+}

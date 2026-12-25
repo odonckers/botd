@@ -39,3 +39,15 @@ test "outbox recovery cannot consume another turns effects" {
     assert !belongs(interrupt, "a", snapshot)?
     assert belongs(interrupt, "b", snapshot)?
 }
+
+test "Darwin registration checks the effective owner, leader and start time" {
+    let record = std.bytes.Bytes.new()
+    for i in 0..34u64 {
+        let value: u32 = match i { 3 | 25 => 42, 5 => 501, 30 => 1234, 32 => 5678, _ => 0 }
+        record.push_u32_le(value)
+    }
+    assert darwin_start(record.view_of(), 42, 501) == "darwin:1234:5678"
+    assert darwin_start(record.view_of(), 42, 502) == ""
+    assert darwin_start(record.view_of(), 43, 501) == ""
+    assert darwin_start(record.view_of()[0..128], 42, 501) == ""
+}

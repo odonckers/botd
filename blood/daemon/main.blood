@@ -59,13 +59,16 @@ fn serve(p: Paths) needs { Groups, std.sys.Random, std.sys.Process, std.sys.Sign
     let store = botd_store.open(info)?
     defer store.close()
     let state = restore(store, ownership)?
+    let config = lab()?
+    let reconciled: Option<()> = try reconcile(mut store, mut state, config)
+    if reconciled.is_none() { fail Invalid {} }
     let path = "${p.runtime}/server.sock"
     clear_stale(path)?
     let listener = std.os.unix_listen_with_mode(path, 64, 0o600)?
     defer std.os.close_quiet(move listener)
     let inode = std.sys.stat_ino(std.os.lstat(path)?)
     defer cleanup(path, inode)
-    listen(listener, mut store, mut state)?
+    listen(listener, mut store, mut state, config)?
 }
 
 pub fn main() -> u8 needs { std.sys.Random, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc } {
