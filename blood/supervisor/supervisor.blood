@@ -97,7 +97,7 @@ pub fn Live.pid(live: Live) -> u32 { live.worker.pid() }
 /// Group scoped to this child.
 pub fn Live.pgid(live: Live) -> u32 { live.worker.pgid() }
 
-/// Start ACP initialization once registration is durable.
+/// Release the command only after durable registration. Poll drives initialization.
 pub fn Live.begin(mut live: Live) needs { std.sys.Clock } fails { acp.Error } {
   if !(live.phase is .Spawned) { fail acp.Error.Invalid }
   live.phase = .Failed
@@ -190,7 +190,7 @@ pub fn Live.poll(mut live: Live) -> Update needs { std.sys.Clock } fails { acp.E
   try { live.advance()? } catch { e => { live.phase = .Failed; fail e } }
 }
 
-/// Consume and reap the process group after revoking registration.
+/// Consume and reap the process group after revoking live grants.
 pub fn Live.close(move live: Live) needs { std.sys.Process } {
   let Live { worker, release: _, session: _, thread: _, ready: _, mode: _, phase: _, since: _ } = move live
   worker.close()

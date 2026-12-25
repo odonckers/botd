@@ -1,0 +1,51 @@
+namespace peer
+
+struct Invalid {}
+
+fn read() -> str needs { std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
+  let input = std.bytes.Bytes.new()
+  while input.len() < 65536 {
+    if std.sys.Stdio.read_in(mut input)? == 0 { fail Invalid {} }
+    if input.view_of()[input.len()-1] == 10 { return input.to_str()? }
+  }
+  fail Invalid {}
+}
+
+fn send(fields: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+  std.sys.Stdio.write_out("{\"jsonrpc\":\"2.0\",$fields}\n")?
+}
+
+/// A synthetic ACP endpoint. It never invokes tools.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+  try {
+    let args = std.os.args()
+    if args.len() != 3 || args[1] != "space ; literal" || args[2] != "" { return 1 }
+    let name = args[0].clone()
+    if std.os.env("BOTD_AGENT")? != "1" || std.os.env("FIXTURE")? != "controlled=value" ||
+        (try std.os.env("INHERITED")).is_ok() { return 1 }
+    if !read()?.contains("\"initialize\"") { return 1 }
+    send(r#""id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}"#)?
+    let session = read()?
+    if name == "resume" {
+      if !session.contains("session/resume") || !session.contains("\"saved\"") { return 1 }
+    } else if !session.contains("session/new") { return 1 }
+    let pid = std.os.current_pid()
+    send("\"id\":2,\"result\":{\"sessionId\":\"saved\",\"pid\":$pid}")?
+    let prompt = read()?
+    if !prompt.contains("session/prompt") || !prompt.contains("\"text\":\"test\"") { return 1 }
+    if name == "crash" { return 4 }
+    send(r#""id":7,"method":"session/request_permission","params":{"sessionId":"saved","toolCall":{"toolCallId":"c","title":"Fixture PID","kind":"execute"},"options":[{"optionId":"deny","name":"Deny","kind":"reject_once"}]}"#.replace("PID", "$pid"))?
+    let reply = read()?
+    if name == "cancel" || name == "ignore" {
+      if !reply.contains("session/cancel") { return 1 }
+      if name == "ignore" { std.sys.Clock.sleep(std.time.nanos(10000000000)) }
+      send(r#""id":3,"result":{"stopReason":"cancelled"}"#)?
+    } else {
+      let result = std.json.Cursor.new(reply)
+      if result.field("id")?.as_u64()? != 7 ||
+          result.field("result")?.field("outcome")?.field("optionId")?.as_str()? != "deny" { return 1 }
+      send(r#""id":3,"result":{"stopReason":"end_turn"}"#)?
+    }
+    0u8
+  } catch { _ => 1u8 }
+}
