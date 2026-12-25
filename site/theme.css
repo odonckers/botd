@@ -112,6 +112,18 @@ body {
   --blume-font-mono: "DM Mono", monospace;
   --blume-font-display: "Barlow Condensed", sans-serif;
 }
+/* Keep task names readable in the narrow drawer and at larger text sizes. */
+[data-blume-nav-tree] .truncate {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 30rem) {
+  [data-blume-nav-drawer] {
+    padding-inline: min(1.25rem, 5vw);
+  }
+}
+
 body:has(.highlands) [data-blume-header] {
   display: none;
 }

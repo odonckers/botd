@@ -7,7 +7,7 @@ A bot asks to edit a file just as you close your terminal. When you reconnect, t
 
 ## Clients
 
-[Pulse](./pulse.md) shows what the bot wants to do and the answers you can give. [Try a sample request](./clients.md#try-pulse) without changing a file.
+[Pulse](./pulse.md) shows what the bot wants to do and the answers you can give. [Try a sample request](https://github.com/odonckers/pulse#try-pulse-offline) without changing a file.
 
 A connected client sends your answer over [Wire](./wire.md). The daemon checks your access and rejects a second answer if another operator got there first. When you reconnect, the client can [recover the current state](./specs/wire/framing.md#reconnecting-a-client).
 
@@ -15,7 +15,7 @@ The [Oxi demo](./oxi.md) shows how the same review could work on another device.
 
 ## Harnesses
 
-A [harness](./harnesses.md) runs a model turn. [Heme](./heme.md) is one example. After you approve the request, the agent can try the edit. The tool result tells you whether it worked.
+A [harness](./harnesses.md) runs a model turn. [Heme](./heme.md) can replay a recorded turn offline. After you approve the request, the agent can try the edit. The tool result tells you whether it worked.
 
 [Follow a turn](./turn-lifecycle.md) to see what the daemon records.
 

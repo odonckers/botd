@@ -10,7 +10,7 @@ mode: custom
 
 ## Follow a thread on Mac
 
-Oxi displays a [botd](./botd.md) [thread](./concepts.md#tasks-and-threads) on your Mac. The native preview is unpublished. For daily work, [choose a terminal client](./clients.md).
+On an Apple silicon Mac, [build Oxi from source](https://github.com/odonckers/oxi/blob/main/apps/oxi/build-mac.sh) to follow a [thread](./concepts.md#tasks-and-threads) on a local botd. From the Oxi checkout, run `sh apps/oxi/build-mac.sh`. It checks the Blood toolchain and prints the path to Oxi.app.
 
 ## Review an edit on another device
 

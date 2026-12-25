@@ -10,18 +10,20 @@ mode: custom
 
 ## Use botd
 
-Give a [bot](./concepts.md#bots) a task. Close the terminal and come back to the same work while the daemon keeps running.
+[Get started](./basics.md) · [Help](./help.md)
 
-[Run your first task](./basics.md#choose-a-version) · [Connect to a server](./server.md#remote-access)
+[Try Pulse offline](https://github.com/odonckers/pulse#try-pulse-offline) to deny a sample request without a model or server.
+
+[Join a server](./join.md) · [Install botd](./install.md)
 
 </div>
 <div>
 
 ## Build on Wire
 
-Connect a client to a running daemon. Start with a read-only [Wire](./wire.md) exchange that tells you the server name and your role.
+Connect a client to a running daemon. [Read the bot directory](./wire.md#read-the-bot-directory) without starting a task.
 
-[Send a hello](./protocols/index.md#connect-a-client) · [Choose an SDK](./libraries.md) · [Read the specifications](./protocols/index.md#specifications)
+[Build](./protocols/index.md) · [Choose an SDK](./libraries.md) · [Read the specifications](./protocols/index.md#specifications)
 
 </div>
 </div>
@@ -45,9 +47,10 @@ Connect a client to a running daemon. Start with a read-only [Wire](./wire.md) e
 
 ## Where to start
 
-- [Install botd](./install.md)
-- [Try Pulse offline](./clients.md#try-pulse)
-- [Connect a model](./basics.md#choose-a-version)
+- [Connect a model](./setup.md#connect-a-model)
+- [Run your first task](./first-task.md)
+- [Resume a task](./first-task.md#resume-a-task)
+- [Manage a server](./server.md)
 - [Browse the reference](./reference.md)
 
 </div>

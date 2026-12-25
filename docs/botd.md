@@ -8,9 +8,9 @@ mode: custom
 
 ## Run botd
 
-[Give a bot a task](./basics.md#choose-a-version) and save its ID. You can close the terminal while the [daemon](./concepts.md#the-daemon) keeps working. To check the result from another machine, [connect to the same server](./server.md#remote-access).
+Select **Send a task** in the browser demo. Watch the task travel to a worker and the result come back. The demo runs entirely in this page.
 
-**Send a task** runs a browser demo. [Get started](./basics.md) to run your own task.
+[Get started](./basics.md) to run your own server or join one. Already connected? [Give a bot a task](./first-task.md) and save its ID. You can close the terminal and [find the result](./first-task.md#resume-a-task) while the daemon keeps running.
 
 [All guides](./index.md)
 

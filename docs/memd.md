@@ -12,6 +12,6 @@ mode: custom
 
 [Inspect the bot’s memories](./commands.md#botd-memory) to see what it saved. [Priming](./specs/priming.md) selects relevant memories for a turn.
 
-[Build a memory server](./protocols/memory-server.md) · [All guides](./index.md)
+[Save and recall a fact with memlib](https://github.com/odonckers/memlib/blob/main/blood/README.md) · [Test a memory server](./protocols/memory-server.md)
 
 </div>

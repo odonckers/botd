@@ -34,16 +34,25 @@ printf '%s\n' "$task"
 
 Look for `chief took the task` and a task ID. Save the full ID. A reply can take longer.
 
-If the connection breaks before you see an ID, check `botd tasks --all` for **Ferry notice** before submitting anything again.
+If the connection breaks before you see an ID, do not submit the task again. [Find the original task](#resume-a-task).
 
-## 3. Read the task
+<a id="3-read-the-task"></a>
+
+## Resume a task
+
+On the same server, find **Ferry notice** in the list below. If titles repeat, compare the task details and full IDs. If you cannot identify the original task, stop and check with the operator.
 
 ```sh
 botd tasks --all
+```
+
+In a new terminal, replace `"$task"` with the full ID you saved or found in the list.
+
+```sh
 botd task "$task"
 ```
 
-Find **Ferry notice** in the list. The detail view shows the full ID and the task state. Run the second command again to see new reports or the outcome. If you open another terminal, replace `"$task"` with your saved ID.
+The detail view shows the full ID and the task state. Run the second command again to see new reports or the outcome.
 
 If the bot asks for permission, [inspect the request](./commands.md#botd-decide). You can [cancel this task](./commands.md#botd-task) if it asks for access you did not expect.
 

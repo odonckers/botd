@@ -12,6 +12,14 @@ mode: custom
 
 To follow work from another client, [subscribe](./specs/wire/index.md#shape-of-a-connection) for a snapshot and the changes that follow it.
 
-[Write a client](./protocols/front-end.md) · [Choose an SDK](./libraries.md) · [All guides](./index.md)
+## Read the bot directory
+
+On a [paired observer device](./join.md), run `botd --host nas bots --json` with your verified host name in place of `nas`. Count the entries in the returned list. An empty list means zero public bots. This check starts no work.
+
+If the request fails, leave the count unknown. The [local operator inventory](./specs/wire/contacts.md#administrative-inventory) can include private bots.
+
+Building a client? Send [`list_contacts`](./specs/wire/contacts.md#choose-a-bot) and count only a valid reply. See the [SDK directory calls](https://github.com/odonckers/botlib#authenticated-bot-directory).
+
+[Reconnect and resume a Wire stream](./specs/wire/framing.md#reconnecting-a-client) · [Choose an SDK](./libraries.md)
 
 </div>

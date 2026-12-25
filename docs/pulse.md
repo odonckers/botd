@@ -8,9 +8,11 @@ mode: custom
 
 ## Try Pulse
 
-Pulse is a terminal client for [botd](./botd.md). In the [offline example](./clients.md#try-pulse), a bot asks for file access. Read the request and choose an answer at the keyboard. The example changes no files.
+Pulse is a terminal client for [botd](./botd.md). In the [offline example](https://github.com/odonckers/pulse#try-pulse-offline), a bot asks for file access. Deny the request and look for **Reviewed**. The example changes no files.
 
-For live work, [compare terminal clients](./clients.md) before trying the Pulse source preview.
+The **Request an edit** button above runs a browser demo. For live work, [compare terminal clients](./clients.md) before trying the Pulse source preview.
+
+If you [lost a reply](./help.md#outcome-unknown), **do not resend**. Follow [Pulse’s inspection steps](https://github.com/odonckers/pulse/blob/main/blood/README.md#if-the-outcome-is-unknown) on the same server.
 
 [All guides](./index.md)
 
