@@ -1,0 +1,17 @@
+namespace daemon
+
+test "worker identity requires a live group leader and a complete start time" {
+    let stat = "42 (odd ) name) S 1 42 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 123 0"
+    assert leader_ticks(stat, 42) == "123"
+    assert leader_ticks(stat, 43) == ""
+    assert leader_ticks(stat.replace("S 1 42", "S 1 41"), 42) == ""
+    assert leader_ticks(stat.replace(") S", ") Z"), 42) == ""
+    assert leader_ticks("42 (short) S 1 42", 42) == ""
+}
+
+test "synthetic provider only accepts a canonical loopback port" {
+    assert loopback("8080") == "http://127.0.0.1:8080/v1"
+    for bad in ["", "0", "65536", "080", "443@host", "443/path", "-1"] {
+        assert loopback(bad) == ""
+    }
+}

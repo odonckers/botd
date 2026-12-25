@@ -2,9 +2,10 @@ Package {
   name: "daemon"
   entry: "daemon.main"
   toolchain: "0.0.22"
-  ffi: .Some { value: Ffi { symbols: ["gethostname"] } }
+  ffi: .Some { value: Ffi { symbols: ["gethostname", "kill"] } }
   grants: [Grant { via: ["botd_cli", "botlib"], allow_ffi: true }]
   deps: [
+    Dep { name: "supervisor", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "4a52267a659f2a05c80009caaf94c9d54eb02a5b", path: "blood/supervisor" }, caps: [.Process, .Clock] },
     Dep { name: "botd_cli", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "ce6caf94852db6ebdaa149095990a7efe37e7c86", path: "blood/cli" }, allow_ffi: true, caps: [.Stdio, .Clock] },
     Dep { name: "acp", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "bfc9afd525db26359c2cf55927ef7ab83fca6ee2", path: "blood/acp" }, caps: [.Process,.Clock] },
     Dep { name: "botd_store", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "ad57c23dc70b88ccdd6d53c46efc0a2f8a9efb4e", path: "blood/store" }, allow_ffi: true },

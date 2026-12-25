@@ -38,37 +38,66 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
 }
 
 fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State)
-        needs { std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg } fails { Invalid, std.os.Errno } {
+        needs { std.sys.Process, std.sys.Random, Groups, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg } fails { Invalid, std.os.Errno } {
     let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else { fail Invalid {} }
     defer { let _ = try signals.close() }
     let clients: Vec<Client> = []
     defer close_clients(clients)
+    let config = lab()?
+    state.ledger.retire()?
+    for thread in state.projection.runnable() {
+        let ok: Option<()> = try settle(mut store, mut state, thread)
+        if ok.is_none() { fail Invalid {} }
+    }
+    state.changes.clear()
     while true {
         let .Ok(signal) = try std.sys.Signals.try_recv(signals) else { fail Invalid {} }
         if signal.is_some() { return }
         let timeout: i32 = if clients.is_empty() { 100 } else { 10 }
-        if std.os.term_poll(listener.borrow().raw_fd(), std.os.POLLIN, timeout) > 0 {
-            let fd = std.os.unix_accept(listener)?
-            let raw = std.os.into_raw(move fd)
-            if clients.len() >= 64 || (try std.os.fcntl_nonblocking(raw, true)).is_err() {
-                std.os.close_quiet(std.os.from_raw(raw))
-            } else {
-                let now = std.sys.Clock.now()
-                clients.push(Client { raw, received: now, sent: now })
-            }
+        pump(listener, mut clients, mut store, mut state, timeout)?
+        flush_changes(mut clients, mut state)
+        if config is .Some(profile) {
+            let next: Option<Option<Job>> = try schedule(mut store, mut state, profile)
+            let .Some(candidate) = next else { fail Invalid {} }
+            let .Some(job) = candidate else { continue }
+            flush_changes(mut clients, mut state)
+            let shutdown = run_job(job, listener, signals, mut clients, mut store, mut state)?
+            let ok: Option<()> = try settle(mut store, mut state, job.thread)
+            if ok.is_none() { fail Invalid {} }
+            flush_changes(mut clients, mut state)
+            if shutdown { return }
         }
-        state.ledger.check()?
-        let i = 0u64
-        while i < clients.len() {
-            let live: Option<bool> = try tick(mut clients[i], mut store, mut state)
-            if !state.changes.is_empty() {
-                broadcast(mut clients, state.changes)
-                state.changes.clear()
-            }
-            if live == .Some(true) { i += 1; continue }
-            let .Ok(dead) = try clients.swap_remove(i) else { fail Invalid {} }
-            std.os.close_quiet(std.os.from_raw(dead.raw))
+    }
+}
+
+fn flush_changes(mut clients: Vec<Client>, mut state: State)
+        needs { std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } {
+    if !state.changes.is_empty() {
+        broadcast(mut clients, state.changes)
+        state.changes.clear()
+    }
+}
+
+fn pump(listener: std.os.Fd, mut clients: Vec<Client>, mut store: botd_store.Store, mut state: State, timeout: i32)
+        needs { std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg }
+        fails { Invalid, std.os.Errno } {
+    if std.os.term_poll(listener.borrow().raw_fd(), std.os.POLLIN, timeout) > 0 {
+        let fd = std.os.unix_accept(listener)?
+        let raw = std.os.into_raw(move fd)
+        if clients.len() >= 64 || (try std.os.fcntl_nonblocking(raw, true)).is_err() {
+            std.os.close_quiet(std.os.from_raw(raw))
+        } else {
+            let now = std.sys.Clock.now()
+            clients.push(Client { raw, received: now, sent: now })
         }
+    }
+    state.ledger.check()?
+    let i = 0u64
+    while i < clients.len() {
+        let live: Option<bool> = try tick(mut clients[i], mut store, mut state)
+        if live == .Some(true) { i += 1; continue }
+        let .Ok(dead) = try clients.swap_remove(i) else { fail Invalid {} }
+        std.os.close_quiet(std.os.from_raw(dead.raw))
     }
 }
 

@@ -1,0 +1,80 @@
+namespace daemon
+
+extern service Groups {
+    fn probe(group: i32, signal: i32) -> i32 fails { std.os.Errno } = "kill"
+}
+
+fn leader_ticks(stat: str, pid: u32) -> str {
+    if pid <= 1 || pid > 2147483647 || !stat.starts_with("$pid (") { return "" }
+    let end = stat.len()
+    while end > 0 && stat.byte(end - 1) != ')' { end -= 1 }
+    if end == 0 || end >= stat.len() || stat.byte(end) != ' ' { return "" }
+    let fields = stat[end + 1..stat.len()].clone().split(" ")
+    if fields.len() < 21 || fields[0] == "Z" || fields[0] == "X" || fields[2] != "$pid" { return "" }
+    let got: Option<u64> = try std.num.parse_u64(fields[19])
+    let .Some(ticks) = got else { return "" }
+    "$ticks"
+}
+
+
+fn Ledger.register(ledger: Ledger, thread: str, turn: str, pid: u32, pgid: u32)
+        needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Random } fails { Invalid } {
+    try {
+        ledger.check()?
+        if pid != pgid || std.Uuid.parse(thread)?.text() != thread || std.Uuid.parse(turn)?.text() != turn { fail Invalid {} }
+        let ticks = leader_ticks(std.sys.Fs.read_text("/proc/$pid/stat")?, pid)
+        let boot = std.Uuid.parse(std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id")?.trim())?.text()
+        let program = std.sys.Env.var_non_empty("BOTD_HEME_BIN") ?? ""
+        if ticks.is_empty() || !program.starts_with("/") { fail Invalid {} }
+        let path = "${ledger.dir}/dispatch-$thread-$turn.json"
+        let server = std.Uuid.v4()?.text()
+        let record = "{\"pid\":$pid,\"pgid\":$pgid,\"thread\":\"$thread\",\"turn\":\"$turn\",\"start_time\":\"linux:$boot:$ticks\",\"server\":\"$server\",\"program\":${std.json.encode(program)}}"
+        if record.len() > 65536 { fail Invalid {} }
+        let fd = std.os.open(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o600)?
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd, std.bytes.of_str(record))?
+        std.os.sync(fd)?
+        std.os.sync_dir(ledger.dir)?
+        ledger.check()?
+    } catch { _ => fail Invalid {} }
+}
+
+fn gone(pid: i32) -> bool needs { Groups } {
+    if pid <= 1 { return false }
+    try { let _ = Groups.probe(-pid, 0)?; false } catch { std.os.Errno { code } => code == std.os.ESRCH }
+}
+
+fn Ledger.revoke(ledger: Ledger, thread: str, turn: str)
+        needs { std.os.Libc, std.sys.Fs, Groups } fails { Invalid } {
+    try {
+        ledger.check()?
+        if std.Uuid.parse(thread)?.text() != thread || std.Uuid.parse(turn)?.text() != turn { fail Invalid {} }
+        let path = "${ledger.dir}/dispatch-$thread-$turn.json"
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 65536)?
+        let row = std.json.Cursor.new(bytes.view_of())
+        let pid = row.field("pid")?.as_i64()?
+        if row.field("thread")?.as_str()? != thread || row.field("turn")?.as_str()? != turn ||
+            row.field("pgid")?.as_i64()? != pid || pid <= 1 || pid > 2147483647 || !gone(pid.to_i32()) { fail Invalid {} }
+        let st = std.os.lstat(path)?
+        if std.sys.stat_ino(st) != std.sys.stat_ino(fd.fstat()?) || std.sys.stat_dev(st) != std.sys.stat_dev(fd.fstat()?) { fail Invalid {} }
+        std.os.unlink(path)?
+        std.os.sync_dir(ledger.dir)?
+        ledger.check()?
+    } catch { _ => fail Invalid {} }
+}
+
+// Do not signal a potentially reused group. A surviving group blocks restart.
+fn Ledger.retire(ledger: Ledger) needs { std.os.Libc, std.sys.Fs, Groups } fails { Invalid } {
+    let .Ok(files) = try std.sys.Fs.list(ledger.dir) else { fail Invalid {} }
+    for file in files {
+        let name = file.name.clone()
+        if !name.starts_with("dispatch-") || !name.ends_with(".json") { continue }
+        if !(file.kind is .File) || name.len() != 87 { fail Invalid {} }
+        let thread = name[9..45].clone()
+        let turn = name[46..82].clone()
+        if name != "dispatch-$thread-$turn.json" { fail Invalid {} }
+        ledger.revoke(thread, turn)?
+    }
+}

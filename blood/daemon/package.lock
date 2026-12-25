@@ -56,5 +56,15 @@ Lock {
       hash: "blake3:8a43ecb832e8a7cc4dd1bec916a29ce6af4e06d4afe4e1d0d9e934a32a8c2475"
       path: "blood/engine"
     }
+    LockedDep {
+      name: "supervisor"
+      url: "https://github.com/odonckers/botd.git"
+      version: "0.1.0"
+      commit: "4a52267a659f2a05c80009caaf94c9d54eb02a5b"
+      hash: "blake3:7037985e7af30d8657daf7a86ac052280314c0c700f3233145abcea17f5f8ba0"
+      path: "blood/supervisor"
+      deps: ["acp", "engine"]
+      caps: [.Clock, .Process]
+    }
   ]
 }

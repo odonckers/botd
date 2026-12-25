@@ -35,7 +35,7 @@ fn private_dir(path: str) needs { std.os.Libc } fails { Invalid, std.os.Errno } 
         std.sys.stat_mode(st) & 0o170022 != 0o040000 { fail Invalid {} }
 }
 
-fn serve(p: Paths) needs { std.sys.Signals, Host, std.sys.Clock, std.sys.Fs, auth.Darwin, std.os.Libc, std.sys.Env, botd_store.Pg }
+fn serve(p: Paths) needs { Groups, std.sys.Random, std.sys.Process, std.sys.Signals, Host, std.sys.Clock, std.sys.Fs, auth.Darwin, std.os.Libc, std.sys.Env, botd_store.Pg }
         fails { Invalid, std.os.Errno, botd_store.Error } {
     private_dir(p.data)?
     private_dir(p.runtime)?
@@ -68,13 +68,13 @@ fn serve(p: Paths) needs { std.sys.Signals, Host, std.sys.Clock, std.sys.Fs, aut
     listen(listener, mut store, mut state)?
 }
 
-pub fn main() -> u8 needs { std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc } {
+pub fn main() -> u8 needs { std.sys.Random, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc } {
     let args = std.os.args()
     if args.is_empty() || args[0] == "--help" {
         let _ = try std.sys.Stdio.write_out("Usage: botd serve | status | bridge | sessions\n")
         return 0
     }
-    provide { botd_cli.Streams, Host, auth.Darwin, botd_store.Pg } {
+    provide { Groups, botd_cli.Streams, Host, auth.Darwin, botd_store.Pg } {
         try {
             let p = paths()?
             if args[0] != "serve" && args[0] != "status" { return botd_cli.run(args, "${p.runtime}/server.sock") }
