@@ -40,7 +40,7 @@ fn consume(mut store: botd_store.Store, mut state: State, thread: str, key: str)
     persist(mut store, mut state, plan, key)?
 }
 
-struct Job { thread: str, ready: engine.Ready, profile: supervisor.Profile, start: str, key: str }
+struct Job { thread: str, project: str, ready: engine.Ready, profile: supervisor.Profile, start: str }
 
 fn schedule(mut store: botd_store.Store, mut state: State, lab: Lab) -> Option<Job>
         needs { botd_store.Pg, std.sys.Clock }
@@ -65,8 +65,8 @@ fn schedule(mut store: botd_store.Store, mut state: State, lab: Lab) -> Option<J
         persist(mut store, mut state, p, p.command_id)?
         let .Some(ready) = state.projection.ready(thread)? else { fail Invalid {} }
         if !ready.resume.is_empty() || !supervisor.eligible(thread, ready, row, profile) { fail Invalid {} }
-        let key = claim(mut store, state, thread, row)?
-        return .Some(Job { thread: thread.clone(), ready, profile, start: row, key })
+        let _ = claim(mut store, state, thread, row)?
+        return .Some(Job { thread: thread.clone(), project, ready, profile, start: row })
     }
     .None
 }
@@ -78,7 +78,12 @@ fn controls(mut store: botd_store.Store, mut state: State, mut live: supervisor.
     let changes = state.changes.clone()
     // Check the whole tick for revocation before releasing any answer.
     for change in changes {
-        if change.stream.starts_with("project:") { fail Invalid {} }
+        if change.stream == "project:${job.project}" { fail Invalid {} }
+        if change.stream == "thread:$thread" {
+            let event = std.json.Cursor.new(change.record).field("event")?
+            let kind = event.field("type")?.as_str()?
+            if kind == "permission_mode_set" || kind == "model_set" || kind == "thread_archived" { fail Invalid {} }
+        }
     }
     for change in changes {
         if change.stream != "thread:$thread" { continue }
@@ -99,7 +104,6 @@ fn drive(mut live: supervisor.Live, job: Job, listener: std.os.Fd, signals: std.
         needs { std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random }
         fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid, acp.Error, std.os.Errno, std.sys.IoError } {
     live.begin()?
-    consume(mut store, mut state, job.thread, job.key)?
     while true {
         if std.sys.Signals.try_recv(signals)?.is_some() { return true }
         pump(listener, mut clients, mut store, mut state, 5)?

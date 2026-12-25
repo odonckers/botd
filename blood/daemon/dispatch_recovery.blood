@@ -1,0 +1,62 @@
+namespace daemon
+
+// The claimed start stays pending until the process is gone and settlement
+// is durable. Recovery retires matching outbox entries without sending ACP.
+fn pending_harness(store: botd_store.Store, log: str) -> Vec<str>
+        needs { botd_store.Pg } fails { botd_store.Error, std.json.Bad } {
+    let rows: Vec<str> = []
+    let at = 0i64
+    loop {
+        let page = store.pending(log, at, 256)?
+        for entry in page {
+            let e = std.json.Cursor.new(entry)
+            at = e.field("position")?.as_i64()?
+            if e.field("kind")?.as_str()?.starts_with("harness.") { rows.push(entry.clone()) }
+        }
+        if page.len() < 256 { break }
+    }
+    rows
+}
+
+fn belongs(event: std.json.Cursor, turn: str, snapshot: str) -> bool fails { std.json.Bad } {
+    let kind = event.field("kind")?.as_str()?
+    let payload = event.field("payload")?
+    if kind == "harness.interrupt" { return payload.field("turn")?.as_str()? == turn }
+    if kind != "harness.answer" { return false }
+    let id = payload.field("request")?.as_str()?
+    let requests = std.json.Cursor.new(snapshot).field("stream")?.field("thread")?.field("requests")?
+    while requests.next_elem()? is .Some(r) {
+        if r.field("id")?.as_str()? == id && r.field("turn")?.as_str()? == turn { return true }
+    }
+    false
+}
+
+fn recover_dispatch(mut store: botd_store.Store, mut state: State, config: Option<Lab>)
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid } {
+    let pending = pending_harness(store, state.log)?
+    for entry in pending {
+        let start = std.json.Cursor.new(entry)
+        if start.field("kind")?.as_str()? != "harness.start_turn" { continue }
+        let target = start.field("target")?.as_str()?
+        if !target.starts_with("thread:") { continue }
+        let thread = std.Uuid.parse(target[7..target.len()])?.text()
+        if state.restricted.contains(thread) { continue }
+        let turn = start.field("payload")?.field("turn")?.as_str()?
+        let snapshot = state.projection.snapshot(thread)?
+        if start.str_or("last_error", "")? != "dispatch claimed" {
+            // A crash can fall between committing the start and claiming it.
+            let .Some(lab) = config else { continue }
+            let .Some(ready) = state.projection.ready(thread)? else { continue }
+            if ready.turn != turn || ready.root != lab.root || admission(lab, snapshot, turn)?.is_empty() { continue }
+        }
+        settle(mut store, mut state, thread)?
+        for other in pending {
+            let e = std.json.Cursor.new(other)
+            if e.field("target")?.as_str()? == target && belongs(e, turn, snapshot)? {
+                consume(mut store, mut state, thread, e.field("command_id")?.as_str()?)?
+            }
+        }
+        consume(mut store, mut state, thread, start.field("command_id")?.as_str()?)?
+    }
+}

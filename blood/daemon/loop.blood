@@ -45,10 +45,8 @@ fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State)
     defer close_clients(clients)
     let config = lab()?
     state.ledger.retire()?
-    for thread in state.projection.runnable() {
-        let ok: Option<()> = try settle(mut store, mut state, thread)
-        if ok.is_none() { fail Invalid {} }
-    }
+    let recovered: Option<()> = try recover_dispatch(mut store, mut state, config)
+    if recovered.is_none() { fail Invalid {} }
     state.changes.clear()
     while true {
         let .Ok(signal) = try std.sys.Signals.try_recv(signals) else { fail Invalid {} }
@@ -62,7 +60,7 @@ fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State)
             let .Some(job) = candidate else { continue }
             flush_changes(mut clients, mut state)
             let shutdown = run_job(job, listener, signals, mut clients, mut store, mut state)?
-            let ok: Option<()> = try settle(mut store, mut state, job.thread)
+            let ok: Option<()> = try recover_dispatch(mut store, mut state, config)
             if ok.is_none() { fail Invalid {} }
             flush_changes(mut clients, mut state)
             if shutdown { return }

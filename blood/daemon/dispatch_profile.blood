@@ -1,6 +1,10 @@
 namespace daemon
 
-// Opt-in single-turn lab profile. No credentials, remote URLs or client argv.
+// Linux lab only. BOTD_HEME_ROOT is a private disposable project.
+// BOTD_HEME_GATE and BOTD_HEME_BIN are host executables outside it.
+// BOTD_HEME_PROFILE and BOTD_HEME_MODEL must match the Wire session.
+// BOTD_HEME_PORT selects unauthenticated IPv4 loopback Chat. One prompt,
+// one approved read at most. No resume, client environment or arguments.
 struct Lab { root: str, gate: str, binary: str, name: str, model: str, endpoint: str }
 
 fn loopback(port: str) -> str {
@@ -10,20 +14,38 @@ fn loopback(port: str) -> str {
     "http://127.0.0.1:$port/v1"
 }
 
+fn controlled_path(path: str) -> bool needs { std.os.Libc } {
+    if !path.starts_with("/") || path.ends_with("/") || path.contains("//") { return false }
+    let prefix = ""
+    for part in path.split("/") {
+        if part.is_empty() { continue }
+        if part == "." || part == ".." { return false }
+        prefix.push("/$part")
+        let .Ok(st) = try std.os.lstat(prefix) else { return false }
+        if std.sys.stat_uid(st) != 0 && std.os.current_euid() != .Some(std.sys.stat_uid(st)) { return false }
+        let mode = std.sys.stat_mode(st)
+        if prefix != path && (mode & 0o170000 != 0o040000 ||
+            (mode & 0o022 != 0 && mode & 0o1000 == 0)) { return false }
+    }
+    true
+}
+
 fn lab() -> Option<Lab> needs { std.sys.Env, std.os.Libc } fails { Invalid } {
-    let .Some(root) = std.sys.Env.var_non_empty("BOTD_HEME_ROOT") else { return .None }
+    let root = std.sys.Env.var_non_empty("BOTD_HEME_ROOT") ?? ""
     let gate = std.sys.Env.var_non_empty("BOTD_HEME_GATE") ?? ""
     let binary = std.sys.Env.var_non_empty("BOTD_HEME_BIN") ?? ""
     let name = std.sys.Env.var_non_empty("BOTD_HEME_PROFILE") ?? ""
     let model = std.sys.Env.var_non_empty("BOTD_HEME_MODEL") ?? ""
-    let endpoint = loopback(std.sys.Env.var_non_empty("BOTD_HEME_PORT") ?? "")
-    if !(std.os.target() is .Linux) || root == "/" || !root.starts_with("/") || name == "" ||
+    let port = std.sys.Env.var_non_empty("BOTD_HEME_PORT") ?? ""
+    if root == "" && gate == "" && binary == "" && name == "" && model == "" && port == "" { return .None }
+    let endpoint = loopback(port)
+    if !(std.os.target() is .Linux) || !controlled_path(root) || name == "" ||
         model == "" || endpoint == "" || gate == binary { fail Invalid {} }
     let .Ok(dir) = try std.os.lstat(root) else { fail Invalid {} }
     if std.sys.stat_mode(dir) & 0o170077 != 0o040000 || std.os.current_euid() != .Some(std.sys.stat_uid(dir)) { fail Invalid {} }
     for path in [gate.clone(), binary.clone()] {
         let .Ok(st) = try std.os.lstat(path) else { fail Invalid {} }
-        if !path.starts_with("/") || std.sys.stat_mode(st) & 0o170122 != 0o100100 ||
+        if !controlled_path(path) || path.starts_with("$root/") || std.sys.stat_mode(st) & 0o170122 != 0o100100 ||
             (std.sys.stat_uid(st) != 0 && std.os.current_euid() != .Some(std.sys.stat_uid(st))) { fail Invalid {} }
     }
     .Some(Lab { root, gate, binary, name, model, endpoint })

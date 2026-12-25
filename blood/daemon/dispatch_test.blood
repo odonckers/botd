@@ -15,3 +15,27 @@ test "synthetic provider only accepts a canonical loopback port" {
         assert loopback(bad) == ""
     }
 }
+
+test "only a plain text read session with exact host settings can run" {
+    let lab = Lab { root: "/project", gate: "/gate", binary: "/heme", name: "lab", model: "example", endpoint: loopback("8080") }
+    let snapshot = r#"{"stream":{"thread":{"profile":"lab","model":{"model":"example"},"permission_mode":"approval_required","origin":"session","archived":false,"tools":["read"],"project":"00000000-0000-4000-8000-000000000001","items":[{"turn":"t","content":{"user_message":{"text":"read"}}}]}}}"#
+    assert admission(lab, snapshot, "t")? != ""
+    assert admission(lab, snapshot, "other")? == ""
+    for bad in [snapshot.replace("lab", "unknown"), snapshot.replace("approval_required", "auto"),
+            snapshot.replace("example", "other"), snapshot.replace("\"read\"", "\"shell\""),
+            snapshot.replace("\"text\":", "\"attachments\":[],\"text\":"),
+            snapshot.replace("\"archived\":", "\"role\":{},\"archived\":"),
+            snapshot.replace("\"example\"", "\"example\",\"thinking\":\"high\"")] {
+        assert admission(lab, bad, "t")? == ""
+    }
+}
+
+test "outbox recovery cannot consume another turns effects" {
+    let snapshot = r#"{"stream":{"thread":{"requests":[{"turn":"a","id":"req"}]}}}"#
+    let answer = std.json.Cursor.new(r#"{"kind":"harness.answer","payload":{"request":"req"}}"#)
+    let interrupt = std.json.Cursor.new(r#"{"kind":"harness.interrupt","payload":{"turn":"b"}}"#)
+    assert belongs(answer, "a", snapshot)?
+    assert !belongs(answer, "b", snapshot)?
+    assert !belongs(interrupt, "a", snapshot)?
+    assert belongs(interrupt, "b", snapshot)?
+}
