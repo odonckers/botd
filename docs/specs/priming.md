@@ -366,7 +366,9 @@ A harness that sees the extension MUST ask for a priming itself before every mod
 
 After [discovery](./memory.md#first-connection), send [the request](#the-request) as JSON to `POST /v1/prime`. Follow the [operation matrix](./memory.md#operation-matrix) for grants and the turn record. A refusal or incomplete answer supplies no context. Never substitute a previous turn's answer.
 
-When `standing.unchanged` is true, use the exact cached text for this server, agent, channel and hash. If it is missing or fails the hash check, ask again without `standing_hash` and use the new decision. Keep the standing items with the text to resolve citations. Verify [the context hash](#hashes) over all three texts before using them.
+When `standing.unchanged` is true, reuse only the exact standing text cached for this server, agent, channel and hash. Verify [the context hash](#hashes) over all three texts before using them. A replacement pin can render identically with the same eight-digit ref and a different UUID. Never resolve current citations against cached items.
+
+If the cached text is missing or fails verification, or you need full item identity for citations or other uses, request a fresh prime without `standing_hash` before the model turn. Use that entire answer and its new `decision_id` for the turn. A later prime cannot establish which UUID an earlier decision used.
 
 ## Versions
 

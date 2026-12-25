@@ -94,7 +94,7 @@ Every error answer has this body:
 
 - After a disconnect, verify the new peer and repeat discovery. A repeated GET reads current state. A repeated prime creates a new decision. Use only the decision and refs from the answer used for the turn.
 - If a write times out, returns an incomplete response or fails with `500`, check state before retrying. Creation assigns a fresh ID each time. List or search before creating again and stop if the outcome is ambiguous. For edits, pins and deletes, read the target first. A missing record cannot tell you who deleted it.
-- Check `refused` even on a successful import. After an interrupted import, compare IDs and contents before resending files. Preserve paths for files without IDs. Resolve conflicts before retrying.
+- Check `refused` even on a successful [import](#post-v1import). After a lost response, compare each file with the target mind and its state before the attempt. Skip confirmed successes. Retry only files known to be unapplied and safe to write, preserving the original paths. **Stop if you cannot reconcile a file's identity or any intervening changes.** Resolve conflicts before retrying.
 - Correct bad input before retrying `400`. For `401` or `403`, stop and check the configured identity, policy and expiry. Never fall back to a weaker connection. For `501`, disable the unavailable operation or form.
 
 ## Capabilities
@@ -226,7 +226,9 @@ This minimal archive is valid **import** input. An export includes `id` and `rec
 
 Adds a folder of Markdown files to a mind, in the body form `export` answers with. Call: `import`. The query takes `mind`.
 
-A file whose `id` the mind already holds replaces that memory, so importing the same folder twice changes nothing after the first time. A file with no `id` gets one the server derives from its `path`, so a second import replaces it too. That id is never one the server gives a file already in the mind, so an import never replaces a file a person wrote there by hand. The server answers with what it did:
+A matching `id` replaces the existing memory. For a file without an `id`, the server derives one from its `path`, separate from IDs it assigns to files written by hand. Importing the same file again at that path targets the same memory. An identical repeat leaves an unchanged record intact, but replaying an old file can overwrite a later edit. Follow [retry and recovery](#retry-and-recovery) if the result is uncertain.
+
+The server answers with what it did:
 
 ```json
 {"imported": 12, "refused": [{"path": "notes/draft.md", "message": "The front matter is not TOML."}]}
