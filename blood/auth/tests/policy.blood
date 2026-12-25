@@ -1,0 +1,76 @@
+namespace auth
+
+fn clean_args(b: [u8]) -> bool { args_evidence(b) is .Clear }
+
+fn clean_environment(b: [u8], offset: u64) -> bool { environment(b, offset) is .Clear }
+
+test "environment needs a name and equals sign" {
+    assert(environment("", 0) is .Missing)
+    assert(environment("\0\0", 0) is .Missing)
+    assert(environment("bare\0=value\0", 0) is .Missing)
+    assert(environment("A=\0", 0) is .Clear)
+    assert(environment("A=1\0partial", 0) is .Truncated)
+}
+
+test "marker is a complete environment entry" {
+    assert(!clean_environment("A=2\0BOTD_AGENT=1\0", 0))
+    assert(clean_environment("OTHER=BOTD_AGENT=1\0BOTD_AGENT=10\0", 0))
+    assert(!clean_environment("BOTD_AGENT=1", 0))
+}
+
+test "Darwin arguments do not count as environment" {
+    assert(clean_args("\x01\0\0\0/exe\0\0\0\0BOTD_AGENT=1\0OTHER=1\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0BOTD_AGENT=1\0"))
+    assert(!clean_args("\x02\0\0\0/exe\0\0\0\0arg\0"))
+}
+
+test "Linux comm can contain closing parentheses" {
+    let value = linux_stat("42 (a ) b) S 7 8 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 987 0", 42)?
+    assert(value.parent == 7 && value.group == 8 && value.started == 987)
+}
+
+test "Darwin hides the environment of some processes" {
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0"))
+    assert(!clean_args("\0\0\0\0/exe\0\0\0\0arg\0BOTD_AGENT=1\0"))
+}
+
+test "dead and incomplete Linux identities fail closed" {
+    let zombie: Option<Identity> = try linux_stat("42 (a) Z 7 8 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 987 0", 42)
+    let short: Option<Identity> = try linux_stat("42 (a) S 7 8", 42)
+    assert(zombie is .None && short is .None)
+}
+
+test "ledger checks decoded keys, ids and complete records" {
+    let prefix = "{\"pid\":42,\"pgid\":42,\"start_time\":\"synthetic\",\"program\":\"fixture\",\"server\":\"00000000-0000-4000-8000-000000000001\""
+    let legacy = "${prefix}}"
+    assert(leader(legacy)? == 42)
+    assert(leader("${prefix},\"thread\":\"00000000-0000-4000-8000-000000000002\"}")? == 42)
+    for extra in [",\"p\\u0067id\":77}", ",\"thread\":false}", "}{}", ",\"pid\":0}"] {
+        let result: Option<i32> = try leader("${prefix}${extra}")
+        assert(result is .None)
+    }
+}
+
+test "Darwin padding alone cannot prove environment visibility" {
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0\0\0"))
+}
+
+test "Darwin empty argv zero cannot hide the first environment marker" {
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0\0BOTD_AGENT=1\0OTHER=1\0"))
+}
+
+test "Darwin requires a complete aligned path and visible environment" {
+    assert(!clean_args("\x01\0\0\0/exe\0\0arg\0OTHER=1\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0junk\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0arg\0=1\0"))
+    assert(!clean_args("\x01\0\0\0/exe\0\0\0\0seven77\0pfz=0x1234\0"))
+    assert(clean_args("\x02\0\0\0/sevens\0arg\0\0OTHER=1\0"))
+    assert(!clean_args("\x02\0\0\0/sevens\0arg\0\0OTHER=1\0BOTD_AGENT=1\0"))
+}
+
+test "Darwin missing and ambiguous evidence stay distinct from agent markers" {
+    assert(args_evidence("\x01\0\0\0/exe\0\0\0\0arg\0\0\0") is .Missing)
+    assert(args_evidence("\x01\0\0\0/exe\0\0\0\0\0BOTD_AGENT=1\0OTHER=1\0") is .Boundary)
+    assert(args_evidence("\x01\0\0\0/exe\0\0\0\0arg\0BOTD_AGENT=1\0") is .Marked)
+    assert(args_evidence("\x01\0\0\0/exe\0\0\0\0arg\0OTHER=1\0") is .Clear)
+}
