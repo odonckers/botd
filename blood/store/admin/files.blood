@@ -42,15 +42,19 @@ fn copy_attachment(source: str, dest: str, name: str) needs { std.sys.Fs } fails
     std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(path))?
 }
 
+fn hash_name(name: str) -> bool {
+    if name.len() != 64 { return false }
+    let .Ok(bytes) = try std.enc.hex_decode_vec(name) else { return false }
+    std.enc.hex_str(bytes.view_of()) == name
+}
+
 fn attachments(source: str, dest: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if !std.sys.Fs.exists(dest)? { std.sys.Fs.create_dir_mode(dest, 0o700)? }
     if !(std.sys.Fs.stat(dest)?.kind is .Dir) { fail Problem.Attachment }
     if !std.sys.Fs.exists(source)? { return }
     if !(std.sys.Fs.stat(source)?.kind is .Dir) { fail Problem.Attachment }
     for entry in std.sys.Fs.list(source)? {
-        if entry.name.len() != 64 { continue }
-        let .Ok(bytes) = try std.enc.hex_decode_vec(entry.name) else { continue }
-        if std.enc.hex_str(bytes.view_of()) != entry.name { continue }
+        if !hash_name(entry.name) { continue }
         if !(entry.kind is .File) { fail Problem.Attachment }
         copy_attachment(source, dest, entry.name)?
     }

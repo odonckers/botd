@@ -21,8 +21,10 @@ fn psql(sql: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoEr
 fn backup(directory: str, data: str) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let log = psql("SELECT value FROM public.meta WHERE key='log_id'
         AND (SELECT value FROM public.meta WHERE key='schema_version')='5'
-        AND (SELECT value FROM public.meta WHERE key='event_schema_version')='4'")?
+        AND (SELECT value FROM public.meta WHERE key='event_schema_version')='4'
+        AND (SELECT value FROM public.meta WHERE key='read_model_version') IN ('0','6')")?
     if (try std.Uuid.parse(log)).is_err() { fail Problem.Database }
+    let fingerprint = psql(inventory())?
     std.sys.Fs.create_dir_mode(directory, 0o700)?
     let file = "$directory/incomplete"
     let reserved = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .CreateNew, 0o600)?
@@ -34,11 +36,13 @@ fn backup(directory: str, data: str) needs { std.sys.Process, std.sys.Fs } fails
     std.sys.Fs.sync(dump, .Ordered)?
     attachments("$data/attachments", "$directory/attachments")?
     std.sys.Fs.rename(file, "$directory/database.dump")?
+    seal(directory, fingerprint)?
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(directory))?
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(directory) ?? "."))?
 }
 
 fn restore(archive: str, data: str, scripts: str) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let fingerprint = validate(archive)?
     // A private, newly created staging directory. The SQL contains all rows.
     tool("psql", ["-Xqw", "-v", "ON_ERROR_STOP=1", "-f", "$scripts/empty.sql"])?
     let work = "$data/.restore"
@@ -47,11 +51,11 @@ fn restore(archive: str, data: str, scripts: str) needs { std.sys.Process, std.s
     let file = "$work/restore.sql"
     defer { let _ = try std.sys.Fs.remove(file) }
     tool("pg_restore", ["--no-owner", "--no-acl", "--exit-on-error", "--file", file.clone(), "--", "$archive/database.dump"])?
-    if !std.sys.Fs.exists("$archive/attachments")? { fail Problem.Attachment }
     attachments("$archive/attachments", "$data/attachments")?
     // One backend and one transaction, including both guards and ACL repair.
     let _ = tool("psql", ["-Xqw", "-v", "ON_ERROR_STOP=1", "--single-transaction",
-        "-f", "$scripts/empty.sql", "-f", file.clone(), "-f", "$scripts/check.sql"])?
+        "-v", "expected=$fingerprint", "-f", "$scripts/empty.sql", "-f", file.clone(),
+        "-c", "CREATE TEMP TABLE restored_inventory AS ${inventory()}", "-f", "$scripts/check.sql"])?
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {

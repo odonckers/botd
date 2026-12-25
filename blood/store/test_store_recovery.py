@@ -162,9 +162,9 @@ def recovery(work, socket, rows):
                       text=True, capture_output=True)
         assert (proc.returncode == 0) == ok, (proc.returncode, proc.stderr)
 
-    def restore(db, name, archive, ok=False):
+    def restore(db, name, archive):
         (work / name).mkdir(mode=0o700)
-        admin(db, "restore", archive, work / name, ROOT / "admin", ok=ok)
+        admin(db, "restore", archive, work / name, ROOT / "admin", ok=False)
 
     # Simulate a dump that contains the activity login cache.
     sql("insert into meta values ('log_login_password','fixture')")
@@ -186,20 +186,109 @@ def recovery(work, socket, rows):
     restore("lab", "busy", dump)
     assert run(work / "writer", socket, "read") == rows
     run("createdb", "fresh")
-    run("createdb", "bad")
-    sql("create table unrelated(id int)", "bad")
+
+    def refused(label, archive, staged=False):
+        dest = work / ("dest-" + label)
+        restore("fresh", dest.name, archive)
+        assert sql("select count(*) from pg_class where relnamespace='public'::regnamespace", "fresh") == "0"
+        assert not (dest / ".restore").exists()
+        assert (dest / "attachments" / name).exists() == staged
+
+    def reseal(archive):
+        # Simulate an internally checksummed but inconsistent export.
+        manifest = archive / "manifest"
+        lines = manifest.read_bytes().splitlines(keepends=True)
+        lines[2] = hashlib.sha256((archive / "database.dump").read_bytes()).hexdigest().encode() + b"\n"
+        body = b"".join(lines[:-1])
+        manifest.write_bytes(body + hashlib.sha256(body).hexdigest().encode() + b"\n")
+
+    for label, lost in [("alllost", None), ("partial", 5), ("emptylost", 4), ("range", 1)]:
+        omit = "true" if lost is None else f"command_id = '{uuid.UUID(int=lost)}'"
+        damaged = work / label
+        shutil.copytree(dump, damaged)
+        run("createdb", label)
+        run("pg_dump", "-Fc", "--exclude-table-data=public.command_receipts", "-f", damaged / "database.dump", "lab")
+        run("pg_restore", "--exit-on-error", "--no-acl", "-d", label, damaged / "database.dump")
+        receipts = sql(f"COPY (SELECT * FROM command_receipts WHERE NOT ({omit})) TO STDOUT CSV")
+        if receipts:
+            sql_copy = "COPY command_receipts FROM STDIN CSV"
+            run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", label, "-c", sql_copy, input=receipts + "\n")
+        if label == "range":
+            sql(f"insert into command_receipts values ('{uuid.UUID(int=1)}','{PROJECT}',1700000000123,1,3,null)", label)
+        count = sql("select count(*) from command_receipts", label)
+        if lost is None:
+            assert count == "0" and sql("select count(*) from events", label) == "5"
+        else:
+            assert count == ("8" if label == "range" else "7")
+            run("pg_dump", "-Fc", "-f", damaged / "database.dump", label)
+        refused(label, damaged)
+        reseal(damaged)
+        refused(label + "-sealed", damaged, staged=True)
+
+    print("PASS zero receipts, missing rejection, missing empty success and inconsistent range refused")
+    truncated = work / "short"
+    shutil.copytree(dump, truncated)
+    with (truncated / "database.dump").open("r+b") as file:
+        file.truncate(1000)
+    refused("short", truncated)
+    reseal(truncated)
+    refused("short-sealed", truncated)
+    assert (dump / "manifest").stat().st_mode & 0o777 == 0o600
+    for item in ("manifest", "attachments/" + name):
+        damaged = work / ("missing-" + Path(item).name)
+        shutil.copytree(dump, damaged)
+        (damaged / item).unlink()
+        refused(damaged.name, damaged)
+    damaged = work / "invalid"
+    shutil.copytree(dump, damaged)
+    manifest = damaged / "manifest"
+    manifest.chmod(0o644)
+    refused("public", damaged)
+    manifest.chmod(0o600)
+    manifest.write_bytes(manifest.read_bytes()[:-2])
+    refused("truncated", damaged)
+    manifest.unlink()
+    manifest.symlink_to(dump / "manifest")
+    refused("symlink", damaged)
+    wrong_log = work / "wrong-log"
+    shutil.copytree(dump, wrong_log)
+    run("createdb", "-T", "lab", "otherlog")
+    sql("update meta set value=gen_random_uuid()::text where key='log_id'", "otherlog")
+    run("pg_dump", "-Fc", "-f", wrong_log / "database.dump", "otherlog")
+    reseal(wrong_log)
+    refused("wrong-log", wrong_log, staged=True)
+    sql("delete from meta where key='read_model_version'", "otherlog")
+    admin("otherlog", "backup", work / "missing-meta", data, ok=False)
+    extra = work / "extra"
+    shutil.copytree(dump, extra)
+    (extra / "attachments" / hashlib.sha256(b"extra").hexdigest()).write_bytes(b"extra")
+    refused("extra", extra)
+    print("PASS 1000-byte dump, missing or extra attachment, wrong identity and invalid metadata refused")
+    # An empty inventory is legitimate when the original store was empty.
+    run("createdb", "blank")
+    run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "blank", "-f", ROOT / "initialize.sql")
+    empty_data = work / "empty-data"
+    empty_data.mkdir(mode=0o700)
+    empty_dump = work / "empty-dump"
+    admin("blank", "backup", empty_dump, empty_data)
+    run("createdb", "blankcopy")
+    admin("blankcopy", "restore", empty_dump, empty_data, ROOT / "admin")
+    assert sql("select count(*) from command_receipts", "blankcopy") == "0"
+    print("PASS empty store and empty attachment inventory restored")
+
     bad = work / "bad.dump"
-    (bad / "attachments").mkdir(parents=True)
-    run("pg_dump", "-Fc", "-f", bad / "database.dump", "bad")
-    restore("fresh", "rollback", bad)
+    shutil.copytree(dump, bad)
     run("pg_dump", "-Fc", "--exclude-table=rm_items", "-f", bad / "database.dump", "lab")
-    restore("fresh", "incomplete", bad)
+    reseal(bad)
+    refused("incomplete", bad, staged=True)
     (dump / "attachments" / name).write_bytes(b"wrong")
     restore("fresh", "corrupt", dump)
     assert not (work / "corrupt/attachments" / name).exists()
     (dump / "attachments" / name).write_bytes(fixture)
     assert sql("select count(*) from pg_class where relnamespace='public'::regnamespace", "fresh") == "0"
-    restore("fresh", "restore", dump, ok=True)
+    # Retry with the verified attachment left by the rolled-back transaction.
+    (work / "dest-incomplete").rename(work / "restore")
+    admin("fresh", "restore", dump, work / "restore", ROOT / "admin")
     assert (work / "restore/attachments" / name).read_bytes() == fixture
     assert not (work / "restore/.restore/restore.sql").exists()
     print("PASS instance lock, private archive, SHA-256 attachment verification and corruption refusal")
@@ -210,6 +299,12 @@ def recovery(work, socket, rows):
     sql("alter database lab rename to original", "postgres")
     sql("alter database fresh rename to lab", "postgres")
     assert run(work / "writer", socket, "read") == rows
+    for n, expected in [(1, "1 2 true"), (4, "4 4 true"), (5, '0 0 true {"type":"already_exists"}')]:
+        assert run(work / "writer", socket, PROJECT, str(uuid.UUID(int=n)), "0" if n == 1 else "4", "",
+                   "effect:" + str(uuid.UUID(int=123)), TRUST) == expected
+    assert sql("select count(*) from pending_effects") == "0"
+    assert run(work / "writer", socket, "read") == rows
+    print("PASS restored duplicate commands preserve outcomes without events or effects")
     assert run(work / "writer", socket, PROJECT, str(uuid.UUID(int=7)), "4", "", "return",
                TRUST) == "6 7 false"
     assert sql("select max(sequence) from events", "original") == "5"
@@ -269,6 +364,15 @@ def old_rows(work, socket):
     run(work / "writer", socket, "rebuild")
     assert sql("select payload from events where schema_version=1") == payload
     assert sql(f"select profile from rm_threads where thread_id='{uuid.UUID(int=990)}'") == "claude"
+    # Schema 5 can contain historical rows without origin or written_at.
+    run("createdb", "history")
+    archive = work / "historical"
+    dest = work / "historical-data"
+    dest.mkdir(mode=0o700)
+    run(work / "admin", "backup", archive, work / "restore", env=dict(os.environ, PGDATABASE="lab"))
+    run(work / "admin", "restore", archive, dest, ROOT / "admin", env=dict(os.environ, PGDATABASE="history"))
+    assert sql("select payload from events where schema_version=1 and origin is null", "history") == payload
+    print("PASS historical event archive round trip")
     old = sql("select count(*) from rm_threads")
     sql(f"""insert into events(sequence,stream,version,command_id,recorded_at,schema_version,type,payload)
         select max(sequence)+1,'{stream}',3,'{uuid.UUID(int=992)}',2,4,'thread_renamed','{{}}' from events""")

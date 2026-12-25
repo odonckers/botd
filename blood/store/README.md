@@ -82,10 +82,19 @@ admin/.blood/store-admin backup "$NEW_BACKUP" "$SOURCE_DATA"
 admin/.blood/store-admin restore "$NEW_BACKUP" "$DEST_DATA" "$PWD/admin"
 ```
 
-The new backup directory must not exist. A complete backup contains
-`database.dump` and `attachments/`. Protect both as private data. Restore
-only trusted archives because PostgreSQL dumps can contain executable SQL.
-The command verifies attachment hashes and refuses a populated destination.
-It needs room for decoded SQL under the destination. Verified immutable files
-may remain after a database rollback. Preserve them for retry. Keep the source
-until the restored log ID, prefix, receipts and attachments have been checked.
+The backup directory must be new. Keep `database.dump`, `attachments/` and
+the private `manifest` together. Version 1 records a SHA-256 fingerprint of
+source metadata and table counts, the dump hash, sorted attachment hashes
+and a checksum. Trust the source and protect the directory from changes.
+Checksums cannot authenticate an archive. Dumps can execute SQL.
+
+Restore checks the manifest and files before decoding SQL. It verifies
+the inventory and command ranges inside the restore transaction. Allow
+temporary tables and room for decoded SQL. A rollback can leave verified
+attachments for retry. Keep the source until the restored log is checked.
+
+Schema 5 accepts event rows 1–4, including null origins, with event metadata
+4 and read model 6 or 0. Rebuild version 0 before writing. For archives
+without a manifest, use the original trusted restore tool in isolation,
+verify against the source and make a new backup. Missing empty or rejected
+commands cannot be reconstructed from events.
