@@ -179,6 +179,20 @@ def exercise(home, db):
             reply = peer.read()
             assert reply["code"] == code and "log_id" not in reply, reply
             peer.close()
+        for fields in [dict(target=dict(kind="shell"), after=0),
+                       dict(target=dict(kind="bogus")),
+                       dict(target=dict(kind="shell"), after=-1)]:
+            peer = Client(path)
+            peer.hello()
+            peer.request(70, "subscribe", subscription=1, **fields)
+            failed = peer.read()
+            assert (failed["type"], failed["id"], failed["code"]) == ("error", 70, "malformed"), failed
+            peer.request(71, "subscribe", subscription=1, target=dict(kind="shell"))
+            snapshot = peer.read()
+            assert snapshot["type"] == "snapshot" and snapshot["subscription"] == 1
+            assert snapshot["body"]["kind"] == "shell"
+            assert peer.result(71) == dict(kind="subscribed", resumed=False)
+            peer.close()
         stalled = Client(path)
         stalled.sock.sendall(b"\0\0")
         oversized = Client(path)
