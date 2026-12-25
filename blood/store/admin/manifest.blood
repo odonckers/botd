@@ -3,7 +3,26 @@ namespace store_admin
 // Bind an offline dump to its source, including commands with no events.
 // The digest keeps private meta values out of argv and the manifest.
 fn inventory() -> str {
-    r"SELECT encode(sha256(convert_to(jsonb_build_array(
+    // Keep rejection and payload as stored text. Hash fixed-width digests
+    // in blocks so no aggregate needs to hold the entire log.
+    r"WITH history(kind, pos, digest) AS (
+        SELECT 1, row_number() OVER (ORDER BY convert_to(command_id,'UTF8')),
+               sha256(convert_to(json_build_array(command_id, stream, recorded_at,
+                   first_sequence, end_sequence, rejection)::text,'UTF8'))
+        FROM public.command_receipts
+        UNION ALL
+        SELECT 2, sequence, sha256(convert_to(json_build_array(sequence, stream,
+                   version, command_id, recorded_at, schema_version, type, payload,
+                   origin)::text,'UTF8'))
+        FROM public.events
+    ), blocks AS (
+        SELECT kind, (pos-1)/4096 AS block_no,
+               sha256(string_agg(digest, ''::bytea ORDER BY pos)) AS digest
+        FROM history GROUP BY kind, (pos-1)/4096
+    )
+    SELECT encode(sha256(convert_to(jsonb_build_array(
+        (SELECT encode(sha256(string_agg(digest, ''::bytea ORDER BY kind, block_no)), 'hex')
+         FROM blocks),
         (SELECT jsonb_object_agg(key,value) FROM public.meta),
         (SELECT count(*) FROM public.events),
         (SELECT count(*) FROM public.command_receipts),
@@ -42,7 +61,7 @@ fn manifest(directory: str, fingerprint: str) -> str needs { std.sys.Fs } fails 
         names.push(entry.name.clone())
     }
     names.sort()
-    let body = "botd-store-v1\n$fingerprint\n$hash\n"
+    let body = "botd-store-v2\n$fingerprint\n$hash\n"
     for name in names { body.push("$name\n") }
     let checksum = std.enc.hex_32(std.crypto.sha256(body))
     body.push("$checksum\n")

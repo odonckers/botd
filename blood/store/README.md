@@ -83,18 +83,20 @@ admin/.blood/store-admin restore "$NEW_BACKUP" "$DEST_DATA" "$PWD/admin"
 ```
 
 The backup directory must be new. Keep `database.dump`, `attachments/` and
-the private `manifest` together. Version 1 records a SHA-256 fingerprint of
-source metadata and table counts, the dump hash, sorted attachment hashes
-and a checksum. Trust the source and protect the directory from changes.
-Checksums cannot authenticate an archive. Dumps can execute SQL.
+the private `manifest` together. Version 2 checks the dump SHA-256 and exact
+attachment inventory before decoding SQL. Inside the transaction, restore
+compares source metadata, table counts and a deterministic SHA-256 digest
+of every command receipt and event envelope. This includes stream ranges,
+rejection text and original payload text. Other tables have count checks
+only once the dump checksum changes.
 
-Restore checks the manifest and files before decoding SQL. It verifies
-the inventory and command ranges inside the restore transaction. Allow
-temporary tables and room for decoded SQL. A rollback can leave verified
-attachments for retry. Keep the source until the restored log is checked.
+Trust the source and protect the original manifest. Anyone who can rewrite
+the entire inventory can replace the checksums. Dumps can execute SQL.
+Allow temporary tables and room for decoded SQL and sorting. A rollback can
+leave verified attachments for retry. Keep the source until verification.
 
 Schema 5 accepts event rows 1–4, including null origins, with event metadata
-4 and read model 6 or 0. Rebuild version 0 before writing. For archives
-without a manifest, use the original trusted restore tool in isolation,
+4 and read model 6 or 0. Rebuild version 0 before writing. For version 1 or
+manifestless archives, use the original trusted restore tool in isolation,
 verify against the source and make a new backup. Missing empty or rejected
 commands cannot be reconstructed from events.

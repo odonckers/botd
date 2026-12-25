@@ -202,7 +202,15 @@ def recovery(work, socket, rows):
         body = b"".join(lines[:-1])
         manifest.write_bytes(body + hashlib.sha256(body).hexdigest().encode() + b"\n")
 
-    for label, lost in [("alllost", None), ("partial", 5), ("emptylost", 4), ("range", 1)]:
+    replacements = {
+        "changed": (5, PROJECT, "null,null", """'{"type":"not_created"}'"""),
+        "stream": (4, THREAD, "4,4", "null"),
+        "moved": (4, PROJECT, "2,2", "null"),
+        "range": (1, PROJECT, "1,3", "null"),
+    }
+    cases = {"alllost": None, "partial": 5, "emptylost": 4}
+    cases.update({label: row[0] for label, row in replacements.items()})
+    for label, lost in cases.items():
         omit = "true" if lost is None else f"command_id = '{uuid.UUID(int=lost)}'"
         damaged = work / label
         shutil.copytree(dump, damaged)
@@ -213,19 +221,52 @@ def recovery(work, socket, rows):
         if receipts:
             sql_copy = "COPY command_receipts FROM STDIN CSV"
             run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", label, "-c", sql_copy, input=receipts + "\n")
-        if label == "range":
-            sql(f"insert into command_receipts values ('{uuid.UUID(int=1)}','{PROJECT}',1700000000123,1,3,null)", label)
+        if label in replacements:
+            n, stream, bounds, rejection = replacements[label]
+            sql(f"""insert into command_receipts values
+                    ('{uuid.UUID(int=n)}','{stream}',1700000000123,{bounds},{rejection})""", label)
         count = sql("select count(*) from command_receipts", label)
         if lost is None:
             assert count == "0" and sql("select count(*) from events", label) == "5"
         else:
-            assert count == ("8" if label == "range" else "7")
+            assert count == ("8" if label in replacements else "7")
             run("pg_dump", "-Fc", "-f", damaged / "database.dump", label)
         refused(label, damaged)
         reseal(damaged)
         refused(label + "-sealed", damaged, staged=True)
 
     print("PASS zero receipts, missing rejection, missing empty success and inconsistent range refused")
+    print("PASS resealed equal-count changes to rejection, stream and empty range refused")
+    # Same inventory, different physical receipt order and dump checksum.
+    reordered = work / "reordered"
+    shutil.copytree(dump, reordered)
+    receipts = sql("COPY (SELECT * FROM command_receipts ORDER BY command_id DESC) TO STDOUT CSV")
+    run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "alllost",
+        "-c", "COPY command_receipts FROM STDIN CSV", input=receipts + "\n")
+    run("pg_dump", "-Fc", "-f", reordered / "database.dump", "alllost")
+    reseal(reordered)
+    run("createdb", "reordered")
+    dest = work / "dest-reordered"
+    dest.mkdir(mode=0o700)
+    admin("reordered", "restore", reordered, dest, ROOT / "admin")
+    assert sql("COPY (SELECT * FROM command_receipts ORDER BY command_id DESC) TO STDOUT CSV", "reordered") == receipts
+    print("PASS resealed identical receipts in reverse order restored")
+
+    # Even whitespace is significant in the stored event text.
+    altered = work / "payload"
+    shutil.copytree(dump, altered)
+    run("createdb", "payload")
+    run("pg_dump", "-Fc", "--exclude-table-data=public.events", "-f", altered / "database.dump", "lab")
+    run("pg_restore", "--exit-on-error", "--no-acl", "-d", "payload", altered / "database.dump")
+    events = sql("""COPY (SELECT sequence,stream,version,command_id,recorded_at,schema_version,
+                    type,payload || ' ',written_at,origin FROM events) TO STDOUT CSV""")
+    run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-d", "payload",
+        "-c", "COPY events FROM STDIN CSV", input=events + "\n")
+    run("pg_dump", "-Fc", "-f", altered / "database.dump", "payload")
+    reseal(altered)
+    refused("payload", altered, staged=True)
+    print("PASS resealed event payload text change refused")
+
     truncated = work / "short"
     shutil.copytree(dump, truncated)
     with (truncated / "database.dump").open("r+b") as file:
@@ -372,7 +413,9 @@ def old_rows(work, socket):
     run(work / "admin", "backup", archive, work / "restore", env=dict(os.environ, PGDATABASE="lab"))
     run(work / "admin", "restore", archive, dest, ROOT / "admin", env=dict(os.environ, PGDATABASE="history"))
     assert sql("select payload from events where schema_version=1 and origin is null", "history") == payload
-    print("PASS historical event archive round trip")
+    assert sql("select row_to_json(r) from command_receipts r order by command_id", "history") == sql(
+        "select row_to_json(r) from command_receipts r order by command_id")
+    print("PASS historical event archive round trip with intact payload and receipts")
     old = sql("select count(*) from rm_threads")
     sql(f"""insert into events(sequence,stream,version,command_id,recorded_at,schema_version,type,payload)
         select max(sequence)+1,'{stream}',3,'{uuid.UUID(int=992)}',2,4,'thread_renamed','{{}}' from events""")
