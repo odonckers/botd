@@ -88,7 +88,7 @@ botd sessions --inspect "$session"
 botui attach --session "$session"
 ```
 
-Check for `goose` under `recorded.profile` and read the reply in [botui](./clients.md#botui). With `default`, Goose chooses the model. Check Goose’s logs for that turn to confirm which model answered. Session inspection shows the requested selection only.
+Check for `goose` under `recorded.profile` and read the reply in [botui](./clients.md#botui). With `default`, Goose chooses the model. `recorded.model` shows what you requested. Check Goose’s logs for that turn to confirm which model answered.
 
 Task workers need an agent that accepts an HTTP MCP server.
 

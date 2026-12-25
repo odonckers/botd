@@ -58,4 +58,4 @@ If you ask another agent to check the files, remember that an agent in your shel
 
 ## Talk to chief
 
-Open [botui](./clients.md#botui) with `botui attach chief`. Ask “What can you help me with?” Wait for chief’s reply, then [give chief a task](./working-with-bots.md).
+Open [botui](./clients.md#botui) with `botui attach chief`. Press **i** and wait for **INSERT**. Type “What can you help me with?” and press **Enter**. Wait for chief’s reply, then [give chief a task](./working-with-bots.md).

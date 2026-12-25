@@ -35,7 +35,7 @@ botd decide
 
 Use the choices shown for each request. A question may need a written reply. If you see `no decisions are waiting`, check the task again. An empty queue alone tells you nothing about the outcome.
 
-A memory warning needs no reply. Run `botd status` on the server first. Under **memory**, `answers  no` means botd couldn’t connect. Check the [memory installation](./install.md#install-the-memory-server) and the socket or address shown.
+A memory warning marked `needs attention` can stay in the queue after you answer. It takes no reply. Run `botd status` on the server first. Under **memory**, `answers  no` means botd couldn’t connect. Check the [memory installation](./install.md#install-the-memory-server) and the socket or address shown.
 
 **Only use [`botd memory check`](./commands.md#botd-memory-check) with a disposable store.** This conformance test writes data to the store.
 
