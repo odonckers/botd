@@ -26,9 +26,9 @@ fn exchange(mut link: botlib.local.Link, request: std.bytes.Bytes, id: u64) -> s
                 continue
             }
             if botlib.field(f.value, "id").as_u64() != .Some(id) { fail Invalid {} }
-            if f.kind == "error" && id == 3 && botlib.text(f.value, "code") == "unknown_method" { return .Null }
+            // Optional reads keep their own correlated error, never its diagnostic in the report.
+            if id > 1 && (f.kind == "response" || f.kind == "error") { return f.value.clone() }
             if f.kind != "response" { fail Invalid {} }
-            if id != 1 { return body }
             if botlib.text(body, "kind") != "subscribed" || !botlib.field(snapshot, "threads").is_array() { fail Invalid {} }
             return snapshot
         }
@@ -57,6 +57,94 @@ fn plain(value: str) -> str {
     out.to_str_range(0, out.len()) ?? ""
 }
 
+// Only Wire error codes are shareable. An unknown string could be a diagnostic.
+fn reason(code: str) -> str {
+    let codes = ["version_mismatch", "hello_required", "not_ready", "forbidden", "malformed",
+        "unavailable", "command_id_taken", "reserved_command_id", "thread_stopped",
+        "subscription_exists", "unknown_subscription", "internal", "unknown_method", "too_large",
+        "unsupported", "memory_unavailable", "invalid_query", "not_read_only", "timed_out",
+        "no_such_bot", "no_default_bot", "project_not_found", "no_such_task", "log_unavailable",
+        "invalid_config", "config_conflict", "unauthenticated", "invalid_code", "not_listening", "no_such_device"]
+    for known in codes { if code == known { return code.clone() } }
+    "unknown"
+}
+
+fn describe(reply: std.json.Value, name: str) -> str {
+    if botlib.text(reply, "type") == "error" {
+        let code = reason(botlib.text(reply, "code"))
+        return "{\"unavailable\":\"describe_server failed: $code\"}"
+    }
+    let server = botlib.field(reply, "body")
+    let profiles = botlib.field(server, "profiles")
+    let invalid = r#"{"unavailable":"describe_server failed: internal"}"#
+    if botlib.text(server, "kind") != "server" || !profiles.is_array() || name.is_empty() { return invalid }
+    for i in 0..profiles.len() {
+        let profile = profiles.at(i) ?? .Null
+        if botlib.text(profile, "profile") == name {
+            let caps = botlib.field(profile, "capabilities")
+            if !caps.is_object() { return invalid }
+            return "{\"advertised\":${std.json.encode(caps)}}"
+        }
+    }
+    r#"{"unavailable":"the session profile is no longer registered"}"#
+}
+
+fn canonical_id(id: str) -> bool {
+    try { std.Uuid.parse(id)?.text() == id } catch { _ => false }
+}
+
+fn tool(kind: str) -> bool {
+    kind == "read" || kind == "edit" || kind == "shell" || kind == "web"
+}
+
+// Wire observations carry only closed sets of evidence, never arbitrary diagnostics.
+fn evidence(value: std.json.Value) -> bool {
+    if !value.is_object() || value.len() != 3 { return false }
+    for key in ["offered", "enforcement", "provider"] {
+        let field = botlib.field(value, key)
+        if !field.is_object() || field.len() != 1 { return false }
+        let gap = botlib.text(field, "Err")
+        if gap == "unsupported" || gap == "unobserved" || gap == "handshake_failed" { continue }
+        let items = botlib.field(field, "Ok")
+        if !items.is_array() { return false }
+        for i in 0..items.len() {
+            let item = items.at(i) ?? .Null
+            if key == "enforcement" {
+                if !item.is_array() || item.len() != 2 { return false }
+                let kind = item.at(0) ?? .Null
+                let decision = item.at(1) ?? .Null
+                let action = decision.as_str() ?? ""
+                if !tool(kind.as_str() ?? "") || (action != "asked" && action != "allowed" && action != "refused") { return false }
+            } else {
+                let name = item.as_str() ?? ""
+                if key == "offered" {
+                    if !tool(name) { return false }
+                } else if name != "tool_call" && name != "streaming" && name != "usage" { return false }
+            }
+        }
+    }
+    true
+}
+
+fn negotiation(reply: std.json.Value, id: str, current: bool) -> str {
+    let missing = r#"{"unavailable":"no current negotiation evidence"}"#
+    let failed = r#"{"unavailable":"negotiation read failed"}"#
+    if botlib.text(reply, "type") == "error" {
+        return if botlib.text(reply, "code") == "unknown_method" { missing } else { failed }
+    }
+    let body = botlib.field(reply, "body")
+    if botlib.text(body, "kind") != "turn_observation" || botlib.text(body, "thread") != id { return failed }
+    let result = botlib.field(body, "result")
+    let status = botlib.text(result, "status")
+    if status == "unavailable" || !current { return missing }
+    let turn = botlib.text(result, "turn")
+    let observation = botlib.field(result, "observation")
+    if status != "observed" || !canonical_id(turn) || !evidence(observation) { return failed }
+    return "{\"turn\":\"$turn\",\"observation\":${std.json.encode(observation)}}"
+}
+
+// sessions --inspect <id-prefix> requires an operator shell. Adapter and turn
+// reads are independent. A mismatched request ID invalidates the exchange.
 fn sessions(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock } {
     let json = args.contains("--json")
     let archived = args.contains("--archived")
@@ -84,7 +172,7 @@ fn sessions(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdi
             let row = threads.at(i) ?? .Null
             let id = botlib.text(row, "id")
             if !botlib.field(row, "bot").is_null() { continue }
-            if std.Uuid.parse(id)?.text() != id { fail Invalid {} }
+            if !canonical_id(id) { fail Invalid {} }
             if inspect {
                 if !id.starts_with(args[2]) { continue }
             } else {
@@ -101,35 +189,24 @@ fn sessions(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdi
             let row = rows[0]
             let id = botlib.text(row, "id")
             let server = exchange(mut link, botlib.frame(r#"{"type":"request","id":2,"body":{"method":"describe_server"}}"#), 2)?
-            let profiles = botlib.field(server, "profiles")
-            let adapter = r#"{"unavailable":"the session profile is no longer registered"}"#
-            for i in 0..profiles.len() {
-                let profile = profiles.at(i) ?? .Null
-                if botlib.text(profile, "profile") == botlib.text(row, "profile") {
-                    let caps = std.json.encode(botlib.field(profile, "capabilities"))
-                    adapter = "{\"advertised\":$caps}"
-                }
-            }
+            let adapter = describe(server, botlib.text(row, "profile"))
             let info = exchange(mut link, botlib.frame("{\"type\":\"request\",\"id\":3,\"body\":{\"method\":\"inspect_turn\",\"thread\":\"$id\"}}"), 3)?
-            let effective = if info.is_null() { r#"{"unavailable":"negotiation read failed"}"# } else { r#"{"unavailable":"no current negotiation evidence"}"# }
             let decisions = botlib.field(shell, "decisions")
-            let result = botlib.field(info, "result")
+            let body = botlib.field(info, "body")
+            let result = botlib.field(body, "result")
             let turn = botlib.text(result, "turn")
-            let current = botlib.text(info, "thread") == id && botlib.text(result, "status") == "observed"
+            let current = decisions.is_array()
             let requests: Vec<str> = []
             for i in 0..decisions.len() {
                 let decision = decisions.at(i) ?? .Null
                 if botlib.text(decision, "thread") != id { continue }
                 if botlib.text(decision, "turn") != turn { current = false }
                 if botlib.text(botlib.field(decision, "details"), "kind") == "approval" {
-                    requests.push(botlib.text(decision, "request"))
+                    let request = botlib.text(decision, "request")
+                    if canonical_id(request) { requests.push(request) }
                 }
             }
-            if current && !turn.is_empty() {
-                let observation = std.json.encode(botlib.field(result, "observation"))
-                let key = std.json.encode(turn)
-                effective = "{\"turn\":$key,\"observation\":$observation}"
-            }
+            let effective = negotiation(info, id, current)
             let fields = "\"id\":\"$id\""
             for key in ["profile", "model", "permission_mode", "tools"] {
                 let value = std.json.encode(botlib.field(row, key))
