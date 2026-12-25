@@ -472,7 +472,7 @@ impl Printer {
 
 #[derive(Args)]
 pub struct Sessions {
-    /// Print session settings and advertised adapter capabilities as JSON.
+    /// Print settings, adapter claims, active turn observations and approval controls as JSON.
     #[arg(long, value_name = "ID", value_parser = clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all = ["asks", "project", "grep", "archived"])]
     inspect: Option<String>,
     /// Only sessions `botd ask` started.

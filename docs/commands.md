@@ -95,7 +95,7 @@ Omitting `--model` uses the project's defaults. Selecting a different profile or
 
 ```sh
 botd sessions                 # newest first, asks included
-botd sessions --inspect <id>  # recorded settings and adapter declarations as JSON
+botd sessions --inspect <id>  # settings, adapter claims and current observations as JSON
 botd sessions --asks          # only asks
 botd sessions --grep rebase   # only sessions where it was said
 ```
@@ -115,9 +115,19 @@ Use `--inspect` with a session id or unique prefix, including an archived sessio
 - `recorded` shows the session's profile, selected model, permission mode and tool categories from the shell snapshot. A preset can request tools the harness does not enforce.
 - `adapter.advertised` comes from the current profile in `describe_server`. For example, `compact` describes an adapter method. There is no `botd compact` command. If the profile disappeared or the request failed, read `adapter.unavailable`.
 - `client.answer_approval` lists pending harness approval ids for this session and the operator command to answer them. Run `botd decide` to see the choices before answering. A read-only role or an empty queue gives an explanation instead. Questions with multiple answers and decisions raised by agents have their own formats in [the decision queue](#botd-decide).
-- `effective.unavailable` explains why the client cannot confirm live provider features, tools or policy. Inspection does not start a turn or probe the provider.
+- `effective.turn` identifies the active turn. Its [observation](./specs/wire/frames.md#turn-observations) separates built-in tools offered, decisions seen and provider features witnessed. A field with `Ok` contains the observed set. A field with `Err` explains what is missing. An empty offered set means no built-ins were offered.
 
-The native botd harness uses your provider. ACP profiles can derive declarations from an agent probe. Neither route guarantees the selected model will accept a particular tool. The pi and Claude Code fallbacks depend on their own executables and sign-in. This build skips configured Codex profiles and gives the reason when the daemon starts. Use `botd status` to check registered local profiles and session counts.
+For example, `["edit","asked"]` means the harness asked about an edit. Check the request with `botd decide` before choosing an option. Inspection reads the pending queue and the turn separately. You can see `asked` before a request appears or after someone answers it. Refresh the inspection and use only a pending request for that session. An operator can use `botd decide <request> <answer>` with an option from that request. An `allowed` decision tells you that the call passed the approval check. Check its result separately to see whether the file changed.
+
+| Route | What a live inspection can confirm |
+| --- | --- |
+| botd | Built-in tool kinds after filtering, approval and refusal decisions, and observed provider features such as usage. |
+| ACP | An agent asking for a recognized file or command approval. Its startup declarations and the option sent back do not prove what the agent executed. |
+| pi | This adapter provides no turn observation. Its launch flags describe requested tools. |
+| Claude Code | A recognized file or command approval from the CLI. A signed-out session may fail before any turn starts. |
+| Codex | This build skips configured Codex profiles and gives the reason at daemon startup. |
+
+Read `effective.unavailable` for an idle or unobserved session, a failed read or an older daemon. Inspection starts no turn and probes no provider. Discard the result when the turn ends or the connection closes. Use `botd status` to check registered local profiles and session counts.
 
 **From a bot's agent.** Only a bot whose `sessions` is `manage` may run it, and it lists the newest 100 plain sessions that are not archived, with `--json` only. The options above that filter are for you. It prints each session's id whole, which `botd session` takes.
 
