@@ -39,7 +39,10 @@ access. This is stricter than skipping malformed entries.
 The peer must belong to the effective account. Inspect up to 64 processes,
 stopping before PID 1. Deny the daemon and its descendants, inaccessible
 or foreign ancestors, exact BOTD_AGENT=1 environment entries, and changes
-in process start time, parent or group during the check. Linux uses procfs.
+in process start time, parent or group during the check. On Linux each
+inspected process
+must have at least one NUL-terminated `NAME=value` entry in
+`/proc/<pid>/environ`. The name must be nonempty. The value may be empty.
 On 64-bit macOS the executable path ends at an eight-byte boundary
 relative to the byte after argc. Count exactly argc strings from there.
 Reject an empty first argument, missing NAME=value evidence, padding alone
@@ -67,7 +70,10 @@ blood --version
 ./qualify.sh
 ```
 
-Expect ten tests each on VM and native and 25 passing socket checks.
+Expect 11 tests each on VM and native and 25 shared socket checks.
+Linux also verifies that peers with empty environments or parents with
+empty environments are classified
+as observers and denied access.
 On macOS seven additional checks launch the probe with controlled argv
 and environment vectors. They read KERN_PROCARGS2 for each owned child
 and verify the requested layout before checking the authorization result. The

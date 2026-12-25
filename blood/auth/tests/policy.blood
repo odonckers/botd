@@ -4,6 +4,14 @@ fn clean_args(b: [u8]) -> bool { args_evidence(b) is .Clear }
 
 fn clean_environment(b: [u8], offset: u64) -> bool { environment(b, offset) is .Clear }
 
+test "environment needs a name and equals sign" {
+    assert(environment("", 0) is .Missing)
+    assert(environment("\0\0", 0) is .Missing)
+    assert(environment("bare\0=value\0", 0) is .Missing)
+    assert(environment("A=\0", 0) is .Clear)
+    assert(environment("A=1\0partial", 0) is .Truncated)
+}
+
 test "marker is a complete environment entry" {
     assert(!clean_environment("A=2\0BOTD_AGENT=1\0", 0))
     assert(clean_environment("OTHER=BOTD_AGENT=1\0BOTD_AGENT=10\0", 0))

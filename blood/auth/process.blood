@@ -41,14 +41,19 @@ fn identity(pid: i32, owner: u32) -> Identity needs { Darwin, std.sys.Fs, std.os
 enum Evidence { Clear, Marked, Boundary, Missing, Truncated, Argmax, Unreadable }
 
 fn environment(b: [u8], offset: u64) -> Evidence {
+    let visible = false
     let at = offset
     while at < b.len() {
         let end = std.bytes.find_byte(b, at, b.len(), 0)
         if end == b.len() { return .Truncated }
         if std.bytes.eq(b[at..end], "BOTD_AGENT=1") { return .Marked }
+        if !visible {
+            let eq = std.bytes.find_byte(b, at, end, '=')
+            visible = eq > at && eq < end
+        }
         at = end + 1
     }
-    .Clear
+    if visible { .Clear } else { .Missing }
 }
 
 // XNU exec_extract_strings aligns the path (including its terminator)

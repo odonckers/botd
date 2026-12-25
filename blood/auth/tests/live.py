@@ -11,6 +11,8 @@ import tempfile
 import time
 
 SCRIPT = str(Path(__file__).resolve())
+EMPTY = {"empty-peer": b"observer peer-missing-environment",
+         "empty-parent": b"observer parent-missing-environment"}
 SERVER = "00000000-0000-4000-8000-000000000001"
 
 
@@ -25,8 +27,8 @@ def peer(mode):
         else:
             os._exit(2)
         os.setsid()
-        if mode in ("ancestor", "clean-parent", "shared-group"):
-            env = {"HOME": os.environ["HOME"], "OTHER": "BOTD_AGENT=1"}
+        if mode in ("empty-parent", "ancestor", "clean-parent", "shared-group"):
+            env = {"HOME": os.getcwd(), "OTHER": "BOTD_AGENT=1"}
             rc = subprocess.call([sys.executable, SCRIPT, "leaf"], env=env,
                                  start_new_session=mode != "shared-group", timeout=30)
             os._exit(rc)
@@ -106,9 +108,14 @@ def controls(probe):
         listener.bind(str(Path(tmp) / "peer"))
         listener.listen()
         listener.settimeout(5)
-        for mode in ("marked", "ancestor", "clean-parent", "shared-group", "operator"):
+        modes = ["marked", "ancestor", "clean-parent", "shared-group", "operator"]
+        if sys.platform == "linux":
+            modes.extend(EMPTY)
+        for mode in modes:
             marked = mode in ("marked", "ancestor")
             child = dict(env, OTHER="text BOTD_AGENT=1", BOTD_AGENT="1" if marked else "10")
+            if mode in EMPTY:
+                child = {}
             subprocess.run([sys.executable, SCRIPT, mode], cwd=root, env=child, check=True)
             with listener.accept()[0] as conn:
                 conn.settimeout(5)
@@ -119,7 +126,12 @@ def controls(probe):
                 with subprocess.Popen([probe, str(pid), str(uid)], env=env,
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
                     try:
-                        check(proc, mode, not marked)
+                        check(proc, mode, not marked and mode not in EMPTY)
+                        if mode in EMPTY:
+                            result = subprocess.run([probe, str(pid), str(uid)], env=env, input=b"e",
+                                                    capture_output=True, timeout=5, check=True)
+                            if result.stdout != EMPTY[mode]:
+                                raise AssertionError(mode + " diagnostic")
                         if mode in ("clean-parent", "shared-group"):
                             if parent <= 1 or (group == parent) != (mode == "shared-group"):
                                 raise AssertionError("test process group")
@@ -159,7 +171,7 @@ def controls(probe):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] in ("marked", "ancestor", "operator", "clean-parent", "shared-group", "leaf"):
+    if sys.argv[1] in EMPTY or sys.argv[1] in ("marked", "ancestor", "operator", "clean-parent", "shared-group", "leaf"):
         peer(sys.argv[1])
     else:
         controls(str(Path(sys.argv[1]).resolve()))
