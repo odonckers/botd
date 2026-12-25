@@ -46,17 +46,17 @@ Choose a [client library](https://botd.sh/libraries) or [implement Wire](https:/
 
 | Layer | Component | Repository | Responsibility | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| Daemon and CLI | botd | <a id="botd"></a>[botd](https://github.com/odonckers/botd) | Schedules work and records decisions | Wire, harnesses and memory | Rust release, Blood replay preview |
-| Memory SDK | memlib | <a id="memlib"></a>[memlib](https://github.com/odonckers/memlib) | Calls memd | Memory and Priming | Blood source preview |
-| Memory service | memd | <a id="memd"></a>[memd](https://github.com/odonckers/memd) | Stores Markdown, indexes and controls access | Memory and Priming | Blood subset, Rust `botd-mem` |
-| Harness | Heme | <a id="bitloop"></a><a id="heme"></a>[heme](https://github.com/odonckers/heme) | Runs a supervised turn | OpenCode | [Experimental Blood port](https://github.com/odonckers/heme/pull/9) |
+| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Schedules work and records decisions | Wire, harnesses and memory | Rust release, Blood replay preview |
+| Memory SDK | memlib | [memlib](https://github.com/odonckers/memlib) | Calls memd | Memory and Priming | Blood source preview |
+| Memory service | memd | [memd](https://github.com/odonckers/memd) | Stores Markdown, indexes and controls access | Memory and Priming | Blood subset, Rust `botd-mem` |
+| Harness | Heme | [heme](https://github.com/odonckers/heme) | Runs a supervised turn | OpenCode | [Experimental Blood port](https://github.com/odonckers/heme/pull/9) |
 | Upstream tracking | OpenCode | [opencode](https://github.com/odonckers/opencode) | Tracks the harness source | [OpenCode upstream](https://github.com/anomalyco/opencode) | Fork |
-| Client libraries | botlib | <a id="botlib"></a>[botlib](https://github.com/odonckers/botlib) | Wire SDK and separate shared client | Wire v1 | Blood source preview |
-| Terminal | Pulse | <a id="botui"></a><a id="pulse"></a>[pulse](https://github.com/odonckers/pulse) | Shows tasks and sends replies | botlib | Blood source preview, Rust `botui` fallback |
-| Desktop and iOS | Oxi | <a id="botline"></a><a id="oxi"></a>[oxi](https://github.com/odonckers/oxi) | Connects paired devices | Wire | Rune and iOS today, native Blood apps planned |
-| Raycast | Raybot | <a id="raybot"></a>[raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests | Local Wire | Source |
-| Documentation | Manual | <a id="botbook"></a><a id="manual"></a>[botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the manual | Blume | Live |
-| Distribution | Homebrew tap | <a id="distribution"></a>[homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the release | Published binaries | `botd` formula |
+| Client libraries | botlib | [botlib](https://github.com/odonckers/botlib) | Wire SDK and separate shared client | Wire v1 | Blood source preview |
+| Terminal | Pulse | [pulse](https://github.com/odonckers/pulse) | Shows tasks and sends replies | botlib | Blood source preview, Rust `botui` fallback |
+| Desktop and iOS | Oxi | [oxi](https://github.com/odonckers/oxi) | Connects paired devices | Wire | Rune and iOS today, native Blood apps planned |
+| Raycast | Raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests | Local Wire | Source |
+| Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the manual | Blume | Live |
+| Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the release | Published binaries | `botd` formula |
 
 ## Support
 

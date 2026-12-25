@@ -19,8 +19,8 @@ In `work/vendor/model`, `work` selects a [profile](./configuration.md#profilespr
 | approval | A decision that authorizes or refuses a particular action. |
 | bot | A named agent with a standing conversation. It can own tasks and use memory. |
 | bot file | The [TOML declaration](./configuration.md#bot-files) for one bot. |
-| botd-mem | The [separately installed memory server](./install.md#install-the-memory-server) for a source build. |
 | botd harness | The [built-in harness](./harnesses.md#the-botd-harness) that calls a model provider directly. |
+| botd-mem | The [separately installed memory server](./install.md#install-the-memory-server) for a source build. |
 | botlib | A [collection of client libraries](./libraries.md) that speak Wire. |
 | botmemd | The memory server included in the [bundled release](./upgrading.md#what-changed). |
 | botui | A [terminal client](./clients.md#botui) installed separately from the combined CLI. |
@@ -53,16 +53,14 @@ In `work/vendor/model`, `work` selects a [profile](./configuration.md#profilespr
 | Wire | The [open protocol](./specs/wire/index.md) clients use to exchange requests, replies and events with botd. |
 | worker thread | A conversation that a bot starts to handle part of a task. |
 
-<a id="retired-words"></a>
-
-## Older configuration terms
+## Retired words
 
 Check [profiles and providers](./configuration.md#profilesprofile) before adapting an example. A provider describes how to reach a model service. A profile selects a harness.
 
 | Older term | Current term |
 | --- | --- |
 | provider instance | profile |
-| Harness settings under `[providers.<instance>]` | `[profiles.<profile>]` |
+| `[providers.<instance>]` | `[profiles.<profile>]` for harness settings |
 | `driver` | `harness` |
 | API driver | botd harness |
 | `harness = "bitloop"` | `harness = "botd"` |

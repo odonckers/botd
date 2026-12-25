@@ -8,7 +8,7 @@ cargo run --locked -p botd -- --help
 
 Look for `serve` and `bridge`. This prints help without starting a server. If compilation fails, check the [pinned toolchain](./rust-toolchain.toml) and native build tools.
 
-Use the [repository map](./README.md#repositories) to choose where a change belongs. Keep its table identical in [architecture](./docs/architecture.md#repositories). Changes to the map need maintainer approval. For observable protocol changes, update the [specification](https://botd.sh/specs) first.
+Use the [repository map](./README.md#repositories) to choose where a change belongs. Keep component names, order, links and responsibilities identical in the [manual map](./docs/architecture.md#repositories). Run `cargo test --locked -p botd --test glossary` to check both maps and the glossary. Changes to the map need maintainer approval. For observable protocol changes, update the [specification](https://botd.sh/specs) first.
 
 ## Commit messages
 
