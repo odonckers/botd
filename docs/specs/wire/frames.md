@@ -348,6 +348,7 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 | `project_not_found` | `submit_task` named a project the server does not know, or a path that is not a directory on the server's machine, or `start_session` named a folder that does not exist. |
 | `no_such_task` | `read_task` named a task the server does not have. |
 | `invalid_config` | `configure`, as a request or as an agent command, named a file or key that does not exist, a value that does not fit the key, a text over its limit, or a file that changed while the change was made, whoever asked. Nothing was written. |
+| `config_conflict` | The form is out of date. Read it again before saving. |
 | `invalid_query` | An activity filter or statement is not valid. The message says which and where. |
 | `not_read_only` | The SQL tried to write or to change its role. Nothing ran. |
 | `timed_out` | The query ran past its statement timeout and was cancelled. |

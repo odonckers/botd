@@ -15,7 +15,7 @@ Run `botd status`. Under `botd`, check that the daemon is running and copy its s
 
 ## 2. Read and write frames
 
-Save this as `directory.py`. The reader checks the [length prefix](../specs/wire/framing.md#frames) before reading the payload.
+Save this as `directory.py`. The reader checks the [length prefix](../specs/wire/framing.md#frames) before decoding the payload as UTF-8 JSON.
 
 ### The script
 
@@ -51,6 +51,10 @@ def send(conn, frame):
     conn.sendall(len(data).to_bytes(4, "big") + data)
 
 
+def reject_constant(value):
+    raise ValueError(value)
+
+
 def receive(stream):
     header = stream.read(4)
     size = int.from_bytes(header, "big")
@@ -59,10 +63,17 @@ def receive(stream):
     data = stream.read(size)
     if len(data) != size:
         sys.exit("Incomplete frame")
-    frame = json.loads(data)
+    try:
+        frame = json.loads(data.decode("utf-8"), parse_constant=reject_constant)
+    except (ValueError, RecursionError):
+        sys.exit("Invalid frame")
     if not isinstance(frame, dict) or not isinstance(frame.get("type"), str):
         sys.exit("Invalid frame")
     if frame["type"] == "error":
+        if not (isinstance(frame.get("code"), str)
+                and isinstance(frame.get("message"), str)
+                and (frame.get("id") is None or uint(frame["id"]))):
+            sys.exit("Invalid frame")
         sys.exit(f"{frame['code']}: {frame['message']}")
     return frame
 

@@ -34,13 +34,16 @@ def receive(stream):
     size = int.from_bytes(stream.read(4), "big")
     if not 0 < size <= 16777216:
         raise AssertionError(f"Expected a Wire frame, received length {size}")
-    frame = json.loads(stream.read(size))
+    frame = json.loads(stream.read(size).decode("utf-8"))
     CLIENT.validate(frame)
     return frame
 
 
 def encoded(frame):
-    data = json.dumps(frame).encode()
+    return packet(json.dumps(frame).encode())
+
+
+def packet(data):
     return len(data).to_bytes(4, "big") + data
 
 
@@ -107,7 +110,7 @@ class Manual(unittest.TestCase):
                     hello = receive(stream)
                     self.assertEqual((hello["type"], hello["protocol"]), ("hello", 1))
                     if greeting is not None:
-                        stream.write(encoded(greeting))
+                        stream.write(greeting if isinstance(greeting, bytes) else encoded(greeting))
                         self.assertEqual(stream.read(1), b"", "request after invalid hello")
                     else:
                         send(stream, HELLO)
@@ -123,6 +126,7 @@ class Manual(unittest.TestCase):
                 self.assertEqual(proc.returncode == 0, success, (out, err))
                 if not success:
                     self.assertEqual(out, "")
+                    self.assertNotIn("Traceback", err)
                 self.assertIn(expected, out if success else err)
 
     def test_directory(self):
@@ -166,6 +170,41 @@ class Manual(unittest.TestCase):
     def test_bad_frame(self):
         self.exercise(b"\x01\x00\x00\x01", "Invalid frame length", False)
         self.exercise(b"\x00\x00\x00\x02{", "Incomplete frame", False)
+
+    def test_wire_encoding(self):
+        greeting = packet(json.dumps(HELLO).encode("utf-16"))
+        self.exercise(None, "Invalid frame", False, greeting=greeting)
+        reply = dict(type="response", id=1, body=dict(kind="contacts", entries=[]))
+        data = json.dumps(dict(reply, extra="café"), ensure_ascii=False)
+        self.exercise(packet(data.encode("utf-8")), "0 public bots")
+        for encoding in ("utf-16", "utf-32", "utf-16-le", "utf-32-be", "latin-1"):
+            with self.subTest(encoding=encoding):
+                self.exercise(packet(data.encode(encoding)), "Invalid frame", False)
+
+    def test_invalid_json(self):
+        for data in (b'{"type":', b'{}{}', b'\xff', b'[' * 1100 + b']' * 1100):
+            with self.subTest(prefix=data[:10]):
+                self.exercise(packet(data), "Invalid frame", False)
+        for number in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(number=number):
+                frame = dict(type="response", id=1, extra=number,
+                             body=dict(kind="contacts", entries=[]))
+                self.exercise(encoded(frame), "Invalid frame", False)
+
+    def test_invalid_frame(self):
+        for frame in (None, [], 1, "hello", {}, dict(type=[]), dict(type="error"),
+                      dict(type="error", code=1, message="bad"),
+                      dict(type="error", code="bad", message=None),
+                      dict(type="error", id=True, code="bad", message="bad")):
+            with self.subTest(frame=frame):
+                self.exercise(encoded(frame), "Invalid frame", False)
+
+    def test_error_codes(self):
+        catalog = (DOCS / "specs/wire/frames.md").read_text()
+        table = catalog.split("### error\n", 1)[1].split("\n### ", 1)[0]
+        codes = SERVER.schema["$defs"]["ErrorCode"]["oneOf"]
+        self.assertCountEqual(re.findall(r"^\| `([^`]+)` \|", table, re.M),
+                              [code["const"] for code in codes])
 
     def test_management_fields(self):
         fixture = ROOT / "crates/botd-server/tests/fixtures/form-fields.json"
