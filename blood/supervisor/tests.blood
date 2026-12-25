@@ -4,7 +4,7 @@ const THREAD: str = "00000000-0000-4000-8000-000000000001"
 const TURN: str = "00000000-0000-4000-8000-000000000002"
 
 fn fixture(root: str) -> Profile {
-  Profile { name: "local", root: root.clone(), command: "/usr/bin/false", args: [], env: [], mode: "" }
+  Profile { gate: "/trusted/gate", name: "local", root: root.clone(), command: "/usr/bin/false", args: [], env: [], mode: "" }
 }
 
 test "only a matching trusted approval-required start is eligible" {
@@ -16,5 +16,26 @@ test "only a matching trusted approval-required start is eligible" {
   assert !eligible(THREAD, r, start.replace(TURN, THREAD), p)
   assert !eligible(THREAD, r, start, fixture("/elsewhere"))
   r.trusted = false
+  assert !eligible(THREAD, r, start, p)
+}
+
+test "invalid profiles cannot override worker identity or relax approval" {
+  let p = fixture("/lab")
+  let r = engine.Ready { trusted: true, profile: "local", root: "/lab", resume: "", turn: TURN, text: "test" }
+  let start = "{\"type\":\"turn_starting\",\"turn\":\"$TURN\",\"profile\":\"local\",\"permission_mode\":\"approval_required\",\"model\":{\"model\":\"default\"}}"
+  assert !eligible(THREAD, r, "{}", p)
+  assert !eligible(THREAD, r, start.replace("local", "other"), p)
+  assert !eligible("invalid", r, start, p)
+  p.mode = "auto"
+  assert !eligible(THREAD, r, start, p)
+  p.mode = ""
+  p.env = ["BOTD_AGENT=0"]
+  assert !eligible(THREAD, r, start, p)
+  p.env = ["NAME=first", "NAME=second"]
+  assert !eligible(THREAD, r, start, p)
+  p.env = ["INVALID KEY=value"]
+  assert !eligible(THREAD, r, start, p)
+  p.env = []
+  p.command = "peer"
   assert !eligible(THREAD, r, start, p)
 }

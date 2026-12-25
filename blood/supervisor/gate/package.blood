@@ -1,0 +1,6 @@
+Package {
+  name: "gate"
+  entry: "gate.main"
+  ffi: .Some { value: Ffi { symbols: [] } }
+  toolchain: "0.0.22"
+}
