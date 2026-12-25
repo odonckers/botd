@@ -41,7 +41,33 @@ The botd repository provides [`botd-client` for Wire](https://github.com/odoncke
 
 ## Read a snapshot
 
-On a connected Go client, call `Shell()`. In Python, TypeScript or Swift, call `shell()`. Wait for a live snapshot before showing the current threads. After a disconnect, [mark the last view as stale](./turn-lifecycle.md#what-survives-a-disconnect) until the connection recovers. In Blood, [follow a selected thread](https://github.com/odonckers/botlib/tree/main/blood#shared-thread-client).
+Count the threads visible to your connection, including idle threads. With a running local daemon under your account, run this read-only watcher from the [botlib](https://github.com/odonckers/botlib) checkout root using Python 3.11 or newer.
+
+```sh
+PYTHONPATH=python/src python3 -u - <<'PY'
+import asyncio
+import botd
+
+async def main():
+    async with await botd.connect(routes=[{"kind": "socket"}]) as client:
+        async for view in client.shell():
+            if view.sync in ("stale", "failed"):
+                raise SystemExit(f"Count unavailable ({view.sync})")
+            if view.sync == "live" and view.value is not None:
+                print("Live threads:", len(view.value["threads"]))
+
+try:
+    asyncio.run(main())
+except botd.BotdError as error:
+    raise SystemExit(error.code)
+except KeyboardInterrupt:
+    pass
+PY
+```
+
+With one visible thread you’ll see `Live threads: 1`. Press Ctrl-C to stop. The watcher exits on a [stale view](./turn-lifecycle.md#what-survives-a-disconnect) without repeating the cached count. For `stale` or `unreachable`, check the daemon and socket path, then rerun. For `failed`, check the connection’s permissions.
+
+Go uses `Shell()`, TypeScript and Swift use `shell()`, and Blood can [follow a selected thread](https://github.com/odonckers/botlib/tree/main/blood#shared-thread-client).
 
 ## Swift and pairing
 
