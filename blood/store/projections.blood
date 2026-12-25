@@ -1,0 +1,138 @@
+namespace botd_store
+
+// Only fixed statements from this module reach the SQL string. Keep payloads
+// as json (not jsonb) so a transcript containing escaped NUL round-trips.
+struct Change { id: str, at: i64, payload: str }
+
+fn write(s: Store, c: Change, statement: str) needs { Pg } fails { Error } {
+    let sql = r"WITH e AS (SELECT $1::text AS id, $2::json AS p, $3::bigint AS stamp) "
+    sql.push(statement)
+    sql.push(" RETURNING 1")
+    let rows = query(s, sql, [c.id.clone(), c.payload.clone(), "${c.at}"])?
+    if rows.len() != 1 { fail Error.Invalid }
+}
+
+fn project(s: Store, stream: str, at: i64, payload: str, name: str) needs { Pg } fails { Error } {
+    let parts = stream.split(":")
+    let c = Change { id: parts[1].clone(), at, payload: payload.clone() }
+    if parts[0] == "project" {
+        let sql = match name {
+            "project_created" => "INSERT INTO public.rm_projects(project_id,title,root,removed,created_at)
+                SELECT id,p->>'title',p->>'root',false,stamp FROM e"
+            "project_renamed" => "UPDATE public.rm_projects SET title=p->>'title' FROM e WHERE project_id=id"
+            "project_removed" => "UPDATE public.rm_projects SET removed=true FROM e WHERE project_id=id"
+            "project_trusted" | "project_untrusted" => return
+            _ => fail Error.Invalid
+        }
+        write(s, c, sql)?
+        return
+    }
+    if parts[0] == "bot" {
+        let sql = match name {
+            "bot_registered" => "INSERT INTO public.rm_bots(bot_id,name,description,removed,created_at)
+                SELECT id,p->>'name','',false,stamp FROM e"
+            "bot_renamed" => "UPDATE public.rm_bots SET name=p->>'name' FROM e WHERE bot_id=id"
+            "bot_described" => "UPDATE public.rm_bots SET description=p->>'description' FROM e WHERE bot_id=id"
+            "standing_thread_opened" => "UPDATE public.rm_bots SET standing_thread=p->>'thread',
+                standing_profile=p->>'profile' FROM e WHERE bot_id=id"
+            "bot_removed" | "bot_revived" => "UPDATE public.rm_bots SET removed=(p->>'type'='bot_removed') FROM e WHERE bot_id=id"
+            "task_submitted" | "task_started" | "task_reported" | "subtask_created" |
+            "task_ordered" | "task_unordered" | "worker_started" | "task_handed_off" |
+            "task_received" | "handed_off_ended" | "task_finished" | "task_cancelled" |
+            "capture_stored" | "capture_filed" | "task_noted" | "task_created" => return
+            _ => fail Error.Invalid
+        }
+        write(s, c, sql)?
+        return
+    }
+    if name == "thread_created" {
+        write(s, c, "INSERT INTO public.rm_threads(thread_id,project_id,title,profile,model,
+            permission_mode,archived,created_at,last_activity_at,turn_count,queued_turns,item_count,
+            tools,origin,bot_id,opened_by)
+            SELECT id,p->>'project',p->>'title',p->>'profile',(p->'model')::text,
+            p->>'permission_mode',false,stamp,stamp,0,0,0,coalesce((p->'tools')::text,json_build_array('web','read','edit','shell')::text),
+            coalesce(p->>'origin','session'),p->'role'->>'bot',p->>'opened_by' FROM e")?
+        return
+    }
+    let update = match name {
+        "thread_renamed" => "title=p->>'title'"
+        "thread_archived" | "thread_unarchived" => "archived=(p->>'type'='thread_archived')"
+        "permission_mode_set" => "permission_mode=p->>'mode'"
+        "model_set" => "model=(p->'model')::text"
+        "native_thread_bound" | "inbox_queued" | "inbox_dropped" | "decision_raised" |
+        "decision_answered" | "decision_withdrawn" | "turn_primed" | "prompt_dropped" => ""
+        _ => turn_change(s, c, name)?
+    }
+    let sql = "UPDATE public.rm_threads SET last_activity_at=stamp"
+    if update != "" { sql.push(", $update") }
+    sql.push(" FROM e WHERE thread_id=id")
+    write(s, c, sql)?
+}
+
+fn turn_change(s: Store, c: Change, name: str) -> str needs { Pg } fails { Error } {
+    if name == "turn_queued" {
+        write(s, c, "INSERT INTO public.rm_turns(thread_id,ordinal,turn_id,prompt_item,phase,interrupt_requested)
+            SELECT id,turn_count+1,p->>'turn',p->>'item','queued',false FROM e JOIN public.rm_threads ON thread_id=id")?
+        write(s, c, "INSERT INTO public.rm_items(thread_id,position,item_id,turn_id,status,content)
+            SELECT id,item_count,p->>'item',p->>'turn','completed',
+            json_build_object('source','user','content',p->'message')::text
+            FROM e JOIN public.rm_threads ON thread_id=id")?
+        return "turn_count=turn_count+1, queued_turns=queued_turns+1, item_count=item_count+1"
+    }
+    if name == "item_recorded" || name == "item_closed" {
+        item_change(s, c, name)?
+        if name == "item_recorded" { return "item_count=item_count+1" }
+        return ""
+    }
+    let change = match name {
+        "turn_cancelled" => {
+            write(s, c, "UPDATE public.rm_items SET status='interrupted' FROM e,public.rm_turns t
+                WHERE t.thread_id=id AND t.turn_id=p->>'turn' AND rm_items.thread_id=id AND item_id=t.prompt_item")?
+            "phase='cancelled'"
+        }
+        "turn_starting" => "phase='starting', settings=json_build_object('profile',p->'profile',
+            'model',p->'model','permission_mode',p->'permission_mode')::text"
+        "turn_running" => "phase='running'"
+        "interrupt_requested" => "interrupt_requested=true"
+        "usage_recorded" => "usage=(p->'usage')::text"
+        "request_opened" => {
+            write(s, c, "INSERT INTO public.rm_requests(thread_id,position,request_id,turn_id,details)
+                SELECT id,coalesce((SELECT max(position)+1 FROM public.rm_requests WHERE thread_id=id),0),
+                    p->>'request',p->>'turn',(p->'details')::text FROM e")?
+            "phase='waiting_on_user'"
+        }
+        "request_resolved" => {
+            write(s, c, "UPDATE public.rm_requests SET resolution=(p->'resolution')::text FROM e
+                WHERE thread_id=id AND request_id=p->>'request' AND turn_id=p->>'turn' AND resolution IS NULL")?
+            "phase=CASE WHEN phase='waiting_on_user' AND NOT EXISTS
+                (SELECT FROM public.rm_requests WHERE thread_id=id AND turn_id=p->>'turn' AND resolution IS NULL)
+                THEN 'running' ELSE phase END"
+        }
+        "turn_finishing" => "phase='finishing', outcome=(p->'outcome')::text"
+        "turn_settled" => "phase=outcome::json->>'kind', checkpoint=(p->'checkpoint')::text"
+        _ => fail Error.Invalid
+    }
+    write(s, c, "UPDATE public.rm_turns SET $change FROM e WHERE thread_id=id AND turn_id=p->>'turn'")?
+    match name {
+        "turn_cancelled" => "queued_turns=queued_turns-1"
+        "turn_starting" => "queued_turns=queued_turns-1, active_turn=p->>'turn', active_phase='starting'"
+        "turn_settled" => "active_turn=NULL, active_phase=NULL"
+        _ => "active_phase=(SELECT phase FROM public.rm_turns WHERE thread_id=id AND turn_id=p->>'turn')"
+    }
+}
+
+fn item_change(s: Store, c: Change, name: str) needs { Pg } fails { Error } {
+    if name == "item_recorded" {
+        write(s, c, "INSERT INTO public.rm_items(thread_id,position,item_id,turn_id,status,content)
+            SELECT id,item_count,p->>'item',p->>'turn','in_progress',
+            json_build_object('source','harness','content',p->'content')::text
+            FROM e JOIN public.rm_threads ON thread_id=id")?
+    }
+    write(s, c, "UPDATE public.rm_items SET status=coalesce(p#>>'{outcome,status}','in_progress'),
+        result_kind=p#>>'{outcome,result,kind}', exit_code=(p#>>'{outcome,result,exit_code}')::int,
+        is_error=(p#>>'{outcome,result,is_error}')::boolean FROM e
+        WHERE thread_id=id AND item_id=p->>'item' AND turn_id=p->>'turn' AND status='in_progress'")?
+    let _ = query(s, r"INSERT INTO public.rm_item_results(thread_id,item_id,result)
+        SELECT $1,$2::json->>'item',($2::json#>'{outcome,result}')::text
+        WHERE $2::json#>>'{outcome,result,kind}' IS NOT NULL", [c.id.clone(), c.payload.clone()])?
+}
