@@ -1,0 +1,12 @@
+namespace daemon
+
+// Wire v1 requires a string tool and defaults arguments to null. Decode the
+// envelope before checking the role, as the Rust Wire codec does.
+fn wire_tools(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor, method: str)
+        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    let _ = body.field("tool")?.as_str()?
+    // tick rechecks operator authority on every frame. Only a verified agent
+    // bound to a bot's own thread could proceed to tool lookup. No request
+    // field grants that authority, and this listener admits no agents.
+    frame(mut c.output, "{\"type\":\"error\",\"id\":$id,\"code\":\"forbidden\",\"message\":\"a connection with the operator role cannot do this\"}")?
+}
