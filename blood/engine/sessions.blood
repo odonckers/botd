@@ -66,17 +66,15 @@ fn Plan.session(mut plan: Plan, log: Log, command: std.json.Cursor, kind: str) f
 fn Plan.send(mut plan: Plan, log: Log, command: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
     let turn = uuid(command, "turn")?
     let item = uuid(command, "item")?
-    let msg = command.field("message")?
-    let text = msg.field("text")?.as_str()?
-    let attachments = optional(msg, "attachments")?
-    if text.trim().is_empty() && (attachments.is_empty() || attachments == ",\"attachments\":[]") {
+    let message = command.field("message")?.decode<UserMessage>()?
+    for file in message.attachments { expect(content_hash(file.hash), "invalid attachment hash")? }
+    if message.empty() {
         plan.reject(r#"{"type":"empty_message"}"#)
         return
     }
-    let message = "{\"text\":${std.json.encode(text)}$attachments}"
     for existing in log.turns {
         if existing.thread != plan.stream || existing.id != turn { continue }
-        if existing.item != item || existing.message != message {
+        if existing.item != item || !message.matches(existing.message) {
             plan.reject(r#"{"type":"already_exists"}"#)
         } else if existing.phase == "cancelled" {
             plan.reject("{\"type\":\"wrong_phase\",\"turn\":\"$turn\",\"phase\":\"cancelled\"}")
@@ -89,7 +87,7 @@ fn Plan.send(mut plan: Plan, log: Log, command: std.json.Cursor) fails { Invalid
             return
         }
     }
-    plan.rows.push("{\"type\":\"turn_queued\",\"turn\":\"$turn\",\"item\":\"$item\",\"message\":$message}")
+    plan.rows.push("{\"type\":\"turn_queued\",\"turn\":\"$turn\",\"item\":\"$item\",\"message\":${message.payload()}}")
 }
 
 fn Log.waiting(log: Log, stream: str, turn: str) -> bool {

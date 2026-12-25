@@ -21,6 +21,11 @@ commit and projection updates. A plan alone grants no authority.
    `state.snapshot("")` for the shell or pass a thread UUID for its transcript.
    The replay cursor and every stream version must advance without gaps.
 
+`send_message` requires string `text`. Optional `attachments` must be an array of
+objects with string `name`, `media_type` and `hash` (`sha256:` plus 64 lowercase
+hex digits). Blank text requires an attachment. Retries compare decoded text
+and ordered attachments. Omission and an empty array are equivalent.
+
 ## Work and recovery
 
 Recover in-flight turns from `state.runnable()` with `state.recover(thread)`

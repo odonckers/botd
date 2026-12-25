@@ -63,7 +63,8 @@ fn Evidence.hold(mut proof: Evidence, event: std.json.Cursor, d: Decision) fails
 
 fn Evidence.message(proof: Evidence, id: str, event: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
     let .Some(prompt) = proof.prompts.lookup(id) else { fail Invalid { reason: "worker missing gate" } }
-    expect(event.field("message")?.field("text")?.as_str()? == prompt, "different worker prompt")?
+    let message = event.field("message")?.decode<UserMessage>()?
+    expect(message.text == prompt && message.attachments.is_empty(), "different worker prompt")?
     expect(canonical(event.field("item")?.as_str()?) == minted(id, "prompt")?, "different worker item")?
     expect(canonical(event.field("turn")?.as_str()?) == minted(id, "turn")?, "different first turn")?
 }

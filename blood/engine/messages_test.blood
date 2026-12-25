@@ -1,0 +1,100 @@
+namespace engine
+
+fn send_body(message: str) -> str {
+    session_command("{\"type\":\"send_message\",\"turn\":\"00000000-0000-4000-8000-000000000002\",\"item\":\"00000000-0000-4000-8000-000000000003\",\"message\":$message}")
+}
+
+fn file_json() -> str {
+    r#"{"hash":"sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789","name":"a","media_type":"text/plain"}"#
+}
+
+test "blank text requires at least one attachment" {
+    let state = restore([waiting()[0].clone()])?
+    for msg in [r#"{"text":"\u00a0"}"#, r#"{"text":""}"#, r#"{"text":" ","attachments":[]}"#, r#"{"text":"\t","attachments":[ ]}"#] {
+        let plan = state.plan(send_body(msg))?
+        assert plan.rejection == r#"{"type":"empty_message"}"#
+        assert plan.rows.is_empty()
+    }
+}
+
+test "malformed attachments fail even with text" {
+    let state = restore([waiting()[0].clone()])?
+    for bad in ["null", "\"wrong\"", "{}", "1", "false", "[null]", "[[]]", "[{}]", "[\"file\"]", "[${file_json()},false]",
+        r#"[{"name":"","media_type":"","hash":"sha256:abc"}]"#,
+        r#"[{"name":"","media_type":"","hash":"sha256:Abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"}]"#,
+        r#"[{"name":1,"media_type":"","hash":"sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"}]"#] {
+        let plan: Option<Plan> = try state.plan(send_body("{\"text\":\"ok\",\"attachments\":$bad}"))
+        assert plan.is_none()
+    }
+}
+
+test "retries compare decoded messages after schema 4 replay" {
+    let state = restore([waiting()[0].clone(), waiting()[1].clone()])?
+    let same = state.plan(send_body(r#"{"text":"t\u0065st","attachments":[ ]}"#))?
+    assert same.rows.is_empty() && same.rejection.is_empty()
+    let fresh = restore([waiting()[0].clone()])?
+    let file = file_json()
+    let queued = fresh.plan(send_body("{\"text\":\"\",\"attachments\":[$file]}"))?
+    assert queued.rows.len() == 1
+    fresh.apply(envelopes(queued.rows, 1))?
+    let retry = fresh.plan(send_body(r#"{"attachments":[{"media_type":"text\/plain", "name":"\u0061","hash":"sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"}],"text":""}"#))?
+    assert retry.rows.is_empty() && retry.rejection.is_empty()
+    let changed = fresh.plan(send_body("{\"text\":\"\",\"attachments\":[$file,$file]}"))?
+    assert changed.rejection.contains("already_exists")
+}
+
+test "message keys and attachment fields use decoded strings" {
+    let state = restore([waiting()[0].clone()])?
+    let file = file_json()
+    for bad in [r#"{"text":null}"#, r#"{"attachments":[]}"#, r#"{"text":"ok","attachments":[],"attach\u006dents":[]}"#,
+        r#"{"text":"ok","attachments":[{"hash":"sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789","name":"a"}]}"#,
+        r#"{"text":"ok","attachments":[{"hash":"sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789","name":"a","media_type":false}]}"#] {
+        let plan: Option<Plan> = try state.plan(send_body(bad))
+        assert plan.is_none()
+    }
+    let plain = state.plan(send_body(r#"{"text":"hello","attachments":[ ]}"#))?
+    assert plain.rows.len() == 1 && !plain.rows[0].contains("attachments")
+    let queued = state.plan(send_body("{\"text\":\"hello\",\"attachments\":[$file]}"))?
+    state.apply(envelopes(queued.rows, 1))?
+    let again = state.plan(send_body(r#"{"te\u0078t":"hello","attach\u006dents":[{"hash":"sha256:\u0061bcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789","n\u0061me":"a","media_type":"text/plain"}]}"#))?
+    assert again.rejection.is_empty() && again.rows.is_empty()
+    assert state.plan(send_body(r#"{"text":"hello"}"#))?.rejection.contains("already_exists")
+}
+
+test "legacy rows stay readable and only matching messages are idempotent" {
+    for files in ["[ ]", "null"] {
+        let event = "{\"type\":\"turn_queued\",\"turn\":\"00000000-0000-4000-8000-000000000002\",\"item\":\"00000000-0000-4000-8000-000000000003\",\"message\":{\"attachments\":$files, \"text\":\"t\\u0065st\"}}"
+        let state = restore([waiting()[0].clone(), envelopes([event], 1)[0].clone()])?
+        let plan = state.plan(send_body(r#"{"text":"test"}"#))?
+        assert plan.rows.is_empty()
+        assert plan.rejection.is_empty() == (files == "[ ]")
+    }
+}
+
+test "worker prompt approval covers only the original text" {
+    let proof = Evidence {}
+    let id = "00000000-0000-4000-8000-000000000006"
+    proof.prompts.insert(id.clone(), "go")
+    let fields = "\"item\":\"${minted(id, "prompt")?}\",\"turn\":\"${minted(id, "turn")?}\""
+    proof.message(id, std.json.Cursor.new("{$fields,\"message\":{\"text\":\"go\",\"attachments\":[]}}"))?
+    let rejected = false
+    let extra = "{$fields,\"message\":{\"text\":\"go\",\"attachments\":[${file_json()}]}}"
+    try { proof.message(id, std.json.Cursor.new(extra))? } catch { _ => { rejected = true } }
+    assert rejected
+}
+
+test "attachment order and item identity survive cancellation" {
+    let state = restore([waiting()[0].clone()])?
+    let a = file_json()
+    let b = r#"{"hash":"sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789","name":"","media_type":""}"#
+    let body = send_body("{\"text\":\"\",\"attachments\":[$a,$b]}")
+    let queued = state.plan(body)?
+    state.apply(envelopes(queued.rows, 1))?
+    let cancel = session_command(r#"{"type":"cancel_queued_turn","turn":"00000000-0000-4000-8000-000000000002"}"#)
+    state.apply(envelopes(state.plan(cancel)?.rows, 2))?
+    assert state.plan(body)?.rejection.contains("wrong_phase")
+    let reversed = send_body("{\"text\":\"\",\"attachments\":[$b,$a]}")
+    assert state.plan(reversed)?.rejection.contains("already_exists")
+    let reused = session_command(r#"{"type":"send_message","turn":"00000000-0000-4000-8000-000000000004","item":"00000000-0000-4000-8000-000000000003","message":{"text":"new"}}"#)
+    assert state.plan(reused)?.rejection.contains("item_conflict")
+}
