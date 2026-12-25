@@ -4,8 +4,8 @@ Lock {
       name: "acp"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "9679ade2cf26e28317828e4dfb4eb86761ef460e"
-      hash: "blake3:cd1efbf3c215478fd82fc1105b9ca2a06c3a327e6302eb79f8c469f3ab2111ff"
+      commit: "bfc9afd525db26359c2cf55927ef7ab83fca6ee2"
+      hash: "blake3:8860b4e012f165013cd4eed2e6b2fcd5f21d044a00c099117bfee410e6d2edcc"
       path: "blood/acp"
       caps: [.Clock, .Process]
     }
@@ -13,8 +13,8 @@ Lock {
       name: "auth"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "f7a49b5f2921de8549a9d5bd4ab613fb97081abe"
-      hash: "blake3:297302a18185aa78029112979a5d26ac83b3725aff93f6a192c3d057dc6348cb"
+      commit: "b071ea7cd037c08d5b8edc48da901a9a5b214428"
+      hash: "blake3:c6eaccadaa0a37083c9a40574bfd2254c9cc621062e4ca19f810cd919eb0a99d"
       path: "blood/auth"
       caps: [.Env, .Fs]
       allow_ffi: true
@@ -23,8 +23,8 @@ Lock {
       name: "botd_cli"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "ae4a8172c0e874858dc00a3647acfe1045071af0"
-      hash: "blake3:2d5689b72fff975e698a55c08d4a00ae993f0505ee905adc8ae5d8a3ffd04d34"
+      commit: "ce6caf94852db6ebdaa149095990a7efe37e7c86"
+      hash: "blake3:173ef938e59823fdc74e70f0db05fbd2f5cc50cac7f98c91b2adae49ae1b519c"
       path: "blood/cli"
       deps: ["botlib"]
       caps: [.Clock, .Stdio]
@@ -34,8 +34,8 @@ Lock {
       name: "botd_store"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "9b99f906bc443d5b99844756c96aeeaa31d5d351"
-      hash: "blake3:4009918420d3265af95097c3c24b2c8297c55e89e03e7cefd2c1cb10c75ae2d4"
+      commit: "ad57c23dc70b88ccdd6d53c46efc0a2f8a9efb4e"
+      hash: "blake3:dabbf342904c6af4c033746bf204d48fbd9626b86f2e7074399b8a0f35431a06"
       path: "blood/store"
       allow_ffi: true
     }
@@ -52,8 +52,8 @@ Lock {
       name: "engine"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "ec7eb75767344a851063c8f081ebfb4adc373a20"
-      hash: "blake3:851c5856973ce0a1be4f6bc2d5cb358c2f68e18caea10ed7836e3f1d814174ac"
+      commit: "d703a186e439384e4dbbcd86f67573717494bc06"
+      hash: "blake3:8a43ecb832e8a7cc4dd1bec916a29ce6af4e06d4afe4e1d0d9e934a32a8c2475"
       path: "blood/engine"
     }
   ]

@@ -12,6 +12,7 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
         loop {
             let .Some(json) = take(mut c.input)? else { break }
             c.received = now
+            state.ledger.check()?
             if !authorized(fd) {
                 c.output.clear()
                 reject(mut c, "forbidden")?
@@ -25,6 +26,9 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
         frame(mut c.output, r#"{"type":"heartbeat"}"#)?
     }
     if c.output.len() > 0 && std.os.term_poll(c.raw, std.os.POLLOUT, 0) > 0 {
+        // A queued snapshot or partial write may outlive the peer's authority.
+        state.ledger.check()?
+        if !c.closing && !authorized(fd) { return false }
         let written = std.os.send(fd, c.output.view_of())?
         if written == 0 { return false }
         c.output.consume(written)
@@ -53,6 +57,7 @@ fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State)
                 clients.push(Client { raw, received: now, sent: now })
             }
         }
+        state.ledger.check()?
         let i = 0u64
         while i < clients.len() {
             let live: Option<bool> = try tick(mut clients[i], mut store, mut state)

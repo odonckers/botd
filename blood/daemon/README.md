@@ -16,6 +16,7 @@ blood build -o botd
   blood pkg fetch
   blood pkg fetch --frozen
   blood build -o probe
+  blood build probe.fixture.main -o fixture
 )
 git diff --exit-code -- package.lock qualification/package.lock
 ```
@@ -23,7 +24,7 @@ git diff --exit-code -- package.lock qualification/package.lock
 Fetch first so the compiler can record provenance in a new home. The second fetch checks the lock. Use the initialization script from the exact store revision in the lock.
 
 ```sh
-store=9b99f906bc443d5b99844756c96aeeaa31d5d351
+store=ad57c23dc70b88ccdd6d53c46efc0a2f8a9efb4e
 git fetch origin "$store"
 schema=$(mktemp)
 git show "$store:blood/store/initialize.sql" > "$schema"
@@ -34,4 +35,15 @@ The test uses a fresh temporary cluster, local sockets only and a non-superuser 
 
 For a manual check, set HOME and all XDG roots to private test directories. Set BOTD_DATABASE_URL to a libpq connection string for an isolated initialized test database. Run `./botd serve`, then `./botd status` from the same environment. The socket is `$XDG_RUNTIME_DIR/botd/server.sock`, falling back to `$XDG_STATE_HOME/botd/run/server.sock`. The instance lock is `$XDG_DATA_HOME/botd/server.lock`. Terminate the foreground process with SIGINT or SIGTERM.
 
-The daemon accepts local operators, serves Wire v1 status, snapshots and thread replay, and commits supported commands to PostgreSQL. The probe uses botlib to attach to a session. Queuing a message does not establish that a harness ran. This target has no provider or network listener configured. Keep it separate from an installed service and its data.
+## Local contract
+
+Only verified local operators can connect. The daemon rechecks authority before requests and protected writes. It holds the data lock and the separate 0600 `owner.lock` in the private state directory `botd/processes` from before restore through shutdown. The daemon is the only writer. Restart after a store disconnect or unexpected log advance and retry with the same command ID.
+
+Wire v1 returns committed receipts, including rejections and empty ranges. `item_output` reads the committed command or tool result by thread and item. `inspect_turn` returns `turn_observation` with status `unavailable` until live evidence exists. Queuing does not start a harness. No remote listener or provider is configured.
+
+For the supervisor follow-up, `state.ledger` holds `Ledger { dir: str, held: std.sys.CStat }`. The daemon owns the descriptor. Register the verified group and durable start identity before releasing a worker. Revoke only after verifying group exit. Proposed methods in namespace `daemon`:
+
+```blood
+fn Ledger.register(ledger: Ledger, thread: str, turn: str, pid: u32, pgid: u32) fails { Invalid }
+fn Ledger.revoke(ledger: Ledger, thread: str, turn: str) fails { Invalid }
+```

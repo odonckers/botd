@@ -1,4 +1,5 @@
 """Run only against an isolated, freshly initialized PostgreSQL cluster."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -90,12 +91,53 @@ def stop(proc):
     assert proc.wait(timeout=5) == 0
 
 
+def revoke_during_read(path, db, ledger):
+    # Stall the store head check after the peer check, then revoke before send.
+    client = Client(path)
+    client.hello()
+    marker = ledger / "revoking.tmp"
+    with subprocess.Popen(["psql", "-XqAt", "-d", db, "-v", "ON_ERROR_STOP=1"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as sql:
+        def query(stmt):
+            sql.stdin.write(stmt + ";\n")
+            sql.stdin.flush()
+            assert select.select([sql.stdout], [], [], 3)[0]
+            return sql.stdout.readline().strip()
+
+        try:
+            assert query("BEGIN; LOCK TABLE events IN ACCESS EXCLUSIVE MODE; SELECT 1") == "1"
+            client.request(80, "describe_server")
+            for _ in range(100):
+                if query("SELECT count(*) FROM pg_locks WHERE relation='events'::regclass AND NOT granted") == "1":
+                    break
+                time.sleep(.01)
+            else:
+                raise AssertionError("request did not reach store")
+            marker.write_text("{")
+            assert query("ROLLBACK; SELECT 1") == "1"
+            assert client.stream.read(1) == b""
+        finally:
+            marker.unlink(missing_ok=True)
+            client.close()
+
+
 def exercise(home, db):
     env = dict(HOME=str(home), USER="tester", XDG_STATE_HOME=str(home / "s"),
                XDG_RUNTIME_DIR=str(home / "r"), BOTD_DATABASE_URL=db)
     path = home / "r/botd/server.sock"
     proc = start(env, path)
     try:
+        ledger = home / "s/botd/processes"
+        assert ledger.stat().st_mode & 0o777 == 0o700
+        with (ledger / "owner.lock").open("r+") as owner:
+            try:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                raise AssertionError("ledger lock not held")
+        other = dict(env, XDG_DATA_HOME=str(home / "other"), XDG_RUNTIME_DIR=str(home / "run2"))
+        assert subprocess.run([BIN, "serve"], env=other, timeout=4).returncode != 0
         assert path.stat().st_mode & 0o777 == 0o600
         assert subprocess.run([BIN, "serve"], env=env, timeout=4).returncode != 0
         subprocess.run([sys.executable, __file__, "marked", str(path)],
@@ -131,7 +173,28 @@ def exercise(home, db):
         reader, writer = Client(path), Client(path)
         greeting = reader.hello()
         assert writer.hello() == greeting and "high_water" not in greeting
+        writer.request(70, "thread_command")
+        failed = writer.read()
+        assert failed["id"] == 70 and failed["code"] == "malformed", failed
+        writer.request(71, "describe_server")
+        assert writer.result(71)["kind"] == "server"
+        revoked = Client(path)
+        revoked.hello()
+        pending = ledger / "unknown.tmp"
+        pending.write_text("{")
+        try:
+            control(path)
+            revoked.request(1, "describe_server", role="operator")
+            assert revoked.read()["code"] == "forbidden"
+            revoked.close()
+        finally:
+            pending.unlink()
+        revoke_during_read(path, db, ledger)
         project = uid()
+        denied = dict(project=project, command_id=uid(), command=dict(type="trust"))
+        writer.request(20, "project_command", **denied)
+        rejection = writer.result(20)
+        assert rejection == dict(kind="outcome", result="rejected", rejection=dict(type="not_created"))
         for index, op in enumerate(["create", "rename", "trust", "untrust"]):
             command = dict(type=op)
             if op == "create":
@@ -140,6 +203,10 @@ def exercise(home, db):
                 command.update(title="Hudson")
             writer.request(10 + index, "project_command", project=project, command_id=uid(), command=command)
             assert writer.result(10 + index)["through"] == index + 1
+        noop = dict(project=project, command_id=uid(), command=dict(type="untrust"))
+        writer.request(21, "project_command", **noop)
+        empty = writer.result(21)
+        assert empty == dict(kind="outcome", result="accepted", events=0, through=4)
         reader.request(1, "subscribe", subscription=2, target=dict(kind="shell"))
         assert reader.read()["body"]["threads"] == []
         assert reader.result(1)["resumed"] is False
@@ -149,6 +216,9 @@ def exercise(home, db):
         create = dict(thread=thread, command_id=uid(), command=dict(
             type="create", project=project, title="Hudson", profile="local",
             model=dict(model="test"), permission_mode="approval_required"))
+        forged = dict(create, command=dict(create["command"], role=dict(type="standing", bot=uid())))
+        writer.request(22, "thread_command", **forged)
+        assert writer.read()["code"] == "malformed"
         writer.request(2, "thread_command", **create)
         accepted = writer.result(2)
         assert accepted["through"] == 5 and accepted["events"] == 1
@@ -172,12 +242,22 @@ def exercise(home, db):
         assert reader.result(3)["kind"] == "unsubscribed"
         send = dict(thread=thread, command_id=uid(), command=dict(
             type="send_message", turn=uid(), item=uid(), message=dict(text="Highlands")))
-        writer.request(6, "thread_command", **send)
+        writer.request(6, "thread_command", origin=dict(author="fake@elsewhere"), **send)
         sent = writer.result(6)
         assert sent["through"] == 6, sent
         queued = reader.read()
         assert queued["previous"] == 5 and queued["subscription"] == 3
         assert queued["body"]["event"]["type"] == "turn_queued"
+        assert queued["body"]["origin"]["author"].startswith("tester@")
+        writer.request(23, "inspect_turn", thread=thread)
+        assert writer.result(23) == dict(kind="turn_observation", thread=thread,
+                                         result=dict(status="unavailable"))
+        info = subprocess.check_output([BIN, "sessions", "--inspect", thread], env=env, timeout=8)
+        assert b"no current negotiation evidence" in info, info
+        writer.request(24, "item_output", thread=thread, item=send["command"]["item"])
+        assert writer.result(24) == dict(kind="item_output")
+        writer.request(25, "item_output", thread=thread, item="bad")
+        assert writer.read()["code"] == "malformed"
         for client in [reader, writer, stalled]:
             client.close()
     finally:
@@ -193,6 +273,96 @@ def exercise(home, db):
         assert client.result(7)["resumed"] is True
         client.request(8, "thread_command", **send)
         assert client.result(8) == sent
+        client.request(9, "project_command", **denied)
+        assert client.result(9) == rejection
+        client.request(10, "project_command", **noop)
+        assert client.result(10) == empty
+        client.close()
+    finally:
+        stop(proc)
+
+
+    # Populate the stopped test store from the upstream v4 domain fixtures.
+    def commit(stream, version, *events, foreign=False):
+        subprocess.run([BIN.parent / "qualification/fixture", stream, str(version), uid(),
+                        *map(json.dumps, events)], env=dict(env, BOTD_FIXTURE_DATABASE=db,
+                                                         BOTD_FIXTURE_FOREIGN=str(int(foreign))),
+                       check=True, timeout=8)
+
+    golden = BIN.parents[2] / "crates/botd-domain/tests/golden/events-v4.json"
+    events = [r["payload"] for r in json.loads(golden.read_text())]
+    turn = send["command"]["turn"]
+    command, tool = uid(), uid()
+    opened = next(e for e in events if e["type"] == "item_recorded" and
+                  e["content"]["kind"] == "command" and "outcome" not in e)
+    closed = next(e for e in events if e["type"] == "item_closed" and
+                  e["outcome"].get("result", {}).get("exit_code") == 0)
+    completed = next(e for e in events if e["type"] == "item_closed" and
+                     e["outcome"].get("result", {}).get("is_error") is False)
+    commit("thread:" + thread, 2,
+           dict(type="turn_starting", turn=turn, profile="local",
+                model=dict(model="test"), permission_mode="approval_required"),
+           dict(type="turn_running", turn=turn),
+           dict(opened, turn=turn, item=command), dict(closed, turn=turn, item=command),
+           dict(type="item_recorded", turn=turn, item=tool, outcome=completed["outcome"],
+                content=dict(kind="tool", name="search", input={})))
+    bot = uid()
+    commit("bot:" + bot, 0, dict(type="bot_registered", name="chief"),
+           dict(type="standing_thread_opened", thread=uid(), profile="local"))
+    proc = start(env, path)
+    try:
+        client = Client(path)
+        client.hello()
+        for item, event in [(command, closed), (tool, completed)]:
+            client.request(30, "item_output", thread=thread, item=item)
+            assert client.result(30) == dict(kind="item_output", result=event["outcome"]["result"])
+            client.request(31, "item_output", thread=uid(), item=item)
+            assert client.result(31) == dict(kind="item_output")
+        client.request(32, "subscribe", subscription=4, target=target)
+        snapshot = client.read()["body"]
+        assert closed["outcome"]["result"]["output"] not in json.dumps(snapshot)
+        assert not client.result(32)["resumed"]
+        task = dict(command_id=uid(), bot="chief", prompt="Synthetic request")
+        client.request(33, "submit_task", **task)
+        receipt = client.result(33)
+        assert receipt["kind"] == "task_submitted" and receipt["bot"] == bot
+        client.request(34, "submit_task", **task)
+        assert client.result(34) == receipt
+        client.request(35, "submit_task", **dict(task, prompt="Changed"))
+        assert client.read()["code"] == "command_id_taken"
+        client.request(36, "submit_task", **dict(task, command_id=send["command_id"]))
+        assert client.read()["code"] == "command_id_taken"
+        client.close()
+    finally:
+        stop(proc)
+
+    proc = start(env, path)
+    try:
+        client = Client(path)
+        assert client.hello()["high_water"] == 14
+        client.request(37, "submit_task", **task)
+        assert client.result(37) == receipt
+        client.close()
+    finally:
+        stop(proc)
+
+
+    # Mirror the restricted thread in botd-server/tests/peer_visibility.rs.
+    commit("thread:" + thread, 7, dict(type="thread_renamed", title="Private peer"), foreign=True)
+    commit("thread:" + thread, 8, dict(type="thread_renamed", title="Later local event"))
+    proc = start(env, path)
+    try:
+        client = Client(path)
+        client.hello()
+        for method, fields in [("inspect_turn", dict(thread=thread)),
+                               ("item_output", dict(thread=thread, item=command)),
+                               ("thread_command", send),
+                               ("subscribe", dict(subscription=1, target=target, after=5))]:
+            client.request(40, method, **fields)
+            assert client.read()["code"] == "forbidden"
+        client.request(41, "subscribe_management", subscription=2)
+        assert client.read()["body"]["threads"] == []
+        assert not client.result(41)["resumed"]
         client.close()
     finally:
         stop(proc)

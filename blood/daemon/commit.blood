@@ -2,14 +2,16 @@ namespace daemon
 
 fn committed(mut state: State, s: botd_store.Store, through: i64)
         needs { botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    if through <= state.high { fail Invalid {} }
     while state.high < through {
         let rows = s.replay(state.log, state.high, 512)?
-        if rows.is_empty() { fail Invalid {} }
+        if rows.is_empty() || rows.len().to_i64() > through - state.high { fail Invalid {} }
         for row in rows {
             let ok: Option<()> = try state.projection.apply([row.clone()])
             if ok.is_none() { fail Invalid {} }
             let shell: Option<str> = try state.projection.event(row)
             let .Some(body) = shell else { fail Invalid {} }
+            index_output(mut state.outputs, row)?
             state.changes.push(change(row, body)?)
             state.high += 1
         }
@@ -21,25 +23,65 @@ fn command(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, bo
         needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
     let key = std.Uuid.parse(body.field("command_id")?.as_str()?)?
     if key.version() == 5 { error_reply(mut c, id, "reserved_command_id")?; return }
+    let method = body.field("method")?.as_str()?
+    let task = method == "submit_task"
+    if !task {
+        let target = if method == "thread_command" { "thread" } else if method == "project_command" { "project" } else { "bot" }
+        let uuid = std.Uuid.parse(body.field(target)?.as_str()?)?.text()
+        let command = body.field("command")?
+        let _ = command.field(if target == "bot" { "command" } else { "type" })?.as_str()?
+        let saved = try { s.receipt(state.log, "$target:$uuid", key.text())? } catch {
+            botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
+            _ => { error_reply(mut c, id, "unavailable")?; return }
+        }
+        if saved is .Some(old) { outcome(mut c, id, old)?; return }
+    }
     let json = std.text.from_utf8_slice(body.raw()?)?
-    let plan: Option<engine.Plan> = try state.projection.plan(json)
-    let .Some(p) = plan else { error_reply(mut c, id, "malformed")?; return }
+    let p = try { state.projection.plan(json)? } catch {
+        engine.Invalid { reason } => {
+            let code = match reason {
+                "command_id_taken" | "no_default_bot" | "no_such_bot" | "project_not_found" | "unavailable" => reason.clone(),
+                _ => "malformed"
+            }
+            error_reply(mut c, id, code)?
+            return
+        },
+        _ => ?
+    }
+    if task {
+        // The engine resolves bot names and checks the original task fields.
+        let saved = try { s.receipt(state.log, p.stream, key.text())? } catch {
+            botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
+            _ => { error_reply(mut c, id, "unavailable")?; return }
+        }
+        if saved is .Some(old) {
+            if !p.rows.is_empty() || !old.rejection.is_empty() || old.first_sequence == old.end_sequence {
+                error_reply(mut c, id, "command_id_taken")?
+            } else { reply(mut c, id, p.result)? }
+            return
+        }
+        if p.rows.is_empty() { error_reply(mut c, id, "command_id_taken")?; return }
+    }
     let request = batch(p, key.text(), state.origin)?
     let receipt = try { s.commit(state.log, request)? } catch {
         botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
         _ => { error_reply(mut c, id, "unavailable")?; return }
     }
+    if receipt.rejection.is_empty() && !receipt.duplicate && receipt.end_sequence > receipt.first_sequence {
+        if receipt.first_sequence != state.high + 1 { fail Invalid {} }
+        committed(mut state, s, receipt.end_sequence - 1)?
+    }
+    if task && receipt.rejection.is_empty() { reply(mut c, id, p.result)?; return }
+    outcome(mut c, id, receipt)?
+}
+
+fn outcome(mut c: Client, id: u64, receipt: botd_store.Receipt) fails { Invalid } {
     if !receipt.rejection.is_empty() {
         reply(mut c, id, "{\"kind\":\"outcome\",\"result\":\"rejected\",\"rejection\":${receipt.rejection}}")?
         return
     }
-    let task = body.field("method")?.as_str()? == "submit_task"
     let count = receipt.end_sequence - receipt.first_sequence
     let through = receipt.end_sequence - 1
-    if !receipt.duplicate && count > 0 {
-        committed(mut state, s, through)?
-    }
-    if task { reply(mut c, id, p.result)?; return }
     let cursor = if through == 0 { "" } else { ",\"through\":$through" }
     reply(mut c, id, "{\"kind\":\"outcome\",\"result\":\"accepted\",\"events\":$count$cursor}")?
 }

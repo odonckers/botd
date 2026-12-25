@@ -22,6 +22,7 @@ fn subscribe(mut c: Client, s: botd_store.Store, state: State, id: u64, body: st
             _ => fail Invalid {}
         }
     }
+    if state.restricted.contains(thread) { error_reply(mut c, id, "forbidden")?; return }
     let after = body.i64_or("after", 0)?
     if after < 0 || (after == 0 && body.get_field("after")?.is_some()) { fail Invalid {} }
     let resumed = thread != "" && after > 0 && after <= state.high && state.high - after <= 512
@@ -36,6 +37,7 @@ fn subscribe(mut c: Client, s: botd_store.Store, state: State, id: u64, body: st
     } else {
         let snapshot: Option<str> = try state.projection.snapshot(thread)
         let .Some(data) = snapshot else { error_reply(mut c, id, "unavailable")?; return }
+        if thread.is_empty() && !state.restricted.is_empty() { data = visible_shell(data, state.restricted)? }
         let seq = if state.high == 0 { "" } else { ",\"sequence\":${state.high}" }
         let json = "{\"type\":\"snapshot\",\"subscription\":$key$seq,\"body\":$data}"
         if json.len() > MAX_FRAME { error_reply(mut c, id, "too_large")?; return }

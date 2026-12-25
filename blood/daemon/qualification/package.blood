@@ -3,5 +3,8 @@ Package {
   entry: "probe.main"
   ffi: .Some { value: Ffi { symbols: [] } }
   toolchain: "0.0.22"
-  deps: [Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "5b728f38171bedb7a7a38d5408e177248924e066", path: "blood" }, allow_ffi: true }]
+  deps: [
+    Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "7054f771451784b3031efa8f01390866f27293bc", path: "blood" }, allow_ffi: true },
+    Dep { name: "botd_store", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "ad57c23dc70b88ccdd6d53c46efc0a2f8a9efb4e", path: "blood/store" }, allow_ffi: true }
+  ]
 }

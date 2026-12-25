@@ -1,25 +1,44 @@
 namespace daemon
 
-struct State { server: str, origin: str, changes: Vec<Change> = [], log: str, high: i64, projection: engine.Engine }
+struct State {
+    ledger: Ledger
+    outputs: Map<str,i64>
+    restricted: Set<str>
+    server: str
+    origin: str
+    changes: Vec<Change> = []
+    log: str
+    high: i64
+    projection: engine.Engine
+}
 
-fn restore(s: botd_store.Store) -> State needs { botd_store.Pg, Host, std.sys.Env } fails { Invalid, botd_store.Error } {
+fn restore(s: botd_store.Store, ledger: Ledger) -> State needs { botd_store.Pg, Host, std.sys.Env } fails { Invalid, botd_store.Error } {
     let head = s.head()?
     let empty: Option<engine.Engine> = try engine.restore([])
     let .Some(projection) = empty else { fail Invalid {} }
+    let outputs = Map.new<str,i64>()
+    let restricted = Set.new<str>()
     let at = 0i64
     while at < head.high_water {
         let rows = s.replay(head.log_id, at, 512)?
         if rows.is_empty() { fail Invalid {} }
         let applied: Option<()> = try projection.apply(rows)
         if applied.is_none() { fail Invalid {} }
+        for row in rows {
+            let checked: Option<()> = try restrict_history(mut restricted, row)
+            if checked.is_none() { fail Invalid {} }
+            let indexed: Option<()> = try index_output(mut outputs, row)
+            if indexed.is_none() { fail Invalid {} }
+        }
         at += rows.len().to_i64()
     }
     if at != head.high_water { fail Invalid {} }
     let server = hostname()?
-    State { server: server.clone(), origin: origin(server), log: head.log_id, high: at, projection }
+    State { ledger: ledger.clone(), outputs, restricted, server: server.clone(), origin: origin(server), log: head.log_id, high: at, projection }
 }
 
 fn reject(mut c: Client, code: str) fails { Invalid } {
+    c.output.clear()
     frame(mut c.output, "{\"type\":\"error\",\"code\":\"$code\",\"message\":\"Wire v1 connection refused.\"}")?
     c.closing = true
 }
@@ -65,13 +84,28 @@ fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
     }
     if kind != "request" { reject(mut c, "malformed")?; return }
     let id = doc.field("id")?.as_u64()?
-    let body = doc.field("body")?
+    try {
+        request(mut c, mut s, mut state, id, doc.field("body")?)?
+    } catch {
+        std.json.Bad {} => error_reply(mut c, id, "malformed")?,
+        std.Malformed {} => error_reply(mut c, id, "malformed")?,
+        _ => ?
+    }
+}
+
+fn request(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     let method = body.field("method")?.as_str()?
     let head = s.head()?
     if head.log_id != state.log || head.high_water != state.high { error_reply(mut c, id, "unavailable")?; return }
+    if method == "thread_command" || method == "item_output" || method == "inspect_turn" {
+        let thread = std.Uuid.parse(body.field("thread")?.as_str()?)?.text()
+        if state.restricted.contains(thread) { error_reply(mut c, id, "forbidden")?; return }
+    }
     match method {
         "subscribe" | "subscribe_management" | "unsubscribe" => subscribe(mut c, s, state, id, body, method)?,
         "thread_command" | "project_command" | "bot_command" | "submit_task" => command(mut c, mut s, mut state, id, body)?,
+        "inspect_turn" | "item_output" => read_thread(mut c, s, state, id, body, method)?,
         "describe_server" => reply(mut c, id, "{\"kind\":\"server\",\"name\":\"${state.server}\",\"profiles\":[],\"defaults\":{\"model\":{\"model\":\"\"},\"permission_mode\":\"approval_required\"},\"asks\":\"\"}")?,
         _ => error_reply(mut c, id, "unknown_method")?,
     }

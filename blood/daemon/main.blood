@@ -1,5 +1,15 @@
 namespace daemon
 
+struct Ledger { dir: str, held: std.sys.CStat }
+
+fn Ledger.check(ledger: Ledger) needs { std.os.Libc } fails { Invalid, std.os.Errno } {
+    let current = std.os.lstat("${ledger.dir}/owner.lock")?
+    if std.sys.stat_ino(current) != std.sys.stat_ino(ledger.held) ||
+        std.sys.stat_dev(current) != std.sys.stat_dev(ledger.held) ||
+        std.sys.stat_nlink(current) != 1 || std.sys.stat_mode(current) != std.sys.stat_mode(ledger.held) ||
+        std.sys.stat_uid(current) != std.sys.stat_uid(ledger.held) { fail Invalid {} }
+}
+
 struct Paths { data: str, state: str, runtime: str }
 
 fn root(key: str, fallback: str) -> str needs { std.sys.Env } {
@@ -33,11 +43,22 @@ fn serve(p: Paths) needs { std.sys.Signals, Host, std.sys.Clock, std.sys.Fs, aut
     let lock = std.os.open("${p.data}/server.lock", std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | nofollow, 0o600)?
     defer std.os.close_quiet(move lock)
     std.os.flock(lock, .ExclusiveNonBlocking)?
-    private_dir("${p.state}/processes")?
+    let ledger = "${p.state}/processes"
+    private_dir(ledger)?
+    if std.sys.stat_mode(std.os.lstat(ledger)?) & 0o077 != 0 { fail Invalid {} }
+    let path_lock = "$ledger/owner.lock"
+    let owner = std.os.open(path_lock, std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | nofollow, 0o600)?
+    defer std.os.close_quiet(move owner)
+    std.os.flock(owner, .ExclusiveNonBlocking)?
+    let held = owner.fstat()?
+    if std.sys.stat_mode(held) & 0o170077 != 0o100000 || std.sys.stat_nlink(held) != 1 ||
+        std.os.current_euid() != .Some(std.sys.stat_uid(held)) { fail Invalid {} }
+    let ownership = Ledger { dir: ledger, held }
+    ownership.check()?
     let .Some(info) = std.sys.Env.var_non_empty("BOTD_DATABASE_URL") else { fail Invalid {} }
     let store = botd_store.open(info)?
     defer store.close()
-    let state = restore(store)?
+    let state = restore(store, ownership)?
     let path = "${p.runtime}/server.sock"
     clear_stale(path)?
     let listener = std.os.unix_listen_with_mode(path, 64, 0o600)?
