@@ -1,0 +1,83 @@
+namespace daemon
+
+fn memory_text(value: std.json.Cursor, name: str) fails { Invalid, std.json.Bad } {
+    if value.get_field(name)? is .Some(field) {
+        if field.kind()? is .Null { return }
+        let _ = field.as_str()?
+    }
+}
+
+fn memory_query(call: std.json.Cursor) fails { Invalid, std.json.Bad } {
+    memory_text(call, "text")?
+    memory_text(call, "cursor")?
+    if call.get_field("kinds")? is .Some(kinds) {
+        let items = kinds
+        loop {
+            let .Some(item) = items.next_elem()? else { break }
+            let _ = item.as_str()?
+        }
+    }
+    if call.get_field("pinned")? is .Some(pinned) {
+        let _ = pinned.as_bool()?
+    }
+    if call.get_field("limit")? is .Some(limit) {
+        if limit.kind()? is .Null { return }
+        // Wire decodes u16. The memory server enforces its page size.
+        if limit.as_u64()? > 65535 { fail Invalid {} }
+    }
+}
+
+fn memory_change(change: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    if !(change.kind()? is .Object) { fail Invalid {} }
+    memory_text(change, "kind")?
+    memory_text(change, "content")?
+    memory_text(change, "valid_to")?
+    if change.get_field("subject_ids")? is .Some(ids) {
+        if ids.kind()? is .Null { return }
+        let items = ids
+        loop {
+            let .Some(item) = items.next_elem()? else { break }
+            let _ = std.Uuid.parse(item.as_str()?)?
+        }
+    }
+}
+
+fn validate_memory(body: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    let bot = body.field("bot")?.as_str()?
+    if bot == "person" || bot.len() == 0 || bot.len() > 64 { fail Invalid {} }
+    for i in 0..bot.len() {
+        let b = bot.byte(i)
+        if b != 45 && !(b >= 97 && b <= 122) && !(b >= 48 && b <= 57) { fail Invalid {} }
+    }
+    if body.get_field("mind")? is .Some(value) {
+        let mind = value.as_str()?
+        if mind != "bot" && mind != "person" { fail Invalid {} }
+    }
+    let call = body.field("call")?
+    let op = call.field("call")?.as_str()?
+    match op {
+        "capabilities" | "export" => {},
+        "list" => memory_query(call)?,
+        "read" | "pin" | "unpin" | "forget" | "edit" => {
+            let _ = std.Uuid.parse(call.field("id")?.as_str()?)?
+            if op == "edit" { memory_change(call.field("change")?)? }
+        },
+        "import" => {
+            let files = call.field("files")?
+            loop {
+                let .Some(file) = files.next_elem()? else { break }
+                let _ = file.field("path")?.as_str()?
+                let _ = file.field("content")?.as_str()?
+            }
+        },
+        _ => fail Invalid {},
+    }
+}
+
+fn wire_memory(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor, method: str)
+        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    let valid: Option<()> = try validate_memory(body)
+    if valid.is_none() { error_reply(mut c, id, "malformed")?; return }
+    // No scoped client or trusted bot-to-agent binding exists in daemon State.
+    error_reply(mut c, id, "memory_unavailable")?
+}
