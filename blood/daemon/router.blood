@@ -82,7 +82,9 @@ fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
         }
         return
     }
-    if kind != "request" { reject(mut c, "malformed")?; return }
+    if kind == "hello" { reject(mut c, "malformed")?; return }
+    // Wire v1 skips unknown frame types after the initial hello.
+    if kind != "request" { return }
     let id = doc.field("id")?.as_u64()?
     try {
         request(mut c, mut s, mut state, id, doc.field("body")?)?

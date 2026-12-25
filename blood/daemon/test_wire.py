@@ -125,9 +125,9 @@ def exercise(home, db):
     env = dict(HOME=str(home), USER="tester", XDG_STATE_HOME=str(home / "s"),
                XDG_RUNTIME_DIR=str(home / "r"), BOTD_DATABASE_URL=db)
     path = home / "r/botd/server.sock"
+    ledger = home / "s/botd/processes"
     proc = start(env, path)
     try:
-        ledger = home / "s/botd/processes"
         assert ledger.stat().st_mode & 0o777 == 0o700
         with (ledger / "owner.lock").open("r+") as owner:
             try:
@@ -155,8 +155,24 @@ def exercise(home, db):
             assert bridge.wait(timeout=5) == 0
         check = Client(path)
         check.hello()
+        check.send(dict(type="future_frame"))
+        check.request(61, "describe_server")
+        assert check.result(61)["kind"] == "server"
+        # An extension can carry request-shaped data. Skip the whole frame.
+        extension = packet(dict(type="future_batch", id=62, body=dict(method="describe_server")))
+        check.sock.sendall(extension[:6])
+        check.sock.sendall(extension[6:] + packet(dict(type="future_frame")) +
+                           packet(dict(type="request", id=63, body=dict(method="future_method"))))
+        error = check.read()
+        assert error["id"] == 63 and error["code"] == "unknown_method", error
+        check.request(64, "describe_server")
+        assert check.result(64)["kind"] == "server"
+        check.send(HELLO)
+        assert check.read()["code"] == "malformed"
+        assert check.stream.read(1) == b""
         check.close()
         for first, code in [(dict(type="heartbeat"), "hello_required"),
+                            (dict(type="future_frame"), "hello_required"),
                             (dict(HELLO, protocol=2), "version_mismatch")]:
             peer = Client(path)
             peer.send(first)
@@ -263,6 +279,12 @@ def exercise(home, db):
     finally:
         stop(proc)
     assert not path.exists()
+    # Pre-hold each real lock separately, with no daemon or socket competing.
+    for lock in (home / ".local/share/botd/server.lock", ledger / "owner.lock"):
+        with lock.open("r+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            attempt = subprocess.run([BIN, "serve"], env=env, timeout=4)
+            assert attempt.returncode == 1 and not path.exists(), lock
     proc = start(env, path)
     try:
         client = Client(path)
