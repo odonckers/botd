@@ -26,3 +26,31 @@ fn fragments() fails { Invalid, std.Malformed } {
     data.push_u32_be(16777217)
     let bad: Option<Option<str>> = try take(mut data); assert(bad.is_none())
 }
+
+test "commit guard cancels a disconnected or expired request after a wait" {
+    // No real descriptor or store. Simulate the transition during a slow read.
+    let c = Client { raw: -1, ready: true, received: 100, sent: 100 }
+    let live = CommitCheck { operator: true, ledger: true, poll: 0, now: 101 }
+    live.require(c)?
+    live.poll = 1
+    assert((try live.require(c)).is_err())
+    live.poll = -1
+    assert((try live.require(c)).is_err())
+    live.poll = 0
+    live.now = 30000000100
+    assert((try live.require(c)).is_err())
+}
+
+test "commit guard cancels previously authorized work on revocation" {
+    let c = Client { raw: -1, ready: true, received: 100, sent: 100 }
+    let live = CommitCheck { operator: true, ledger: true, poll: 0, now: 101 }
+    live.require(c)?
+    live.operator = false
+    assert((try live.require(c)).is_err())
+    live.operator = true
+    live.ledger = false
+    assert((try live.require(c)).is_err())
+    live.ledger = true
+    c.closing = true
+    assert((try live.require(c)).is_err())
+}
