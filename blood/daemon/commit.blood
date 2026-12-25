@@ -19,8 +19,29 @@ fn committed(mut state: State, s: botd_store.Store, through: i64)
     if state.high != through { fail Invalid {} }
 }
 
-fn command(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
-        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+struct CommitCheck { operator: bool, ledger: bool, poll: i32, now: u64 }
+
+fn CommitCheck.require(check: CommitCheck, c: Client) fails { Invalid } {
+    if !c.ready || c.closing || !check.operator || !check.ledger || check.poll != 0 ||
+        check.now - c.received >= CLIENT_TIMEOUT_NS { fail Invalid {} }
+}
+
+fn revalidate(fd: std.os.Fd, c: Client, ledger: Ledger)
+        needs { std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid } {
+    let operator = authorized(fd)
+    let owned: Option<()> = try ledger.check()
+    // poll always reports hangup, error and invalid descriptors. Ignore queued input.
+    // Linux also reports a peer write shutdown with POLLRDHUP.
+    let events: i16 = if std.os.target() is .Linux { 0x2000 } else { 0 }
+    let poll = std.os.term_poll(fd.borrow().raw_fd(), events, 0)
+    let check = CommitCheck { operator, ledger: owned.is_some(), poll, now: std.sys.Clock.now() }
+    check.require(c)?
+}
+
+fn command(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    // The router read the store head after the original peer check.
+    revalidate(fd, c, state.ledger)?
     let key = std.Uuid.parse(body.field("command_id")?.as_str()?)?
     if key.version() == 5 { error_reply(mut c, id, "reserved_command_id")?; return }
     let method = body.field("method")?.as_str()?
@@ -63,6 +84,8 @@ fn command(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, bo
         if p.rows.is_empty() { error_reply(mut c, id, "command_id_taken")?; return }
     }
     let request = batch(p, key.text(), state.origin)?
+    // Receipt reads can block. Recheck at the last daemon-controlled point.
+    revalidate(fd, c, state.ledger)?
     let receipt = try { s.commit(state.log, request)? } catch {
         botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
         _ => { error_reply(mut c, id, "unavailable")?; return }

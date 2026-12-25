@@ -1,12 +1,14 @@
 namespace daemon
 
+const CLIENT_TIMEOUT_NS: u64 = 30000000000
+
 fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
         needs { std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg }
         fails { Invalid, std.os.Errno, std.Malformed, std.json.Bad, botd_store.Error } {
     let fd = std.os.from_raw(c.raw)
     defer { let _ = std.os.into_raw(move fd) }
     let now = std.sys.Clock.now()
-    if now - c.received >= 30000000000 { return false }
+    if now - c.received >= CLIENT_TIMEOUT_NS { return false }
     if !c.closing && std.os.term_poll(c.raw, std.os.POLLIN, 0) > 0 {
         receive(fd, mut c.input)?
         loop {
@@ -17,7 +19,7 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
                 c.output.clear()
                 reject(mut c, "forbidden")?
             } else {
-                route(mut c, mut store, mut state, json)?
+                route(fd, mut c, mut store, mut state, json)?
             }
             if c.closing { break }
         }

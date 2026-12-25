@@ -51,8 +51,8 @@ fn reply(mut c: Client, id: u64, body: str) fails { Invalid } {
     frame(mut c.output, "{\"type\":\"response\",\"id\":$id,\"body\":$body}")?
 }
 
-fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
-        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
+        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     if !c.ready {
         let code = handshake(json)
         if code != "" { reject(mut c, code)?; return }
@@ -87,7 +87,7 @@ fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
     if kind != "request" { return }
     let id = doc.field("id")?.as_u64()?
     try {
-        request(mut c, mut s, mut state, id, doc.field("body")?)?
+        request(fd, mut c, mut s, mut state, id, doc.field("body")?)?
     } catch {
         std.json.Bad {} => error_reply(mut c, id, "malformed")?,
         std.Malformed {} => error_reply(mut c, id, "malformed")?,
@@ -95,8 +95,8 @@ fn route(mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
     }
 }
 
-fn request(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
-        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     let method = body.field("method")?.as_str()?
     let head = s.head()?
     if head.log_id != state.log || head.high_water != state.high { error_reply(mut c, id, "unavailable")?; return }
@@ -106,7 +106,7 @@ fn request(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, bo
     }
     match method {
         "subscribe" | "subscribe_management" | "unsubscribe" => subscribe(mut c, s, state, id, body, method)?,
-        "thread_command" | "project_command" | "bot_command" | "submit_task" => command(mut c, mut s, mut state, id, body)?,
+        "thread_command" | "project_command" | "bot_command" | "submit_task" => command(fd, mut c, mut s, mut state, id, body)?,
         "inspect_turn" | "item_output" => read_thread(mut c, s, state, id, body, method)?,
         "describe_server" => reply(mut c, id, "{\"kind\":\"server\",\"name\":\"${state.server}\",\"profiles\":[],\"defaults\":{\"model\":{\"model\":\"\"},\"permission_mode\":\"approval_required\"},\"asks\":\"\"}")?,
         _ => error_reply(mut c, id, "unknown_method")?,
