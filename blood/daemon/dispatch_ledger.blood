@@ -51,7 +51,7 @@ fn Ledger.register(ledger: Ledger, thread: str, turn: str, pid: u32, pgid: u32)
         if pid != pgid || std.Uuid.parse(thread)?.text() != thread || std.Uuid.parse(turn)?.text() != turn { fail Invalid {} }
         let start = group_start(pid)?
         let program = std.sys.Env.var_non_empty("BOTD_HEME_BIN") ?? ""
-        if start.is_empty() || !program.starts_with("/") { fail Invalid {} }
+        if !valid_start(start) || !program.starts_with("/") { fail Invalid {} }
         let path = "${ledger.dir}/dispatch-$thread-$turn.json"
         let server = std.Uuid.v4()?.text()
         let record = "{\"pid\":$pid,\"pgid\":$pgid,\"thread\":\"$thread\",\"turn\":\"$turn\",\"start_time\":\"$start\",\"server\":\"$server\",\"program\":${std.json.encode(program)}}"
@@ -65,9 +65,29 @@ fn Ledger.register(ledger: Ledger, thread: str, turn: str, pid: u32, pgid: u32)
     } catch { _ => fail Invalid {} }
 }
 
+// Absence cannot authenticate a damaged registration. Require the exact
+// kernel identity format emitted on this host even after the worker exited.
+fn valid_start(start: str) -> bool {
+    let parts = start.split(":")
+    if parts.len() != 3 { return false }
+    let last: Option<u64> = try std.num.parse_u64(parts[2])
+    let .Some(n) = last else { return false }
+    if parts[2] != "$n" { return false }
+    if std.os.target() is .MacOs {
+        let seconds: Option<u64> = try std.num.parse_u64(parts[1])
+        let .Some(sec) = seconds else { return false }
+        return parts[0] == "darwin" && sec > 0 && parts[1] == "$sec" && n < 1000000
+    }
+    let .Ok(boot) = try std.Uuid.parse(parts[1]) else { return false }
+    std.os.target() is .Linux && parts[0] == "linux" && boot.text() == parts[1]
+}
+
+fn absent(target: i32) -> bool needs { Groups } {
+    try { let _ = Groups.signal(target, 0)?; false } catch { std.os.Errno { code } => code == std.os.ESRCH }
+}
+
 fn gone(pid: i32) -> bool needs { Groups } {
-    if pid <= 1 { return false }
-    try { let _ = Groups.signal(-pid, 0)?; false } catch { std.os.Errno { code } => code == std.os.ESRCH }
+    pid > 1 && absent(-pid) && absent(pid)
 }
 
 fn Ledger.revoke(ledger: Ledger, thread: str, turn: str)
@@ -93,13 +113,15 @@ fn Ledger.remove(ledger: Ledger, thread: str, turn: str, stale_program: str)
         let _ = std.Uuid.parse(row.field("server")?.as_str()?)?
         let start = row.field("start_time")?.as_str()?
         let program = row.field("program")?.as_str()?
-        if start == "" || !program.starts_with("/") { fail Invalid {} }
+        if !valid_start(start) || !program.starts_with("/") { fail Invalid {} }
         let pid = row.field("pid")?.as_i64()?
         if row.field("thread")?.as_str()? != thread || row.field("turn")?.as_str()? != turn ||
             row.field("pgid")?.as_i64()? != pid || pid <= 1 || pid > 2147483647 { fail Invalid {} }
         let group = pid.to_i32()
         if !gone(group) {
             if stale_program != program { fail Invalid {} }
+            // An uncertain group probe must never authorize a signal.
+            let _ = Groups.signal(-group, 0)?
             ledger.check()?
             if group_start(pid.to_u32())? != start { fail Invalid {} }
             // Only an orphan from an independently verified outstanding

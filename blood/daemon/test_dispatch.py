@@ -69,7 +69,9 @@ def exercise(home, db):
     proc, client = connect()
     try:
         command(dict(type="create", root=str(root), title="Fixture"), True)
-        for mode in ["once", "interrupt", "restart", "auth", "reject", "revoke"]:
+        modes = ["restart-exit", "restart"] if os.getenv("DISPATCH_RESTART_ONLY") == "1" else [
+            "once", "interrupt", "restart-exit", "restart", "auth", "reject", "revoke"]
+        for mode in modes:
             server.mode = mode if mode in ["auth", "reject"] else "once"
             server.posts = []
             thread, turn = wire.uid(), wire.uid()
@@ -77,7 +79,7 @@ def exercise(home, db):
                          model=dict(model="fixture-model"), tools=["read"], permission_mode="approval_required"))
             msg = dict(type="send_message", item=wire.uid(), turn=turn, message=dict(text="/ check the fixture"))
             sent = command(msg)
-            if mode == "once":
+            if mode == modes[0]:
                 time.sleep(.3)
                 assert not server.posts and events()[-1]["type"] == "turn_queued"
                 command(dict(type="trust"), True)
@@ -98,28 +100,38 @@ def exercise(home, db):
                     command(choice, key=key)
                 if mode == "interrupt":
                     command(dict(type="interrupt", turn=turn))
-                if mode == "restart":
-                    # Keep this synthetic child alive through EOF. A wrong start
-                    # identity must block restart without signaling the group.
-                    os.kill(pid, signal.SIGSTOP)
-                    try:
-                        proc.kill()
-                        proc.wait()
-                        client.close()
-                        entry.write_text(json.dumps(dict(record, start_time="mismatch")))
+                if mode.startswith("restart"):
+                    # A stopped orphan can receive SIGHUP and SIGCONT on Darwin.
+                    # Check the group before the probe, independently of botd.
+                    if mode == "restart":
+                        os.kill(pid, signal.SIGSTOP)
+                    proc.kill()
+                    proc.wait()
+                    client.close()
+                    if sys.platform == "linux":
+                        threading.Thread(target=os.waitpid, args=(pid, 0), daemon=True).start()
+                    for _ in range(100):
+                        try:
+                            os.killpg(pid, 0)
+                        except ProcessLookupError:
+                            print(mode, "group exited before probe", flush=True)
+                            break
+                        time.sleep(.01)
+                    else:
+                        print(mode, "group present before probe", flush=True)
+                        assert mode == "restart" and os.getpgid(pid) == pid
+                    entry.write_text(json.dumps(dict(record, start_time="mismatch")))
+                    assert subprocess.run([wire.BIN, "serve"], env=env, timeout=4).returncode != 0
+                    assert entry.exists() and events()[-1]["type"] == "request_opened"
+                    if mode == "restart" and sys.platform == "linux":
+                        # Also reject a well-formed but different live start.
+                        prefix, ticks = record["start_time"].rsplit(":", 1)
+                        wrong = dict(record, start_time=f"{prefix}:{int(ticks) + 1}")
+                        entry.write_text(json.dumps(wrong))
                         assert subprocess.run([wire.BIN, "serve"], env=env, timeout=4).returncode != 0
                         assert os.getpgid(pid) == pid and entry.exists()
-                        assert events()[-1]["type"] == "request_opened"
-                        entry.write_text(json.dumps(record))
-                        if sys.platform == "linux":
-                            threading.Thread(target=os.waitpid, args=(pid, 0), daemon=True).start()
-                        proc, client = connect()
-                    finally:
-                        if entry.exists():
-                            try:
-                                os.kill(pid, signal.SIGCONT)
-                            except ProcessLookupError:
-                                pass
+                    entry.write_text(json.dumps(record))
+                    proc, client = connect()
             until("turn_settled")
             command(msg, key=sent)
             time.sleep(.2)
@@ -182,8 +194,9 @@ def build_and_test():
         run("blood", "pkg", "fetch", "--frozen")
         assert (daemon / "package.lock").read_text() == lock
         run("blood", "check")
-        for engine in ("vm", "native"):
-            run("blood", "test", "--engine", engine)
+        if os.getenv("DISPATCH_RESTART_ONLY") != "1":
+            for engine in ("vm", "native"):
+                run("blood", "test", "--engine", engine)
         run("blood", "build", "--dev", "-o", lab / "botd")
         run(sys.executable, "-B", Path(__file__).resolve(), worker, gate, schema, src, cwd=lab)
 
@@ -223,7 +236,7 @@ def main():
     os.setsid()
     os.set_inheritable(write, True)
     args = [sys.executable, "-B", __file__, "--isolated", *sys.argv[1:], str(write)]
-    os.execve(sys.executable, args, {"PATH": os.environ["PATH"]})
+    os.execve(sys.executable, args, {"PATH": os.environ["PATH"], "DISPATCH_RESTART_ONLY": os.getenv("DISPATCH_RESTART_ONLY", "")})
 
 
 if __name__ == "__main__":
