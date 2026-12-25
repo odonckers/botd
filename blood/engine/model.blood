@@ -1,0 +1,97 @@
+namespace engine
+
+// Mirror CallKey::Approved.mint in botd-engine/src/tools/caller.rs.
+// UUIDv5 names a run. Only the recorded answer grants it.
+fn minted(decision: str, purpose: str) -> str fails { std.Malformed } {
+    let id = std.Uuid.parse(decision)?
+    let name = std.bytes.Bytes.new()
+    name.push_u64_be(0x747974332d746f6c)
+    name.push_u64_be(0x7300000000000001)
+    name.push_u64_be(id.hi)
+    name.push_u64_be(id.lo)
+    name.push_str(purpose)
+    version_five(name)
+}
+
+fn version_five(name: std.bytes.Bytes) -> str {
+    let digest = std.crypto.sha1(name.view_of())
+    let hi = (std.bytes.load_u64_be(digest, 0) & 0xffffffffffff0fff) | 0x5000
+    let lo = (std.bytes.load_u64_be(digest, 8) & 0x3fffffffffffffff) | 0x8000000000000000
+    std.Uuid { hi, lo }.text()
+}
+
+struct Decision {
+    thread: str
+    id: str
+    task: str = ""
+    choice: str = ""
+    answer: str = ""
+    question: str = ""
+    details: str = ""
+    raised: i64 = 0
+    resolution: str = "null"
+    tool: str = ""
+    request: bool = false
+    options: Vec<str>
+    status: str = "pending"
+    worker: str = ""
+    dispatch: str = ""
+    turn: str = ""
+}
+
+struct Task { brief: str, journal: u64 = 0, doing: str = "", bot: str, id: str, phase: str = "queued", created: i64, updated: i64, project: str = "", parent: str = "" }
+
+struct Turn {
+    thread: str
+    id: str
+    phase: str = "queued"
+    profile: str = ""
+    item: str = ""
+    message: str = ""
+    carries: str = ""
+    interrupt: bool = false
+    outcome: str = ""
+    config: str = ""
+    ran: bool = false
+    usage: str = "null"
+    checkpoint_json: str = ""
+    dropped: bool = false
+    extras: str = ""
+    checkpoint: str = ""
+    commit: str = ""
+}
+
+struct Log {
+    host: str
+    log_id: str
+    sequence: u64 = 0
+    at: i64 = 0
+    sessions: Vec<Session> = []
+    projects: Vec<Project> = []
+    bots: Vec<Bot> = []
+    items: Vec<Item> = []
+    inbox: Vec<Inbox> = []
+    versions: Map<str,i64> = Map.new<str,i64>()
+    config: Map<str,str> = Map.new<str,str>()
+    specs: Map<str,str> = Map.new<str,str>()
+    titles: Map<str,str> = Map.new<str,str>()
+    routes: Map<str,str> = Map.new<str,str>()
+    orders: Vec<Order> = []
+    decisions: Vec<Decision> = []
+    tasks: Vec<Task> = []
+    turns: Vec<Turn> = []
+}
+
+struct Order { task: str, after: str, kind: str }
+
+pub struct Invalid { reason: str }
+
+fn expect(ok: bool, reason: str) fails { Invalid } {
+    if !ok { fail Invalid { reason: reason.clone() } }
+}
+
+test "worker and turn ids use the approved Rust call key" {
+    let id = "00000000-0000-0000-0000-000000000001"
+    assert minted(id, "worker")? == "06bde80c-19f4-59aa-b14e-ee58e686bcce"
+    assert minted(id, "turn")? == "2eace032-047d-5f93-886a-5744c5d3292f"
+}
