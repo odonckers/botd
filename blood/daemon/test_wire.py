@@ -313,6 +313,8 @@ def exercise(home, db):
     try:
         client = Client(path)
         client.hello()
+        subprocess.run([BIN.parent / "qualification/probe", path, thread, command],
+                       env=env, check=True, timeout=12)
         for item, event in [(command, closed), (tool, completed)]:
             client.request(30, "item_output", thread=thread, item=item)
             assert client.result(30) == dict(kind="item_output", result=event["outcome"]["result"])
@@ -366,6 +368,23 @@ def exercise(home, db):
         client.close()
     finally:
         stop(proc)
+
+
+    # Replacing the locked inode cannot transfer ownership to a new file.
+    owner = ledger / "owner.lock"
+    saved = ledger / "saved"
+    proc = start(env, path)
+    try:
+        owner.rename(saved)
+        owner.touch(mode=0o600)
+        assert proc.wait(timeout=4) != 0
+        assert not path.exists()
+    finally:
+        if proc.poll() is None:
+            stop(proc)
+    owner.unlink()
+    owner.symlink_to(saved)
+    assert subprocess.run([BIN, "serve"], env=env, timeout=4).returncode != 0
 
 
 def qualify(schema):
