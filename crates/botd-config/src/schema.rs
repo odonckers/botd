@@ -344,10 +344,9 @@ table! {
         /// Close a session's process after this long with no turn running. The thread resumes in
         /// a new process on the next message.
         idle_timeout: Duration<10, { 7 * DAY }> = r#""5m""#, Live, Machine, OUTSIDE;
-        /// How many sessions the profile runs at once, from 1 to 64. A turn that needs a new
-        /// session while the profile is at the cap closes its longest-idle session first; when
-        /// every session is running a turn, it waits until one closes. A plan's limits assume
-        /// ordinary, individual use, and the cap keeps an always-on server within it.
+        /// Maximum concurrent sessions for this profile, from 1 to 64. At the limit, a new
+        /// session replaces the longest-idle session. If all sessions are busy, it waits
+        /// until one closes.
         max_sessions: MaxSessions = "5", Live, Machine, OUTSIDE;
     }
 }

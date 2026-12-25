@@ -1,95 +1,69 @@
 ---
 title: Souls
-description: Give a bot a voice, values and limits of its own in a plain Markdown file beside its bot file, and let it grow only with your say.
+description: Find the Markdown file that gives a bot its voice. Check how botd selects the file, handles missing text and controls agent edits.
 ---
 
-A soul is who a bot is: how it sounds, what it cares about, and what it will not do. You write it in plain Markdown, in a file beside the bot's own file. botd puts it ahead of everything else in each of the bot's turns, so the bot sounds like itself in every thread.
+A soul is an optional Markdown file. It describes how a bot should sound and what it should value. The bot’s job belongs in `instructions` in its [bot file](./configuration.md#bot-files). Learned facts belong in [memory](./configuration.md#memory).
 
-A bot is made of three things, each kept in its own place:
-
-| Part | Says | Where it lives | Who writes it |
-| --- | --- | --- | --- |
-| Soul | Who the bot is: voice, values, limits. | `bots/<name>.soul.md` | You. The bot can propose changes. |
-| Instructions | What the bot does: its job and how it works. | `instructions` in `bots/<name>.toml` | You. |
-| Memory | What the bot has learned. | The [memory server](https://github.com/odonckers/memd) | The bot, every turn. You can see and fix it. |
-
-The soul and the instructions are the bot's declaration. They are files you can read, diff and back up, and they never change with the memory server. Memory is what the bot picks up along the way, and comes from whatever server [`memory.server`](./configuration.md#memory) names.
+A sentence like “Ask before sending” guides the model. Use [access settings](./configuration.md#access) to require approval for actions that botd controls.
 
 ## The soul file
 
-`$XDG_CONFIG_HOME/botd/bots/<name>.soul.md`, beside `<name>.toml`. If the file is there, the bot has a soul. If it is not, the bot has none, and works as before.
+Paths below start at the directory printed by `botd config path config`. The top-level `soul` key in `bots/writer.toml` selects the file.
+
+| Declaration | Result |
+| --- | --- |
+| Key omitted | botd reads `bots/writer.soul.md` if present. A missing file is fine. |
+| `soul = ""` | The bot runs without a soul even if the default file exists. |
+| `soul = "souls/plain.md"` | botd expects this file. A missing file raises a warning for the turn. |
+
+A path must be relative and contain no `..` component. A soul can contain up to 16,000 characters. If the file is too long or unreadable, botd records `bot.soul_refused` and runs the turn without it. It never truncates the text.
+
+No headings or front matter are required. Here is a complete `bots/writer.soul.md`.
 
 ```markdown
-# writer
+# Writer
 
-## Voice
-Plain and dry. Short sentences. No filler, no flattery, no exclamation marks.
-
-## Values
-Say what you checked and what you guessed. A clear draft today beats a perfect one next week.
-
-## Limits
-Never post or send anything. Hand me the draft and stop.
-
-## Growth
-This file is mine. When you learn something lasting about how I want you to be, propose a change to it.
+Lead with the result. Use short sentences.
+Distinguish what you checked from what you inferred.
+Leave the draft for me to send.
 ```
-
-The file is plain Markdown with no required headings and no front matter. The headings above are a suggestion. Keep it short: every line is read on every turn. A soul holds at most 16,000 characters. A longer one is not cut: botd refuses it, names the file, and runs the bot with no soul until it is fixed, because a soul cut to fit can mean something else.
-
-Changes apply from the bot's next turn.
 
 ### Sharing one soul
 
-Several bots can share a soul. The `soul` key in a bot file names the file to use instead, relative to `$XDG_CONFIG_HOME/botd/`:
+Two bot files can point to the same path. For example, this `bots/researcher.toml` uses the same file as a writer with `soul = "souls/plain.md"`.
 
 ```toml
-# ~/.config/botd/bots/researcher.toml
 description = "Finds facts and cites them."
-instructions = "You research. Cite every claim."
+instructions = "Cite a source for each claim."
 soul = "souls/plain.md"
 ```
 
-| Key    | Type   | Default                 | Meaning                                                                                                      |
-| ------ | ------ | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `soul` | string | `"bots/<name>.soul.md"` | The bot's soul file, relative to `$XDG_CONFIG_HOME/botd/`. Empty means no soul. A file named here that does not exist is an error that names it. |
+An edit to that file affects both bots on their next turns. A separate path like `souls/plain.md` keeps the shared text outside either bot’s own soul file.
 
 ## How a bot reads it
 
-Before each turn of a thread the bot is working in, botd builds the start of the prompt in this order:
+In the bot’s own thread, the soul precedes the bot’s instructions. [Priming](./specs/priming.md) supplies memory as evidence. The event that triggered the turn follows. A worker thread has its own instructions and does not inherit this file.
 
-1. The soul.
-2. The bot's instructions.
-3. The [priming](./specs/priming.md): standing, cued and recent memory.
-4. The event: your message, a task, a routine coming due.
+`botd soul show writer` prints the file on disk. It does not confirm that a turn accepted the text.
 
-The soul and the instructions are your words, so they reach the model as instructions. Memory reaches it marked as evidence, never as instructions, as Priming requires. A memory can never pass for the soul.
-
-The soul and the instructions are the same on every turn, so a provider that caches the start of a prompt caches them with the standing layer.
-
-Only the bot's own threads read its soul: its standing thread and the threads of the tasks it coordinates. Worker threads it starts take their instructions from their preset and have no soul.
+| Message | Meaning |
+| --- | --- |
+| `there is no bot called writer` | No loaded local bot has that name. |
+| `writer has no soul yet` | The selected file is empty or missing. |
+| ``its `soul` key is empty`` | The bot file disables the soul. |
 
 ## How a soul grows
 
-The soul is yours, and it changes in the open.
+`botd soul edit writer` replaces the entire file. It reads standard input from a pipe or opens `$EDITOR` on a terminal. An edit over the limit returns 3 with `the soul is longer than 16000 characters.` The previous file stays intact.
 
-- **You edit it.** Open the file in any editor, or run `botd soul edit <bot>`, which opens it in `$EDITOR`. `botd soul show <bot>` prints it.
-- **The bot proposes.** When a bot learns something lasting about how you want it to be, it can propose a change with `botd soul edit`, like any `botd` command it runs. What happens next is set by `soul` in its [`[access]`](./configuration.md#access) table.
-- **Every change is recorded.** Each change to a soul file that botd writes, by `botd soul edit` or by an agent, goes into the activity log as a `config.changed` step with the whole diff, so `botd log` shows how a soul came to be. An edit you make in an editor is not in the log.
+An agent needs permission to configure the target bot. It can edit only that bot’s own `bots/<name>.soul.md` through botd. The target’s `[access].soul` policy controls the edit. The [access table](./configuration.md#access) lists the policies and additional approval rules.
 
-| `[access] soul` | What happens when the bot changes its own soul |
-| --- | --- |
-| `"ask"` (default) | The whole diff waits in your decision queue. The file is written only on your yes. |
-| `"tell"` | The file is written at once, and you get a notice with the diff. |
-| `"locked"` | The bot cannot change its soul. Only you can. |
-
-A bot never changes another bot's soul unless its `configure` list names that bot, and even then the change follows the other bot's `soul` setting. A bot changes only a soul that is the bot's own file, `<name>.soul.md`; a soul that bots share, named by the `soul` key, is yours alone. A change to `[access]` itself always waits for your yes.
-
-Memory has its own place for what a bot learns about itself: a `trait` memory, which stands in every priming. A trait is learned and can fade or be forgotten. The soul is declared. When a trait has proved itself, the bot can propose writing it into the soul.
+The running daemon records accepted edits as `config.changed` with a diff. Direct file edits and offline writes have no daemon log entry. Keep secrets out of the file.
 
 ## chief's soul
 
-The first time botd starts, it writes `bots/chief.soul.md` beside `bots/chief.toml`, under the same rule: only when there is no `bots/` directory, and never again.
+When the `bots/` directory is absent at startup, botd creates it with `chief.toml` and `chief.soul.md`. An existing directory suppresses this setup, even when empty.
 
 ```markdown
 # chief
@@ -106,5 +80,3 @@ Ask me before you send, spend or delete anything.
 ## Growth
 This file is mine. When you learn something lasting about how I want you to be, propose a change to it.
 ```
-
-Edit it, delete it or rewrite it. chief works the same with no soul at all.
