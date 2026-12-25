@@ -17,7 +17,7 @@ A client following the whole job tracks its task ID. A client displaying a conve
 
 ## The protocols
 
-For an independent implementation, start with the [protocol specifications](./protocols/index.md#specifications). Choose the interface by the request you need to make.
+Choose an [open protocol](./protocols/index.md) by the request you need to make. A [client library](./libraries.md) handles the exchange for you. You can also implement it directly from the [specifications](./protocols/index.md#specifications).
 
 | Goal | Interface |
 | --- | --- |
@@ -29,21 +29,21 @@ For an independent implementation, start with the [protocol specifications](./pr
 
 ## Repositories
 
-| Repository | Purpose |
-| --- | --- |
-| <a id="botd"></a>[botd](https://github.com/odonckers/botd) | Schedules work and records decisions |
-| <a id="memlib"></a>[memlib](https://github.com/odonckers/memlib) | Calls memd |
-| <a id="memd"></a>[memd](https://github.com/odonckers/memd) | Stores Markdown, indexes and controls access |
-| <a id="bitloop"></a><a id="heme"></a>[Heme](https://github.com/odonckers/heme) | Runs a supervised turn |
-| [OpenCode](https://github.com/odonckers/opencode) | Tracks the harness source |
-| <a id="botlib"></a>[botlib](https://github.com/odonckers/botlib) | Wire SDK and separate shared client |
-| <a id="botui"></a><a id="pulse"></a>[Pulse](https://github.com/odonckers/pulse) | Shows tasks and sends replies |
-| <a id="botline"></a><a id="oxi"></a>[Oxi](https://github.com/odonckers/oxi) | Connects paired devices |
-| <a id="raybot"></a>[Raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests |
-| <a id="botbook"></a><a id="manual"></a>[Manual](https://github.com/odonckers/botd/tree/main/docs) | Publishes the manual |
-| <a id="distribution"></a>[Homebrew tap](https://github.com/odonckers/homebrew-tap) | Installs the release |
+| Layer | Component | Repository | Responsibility | Builds on | Status |
+| --- | --- | --- | --- | --- | --- |
+| Daemon and CLI | botd | <a id="botd"></a>[botd](https://github.com/odonckers/botd) | Schedules work and records decisions | Wire, harnesses and memory | Rust release, Blood replay preview |
+| Memory SDK | memlib | <a id="memlib"></a>[memlib](https://github.com/odonckers/memlib) | Calls memd | Memory and Priming | Blood source preview |
+| Memory service | memd | <a id="memd"></a>[memd](https://github.com/odonckers/memd) | Stores Markdown, indexes and controls access | Memory and Priming | Blood subset, Rust `botd-mem` |
+| Harness | Heme | <a id="bitloop"></a><a id="heme"></a>[heme](https://github.com/odonckers/heme) | Runs a supervised turn | OpenCode | [Experimental Blood port](https://github.com/odonckers/heme/pull/9) |
+| Upstream tracking | OpenCode | [opencode](https://github.com/odonckers/opencode) | Tracks the harness source | [OpenCode upstream](https://github.com/anomalyco/opencode) | Fork |
+| Client libraries | botlib | <a id="botlib"></a>[botlib](https://github.com/odonckers/botlib) | Wire SDK and separate shared client | Wire v1 | Blood source preview |
+| Terminal | Pulse | <a id="botui"></a><a id="pulse"></a>[pulse](https://github.com/odonckers/pulse) | Shows tasks and sends replies | botlib | Blood source preview, Rust `botui` fallback |
+| Desktop and iOS | Oxi | <a id="botline"></a><a id="oxi"></a>[oxi](https://github.com/odonckers/oxi) | Connects paired devices | Wire | Rune and iOS today, native Blood apps planned |
+| Raycast | Raybot | <a id="raybot"></a>[raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests | Local Wire | Source |
+| Documentation | Manual | <a id="botbook"></a><a id="manual"></a>[botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the manual | Blume | Live |
+| Distribution | Homebrew tap | <a id="distribution"></a>[homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the release | Published binaries | `botd` formula |
 
-[Try Pulse](./clients.md#try-pulse), [compare client libraries](./libraries.md) or [implement a memory server](./protocols/memory-server.md). Check the [installation reference](./reference.md) for the separate memory service.
+[Try Pulse](./clients.md#try-pulse), [compare client libraries](./libraries.md) or [implement a memory server](./protocols/memory-server.md). For local memory, [match the executable to the installation](./upgrading.md#what-changed).
 
 ## The crates
 

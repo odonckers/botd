@@ -3,9 +3,9 @@ title: Talking to a bot together
 description: "Several people talk to one bot: each on their own, and together in a group chat, with what each person may see held by botd and not only by the bot's instructions."
 ---
 
-> **Planned for milestone 10.** This page describes chats with a bot as they will work. Today a daemon has one person, its owner. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
+> **Proposal.** The examples describe the design. Check [current availability](../ROADMAP.md#status) before using any command or setting.
 
-A household shares its bots. Each person talks to `ledger` on their own, from their own phone or terminal, and the family can also talk to it together: one chat with the parents, the kids and the bot, where anyone can ask and everyone sees the answer. This page adds both. It builds on members and their access, which [Working across machines](./machines.md#bots-a-team-shares) plans for milestone 10.
+A household shares its bots. Each person talks to `ledger` on their own, from their own phone or terminal, and the family can also talk to it together: one chat with the parents, the kids and the bot, where anyone can ask and everyone sees the answer. This page adds both. It builds on members and their access, which [Working across machines](./machines.md#bots-a-team-shares) describes.
 
 A chat has one bot and one or more people. It is not a chat between bots: a bot in a chat can still reach other bots, as its own `[access]` allows, and brings back what they say.
 
@@ -97,13 +97,13 @@ A question or an approval the bot raises in a chat shows in that chat, and goes 
 
 ## Order of work
 
-A household needs none of the daemon links, so this work can come early in milestone 10:
+A household can share one daemon. The design can be tested in this order.
 
 1. Members, devices and `[access] people`, as [Working across machines](./machines.md#bots-a-team-shares) plans.
 2. Direct chats: one thread per member and bot, batched messages, origins, and the shell filtered by member.
 3. Reach per person, held by botd's own loop, and memory kept for the people in the room.
 4. Group chats: `reply`, adding and leaving, decisions in a chat, and the TUI and the client packages showing authors.
-5. Daemon links, linked chats and the rest of milestone 10.
+5. Daemon links and linked chats.
 
 ## Later
 

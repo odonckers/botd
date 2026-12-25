@@ -1,8 +1,18 @@
 # Contributing to botd
 
+Start at the checkout root. Follow the [source requirements](./docs/install.md#requirements), then check that the combined command builds.
+
+```sh
+cargo run --locked -p botd -- --help
+```
+
+Look for `serve` and `bridge`. This prints help without starting a server. If compilation fails, check the [pinned toolchain](./rust-toolchain.toml) and native build tools.
+
+Use the [repository map](./README.md#repositories) to choose where a change belongs. Keep its table identical in [architecture](./docs/architecture.md#repositories). Changes to the map need maintainer approval. For observable protocol changes, update the [specification](https://botd.sh/specs) first.
+
 ## Commit messages
 
-Commits follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
 
 ```
 <type>(<scope>): <summary>
@@ -18,7 +28,7 @@ Commits follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/
   | --- | --- |
   | `feat` | A new capability. |
   | `fix` | A bug fix. |
-  | `docs` | Documentation in `docs/` and the architecture spec in `.ael/`. |
+  | `docs` | Documentation and the architecture spec in `.ael/`. |
   | `refactor` | A change that neither fixes a bug nor adds a capability. |
   | `perf` | A change that makes something faster or smaller. |
   | `test` | Tests only. |
@@ -67,13 +77,13 @@ The architecture spec in `.ael/` is read-only for ordinary changes. `ael check` 
 
 ## Blood checks
 
-Rust remains the release and fallback path. The [pinned Linux job](./.github/workflows/botd-ci.yml) tests the compiler with a small fixture. With Blood 0.0.22 installed, run this from the repository root.
+Use Blood 0.0.22 to match the [Linux job](./.github/workflows/botd-ci.yml). From the repository root, check the compiler fixture. Expect one passing VM test.
 
 ```sh
 (cd .github/blood && blood check && blood test --engine vm)
 ```
 
-As each [port](https://github.com/odonckers/botd/issues/192) lands, reuse the checksum-verified installer and run both commands in its package directory. Keep Rust, AEL, platform and release checks. Test from a clean checkout without sibling repositories and record the revision, commands, results and rollback path. Use synthetic or copied data and keep credentials, TLS and database authentication on trusted Rust paths during evaluation.
+Follow the package instructions for [ACP](./blood/acp/README.md), [replay](./blood/replay/README.md), [memory](./blood/memory/README.md), [local operator checks](./blood/auth/README.md) or [store recovery](./blood/store-recovery/README.md). Use the checksum-verified compiler and synthetic fixtures in a clean checkout without sibling repositories. Record the revision, commands, results and rollback path. Keep the existing Rust, AEL, platform and release checks. Leave credentials, TLS and database authentication on the trusted service paths.
 
 ## Releasing
 
@@ -84,4 +94,4 @@ Releases need the maintainer's go-ahead. There is no release pull request: the r
 3. From the tag, the workflow builds `botd` for macOS and Linux on Intel and Arm, and creates the GitHub release.
 4. Approve the `release` environment again. Its jobs then push `Formula/botd.rb` to [odonckers/homebrew-tap](https://github.com/odonckers/homebrew-tap), and publish every crate to crates.io with `.github/scripts/publish-crates.sh`. crates.io lets an account publish only a few new crates at a time, so a release that adds crates, such as the first, waits and resumes; the first takes about two hours. The script skips what is already published, so a rerun is safe.
 
-The `release` environment and its `RELEASE_DEPLOY_KEY`, `TAP_DEPLOY_KEY` and `CARGO_REGISTRY_TOKEN` secrets come from [odonckers/infra](https://github.com/odonckers/infra). `CHANGELOG.md` is never edited by hand.
+The `release` environment and its `RELEASE_DEPLOY_KEY`, `TAP_DEPLOY_KEY` and `CARGO_REGISTRY_TOKEN` secrets come from `odonckers/infra`. `CHANGELOG.md` is never edited by hand.
