@@ -1,0 +1,20 @@
+namespace supervisor
+
+const THREAD: str = "00000000-0000-4000-8000-000000000001"
+const TURN: str = "00000000-0000-4000-8000-000000000002"
+
+fn fixture(root: str) -> Profile {
+  Profile { name: "local", root: root.clone(), command: "/usr/bin/false", args: [], env: [], mode: "" }
+}
+
+test "only a matching trusted approval-required start is eligible" {
+  let p = fixture("/lab")
+  let r = engine.Ready { trusted: true, profile: "local", root: "/lab", resume: "", turn: TURN, text: "test" }
+  let start = "{\"type\":\"turn_starting\",\"turn\":\"$TURN\",\"profile\":\"local\",\"permission_mode\":\"approval_required\",\"model\":{\"model\":\"default\"}}"
+  assert eligible(THREAD, r, start, p)
+  assert !eligible(THREAD, r, start.replace("approval_required", "auto"), p)
+  assert !eligible(THREAD, r, start.replace(TURN, THREAD), p)
+  assert !eligible(THREAD, r, start, fixture("/elsewhere"))
+  r.trusted = false
+  assert !eligible(THREAD, r, start, p)
+}

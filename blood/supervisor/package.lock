@@ -1,0 +1,21 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "acp"
+      url: "https://github.com/odonckers/botd.git"
+      version: "0.1.0"
+      commit: "bfc9afd525db26359c2cf55927ef7ab83fca6ee2"
+      hash: "blake3:8860b4e012f165013cd4eed2e6b2fcd5f21d044a00c099117bfee410e6d2edcc"
+      path: "blood/acp"
+      caps: [.Clock, .Process]
+    }
+    LockedDep {
+      name: "engine"
+      url: "https://github.com/odonckers/botd.git"
+      version: "0.1.0"
+      commit: "d703a186e439384e4dbbcd86f67573717494bc06"
+      hash: "blake3:8a43ecb832e8a7cc4dd1bec916a29ce6af4e06d4afe4e1d0d9e934a32a8c2475"
+      path: "blood/engine"
+    }
+  ]
+}
