@@ -52,17 +52,44 @@ test "protocol limits tool credentials to initialization and rejects reflected v
   assert (try s.receive(reflected)).is_err()
 }
 
-test "protocol refreshes the thinking option after model selection" {
+fn awaiting_effort() -> Session fails { Error } {
   let s = session(THREAD)
   let _ = s.begin("/lab", "", "")?
   let _ = s.receive(INIT)?
   let open = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"lab","configOptions":[{"category":"model","id":"m","currentValue":"old"}]}}"#
   assert s.receive(open)?.ready
   let model = s.configure("new", "high")?
-  assert model.send.contains("session/set_config_option") && model.send.contains("\"configId\":\"m\"")
+  assert model.send.contains("session/set_config_option")
+  assert model.send.contains(r#""id":3"#) && model.send.contains(r#""configId":"m","value":"new""#)
   assert (try s.prompt(TURN, "", "too soon")).is_err()
   let reply = r#"{"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"category":"model","id":"m","currentValue":"new"},{"category":"thought_level","id":"effort","currentValue":"low"}]}}"#
-  assert s.receive(reply)?.send.contains("\"configId\":\"effort\"")
+  let effort = s.receive(reply)?
+  assert effort.send.contains(r#""id":4"#) && effort.send.contains(r#""configId":"effort","value":"high""#)
+  move s
+}
+
+const CONFIGURED: str = r#"{"jsonrpc":"2.0","id":4,"result":{"configOptions":[{"category":"model","id":"m","currentValue":"new"},{"category":"thought_level","id":"effort","currentValue":"high"}]}}"#
+
+test "protocol rejects a model rollback in the thinking reply" {
+  let s = awaiting_effort()?
+  let rollback = CONFIGURED.replace("new", "old")
+  assert (try s.receive(rollback)).is_err()
+  assert (try s.prompt(TURN, "", "wrong model")).is_err()
+}
+
+test "protocol requires both targets before prompting" {
+  let rejected = awaiting_effort()?
+  assert (try rejected.receive(CONFIGURED.replace("high", "low"))).is_err()
+  assert (try rejected.prompt(TURN, "", "wrong effort")).is_err()
+  let s = awaiting_effort()?
+  assert s.receive(CONFIGURED)?.ready
+  assert s.prompt(TURN, "", "go")?.contains("session/prompt")
+  assert s.cancel()?.contains("session/cancel")
+  assert s.receive(r#"{"jsonrpc":"2.0","id":5,"result":{"stopReason":"cancelled"}}"#)?.stop == "cancelled"
+}
+
+test "protocol refreshes the thinking option after model selection" {
+  let s = awaiting_effort()?
   assert s.receive(r#"{"jsonrpc":"2.0","id":4,"result":{}}"#)?.ready
   assert s.configure("new", "high")?.ready
 }

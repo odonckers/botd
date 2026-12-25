@@ -34,7 +34,9 @@ per live thread. The engine owns decisions. The bridge has no store.
 6. On readiness submit `s.binding(profile)` to `Engine.fact`. Commit and
    apply returned rows. For an explicit model or thinking level call
    `s.configure(model, thinking)` and process the returned step through
-   readiness again. Record the running turn and send
+   readiness again. Each reply with `configOptions` replaces the full option
+   list. An empty success acknowledges the requested change. Both explicit
+   targets must match before prompting. Record the running turn and send
    `s.prompt(turn, intro, text)`. The optional intro is a separate text block.
 
 ## Frames and effects

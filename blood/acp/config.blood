@@ -31,6 +31,8 @@ fn Session.next_option(mut s: Session) -> Step fails { Error } {
     if value == "" || (key == "model" && value == "default") { continue }
     let .Some(id) = s.ids.lookup(key) else { fail Error.Invalid }
     if (s.current.lookup(key) ?? "") == value { continue }
+    // A model change can expose a new thinking option. No other retry is safe.
+    if s.phase is .Config && (s.changing != "model" || key != "thought_level") { fail Error.Invalid }
     let sid = q(s.native)
     let config = q(id)
     let selected = q(value)
@@ -44,9 +46,7 @@ fn Session.next_option(mut s: Session) -> Step fails { Error } {
 
 fn Session.configured(mut s: Session, result: std.json.Cursor) -> Step fails { Error, std.json.Bad } {
   let value = if s.changing == "model" { s.model.clone() } else { s.thinking.clone() }
-  s.current.insert(s.changing.clone(), value.clone())
+  s.current.insert(s.changing.clone(), move value)
   s.options(result)?
-  if (s.current.lookup(s.changing) ?? "") != value { fail Error.Invalid }
-  if s.changing == "model" { s.model = "" } else { s.thinking = "" }
   s.next_option()?
 }
