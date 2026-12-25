@@ -102,7 +102,8 @@ def exercise(home, db):
                     command(dict(type="interrupt", turn=turn))
                 if mode.startswith("restart"):
                     # A stopped orphan can receive SIGHUP and SIGCONT on Darwin.
-                    # Check the group before the probe, independently of botd.
+                    # Observe only this fixture leader. Its disappearance does
+                    # not establish group exit. The daemon must verify that.
                     if mode == "restart":
                         os.kill(pid, signal.SIGSTOP)
                     proc.kill()
@@ -112,13 +113,14 @@ def exercise(home, db):
                         threading.Thread(target=os.waitpid, args=(pid, 0), daemon=True).start()
                     for _ in range(100):
                         try:
-                            os.killpg(pid, 0)
+                            group = os.getpgid(pid)
                         except ProcessLookupError:
-                            print(mode, "group exited before probe", flush=True)
+                            print(mode, "leader exited before probe", flush=True)
                             break
+                        assert group == record["pgid"] == pid, (mode, pid, group)
                         time.sleep(.01)
                     else:
-                        print(mode, "group present before probe", flush=True)
+                        print(mode, "leader present before probe", flush=True)
                         assert mode == "restart" and os.getpgid(pid) == pid
                     entry.write_text(json.dumps(dict(record, start_time="mismatch")))
                     assert subprocess.run([wire.BIN, "serve"], env=env, timeout=4).returncode != 0
