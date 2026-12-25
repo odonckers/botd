@@ -1,0 +1,41 @@
+namespace acp
+
+test "Heme TestLLM holds each tool until a scoped answer" {
+  provide { std.sys.Host } {
+    let lab = std.os.env("HEME_LAB")?
+    let worker = open("$lab/heme-acp", [], lab)?
+    defer worker.close()
+    let s = session(THREAD)
+    worker.send(s.begin("/lab", "", "")?)?
+    let requests = 0u64
+    let completed = 0u64
+    let frames = 0u64
+    let stop = ""
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < 30000000000 {
+      let .Some(line) = worker.poll()? else { continue }
+      let step = s.receive(line)?
+      if step.send != "" { worker.send(step.send)? }
+      if step.ready {
+        assert s.native_id() == "ses_runner_test"
+        worker.send(s.prompt(TURN, "", "Read value.js, change 1 to 2 and run bun test.js.")?)?
+      }
+      if step.fact != "" {
+        let request = std.json.Cursor.new(step.fact).field("request")?.as_str()?
+        assert completed == requests
+        for i in 0..5 { assert worker.poll()?.is_none() }
+        let row = ROW.replace("165eb8e3-71d4-5564-a1a2-a9e39bd1114f", request).replace("\"no\"", "\"once\"")
+        worker.send(s.resolve(THREAD, row)?)?
+        requests += 1
+      }
+      if step.update != "" {
+        let update = std.json.Cursor.new(step.update)
+        if update.str_or("status", "")? == "completed" { completed += 1 }
+        frames += 1
+      }
+      if step.stop != "" { stop = step.stop.clone(); break }
+    }
+    assert stop == "end_turn"
+    assert requests == 3 && completed == 3 && frames == 17
+  }
+}
