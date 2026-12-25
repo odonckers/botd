@@ -22,7 +22,7 @@ def write(stream, **doc):
 
 
 def invoke(args, rows, *, role="operator", bad_id=False, decisions=(),
-           describe=None, inspect=None, reference=False):
+           describe=None, inspect=None, reference=False, malformed=False):
     with tempfile.TemporaryDirectory() as root, socket.socket(socket.AF_UNIX) as s:
         path = root + "/.local/state/botd/run/server.sock"
         Path(path).parent.mkdir(parents=True, mode=0o700)
@@ -43,6 +43,7 @@ def invoke(args, rows, *, role="operator", bad_id=False, decisions=(),
                 write(stream, type="hello", protocol=1, server="test", role=role,
                       log_id=str(uuid4()), heartbeat_ms=10000)
                 if role == "operator":
+                    pending = None
                     for _ in range(5):
                         req = read(stream)
                         method = req["body"]["method"]
@@ -60,6 +61,9 @@ def invoke(args, rows, *, role="operator", bad_id=False, decisions=(),
                                 break
                         elif method == "unsubscribe" and reference:
                             write(stream, type="response", id=rid, body=dict(kind="unsubscribed"))
+                            if pending:
+                                write(stream, **pending)
+                                break
                         else:
                             assert method in ("describe_server", "inspect_turn")
                             if not reference:
@@ -69,6 +73,16 @@ def invoke(args, rows, *, role="operator", bad_id=False, decisions=(),
                                 reply = inspect
                             else:
                                 reply = describe
+                            if malformed:
+                                assert method == "describe_server"
+                                # Rust reads concurrently. Wait for shell consumption before
+                                # sending a frame that will disconnect its typed decoder.
+                                if reference:
+                                    pending = dict(id=rid, **reply)
+                                    continue
+                                write(stream, id=rid, **reply)
+                                assert conn.recv(1) == b""
+                                break
                             write(stream, **{"id": rid, **reply})
                             if method == "inspect_turn" or "id" in reply:
                                 break
@@ -113,10 +127,10 @@ missing = {"unavailable": "no current negotiation evidence"}
 failed = {"unavailable": "negotiation read failed"}
 
 
-def report(describe, inspect, *, compare=False, decisions=()):
+def report(describe, inspect, *, compare=False, decisions=(), malformed=False):
     def run(reference):
         code, out, err = invoke(args, [row], describe=describe, inspect=inspect,
-                                decisions=decisions, reference=reference)
+                                decisions=decisions, reference=reference, malformed=malformed)
         assert code == 0 and not err and b"private" not in out, (code, out, err)
         data = json.loads(out)
         assert data["recorded"] == {k: row[k] for k in
@@ -171,3 +185,33 @@ assert matching["effective"] == dict(turn=turn, observation=enforced)
 assert report(dict(unknown, body=server), dict(unknown, body=observed))["effective"] == missing
 assert report(response(**observed, profiles=registered["body"]["profiles"]), idle)["adapter"] == {
     "unavailable": "describe_server failed: internal"}
+
+
+def profile_reply(capabilities):
+    return response(**dict(server, profiles=[dict(profile="local", capabilities=capabilities)]))
+
+
+empty_sets = dict(caps, permission_modes=[])
+assert report(profile_reply(empty_sets), idle, compare=True)["adapter"] == {"advertised": empty_sets}
+extended = profile_reply(dict(caps, diagnostic="private"))
+assert report(extended, idle, compare=True) == advertised
+extra = dict(result, observation=dict(observation, diagnostic="private"))
+clean = report(registered, response(**dict(observed, result=extra)), compare=True)
+assert clean["effective"] == dict(turn=turn, observation=observation)
+unordered = dict(caps, permission_modes=["auto", "approval_required", "auto"],
+                 features=["mcp_tools", "resume", "resume"], enforcement="client_boundary",
+                 steering="with_attachments", threads_per_session="many")
+normalized = report(profile_reply(unordered), idle, compare=True)
+assert normalized["adapter"]["advertised"] == dict(
+    unordered, permission_modes=["approval_required", "auto"], features=["resume", "mcp_tools"])
+for bad in ({}, dict(caps, enforcement="unknown"), dict(caps, steering="private"),
+            dict(caps, threads_per_session="private"), dict(caps, permission_modes=["private"]),
+            dict(caps, features=["private"]), dict(caps, features=None)):
+    rejected = report(profile_reply(bad), None, compare=True, malformed=True)
+    assert rejected["adapter"] == {"unavailable": "describe_server failed: connection_lost"}
+    assert rejected["effective"] == failed
+    assert rejected["client"]["answer_approval"] == {"unavailable": "only an operator can answer approvals"}
+mixed = response(**dict(server, profiles=[*registered["body"]["profiles"],
+                                         dict(profile="other", capabilities={})]))
+lost = report(mixed, None, compare=True, malformed=True, decisions=[decision])
+assert lost["client"] == rejected["client"] and lost["adapter"] == rejected["adapter"]

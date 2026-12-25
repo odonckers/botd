@@ -69,24 +69,61 @@ fn reason(code: str) -> str {
     "unknown"
 }
 
-fn describe(reply: std.json.Value, name: str) -> str {
+// HarnessCapabilities uses Rust BTreeSets ordered by enum declaration.
+fn capability_set(items: std.json.Value, order: Vec<str>) -> Option<str> {
+    if !items.is_array() { return .None }
+    let seen: Vec<str> = []
+    for i in 0..items.len() {
+        let item = items.at(i) ?? .Null
+        let name = item.as_str() ?? ""
+        if !order.contains(name) { return .None }
+        if !seen.contains(name) { seen.push(name) }
+    }
+    let sorted: Vec<str> = []
+    for name in order {
+        if seen.contains(name) { sorted.push(name.clone()) }
+    }
+    .Some(std.json.encode(sorted))
+}
+
+fn capabilities(caps: std.json.Value) -> Option<str> {
+    let enforcement = botlib.text(caps, "enforcement")
+    let threads = botlib.text(caps, "threads_per_session")
+    let steering = botlib.text(caps, "steering")
+    if enforcement != "native" && enforcement != "client_boundary" { return .None }
+    if threads != "one" && threads != "many" { return .None }
+    if steering != "none" && steering != "text_only" && steering != "with_attachments" { return .None }
+    let .Some(modes) = capability_set(botlib.field(caps, "permission_modes"),
+        ["approval_required", "auto_accept_edits", "auto", "full_access"]) else { return .None }
+    let .Some(features) = capability_set(botlib.field(caps, "features"),
+        ["resume", "live_model_switch", "live_permission_mode_switch", "interrupt", "rollback", "fork",
+         "compact", "command_approval", "structured_questions", "proposed_plan", "subagents", "mcp_tools"]) else { return .None }
+    let fields = "\"permission_modes\":$modes,\"features\":$features,\"enforcement\":\"$enforcement\""
+    .Some("{$fields,\"threads_per_session\":\"$threads\",\"steering\":\"$steering\"}")
+}
+
+// A malformed profile invalidates the entire server frame, unlike a Wire error.
+fn describe(reply: std.json.Value, name: str) -> Option<str> {
     if botlib.text(reply, "type") == "error" {
         let code = reason(botlib.text(reply, "code"))
-        return "{\"unavailable\":\"describe_server failed: $code\"}"
+        return .Some("{\"unavailable\":\"describe_server failed: $code\"}")
     }
     let server = botlib.field(reply, "body")
+    if botlib.text(server, "kind") != "server" || name.is_empty() {
+        return .Some(r#"{"unavailable":"describe_server failed: internal"}"#)
+    }
     let profiles = botlib.field(server, "profiles")
-    let invalid = r#"{"unavailable":"describe_server failed: internal"}"#
-    if botlib.text(server, "kind") != "server" || !profiles.is_array() || name.is_empty() { return invalid }
+    if !profiles.is_array() { return .None }
+    let selected = ""
     for i in 0..profiles.len() {
         let profile = profiles.at(i) ?? .Null
-        if botlib.text(profile, "profile") == name {
-            let caps = botlib.field(profile, "capabilities")
-            if !caps.is_object() { return invalid }
-            return "{\"advertised\":${std.json.encode(caps)}}"
+        let .Some(caps) = capabilities(botlib.field(profile, "capabilities")) else { return .None }
+        if selected.is_empty() && botlib.text(profile, "profile") == name {
+            selected = "{\"advertised\":$caps}"
         }
     }
-    r#"{"unavailable":"the session profile is no longer registered"}"#
+    if selected.is_empty() { return .Some(r#"{"unavailable":"the session profile is no longer registered"}"#) }
+    .Some(selected)
 }
 
 fn canonical_id(id: str) -> bool {
@@ -99,7 +136,7 @@ fn tool(kind: str) -> bool {
 
 // Wire observations carry only closed sets of evidence, never arbitrary diagnostics.
 fn evidence(value: std.json.Value) -> bool {
-    if !value.is_object() || value.len() != 3 { return false }
+    if !value.is_object() { return false }
     for key in ["offered", "enforcement", "provider"] {
         let field = botlib.field(value, key)
         if !field.is_object() || field.len() != 1 { return false }
@@ -140,7 +177,10 @@ fn negotiation(reply: std.json.Value, id: str, current: bool) -> str {
     let turn = botlib.text(result, "turn")
     let observation = botlib.field(result, "observation")
     if status != "observed" || !canonical_id(turn) || !evidence(observation) { return failed }
-    return "{\"turn\":\"$turn\",\"observation\":${std.json.encode(observation)}}"
+    let offered = std.json.encode(botlib.field(observation, "offered"))
+    let enforcement = std.json.encode(botlib.field(observation, "enforcement"))
+    let provider = std.json.encode(botlib.field(observation, "provider"))
+    return "{\"turn\":\"$turn\",\"observation\":{\"offered\":$offered,\"enforcement\":$enforcement,\"provider\":$provider}}"
 }
 
 // sessions --inspect <id-prefix> requires an operator shell. Adapter and turn
@@ -189,8 +229,12 @@ fn sessions(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdi
             let row = rows[0]
             let id = botlib.text(row, "id")
             let server = exchange(mut link, botlib.frame(r#"{"type":"request","id":2,"body":{"method":"describe_server"}}"#), 2)?
-            let adapter = describe(server, botlib.text(row, "profile"))
-            let info = exchange(mut link, botlib.frame("{\"type\":\"request\",\"id\":3,\"body\":{\"method\":\"inspect_turn\",\"thread\":\"$id\"}}"), 3)?
+            let adapter = r#"{"unavailable":"describe_server failed: connection_lost"}"#
+            let info = std.json.Value.Null
+            if describe(server, botlib.text(row, "profile")) is .Some(description) {
+                adapter = description
+                info = exchange(mut link, botlib.frame("{\"type\":\"request\",\"id\":3,\"body\":{\"method\":\"inspect_turn\",\"thread\":\"$id\"}}"), 3)?
+            }
             let decisions = botlib.field(shell, "decisions")
             let body = botlib.field(info, "body")
             let result = botlib.field(body, "result")
@@ -213,7 +257,9 @@ fn sessions(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdi
                 fields.push(",\"$key\":$value")
             }
             let client = r#"{"answer_approval":{"unavailable":"no pending harness approval"}}"#
-            if !requests.is_empty() {
+            if info.is_null() {
+                client = r#"{"answer_approval":{"unavailable":"only an operator can answer approvals"}}"#
+            } else if !requests.is_empty() {
                 let ids = std.json.encode(requests)
                 client = "{\"answer_approval\":{\"command\":\"botd decide <request> <answer>\",\"requests\":$ids}}"
             }
