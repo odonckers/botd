@@ -39,11 +39,14 @@ For a manual check, set HOME and all XDG roots to private test directories. Set 
 
 Only verified local operators can connect. The daemon rechecks authority before requests and protected writes. It holds the data lock and the separate 0600 `owner.lock` in the private state directory `botd/processes` from before restore through shutdown. The daemon is the only writer. Restart after a store disconnect or unexpected log advance and retry with the same command ID.
 
-Wire v1 returns committed receipts, including rejections and empty ranges. `item_output` reads the committed command or tool result by thread and item. `inspect_turn` returns `turn_observation` with status `unavailable` until live evidence exists. Queuing does not start a harness. No remote listener or provider is configured.
+Wire v1 returns committed receipts, including rejections and empty ranges. `item_output` reads the committed command or tool result by thread and item. `inspect_turn` returns `turn_observation` with status `unavailable` until live evidence exists. Without host configuration messages stay queued.
 
-For the supervisor follow-up, `state.ledger` holds `Ledger { dir: str, held: std.sys.CStat }`. The daemon owns the descriptor. Register the verified group and durable start identity before releasing a worker. Revoke only after verifying group exit. Proposed methods in namespace `daemon`:
+## Synthetic dispatch
 
-```blood
-fn Ledger.register(ledger: Ledger, thread: str, turn: str, pid: u32, pgid: u32) fails { Invalid }
-fn Ledger.revoke(ledger: Ledger, thread: str, turn: str) fails { Invalid }
-```
+Linux only. Build the gate from the supervisor revision in package.lock and Heme from odonckers/heme at 88c3327acb1970b90339f2b7a55e708227a4c246 with `bash runner/runtime/build.sh /absolute/path/to/heme`. Configure only a disposable project and a synthetic Chat endpoint.
+
+- Set `BOTD_HEME_ROOT` to a private absolute directory. Set `BOTD_HEME_GATE` and `BOTD_HEME_BIN` to trusted absolute executables outside it.
+- Set `BOTD_HEME_PROFILE` and `BOTD_HEME_MODEL` to match the session. Set `BOTD_HEME_PORT` for unauthenticated HTTP on 127.0.0.1. Partial configuration fails startup.
+- Trust the project. Use a fresh session with `approval_required`, exactly `["read"]` tools and a text prompt. This path supports one active process, one prompt per binding and up to one read. No resume, provider discovery, credentials or remote listener.
+
+The daemon claims the start, records the gate leader, group and Linux start identity under the ledger lock, then releases the executable. Registration is local to this supervised path. There is no general worker registry or orphan killer. Incomplete records and groups whose exit cannot be verified block restart. Use a reaping init. Recovery settles interrupted work without resending prompts or answers. A queued message or a claim alone does not establish completion.
