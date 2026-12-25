@@ -19,12 +19,15 @@ fn subscribe(mut c: Client, s: botd_store.Store, state: State, id: u64, body: st
         match target.field("kind")?.as_str()? {
             "thread" => { thread = std.Uuid.parse(target.field("thread")?.as_str()?)?.text() },
             "shell" => {},
-            _ => fail Invalid {}
+            _ => { error_reply(mut c, id, "malformed")?; return }
         }
     }
     if state.restricted.contains(thread) { error_reply(mut c, id, "forbidden")?; return }
     let after = body.i64_or("after", 0)?
-    if after < 0 || (after == 0 && body.get_field("after")?.is_some()) { fail Invalid {} }
+    if after < 0 || (after == 0 && body.get_field("after")?.is_some()) {
+        error_reply(mut c, id, "malformed")?
+        return
+    }
     let resumed = thread != "" && after > 0 && after <= state.high && state.high - after <= 512
     let sub = Subscription { id: key, thread: thread.clone(), last: state.high }
     if resumed {
