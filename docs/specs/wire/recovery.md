@@ -3,22 +3,20 @@ title: Test Wire client recovery
 description: Use a disposable daemon to test how a Wire client handles slow readers, missed events, changed authority and a lost command reply.
 ---
 
-Subscribe to a thread on a disposable daemon. Record the snapshot and its
-sequence together. After a disconnect, check which updates your client
-accepts and which state it clears. If you cannot get a snapshot, first
-[check the connection](./conformance.md#diagnose-a-failed-exchange).
+Use the [local probe](./conformance.md#one-connection-two-requests) to
+check the daemon first. Test credit and command replay on a disposable
+daemon. Use a scripted server for late replies and cursor gaps so you
+can control exactly what the client receives.
 
 ## Exercise a subscription under load
 
-- Register the subscription id before writing the request. Deliver a
-  [snapshot](./frames.md#snapshot) before the reply in one test and after it
-  in another. Compare the resulting views. A late reply for an old id
-  should leave its replacement alone.
-- On a thread, send `{"type":"credit","subscription":1,"frames":2}`
-  immediately after subscribing with id 1. Withhold further
-  [credit](./frames.md#credit). Starting with zero credit, expect at most two deltas, even if the
-  thread produces more. Check the settled item from the durable stream.
-  Granting more credit cannot recover dropped output.
+- Subscribe to a streaming test thread with subscription id 1. Wait for
+  the matching `subscribed` response before sending
+  `{"type":"credit","subscription":1,"frames":2}`. The bundled release
+  can process early [credit](./frames.md#credit) before the subscription
+  exists and lose it. The source build used for the probe preserves that
+  order. With no other grants, expect at most two deltas. Check the
+  settled item even if output was dropped.
 - Keep reading while requests are pending. If the reader stalls, botd
   can stop reading requests in turn. After [resync](./frames.md#resync)
   with reason `behind`, retire that subscription and request a fresh
@@ -26,9 +24,20 @@ accepts and which state it clears. If you cannot get a snapshot, first
 
 ## Check a resumed view
 
-Start with a thread view at sequence 42. Apply
-[Reconnecting a client](./framing.md#reconnecting-a-client) before sending
-another subscription.
+Point the client at a temporary Unix listener with autostart disabled.
+Answer its [hello](./framing.md#hello) as an operator server. Record the
+request and subscription ids from each subscribe. Use the
+[pinned schemas](./conformance.md) to construct complete frames.
+
+- Send a [snapshot](./frames.md#snapshot) before the subscribe reply,
+  then reverse the order in a fresh run. Expect identical views.
+- Withhold a shell subscribe reply. Send `resync` for that subscription
+  and wait for the replacement request. Answer the old request with
+  `forbidden` or a late success. The replacement should still be syncing.
+- For [reconnect tests](./framing.md#reconnecting-a-client), seed a thread
+  snapshot at 42, close the stream and accept a new hello. Change one
+  field per run. For the gap case, resume successfully and inject the two
+  events below in sequence with consecutive thread versions.
 
 | Test case | Expected client behavior |
 | --- | --- |
@@ -41,7 +50,7 @@ another subscription.
 
 ## Check authority separately from the cursor
 
-In a [paired observer](./tcp.md#pairing) test, read `list_devices`, then
+On a disposable daemon, connect as a [paired observer](./tcp.md#pairing). Read `list_devices`, then
 try `create_pairing_code`. Expect a response to the read and `forbidden`
 under the second request's id. A cached operator view cannot grant access.
 Check local-only operations separately even for paired operators.
@@ -53,8 +62,10 @@ either issuer should fail authentication against the old enrollment.
 
 ## Check an uncertain command outcome
 
-For a retryable project command in an isolated test, record the complete
-body and its `command_id`. Drop the first reply after commit. On the same
+On a disposable daemon, subscribe to the shell and wait for its snapshot.
+Send a [project command](./frames.md#request) to create a project in an
+empty absolute directory. Record the complete body and its `command_id`.
+Have the test harness save the reply but hide it from the caller. On the same
 authorized route, server, log and role, send that exact body with a fresh
 request `id`. Compare the returned outcome and count the resulting changes.
 For a successful creation, expect the original `through` and `events` values

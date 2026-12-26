@@ -10,10 +10,10 @@ on the same connection. It starts no work and prints no server data.
 
 [Wire](./index.md) defines the open protocol. [Framing](./framing.md) and
 [frames](./frames.md) define the exchange. These checks illustrate those
-rules against botd. The [client](https://github.com/odonckers/botd/blob/main/crates/botd-protocol/schema/client-frame.json)
-and [server](https://github.com/odonckers/botd/blob/main/crates/botd-protocol/schema/server-frame.json)
+rules against botd. The [client](https://github.com/odonckers/botd/blob/3eefb3f3a98175a7f85b19324947e1a8164025bd/crates/botd-protocol/schema/client-frame.json)
+and [server](https://github.com/odonckers/botd/blob/3eefb3f3a98175a7f85b19324947e1a8164025bd/crates/botd-protocol/schema/server-frame.json)
 JSON Schemas describe the shapes known to the `botd-protocol` package.
-Use the copies from the revision you test. A schema alone cannot check
+These links pin the source used for the probe. For other builds, use their schemas. A schema alone cannot check
 ordering, authority or [compatibility with newer peers](./framing.md#compatibility).
 
 ## One connection, two requests
@@ -86,9 +86,11 @@ Expected output
 For a byte comparison, the first payload is
 `{"type":"hello","protocol":1,"client":"wire-check"}`.
 Its [length prefix](./framing.md#frames) is `00 00 00 33` in hex.
-Split the prefix across reads and try two frames in one write.
-Check that each payload decodes once, in order. In a long-running
-client, handle [heartbeats](./framing.md#heartbeats) independently of requests.
+The probe waits for each reply. To test pipelining separately, split the
+prefix across reads, then write both requests together after hello.
+Decode frames once in stream order. Match replies by [request id](./frames.md#request)
+even if 8 finishes before 7. Dispatch [subscription updates](./recovery.md#exercise-a-subscription-under-load)
+as they arrive and handle [heartbeats](./framing.md#heartbeats) independently of requests.
 
 ## Diagnose a failed exchange
 
@@ -103,6 +105,14 @@ Use a fresh local connection for each closing case. Match the
 | Request 9 with only `{"method":"subscribe"}` in its body | `malformed` with id 9 | Correct the [request](./frames.md#request) and continue. |
 | Request with string id `"7"`, incomplete credit object or second hello | `malformed` without an id, close | Fix the encoder and reconnect. |
 | Length prefix `01 00 00 01` | Close without a payload read | Reject oversized lengths before allocating a buffer. |
+
+For [activity filters](./frames.md#reading-the-activity-log), send a real
+calendar date or a full RFC 3339 timestamp with an offset when specifying
+an instant. In a local operator test, the source daemon accepted
+`2026-12-18 00:00` as `query.since` in a `query_activity` filter. Use
+`2026-12-18T00:00:00Z` for midnight UTC across implementations.
+`not-a-date` failed decoding with `malformed`. The date-shaped
+`2026-02-30` reached the database and returned `invalid_query`.
 
 If the socket closes before a greeting, check the socket path and the
 [local account and process checks](./index.md#shape-of-a-connection).
