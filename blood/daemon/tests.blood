@@ -1,0 +1,56 @@
+namespace daemon
+
+test "require a hello before requests" {
+    let reply = handshake("{\"type\":\"request\",\"id\":1,\"body\":{\"method\":\"describe_server\"}}")
+    assert(reply == "hello_required")
+}
+
+test "only local Wire v1" {
+    assert(handshake(r#"{"type":"hello","protocol":1,"client":"Pulse"}"#) == "")
+    assert(handshake(r#"{"type":"hello","protocol":2,"client":"Pulse"}"#) == "version_mismatch")
+    assert(handshake(r#"{"type":"hello","protocol":1,"client":"Pulse","pair":{}}"#) == "forbidden")
+    assert(handshake(r#"{"type":"hello","protocol":1,"protocol":2,"client":"Pulse"}"#) == "malformed")
+    assert(handshake(r#"{"type":"hello","protocol":1,"client":"Pulse"}{}"#) == "malformed")
+}
+
+test "fragmented and coalesced frames" { let ok: Option<()> = try fragments(); assert(ok.is_some()) }
+fn fragments() fails { Invalid, std.Malformed } {
+    let data = std.bytes.Bytes.new()
+    data.push_u32_be(5)
+    data.push_str("abc")
+    assert(take(mut data)?.is_none())
+    data.push_str("de")
+    frame(mut data, "two")?
+    assert(take(mut data)? == .Some("abcde"))
+    assert(take(mut data)? == .Some("two"))
+    data.push_u32_be(16777217)
+    let bad: Option<Option<str>> = try take(mut data); assert(bad.is_none())
+}
+
+test "commit guard cancels a disconnected or expired request after a wait" {
+    // No real descriptor or store. Simulate the transition during a slow read.
+    let c = Client { raw: -1, ready: true, received: 100, sent: 100 }
+    let live = CommitCheck { operator: true, ledger: true, poll: 0, now: 101 }
+    live.require(c)?
+    live.poll = 1
+    assert((try live.require(c)).is_err())
+    live.poll = -1
+    assert((try live.require(c)).is_err())
+    live.poll = 0
+    live.now = 30000000100
+    assert((try live.require(c)).is_err())
+}
+
+test "commit guard cancels previously authorized work on revocation" {
+    let c = Client { raw: -1, ready: true, received: 100, sent: 100 }
+    let live = CommitCheck { operator: true, ledger: true, poll: 0, now: 101 }
+    live.require(c)?
+    live.operator = false
+    assert((try live.require(c)).is_err())
+    live.operator = true
+    live.ledger = false
+    assert((try live.require(c)).is_err())
+    live.ledger = true
+    c.closing = true
+    assert((try live.require(c)).is_err())
+}

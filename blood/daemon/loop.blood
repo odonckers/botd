@@ -1,0 +1,79 @@
+namespace daemon
+
+const CLIENT_TIMEOUT_NS: u64 = 30000000000
+
+fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
+        needs { std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg }
+        fails { Invalid, std.os.Errno, std.Malformed, std.json.Bad, botd_store.Error } {
+    let fd = std.os.from_raw(c.raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    let now = std.sys.Clock.now()
+    if now - c.received >= CLIENT_TIMEOUT_NS { return false }
+    if !c.closing && std.os.term_poll(c.raw, std.os.POLLIN, 0) > 0 {
+        receive(fd, mut c.input)?
+        loop {
+            let .Some(json) = take(mut c.input)? else { break }
+            c.received = now
+            state.ledger.check()?
+            if !authorized(fd) {
+                c.output.clear()
+                reject(mut c, "forbidden")?
+            } else {
+                route(fd, mut c, mut store, mut state, json)?
+            }
+            if c.closing { break }
+        }
+    }
+    if c.ready && !c.closing && c.output.len() == 0 && now - c.sent >= 10000000000 {
+        frame(mut c.output, r#"{"type":"heartbeat"}"#)?
+    }
+    if c.output.len() > 0 && std.os.term_poll(c.raw, std.os.POLLOUT, 0) > 0 {
+        // A queued snapshot or partial write may outlive the peer's authority.
+        state.ledger.check()?
+        if !c.closing && !authorized(fd) { return false }
+        let written = std.os.send(fd, c.output.view_of())?
+        if written == 0 { return false }
+        c.output.consume(written)
+        c.sent = now
+    }
+    !c.closing || c.output.len() > 0
+}
+
+fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State)
+        needs { std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg } fails { Invalid, std.os.Errno } {
+    let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else { fail Invalid {} }
+    defer { let _ = try signals.close() }
+    let clients: Vec<Client> = []
+    defer close_clients(clients)
+    while true {
+        let .Ok(signal) = try std.sys.Signals.try_recv(signals) else { fail Invalid {} }
+        if signal.is_some() { return }
+        let timeout: i32 = if clients.is_empty() { 100 } else { 10 }
+        if std.os.term_poll(listener.borrow().raw_fd(), std.os.POLLIN, timeout) > 0 {
+            let fd = std.os.unix_accept(listener)?
+            let raw = std.os.into_raw(move fd)
+            if clients.len() >= 64 || (try std.os.fcntl_nonblocking(raw, true)).is_err() {
+                std.os.close_quiet(std.os.from_raw(raw))
+            } else {
+                let now = std.sys.Clock.now()
+                clients.push(Client { raw, received: now, sent: now })
+            }
+        }
+        state.ledger.check()?
+        let i = 0u64
+        while i < clients.len() {
+            let live: Option<bool> = try tick(mut clients[i], mut store, mut state)
+            if !state.changes.is_empty() {
+                broadcast(mut clients, state.changes)
+                state.changes.clear()
+            }
+            if live == .Some(true) { i += 1; continue }
+            let .Ok(dead) = try clients.swap_remove(i) else { fail Invalid {} }
+            std.os.close_quiet(std.os.from_raw(dead.raw))
+        }
+    }
+}
+
+fn close_clients(clients: Vec<Client>) needs { std.os.Libc } {
+    for c in clients { std.os.close_quiet(std.os.from_raw(c.raw)) }
+}

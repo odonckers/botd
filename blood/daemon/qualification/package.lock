@@ -1,0 +1,22 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "botd_store"
+      url: "https://github.com/odonckers/botd.git"
+      version: "0.1.0"
+      commit: "a015c8f005d2f2d2fe20e5c79ce2e932e8151468"
+      hash: "blake3:c380efe45643720d1db7604eb5a725dac8a42acf5783bf850f930ebc68124b8b"
+      path: "blood/store"
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "botlib"
+      url: "https://github.com/odonckers/botlib.git"
+      version: "0.1.0"
+      commit: "7054f771451784b3031efa8f01390866f27293bc"
+      hash: "blake3:186cebef62cb901d7d92e48483b6ad464ce96ede354f23731eead13245b6896f"
+      path: "blood"
+      allow_ffi: true
+    }
+  ]
+}

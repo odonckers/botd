@@ -1,0 +1,28 @@
+namespace probe.fixture
+
+// Offline writer for the disposable Wire test only. Use the store transaction
+// so replay, receipts and derived tables all see the same synthetic facts.
+pub fn main() -> u8 needs { std.sys.Env, std.os.Libc } {
+    let args = std.os.args()
+    if args.len() < 4 { return 2 }
+    let .Some(db) = std.sys.Env.var_non_empty("BOTD_FIXTURE_DATABASE") else { return 2 }
+    provide { botd_store.Pg } {
+        try {
+            let s = botd_store.open(db)?
+            defer s.close()
+            let rows: Vec<str> = []
+            for i in 3..args.len() { rows.push(args[i].clone()) }
+            let foreign = std.sys.Env.var("BOTD_FIXTURE_FOREIGN") == .Some("1")
+            let batch = botd_store.Batch {
+                stream: args[0].clone(), expected: std.num.parse_i64(args[1])?,
+                command_id: args[2].clone(), recorded_at: 123456789,
+                origin: if foreign { r#"{"author":"botd@fixture","via":{"type":"daemon"},"on_behalf_of":["user@remote"]}"# }
+                    else { r#"{"author":"tester@fixture","via":{"type":"harness"},"on_behalf_of":[]}"# },
+                events: rows
+            }
+            let log = s.log_id()?
+            let _ = s.commit(log, batch)?
+            0
+        } catch { _ => 1 }
+    }
+}

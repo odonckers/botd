@@ -1,0 +1,41 @@
+namespace daemon
+
+fn exchange(fd: std.os.Fd, json: str) -> str needs { std.os.Libc, std.sys.Clock }
+        fails { Invalid, std.Malformed, std.json.Bad, std.os.Errno } {
+    let data = std.bytes.Bytes.new()
+    frame(mut data, json)?
+    let end = std.sys.Clock.now() + 5000000000
+    while data.len() > 0 {
+        if std.sys.Clock.now() >= end || std.os.term_poll(fd.borrow().raw_fd(), std.os.POLLOUT, 5000) <= 0 { fail Invalid {} }
+        let n = std.os.send(fd, data.view_of())?
+        if n == 0 { fail Invalid {} }
+        data.consume(n)
+    }
+    loop {
+        if std.sys.Clock.now() >= end || std.os.term_poll(fd.borrow().raw_fd(), std.os.POLLIN, 5000) <= 0 { fail Invalid {} }
+        receive(fd, mut data)?
+        if take(mut data)? is .Some(reply) {
+            validate(reply)?
+            return reply
+        }
+    }
+}
+
+fn status(path: str) needs { std.sys.Clock, std.os.Libc, std.sys.Stdio }
+        fails { Invalid, std.Malformed, std.json.Bad, std.os.Errno } {
+    let fd = std.os.unix_connect(path)?
+    defer std.os.close_quiet(move fd)
+    let _ = peer_pid(fd)?
+    std.os.fcntl_nonblocking(fd.borrow().raw_fd(), true)?
+    let greeting = exchange(fd, r#"{"type":"hello","client":"botd status","protocol":1}"#)?
+    let hello = std.json.Cursor.new(greeting)
+    if hello.field("type")?.as_str()? != "hello" || hello.field("protocol")?.as_u64()? != 1 ||
+        hello.field("role")?.as_str()? != "operator" { fail Invalid {} }
+    let log = std.Uuid.parse(hello.field("log_id")?.as_str()?)?.text()
+    let sequence = hello.u64_or("high_water", 0)?
+    let answer = exchange(fd, r#"{"type":"request","id":1,"body":{"method":"describe_server"}}"#)?
+    let doc = std.json.Cursor.new(answer)
+    if doc.field("type")?.as_str()? != "response" || doc.field("id")?.as_u64()? != 1 ||
+        doc.field("body")?.field("kind")?.as_str()? != "server" { fail Invalid {} }
+    let _ = try std.sys.Stdio.write_out("botd running at $path\nlog $log through $sequence\n")
+}
