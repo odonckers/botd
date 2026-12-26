@@ -13,7 +13,12 @@ Reconnect to the same authenticated daemon for inspection only. Read the existin
 
 ## Missing command
 
-Run `command -v botd`. If it prints a path, run `botd --help` and check the command list. If the path or command is missing, stop and [identify your installation](./install.md#start). The bundled release and source build can have different commands even when their versions match.
+Run `command -v botd` on the device you want to connect.
+
+- **No path appears.** [Install the CLI from source](./install.md#build-from-source). For a client device, stop after adding the binary to your `PATH`. You don’t need a local server.
+- **A path appears.** Run `botd --help` and [identify your installation](./install.md#start). If `botd host add --help` lacks `NAME` or `URI`, [install the source CLI](./install.md#build-from-source) in a fresh directory.
+
+Check that `botd host add --help` lists both arguments. If it does, [return to pairing](./join.md#check-the-invitation). Otherwise stop and check the selected path with the operator.
 
 ## Connection
 
