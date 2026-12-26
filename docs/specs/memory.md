@@ -3,13 +3,15 @@ title: Memory protocol
 description: The HTTP routes a memory server offers to botd and to any front end, the file format it keeps, and how it answers a priming request.
 ---
 
-This draft defines the memory REST API. A client discovers [capabilities](#capabilities), then sends [Priming](./priming.md) or [curation](#curation) requests. The server identifies the caller and checks access for each operation. [memd](https://github.com/odonckers/memd) is the reference service.
+Send [`GET /v1/capabilities`](#first-connection) before sending any memory. Expect HTTP 200 with the two protocol versions and the available calls. Check the [operation matrix](#operation-matrix) before choosing a route. To test without an account, [replay the public examples](#reference-checks) on disposable sockets.
 
-The [first connection](#first-connection) defines the supported version pair. The [public exchanges](#replaying-the-public-examples) give exact requests and replies.
+This open REST API connects clients such as botd to a memory server. [Priming requests and budgets](./priming.md#the-request) define what to send before a model turn. [Memory REST responses and errors](#errors) tell you how to handle a refusal.
+
+[botd-mem](https://github.com/odonckers/memd) is the installed reference server. The [memlib SDK](https://github.com/odonckers/memlib/blob/main/blood/README.md) is a client package. The [Linux preview](https://github.com/odonckers/memd/blob/main/blood/README.md) runs as `memd serve` on a disposable scoped socket. It supports facts, pins, limited Markdown transfer and standing and cued recall. It cannot record a turn as an episode or read the person's store. An advertised call can still reject a particular form with `501`.
 
 ## Words
 
-- **Agent**: a caller with a mind of its own. In botd, each bot is one agent, named by the bot's name.
+- **Agent**: a caller with a mind of its own. In botd, each bot is one agent, identified by name or by its [scoped identity](#stable-bot-identities-on-a-scoped-socket).
 - **Mind**: a body of memories that is never merged with another. Each agent has its own, and the person has one, named `person`.
 - **Memory**: one record in a mind: an episode, a fact, an intent or a trait.
 - **Priming**, **channel**, **event**, **layer**, **item**, **ref**: as Priming defines them.
@@ -46,7 +48,27 @@ Connection: close
 
 Check both [capability versions](#capabilities) before sending data. For this profile accept exactly `0.1` and `0.6-draft`. If either is missing or unsupported, report incompatibility and stop. The path prefix `/v1`, server package version, policy version and fixture version are separate identifiers. An advertised call can still be denied by a grant.
 
-For each data call open a fresh connection or reuse a verified one. Send exactly one `Memory-Agent` and, on scoped sockets, one `Authorization: Bearer <token>`. For JSON send `Content-Type: application/json` and a `Content-Length` in UTF-8 bytes. The reference listener refuses bodies larger than 64 MiB with `400`. Successful reads, edits and primings return `200` with JSON. Creation returns `201` with an ID and forgetting returns `204` without a body.
+Use a fresh verified connection for each call. A server may also support persistent connections. On Unix send exactly one `Memory-Agent` per data request and, on scoped sockets, one `Authorization: Bearer <token>`. For JSON send `Content-Type: application/json` and a `Content-Length` in UTF-8 bytes. The installed listener refuses bodies over 64 MiB with `400`. The preview limits bodies to 1 MiB.
+
+## Operation matrix
+
+Match `calls` in discovery to the operation, then check the separate [scoped grant](#scoped-unix-credentials-version-1) on the server. Send dependent operations in sequence. Wait for the creation ID before reading or editing, then wait for the edit response before checking search or recall. Separate connections give no ordering guarantee.
+
+| Method and path | Call | Scoped grant | Input | Success |
+| --- | --- | --- | --- | --- |
+| `GET /v1/capabilities` | Discovery | None | None | `200` [capabilities](#capabilities) |
+| `POST /v1/prime` | `prime` | `prime_with_person` | [Request](./priming.md#the-request) | `200` [answer](./priming.md#the-answer) |
+| `POST /v1/memories` | `remember` | `remember` | [New memory](#post-v1memories) | `201` object with `id` |
+| `GET /v1/memories` | `list` | `list` | [Query](#get-v1memories) | `200` page with `memories` and `next` |
+| `GET /v1/memories/{id}` | `read` | `read` | None | `200` [memory](#the-memory-object) |
+| `PATCH /v1/memories/{id}` | `edit` | `edit` | Changed fields | `200` memory |
+| `PUT /v1/memories/{id}/pin` | `pin` | `pin` | None | `200` pinned memory |
+| `DELETE /v1/memories/{id}/pin` | `pin` | `pin` | None | `200` unpinned memory |
+| `DELETE /v1/memories/{id}` | `forget` | `forget` | None | `204` empty body |
+| `GET /v1/export` | `export` | `export` | Optional mind | `200` [files](#get-v1export) |
+| `POST /v1/import` | `import` | `import` | Files and optional mind query | `200` [counts and refusals](#post-v1import) |
+
+Scope every lookup to the authorized mind before resolving an ID. On a scoped socket, a request for another mind or `mind=person` gets `403`. Looking up an ID absent from the caller's own mind gets `404`, even if another owner has that ID.
 
 ## Errors
 
@@ -64,9 +86,16 @@ Every error answer has this body:
 | 404 | `not_found` | No such memory, mind or route. |
 | 409 | `conflict` | An import holds two files with one id, or a forget request targets an id held by more than one file in the same mind. |
 | 500 | `internal` | The server failed while handling the request. |
-| 501 | `unsupported` | The server knows the route but does not offer the call. It also leaves the call out of its capabilities. |
+| 501 | `unsupported` | The server omits an unavailable call from discovery. The preview also uses this code for unsupported forms of an advertised call. |
 
 `message` is one sentence for a person. Use status and code for control flow. For authenticated Unix refusals follow the [body discard rule](#stable-bot-identities-on-a-scoped-socket).
+
+### Retry and recovery
+
+- After a disconnect, verify the new peer and repeat discovery. A repeated GET reads current state. A repeated prime creates a new decision. Use only the decision and refs from the answer used for the turn.
+- If a write times out, returns an incomplete response or fails with `500`, check state before retrying. Creation assigns a fresh ID each time. List or search before creating again and stop if the outcome is ambiguous. For edits, pins and deletes, read the target first. A missing record cannot tell you who deleted it.
+- Check `refused` even on a successful [import](#post-v1import). After a lost response, compare each file with the target mind and its state before the attempt. Skip confirmed successes. Retry only files known to be unapplied and safe to write, preserving the original paths. **Stop if you cannot reconcile a file's identity or any intervening changes.** Resolve conflicts before retrying.
+- Correct bad input before retrying `400`. For `401` or `403`, stop and check the configured identity, policy and expiry. Never fall back to a weaker connection. For `501`, disable the unavailable operation or form.
 
 ## Capabilities
 
@@ -120,7 +149,7 @@ The `person` agent cannot `remember`. A person's own memory is written by editin
 
 ## Curation
 
-These calls let a person see and fix a mind. Each one acts on the calling agent's mind unless the query names `mind=person`, the person's mind. Ids are UUIDs.
+These calls let a person see and fix a mind. They act on the calling agent's mind. Where authorized, the query `mind=person` selects the person's mind. Scoped sockets forbid this override. Ids are UUIDs.
 
 ### The memory object
 
@@ -163,7 +192,7 @@ Lists memories, newest `recorded_at` first. Call: `list`.
 {"memories": [], "next": null}
 ```
 
-`next` is an opaque string for the next page, or `null` on the last page.
+`next` is an opaque string for the next page, or `null` on the last page. Keep the endpoint, agent, mind and filters fixed. URL-encode the cursor and preserve the returned order. Both implementations break equal recording times by descending UUID and equal search scores by newest first, then descending UUID. Other servers may rank differently. Pages have no snapshot guarantee. Restart the query after a change if completeness matters.
 
 ### `GET /v1/memories/{id}`
 
@@ -181,23 +210,25 @@ Pins a memory, so it stands in every priming of the agent, or lets it go. Answer
 
 If several active files in the target mind have the requested memory id, memd returns `409 conflict` without moving any file. Resolve the duplicates before retrying. A matching id in a different mind does not cause a conflict.
 
-On success this call forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice. memd keeps the file in a `forgotten/` folder.
+On success this call forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice. botd-mem keeps the file in a `forgotten/` folder.
 
 ### `GET /v1/export`
 
-A mind as a folder of Markdown files. Call: `export`. The query takes `mind`.
+The optional `mind` query selects the folder to export. Both transfer routes use this JSON shape.
 
 ```json
-{"files": [{"path": "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f.md", "content": "+++\nid = ...\n+++\n..."}]}
+{"files":[{"path":"gate.md","content":"+++\nkind = \"fact\"\n+++\nThe violet gate sticks.\n"}]}
 ```
 
-Each file is one memory in the [file format](#the-file-format), and names its `id` and `recorded_at` even when the file in the mind does not, so importing it back changes nothing. `path` is relative and uses `/`. A client writes each file under the folder the person named.
+This minimal archive is valid **import** input. An export includes `id` and `recorded_at` in each file, even when absent on disk, so a round trip preserves identity and recording time. Each file follows [the file format](#the-file-format). Treat `path` as untrusted, relative and separated by `/`. When saving, reject absolute paths, traversal and links that could escape the chosen folder.
 
 ### `POST /v1/import`
 
 Adds a folder of Markdown files to a mind, in the body form `export` answers with. Call: `import`. The query takes `mind`.
 
-A file whose `id` the mind already holds replaces that memory, so importing the same folder twice changes nothing after the first time. A file with no `id` gets one the server derives from its `path`, so a second import replaces it too. That id is never one the server gives a file already in the mind, so an import never replaces a file a person wrote there by hand. The server answers with what it did:
+A matching `id` replaces the existing memory. For a file without an `id`, the server derives one from its `path`, separate from IDs it assigns to files written by hand. Importing the same file again at that path targets the same memory. An identical repeat leaves an unchanged record intact, but replaying an old file can overwrite a later edit. Follow [retry and recovery](#retry-and-recovery) if the result is uncertain.
+
+The server answers with what it did:
 
 ```json
 {"imported": 12, "refused": [{"path": "notes/draft.md", "message": "The front matter is not TOML."}]}
@@ -207,7 +238,7 @@ Every file is checked before any is written. Two files with one id answer `409` 
 
 ## Replaying the public examples
 
-[Memory exchanges v1](./fixtures/memory/v1/exchanges.json) contains 24 synthetic HTTP exchanges captured from two isolated service instances. The file stands alone. A client can encode each request and decode each expected reply without a store, a running botd. Markdown belongs to [file exchange](#the-file-format) and stays separate from this sequence.
+[Memory exchanges v1](./fixtures/memory/v1/exchanges.json) contains 24 synthetic HTTP exchanges captured from two isolated service instances. The file stands alone. A client can encode each request and decode each expected reply without a store or a running botd. Markdown belongs to [file exchange](#the-file-format) and stays separate from this sequence.
 
 The fixture format is `version: 1`. The frozen pair is `protocol: "0.1"` and `priming: "0.6-draft"`. Keep these vectors available when publishing a new incompatible set in a new directory. Pin the repository commit for byte-for-byte reproduction.
 
@@ -217,7 +248,7 @@ The fixture format is `version: 1`. The frozen pair is `protocol: "0.1"` and `pr
 2. Run `steps` in order. Each `name` labels a test. Send `method` and `path` exactly, substituting generated IDs as described below. Use the selected agent and token on data requests. For `omit_token`, leave out Authorization. Before a step with `revoke`, atomically replace that owner's grants with an empty array.
 3. Send `body` as UTF-8 JSON, or send the decoded string in `raw` verbatim for malformed JSON. When neither exists, send zero bytes. Compare `expect.status` and the decoded `expect.body`. For `204`, the fixture's `null` means zero response bytes. Object key order is immaterial. Array order and rendered text matter.
 4. Bind each `201` example ID to the returned UUID. Substitute it in paths, lists, reads and Priming items, including the other owner's failed read. Bind each UTC timestamp independently by memory ID and field. Identical example timestamps can differ on replay. An edit preserves the ID and recording time and changes the update time. Subsequent reads must return the edited timestamp until the next change. Space writes beyond the clock resolution so newest-first ordering has no ties.
-5. Check each new Priming decision separately. Recompute the [refs, block, token counts and hashes](./priming.md#refs) using live IDs and dates. The reference service chooses the shortest unique prefix across the available memories. The example's literal ref can change on replay.
+5. Check each new Priming decision separately. Recompute the [refs, block, token counts and hashes](./priming.md#refs) using live IDs and dates. The reference service chooses the shortest allowed unique prefix across the available memories. The example's literal ref can change on replay.
 
 The pinned replay compares full responses, including the reference server's name, error wording and read policy. Independent implementations compare the negotiated versions, supported operations, status, error code and required fields. Allow server-specific metadata, wording and extra response fields. Search scores and selection rules belong to the service. The examples test a single unambiguous match.
 
@@ -236,9 +267,36 @@ Compare the [public examples](#replaying-the-public-examples) with the following
 | `other-owner-read` | `404 not_found` for the first owner's ID on the second socket. |
 | `revoked-write` | `403 forbidden` after owner A withdraws the grant. Owner B retains access. |
 
-The [client](https://github.com/odonckers/memlib/tree/98afd67c13789e12dc063c4d248c9a732b49e7fe) and [HTTP adapter](https://github.com/odonckers/botd/tree/65582302424c758eebd4ab4dd0959873c4c03a49/crates/botd-memory-server) used for the examples cover the scoped socket. Test TCP, TLS, MCP, storage migration and multiple readers separately.
+On Linux, run these commands in an empty private directory with Git, Python 3.11 or later, Clang, Blood 0.0.22 and Rust 1.99.1. Keep Python assertions enabled. The runner starts two isolated homes per replay and replaces only their temporary policies. Expect four sequences of 24 results, each ending in `other-owner-still-active 200`. The first client uses HTTP directly. The second uses memlib's raw exchange method.
 
-For existing integrations, see the [server adapter reference](https://crates.io/crates/botd-memory-server/0.2.0).
+```sh
+set -e
+git clone https://github.com/odonckers/botd.git botd
+git -C botd checkout --detach 3eefb3f3a98175a7f85b19324947e1a8164025bd
+git clone https://github.com/odonckers/memd.git memd
+git -C memd checkout --detach 9761596efed86422d43b53c30530c8bc06b42d1d
+git clone https://github.com/odonckers/memlib.git memlib
+git -C memlib checkout --detach 4ff4489ac4e16b8ec83fda5ff84da327498fbb3b
+cargo build --locked --manifest-path memd/Cargo.toml --target-dir target
+(cd memd/blood && blood build -o ../../preview)
+(cd memlib && blood build example.main -o ../client)
+fixture=botd/docs/specs/fixtures/memory/v1/exchanges.json
+for server in target/debug/botd-mem ./preview; do
+  flag=
+  if [ "$server" = ./preview ]; then flag=--preview; fi
+  python3 -B memd/blood/replay.py "$fixture" "$server" $flag
+  python3 -B memd/blood/replay.py "$fixture" "$server" $flag --client ./client
+done
+```
+
+The runner verifies the fixture digest. The fixture grants omit pin and file transfer. To check those routes against both servers, run the following commands in the same directory.
+
+```sh
+python3 -B memd/blood/pin_test.py target/debug/botd-mem ./preview
+python3 -B memd/blood/transfer_test.py target/debug/botd-mem ./preview
+```
+
+These checks cover scoped Unix sockets. Test TCP, TLS, MCP and multiple readers separately.
 
 ### Qualifying replacements
 
@@ -295,7 +353,7 @@ A server may know more source types. One it does not know is refused with `400`.
 
 For a service with separate agent credentials set `BOTD_MEM_ACCESS_FILE` to an absolute policy file path before binding. Keep this setting in the service definition across restarts. An unset variable retains the existing single-owner protocol. An empty, missing or invalid configured file must fail closed. The local UID check still applies. GET /v1/capabilities remains available without a token and carries no memory.
 
-The private JSON document has exactly `version` (1) and `grants` (an array). Each grant contains exactly `agent`, `token_sha256`, `expires` and `calls`. Use a unique non-person agent name and a unique lowercase SHA-256 digest of the exact ASCII bearer string. Generate 32 random bytes for each token and encode them as 64 lowercase hexadecimal characters. Expiry is exclusive Unix time in milliseconds. Grant only the required operations from `list`, `read`, `edit`, `forget`, `pin`, `export`, `import`, `remember` and `prime_with_person`. The last explicitly permits priming from both the agent and person stores. This version has no agent-only priming. Direct operations on the person or another agent are always forbidden.
+The private server policy has exactly `version` (1) and `grants` (an array). Each grant contains exactly `agent`, `token_sha256`, `expires` and `calls`. Use a unique non-person agent name and a unique lowercase SHA-256 digest of the exact ASCII bearer string. Generate 32 random bytes for each token and encode them as 64 lowercase hexadecimal characters. Expiry is exclusive Unix time in milliseconds. Grant only the required operations from the [matrix](#operation-matrix). `prime_with_person` explicitly permits priming from both the agent and person stores. This version has no agent-only priming. Direct operations on the person or another agent are always forbidden.
 
 Every data request requires one Memory-Agent and one Authorization header containing Bearer and the matching token. Reject ambiguous credentials. Recheck policy after collecting a request body and before authorizing a store operation, including on persistent connections. A replacement applies to the next authorization. It cannot recall an already authorized operation. Return generic authorization failures without disclosing other agents, records or credentials. Audit authorization decisions without tokens or memory content.
 

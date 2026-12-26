@@ -3,25 +3,21 @@ title: Priming
 description: The open standard for what a bot reads before it thinks, which botd asks a memory server for before every turn.
 ---
 
-Before each turn, the harness sends an event to the memory server. The server returns context that every reader of the channel may see. The [memory protocol](./memory.md) carries the exchange over HTTP. The [MCP extension](#declaring-it) defines a separate binding.
+Send [the request](#the-request) to `POST /v1/prime` on an authorized, empty test store. Expect HTTP 200 with three empty layers and a fresh decision ID. [Replay the exchange](./memory.md#reference-checks) to compare two owners without running a model.
+
+Priming is an open draft for selecting context before each model turn. The harness asks on behalf of the agent. The server returns only memories every reader of the channel may see. Use [Priming requests and budgets](#the-request) for the JSON input, [Memory REST responses and errors](./memory.md#errors) for HTTP, or the [MCP extension](#declaring-it) for tools.
 
 The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, NOT RECOMMENDED, MAY and OPTIONAL in this specification have the meanings in [BCP 14](https://www.rfc-editor.org/info/bcp14) only when shown in capitals.
 
 ## What it is
 
-This standard covers three things:
-
-- **The request** a harness sends before a model turn.
-- **The answer** memory returns: three layers, each as text and as a list of items, and the exact form of that text.
-- **The promises** each side makes: which memories may be in an answer, how the text is built, and what the harness does with it.
-
-See [Versions](#versions) for compatibility and [Checking a server](#checking-a-server) for the schemas and test cases.
+[One turn](#one-turn) shows when to ask for context and record the reply. Implement [the answer](#the-answer) and [the memory block](#the-memory-block) together. Check [the promises](#promises) for both sides and [versions](#versions) for compatibility.
 
 ## What it is not
 
-It is not a way to store, search or rank memory. A server keeps memory however it likes. It is not a new transport, sign-in or tool protocol: it travels over MCP and HTTP, and signs in with whatever they use. It does not say who the people in a channel are, or how a server learns that. It is not a whole memory API. Beyond Priming, it names only the few fields of `remember` that a harness needs to record a turn.
+Storage, ranking and channel administration belong to the service. The [memory protocol](./memory.md) defines curation and file transfer.
 
-What it builds on, and does not change:
+These standards supply the transport and data formats.
 
 | Standard | What Priming uses it for |
 | --- | --- |
@@ -97,7 +93,7 @@ sequenceDiagram
 
 ## The request
 
-In [`other-owner-recall`](./memory.md#replaying-the-public-examples), the second owner has no matching memory. This example uses a sample `policy_version`. All other fields match the captured exchange.
+The `other-owner-recall` exchange sends this event to the second owner's empty store. The [answer](#the-answer) uses an example policy name. Its other fields match the capture.
 
 ```json
 {
@@ -122,7 +118,11 @@ In [`other-owner-recall`](./memory.md#replaying-the-public-examples), the second
 | `budget.standing`, `budget.cued`, `budget.recent` | integers, 0 to 20,000, defaults 1500, 1500 and 500 | Tokens for each layer. See [Budgets](#budgets). |
 | `standing_hash` | string, up to 100 characters, optional | The hash of the standing text the harness holds. |
 
-The full rules are in [`priming/request.schema.json`](./priming/request.schema.json).
+Validate outgoing requests against the [request schema](./priming/request.schema.json). Omit optional fields to use defaults. Zero is an explicit budget and leaves no room for items in that layer.
+
+**Receiver tolerance.** Both the installed `botd-mem` server and the Linux `memd` preview return HTTP 200 for an otherwise valid, authorized request with `null` in `event.kind`, `budget` or `budget.cued`, tested separately. All three forms fail the schema. Senders must omit those fields instead of sending `null`. Other receivers may reject them.
+
+The `invalid-budget` vector in [Memory REST responses and errors](./memory.md#replaying-the-public-examples) sets `budget.cued` to `20001`. Both servers return HTTP 400 with `error.code` set to `bad_request`.
 
 ## The answer
 
@@ -170,11 +170,11 @@ Each item:
 | --- | --- |
 | `id` | The memory's id, a UUID. |
 | `ref` | What the model cites. See [Refs](#refs). |
-| `kind` | What sort of memory it is. A server names its own kinds. memd's are `episode`, `fact`, `intent` (a promise or reminder) and `trait`. Only `intent` has a meaning in this standard. |
+| `kind` | What sort of memory it is. A server names its own kinds. The installed server's are `episode`, `fact`, `intent` (a promise or reminder) and `trait`. Only `intent` has a meaning in this standard. |
 | `content` | The text the model is shown, whole and not escaped. It is the memory's text, or a shorter form the server states, such as a skill shown in standing as `name: description`. |
 | `why` | Why it is in this priming: `trait`, `adaptation`, `narrative`, `skill` or `pinned` in standing, `matches_event`, `about_these_people`, `open_promise`, `associated` or `skill_instructions` in cued, `recent` in recent. |
-| `change` | Optional. Present on a cued item that replaced an older memory. It reads `was "<the old text>"`, then `, because <why>` when the writer said why. The older memory is no longer in any layer, and this is how "what was it before?" is still read. The server builds it when the priming is made, and quotes the old text only when every reader of the channel could see that memory if it were still current. Otherwise, when the old memory was erased, or when it came from outside (trust `t4_untrusted`, such as an import or a page approved from the web), it reads `replaces an earlier memory`. It is new in 0.5. |
-| `source` | `source_type` (where it came from), `source_trust` (the trust that follows from that), `recorded_at` (when it was stored, ISO 8601 in UTC), `written_by` (`person` or `agent`), `author`, and `mind`, the mind it is in: `{ "kind": "person" }`, `{ "kind": "agent", "id" }`, or for a shared mind `{ "kind": "project" or "organization", "id", "name" }`. `mind` is new in 0.2: a server SHOULD send it, and a harness MUST NOT rely on it from a 0.1 server. `author` is new in 0.3: the name of the person who wrote the memory, or whose agent did, when that is not the person the agent works for, so an agent and an auditor can trace it. It is a name, never an email address or an account id from another system. A server MUST NOT send it where a reader of the channel could not already see that name, so it sends none in a public channel, whose readers are unknown. |
+| `change` | Optional. Present on a cued item that replaced an older memory. It reads `was "<the old text>"`, then `, because <why>` when the writer said why. The older memory is no longer in any layer, and this is how "what was it before?" is still read. The server builds it when the priming is made, and quotes the old text only when every reader of the channel could see that memory if it were still current. Otherwise, when the old memory was erased, or when it came from outside (trust `t4_untrusted`, such as an import or a page approved from the web), it reads `replaces an earlier memory`. |
+| `source` | `source_type` (where it came from), `source_trust` (the trust that follows from that), `recorded_at` (when it was stored, ISO 8601 in UTC), `written_by` (`person` or `agent`), `author`, and `mind`, the mind it is in: `{ "kind": "person" }`, `{ "kind": "agent", "id" }`, or for a shared mind `{ "kind": "project" or "organization", "id", "name" }`. A server SHOULD send `mind`. A harness MUST NOT rely on it from a 0.1 server. `author` is the name of the person who wrote the memory, or whose agent did, when that is not the person the agent works for, so an agent and an auditor can trace it. It is a name, never an email address or an account id from another system. A server MUST NOT send it where a reader of the channel could not already see that name, so it sends none in a public channel, whose readers are unknown. |
 | `valid_to` | When it ends, ISO 8601 in UTC, or null. For an `intent` this is its due date. |
 | `overdue` | True for an `intent` whose `valid_to` had passed when the priming was made. Always false for any other kind. |
 | `tokens` | The tokens of this item's block. See [Budgets](#budgets). |
@@ -185,7 +185,7 @@ A server MAY add fields to the answer and to items. A harness MUST ignore fields
 
 ### What each layer holds
 
-What goes in each layer is the server's choice, inside the promises. This is what each layer is for, and what memd puts there.
+What goes in each layer is the server's choice, inside the promises. This is what each layer is for, and what the installed server puts there.
 
 | Layer | For | In memd |
 | --- | --- | --- |
@@ -364,39 +364,23 @@ A harness that sees the extension MUST ask for a priming itself before every mod
 
 ### Over HTTP
 
-The request is the JSON body of a `POST`, and the answer is the JSON response. The [memory protocol](./memory.md#post-v1prime) serves it at `POST /v1/prime`:
+After [discovery](./memory.md#first-connection), send [the request](#the-request) as JSON to `POST /v1/prime`. Follow the [operation matrix](./memory.md#operation-matrix) for grants and the turn record. A refusal or incomplete answer supplies no context. Never substitute a previous turn's answer.
 
-```sh
-curl -X POST "$URL/v1/prime" -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"event":{"text":"Can you send Alice the seed list?"}}'
-```
+When `standing.unchanged` is true, reuse only the exact standing text cached for this server, agent, channel and hash. Verify [the context hash](#hashes) over all three texts before using them. A replacement pin can render identically with the same eight-digit ref and a different UUID. Never resolve current citations against cached items.
 
-The answer is `200` with a priming. The memory protocol fixes the path, the route for `remember` (`POST /v1/memories`), and the [errors](./memory.md#errors).
+If the cached text is missing or fails verification, or you need full item identity for citations or other uses, request a fresh prime without `standing_hash` before the model turn. Use that entire answer and its new `decision_id` for the turn. A later prime cannot establish which UUID an earlier decision used.
 
 ## Versions
 
-Two versions, for two things:
+The schemas and MCP `revision` identify this draft as `0.6-draft`. Changes to requests, answers, rendering or promises change the revision. Draft revisions may be incompatible. For HTTP, check the [advertised version pair](./memory.md#first-connection).
 
-- **The standard's version** names this page: `0.6-draft`. It is in the titles of the two schemas and in the extension's `revision`. It changes when the request, the answer, the memory block or a promise changes. Until 1.0, any change may break a harness or a server.
-- **`policy_version`** is the server's own. It names the version of the rule that decided what the readers may see, and changes whenever that rule does. It goes in the server's log with each priming, so an old decision can be read against the rule that made it.
-
-For HTTP, read `priming` from [capabilities](./memory.md#capabilities) before sending an event. A prime answer carries only the read policy version. The captured [exchanges](./fixtures/memory/v1/exchanges.json) preserve the reference service’s exact `policy_version` value. In `recall`, compare the edited item's plain content with the escaped block and its context hash. In `no-budget`, the caller supplies the previous standing hash. Reuse the cached standing text when `unchanged` is true. The omitted cued item counts toward `left_out`. In `other-owner-recall`, the same event on a separate owner's socket returns no items.
-
-0.2 adds only: `source.mind` on each item, and the `mind` and `mind_name` attributes for an item from a shared mind. An answer that is valid under 0.1 is valid under 0.2, and an item from no shared mind renders to the same bytes.
-
-0.3 adds only: `source.author` on each item, and the `author` attribute for an item that has one. An answer that is valid under 0.2 is valid under 0.3, and an item with no author renders to the same bytes.
-
-0.4 changes only: the `why` of a fact a person pinned is `pinned`, not `kept_in_mind`. A harness that switches on `why` must accept the new value. An answer with any other `why` is valid under 0.3 and 0.4.
-
-0.5 adds only: the optional `change` on an item, and the `<change>` line it renders as. An answer that is valid under 0.4 is valid under 0.5, and an item with no change renders to the same bytes.
-
-0.6 adds only: the extension name `com.textorhq/priming` and its `revision` setting, which a server declares over MCP (M10). The request, the answer and the memory block are as in 0.5.
+The answer's `policy_version` identifies the server's read rule. It changes with that rule and belongs in the decision log so readers can interpret past decisions.
 
 ## Checking a server
 
-Validate the message shapes and test the behavior separately.
+Compare the [public exchanges](./memory.md#replaying-the-public-examples). In `recall`, check the edited content against its escaped text and recompute the hashes. In `no-budget`, restore cached standing and check that the excluded cued item counts toward `left_out`. In `other-owner-recall`, the same event returns no items on the other socket.
 
-**The schemas.** [`priming/request.schema.json`](./priming/request.schema.json) and [`priming/answer.schema.json`](./priming/answer.schema.json) are JSON Schema 2020-12. Every request and answer must match them.
+**The schemas.** [`priming/request.schema.json`](./priming/request.schema.json) and [`priming/answer.schema.json`](./priming/answer.schema.json) are JSON Schema 2020-12. Senders must produce matching requests and answers. See [receiver tolerance](#the-request) for input accepted outside the schema.
 
 [`botd memory check`](../commands.md#botd-memory-check) covers a single channel. To check visibility across channels, write marked memories with `remember` in a narrow channel. Request context in both that channel and a wider one. Use these acceptance criteria.
 
@@ -409,7 +393,7 @@ Validate the message shapes and test the behavior separately.
 | M6 | The standing text and hash stay the same for two events, the hash is its SHA-256, a current hash gives `unchanged: true` alone, and a stale one gives the text again. |
 | M7 | Each answer has its own `decision_id` and the right `context_hash`. |
 | M8 | A person's own token gets no priming. |
-| M9 | A channel that does not exist gets no priming. |
+| M9 | Unknown and inaccessible channels produce indistinguishable refusals when the server enforces channel membership. Compare unknown and inaccessible subjects too. |
 
 Check each answer against its schema and each `ref` against its ID. Each M1 case first shows that the narrow channel gets the memory, so a server that returns nothing does not pass. A client cannot verify the log (M7), event retention or the harness promises from replies alone.
 
