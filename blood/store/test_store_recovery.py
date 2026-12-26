@@ -77,7 +77,31 @@ def drill(work, socket):
     reject("Conflict", *batch(1, 1, CREATE))
     assert sql("select count(*) from events") == "0"
     reject("WrongLog", "wrong")
-    assert run(*writer, *batch(1, 0, CREATE)) == "1 2 false"
+    # Withdraw permission only after PostgreSQL confirms the writer is waiting.
+    permit = socket / "allow"
+    permit.touch()
+    guarded = batch(1, 0, CREATE, ack="guard")
+    with sp.Popen(["psql", "-XqAtw", "-d", "lab"], text=True, stdin=sp.PIPE, stdout=sp.PIPE) as gate:
+        gate.stdin.write("BEGIN; LOCK botd_write_lock IN EXCLUSIVE MODE; SELECT pg_backend_pid();\n")
+        gate.stdin.flush()
+        blocker = int(gate.stdout.readline())
+        child = sp.Popen([*writer, *guarded], text=True, stdout=sp.PIPE)
+        try:
+            wait_for(lambda: sql(f"select pid from pg_stat_activity where {blocker}=any(pg_blocking_pids(pid)) and query like 'LOCK TABLE public.botd_write_lock%'"))
+            permit.unlink()
+            gate.communicate("ROLLBACK;\n", timeout=5)
+            output, _ = child.communicate(timeout=5)
+            assert child.returncode == 0 and output.strip() == "cancelled"
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+    for table in ("events", "command_receipts", "rm_projects", "pending_effects"):
+        assert sql(f"select count(*) from {table}") == "0"
+    permit.touch()
+    assert run(*writer, *guarded) == "1 2 false"
+    assert run(*writer, *batch(1, 0, CREATE)) == "1 2 true"
+    print("PASS guard after writer wait, rollback, allowed retry and ordinary duplicate")
     reject("Invalid", *batch(2, 1, RENAME, "{}"))
     assert sql("select count(*) from events") == "1"
     reject("Taken", *batch(1, 0, START, stream=THREAD))

@@ -72,14 +72,25 @@ pub fn Store.log_id(s: Store) -> str needs { Pg } fails { Error } {
 }
 
 pub fn Store.commit(mut s: Store, log: str, batch: Batch) -> Receipt needs { Pg } fails { Error } {
+    let saved = s.commit_if(log, batch) { true }?
+    let .Some(receipt) = saved else { fail Error.Invalid }
+    receipt
+}
+
+pub fn Store.commit_if(mut s: Store, log: str, batch: Batch, allow: () -> bool)
+        -> Option<Receipt> needs { Pg } fails { Error } {
     query(s, "BEGIN ISOLATION LEVEL READ COMMITTED", [])?
     errdefer { let _ = try query(s, "ROLLBACK", []) }
     query(s, "LOCK TABLE public.botd_write_lock IN EXCLUSIVE MODE", [])?
     let head = s.head()?
     if head.log_id != log { fail Error.WrongLog }
+    if !allow() {
+        query(s, "ROLLBACK", [])?
+        return .None
+    }
     let receipt = append(s, head.high_water, batch)?
     if (try query(s, "COMMIT", [])).is_err() { fail Error.Unknown }
-    receipt
+    .Some(move receipt)
 }
 
 pub fn Store.receipt(s: Store, log: str, stream: str, command_id: str) -> Option<Receipt> needs { Pg } fails { Error } {
