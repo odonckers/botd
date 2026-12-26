@@ -1,0 +1,188 @@
+namespace supervisor
+
+const IDLE_NS: u64 = 30000000000
+
+struct Reuse {
+  launch: str = ""
+  scope: str = ""
+  turns: Vec<str> = []
+  facts: Vec<str> = []
+  index: u64 = 0
+  pending: u64 = 0
+  partial: bool = false
+  answered: bool = false
+}
+
+struct History {
+  scope: str
+  completed: Vec<str> = []
+  starting: str = ""
+  native: str = ""
+}
+
+struct Admission { ready: engine.Ready, history: History }
+
+fn launch(p: Profile) -> str {
+  let fields: Vec<str> = [p.name.clone(), p.root.clone(), p.command.clone(), p.gate.clone(),
+    p.mode.clone(), std.json.encode(p.args), std.json.encode(p.env)]
+  std.json.encode(fields)
+}
+
+fn history(state: engine.Engine, thread: str) -> History
+    fails { engine.Invalid, acp.Error, std.json.Bad, std.Malformed } {
+  let snapshot = state.snapshot(thread)?
+  let t = std.json.Cursor.new(snapshot).field("stream")?.field("thread")?
+  if t.field("id")?.as_str()? != thread || t.field("archived")?.as_bool()? ||
+      t.field("origin")?.as_str()? != "session" || t.field("permission_mode")?.as_str()? != "approval_required" ||
+      t.get_field("role")?.is_some() || t.get_field("ask_before")?.is_some() ||
+      t.get_field("opened_by")?.is_some() { fail acp.Error.Invalid }
+  let profile = t.field("profile")?.as_str()?
+  let model = std.text.from_utf8_slice(t.field("model")?.raw()?)?
+  let tools = std.text.from_utf8_slice(t.field("tools")?.raw()?)?
+  let fields: Vec<str> = [t.field("project")?.as_str()?, profile.clone(), model.clone(), tools]
+  let h = History { scope: std.json.encode(fields) }
+  if t.opt_field("native")? is .Some(binding) {
+    if binding.field("profile")?.as_str()? != profile { fail acp.Error.Invalid }
+    h.native = binding.field("native")?.as_str()?
+  }
+  let turns = t.field("turns")?
+  while turns.next_elem()? is .Some(turn) {
+    let status = turn.field("state")?
+    let phase = status.field("phase")?.as_str()?
+    if phase == "queued" || phase == "cancelled" { continue }
+    let id = turn.field("id")?.as_str()?
+    if turn.field("interrupt_requested")?.as_bool()? || turn.field("prompt_dropped")?.as_bool()? ||
+        h.starting != "" { fail acp.Error.Invalid }
+    if phase == "starting" {
+      let settings = std.text.from_utf8_slice(turn.field("settings")?.raw()?)?
+      let config = settings[1..settings.len()-1]
+      h.starting = "{\"type\":\"turn_starting\",\"turn\":\"$id\",$config}"
+      if std.text.from_utf8_slice(turn.field("settings")?.field("model")?.raw()?)? != model { fail acp.Error.Invalid }
+    } else {
+      if phase != "settled" || !turn.field("ran")?.as_bool()? ||
+          status.field("outcome")?.field("kind")?.as_str()? != "completed" { fail acp.Error.Invalid }
+      h.completed.push(id.clone())
+    }
+  }
+  let decisions = t.field("decisions")?
+  while decisions.next_elem()? is .Some(d) {
+    if d.field("state")?.as_str()? == "open" { fail acp.Error.Invalid }
+  }
+  let requests = t.field("requests")?
+  while requests.next_elem()? is .Some(r) {
+    if r.field("resolution")?.field("kind")?.as_str()? != "answered" { fail acp.Error.Invalid }
+  }
+  let items = t.field("items")?
+  while items.next_elem()? is .Some(item) {
+    let content = item.field("content")?
+    if content.opt_field("user_message")? is .Some(message) {
+      if message.get_field("attachments")?.is_some() { fail acp.Error.Invalid }
+      continue
+    }
+    let outcome = item.field("outcome")?
+    if outcome.field("status")?.as_str()? != "completed" { fail acp.Error.Invalid }
+    if outcome.opt_field("result")? is .Some(result) {
+      if result.bool_or("is_error", false)? || result.field("kind")?.as_str()? == "command" { fail acp.Error.Invalid }
+    }
+  }
+  h
+}
+
+fn admission(thread: str, state: engine.Engine, start: str, p: Profile, claim: str) -> Admission fails { acp.Error } {
+  let candidate: Option<Option<engine.Ready>> = try state.ready(thread)
+  let .Some(.Some(ready)) = candidate else { fail acp.Error.Invalid }
+  let inspected: Option<History> = try history(state, thread)
+  let .Some(h) = inspected else { fail acp.Error.Invalid }
+  if h.starting != start || !eligible(thread, ready, start, p) { fail acp.Error.Invalid }
+  let plan = engine.Plan { stream: "thread:$thread", expected: 0, rows: [start.clone()] }
+  let effects: Option<Vec<engine.Effect>> = try plan.effects()
+  let .Some(keys) = effects else { fail acp.Error.Invalid }
+  if keys.len() != 1 || keys[0].command_id != claim { fail acp.Error.Invalid }
+  Admission { ready: ready.clone(), history: h.clone() }
+}
+
+/// The owner supplies the successful claim key, never a preview or replay.
+pub fn open_reusable(thread: str, state: engine.Engine, start: str, profile: Profile, claim: str) -> Live
+    needs { std.sys.Process } fails { acp.Error } {
+  let a = admission(thread, state, start, profile, claim)?
+  if a.history.native != "" || !a.history.completed.is_empty() || a.ready.resume != "" { fail acp.Error.Invalid }
+  let live = open(thread, a.ready, start, profile)?
+  live.reuse = Reuse { launch: launch(profile), scope: a.history.scope.clone(), turns: [a.ready.turn.clone()] }
+  move live
+}
+
+fn Live.matches(live: Live, h: History) -> bool {
+  h.scope == live.reuse.scope && h.completed == live.reuse.turns &&
+    h.native == live.session.native_id() && h.native != ""
+}
+
+/// Call once after applying all final facts and settlement. Close on false.
+pub fn Live.park(mut live: Live, state: engine.Engine) -> bool needs { std.sys.Clock } {
+  let clean = live.phase is .Finished
+  live.phase = .Failed
+  if !clean || live.reuse.partial || !live.reuse.answered || live.reuse.pending != 0 || !live.reuse.facts.is_empty() ||
+      std.sys.Clock.now() - live.since >= IDLE_NS { return false }
+  let inspected: Option<History> = try history(state, live.thread)
+  let .Some(h) = inspected else { return false }
+  if h.starting != "" || !live.matches(h) { return false }
+  live.phase = .Idle
+  true
+}
+
+fn Live.check_idle(mut live: Live) needs { std.sys.Clock } fails { acp.Error } {
+  if std.sys.Clock.now() - live.since >= IDLE_NS || live.worker.poll()?.is_some() { fail acp.Error.Transport }
+}
+
+/// After a fresh claim, propose running. Only committed delivers the prompt.
+pub fn Live.next(mut live: Live, thread: str, state: engine.Engine, start: str, profile: Profile, claim: str)
+    -> Update needs { std.sys.Clock } fails { acp.Error } {
+  let idle = live.phase is .Idle
+  live.phase = .Failed
+  if !idle || thread != live.thread || launch(profile) != live.reuse.launch { fail acp.Error.Invalid }
+  let a = admission(thread, state, start, profile, claim)?
+  let turn = a.ready.turn.clone()
+  if !live.matches(a.history) || a.ready.resume != live.session.native_id() ||
+      live.reuse.turns.contains(turn) { fail acp.Error.Invalid }
+  live.check_idle()?
+  live.reuse.answered = false
+  live.reuse.turns.push(turn.clone())
+  live.ready = a.ready.clone()
+  live.phase = .Armed
+  live.reuse.facts = ["{\"type\":\"turn_running\",\"turn\":\"$turn\"}"]
+  Update { rows: live.reuse.facts.clone() }
+}
+
+fn Reuse.acknowledge(mut r: Reuse, kind: str, payload: str) fails { acp.Error, std.json.Bad } {
+  if kind == "interrupt_requested" || kind == "request_resolved" {
+    if !r.facts.is_empty() { fail acp.Error.Invalid }
+    if kind == "request_resolved" {
+      if r.pending == 0 { fail acp.Error.Invalid }
+      r.pending -= 1
+    }
+    return
+  }
+  if r.facts.is_empty() || r.facts[r.index] != payload { fail acp.Error.Invalid }
+  if kind == "request_opened" { r.pending += 1 }
+  if kind == "item_recorded" {
+    let content = std.json.Cursor.new(payload).field("content")?
+    if content.str_or("kind", "")? == "assistant_message" { r.answered = true }
+  }
+  r.index += 1
+  if r.index == r.facts.len() {
+    r.facts.clear()
+    r.index = 0
+  }
+}
+
+// Snapshot projection strips raw tool output, including truncation metadata.
+fn complete_update(json: str) -> bool fails { std.json.Bad } {
+  let update = std.json.Cursor.new(json)
+  let kind = update.field("sessionUpdate")?.as_str()?
+  if kind == "agent_message_chunk" { return update.field("content")?.field("type")?.as_str()? == "text" }
+  if kind != "tool_call" && kind != "tool_call_update" { return false }
+  if update.str_or("kind", "read")? != "read" { return false }
+  if update.opt_field("rawOutput")? is .Some(output) {
+    if output.opt_field("metadata")? is .Some(meta) { return !meta.bool_or("truncated", false)? }
+  }
+  true
+}

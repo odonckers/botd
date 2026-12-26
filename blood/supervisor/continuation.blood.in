@@ -1,0 +1,149 @@
+namespace supervisor
+
+fn paired_config(root: str) -> str {
+  let cwd = std.json.encode(root)
+  let settings = r#"{"session":{"id":"ses_live","projectID":"p"},"agent":"build","model":{"model":{"kind":"language","id":"local","provider":"local","api":{"name":"chat-completions","kind":"language","metadataKey":"openai","nativeKeys":[],"baseURL":"fixture"},"auth":{"type":"none"}},"ref":{"id":"local","providerID":"local"},"cost":[],"capabilities":{"tools":true,"input":["text"],"output":["text"]},"limit":{"context":4096,"output":512}}}"#
+  let fields = r#""inboxID":"msg_u","created":"1970-01-01T00:00:00.000Z","delta":{},"assistantIDs":["msg_a","msg_b","msg_c"],"permissionIDs":["per_read"],"fiberID":77,"modelName":"Local","initial":[],"read":true,"nextPrompt":{"inboxID":"msg_next","created":"1970-01-01T00:00:01.000Z"}"#
+  "HEME_SESSION={\"cwd\":$cwd,\"settings\":$settings,$fields}"
+}
+
+test "paired worker follows only settled turns on fresh claims" {
+  provide { std.sys.Host } {
+    let root = std.os.env("SUPERVISOR_ROOT")?
+    let heme: Option<str> = try std.os.env("HEME_CORRELATED")
+    let cases: Vec<str> = ["pair", "pair-crash", "pair-cancel", "pair-exit", "pair-idle", "pair-truncated", "pair-stale", "pair-partial", "pair-unsettled", "pair-profile", "pair-claim", "new"]
+    if heme.is_some() { cases.push("heme") }
+    for name in cases {
+      let p = fixture(root)
+      p.gate = std.os.env("SUPERVISOR_GATE")?
+      p.command = std.os.env("PEER")?
+      p.args = [name.clone(), "space ; literal", ""]
+      p.env = ["FIXTURE=controlled=value"]
+      if name == "heme" {
+        p.command = (heme ?? "").clone()
+        p.args = []
+        p.env = [paired_config(root)]
+      }
+      let text = if name == "heme" { "read" } else { "test" }
+      let state = initial(root, text)?
+      let start = state.start(THREAD)?
+      state.apply([envelope(3, start.rows[0])])?
+      let live = open_reusable(THREAD, state, start.rows[0], p, start.effects()?[0].command_id)?
+      defer live.close()
+      let pid = live.pid()
+      live.begin()?
+      let n = 3u64
+      let previous = ""
+      let questions = 0u64
+      let first_answer = ""
+      for turn in [TURN, SECOND] {
+        let second = turn == SECOND
+        if second {
+          n += 1
+          state.apply([envelope(n, "{\"type\":\"turn_queued\",\"turn\":\"$SECOND\",\"item\":\"00000000-0000-4000-8000-000000000023\",\"message\":{\"text\":\"continue\"}}")])?
+          let next = state.start(THREAD)?
+          n += 1
+          state.apply([envelope(n, next.rows[0])])?
+          let claim = next.effects()?[0].command_id.clone()
+          if name == "pair-profile" { p.env = [] }
+          if name == "pair-claim" { claim = start.effects()?[0].command_id.clone() }
+          if name == "pair-profile" || name == "pair-claim" {
+            assert (try live.next(THREAD, state, next.rows[0], p, claim)).is_err()
+            assert (try live.poll()).is_err()
+            break
+          }
+          let proposed = live.next(THREAD, state, next.rows[0], p, claim)?
+          assert proposed.rows.len() == 1 && proposed.rows[0].contains("turn_running")
+          assert state.ready(THREAD)?.is_some() && live.pid() == pid
+          let running = state.fact(THREAD, proposed.rows[0])?
+          n += 1
+          state.apply([envelope(n, running.rows[0])])?
+          live.committed(THREAD, running.rows[0])?
+        }
+        let stop = ""
+        let since = std.sys.Clock.now()
+        while std.sys.Clock.now() - since < 8000000000 {
+          let .Ok(update) = try live.poll() else {
+            assert second && name == "pair-crash"
+            stop = "crash"
+            break
+          }
+          assert !update.delta.contains("delayed")
+          for fact in update.rows {
+            let plan = state.fact(THREAD, fact)?
+            assert plan.rejection == "" && plan.rows.len() == 1
+            let row = plan.rows[0].clone()
+            n += 1
+            state.apply([envelope(n, row)])?
+            if name == "pair-partial" && row.contains("turn_finishing") { continue }
+            live.committed(THREAD, row)?
+            if !row.contains("request_opened") { continue }
+            questions += 1
+            if name != "heme" { assert row.contains("$pid") }
+            let request = std.json.Cursor.new(row).field("request")?.as_str()?
+            assert request != previous
+            previous = request.clone()
+            if second && name == "pair-stale" {
+              assert (try live.committed(THREAD, first_answer)).is_err()
+              stop = "stale"
+              break
+            }
+            assert live.poll()?.rows.is_empty()
+            let cid = std.Uuid { hi: 0x4000, lo: 0x8000000000000000 + n }.text()
+            let option = if second || name == "new" { "deny" } else { "once" }
+            let cmd = "{\"type\":\"answer_request\",\"request\":\"$request\",\"answer\":{\"kind\":\"choose\",\"option\":\"$option\"}}"
+            if second && name == "pair-cancel" { cmd = "{\"type\":\"interrupt\",\"turn\":\"$turn\"}" }
+            let body = "{\"method\":\"thread_command\",\"thread\":\"$THREAD\",\"command_id\":\"$cid\",\"command\":$cmd}"
+            let decision = state.plan(body)?
+            assert decision.effects()?.len() == 1
+            for answer in decision.rows {
+              n += 1
+              state.apply([envelope(n, answer)])?
+              if answer.contains("interrupt_requested") || answer.contains("answered") {
+                if !second { first_answer = answer.clone() }
+                live.committed(THREAD, answer)?
+              }
+            }
+          }
+          if stop == "stale" { break }
+          if update.stop != "" { stop = update.stop.clone(); break }
+        }
+        if second && name == "pair-stale" { assert stop == "stale" }
+        else if second && name == "pair-crash" { assert stop == "crash" }
+        else if second && name == "pair-cancel" { assert stop == "cancelled" }
+        else { assert stop == "end_turn" }
+        if name == "pair-unsettled" { assert !live.park(state); break }
+        let settle = state.recover(THREAD)?
+        for row in settle.rows {
+          n += 1
+          state.apply([envelope(n, row)])?
+        }
+        if second {
+          assert questions == (if name == "heme" { 1u64 } else { 2u64 })
+          assert !state.snapshot(THREAD)?.contains("delayed")
+          if stop != "end_turn" { assert !live.park(state) }
+          break
+        }
+        if name == "new" || name == "pair-partial" || name == "pair-truncated" { assert !live.park(state); break }
+        assert live.park(state)
+        if name == "pair-idle" {
+          let now = std.sys.Clock.now()
+          provide { std.sys.Clock.Test } {
+            std.sys.Clock.Test.advance(std.time.nanos(now + 30000000000))
+            assert (try live.poll()).is_err()
+          }
+          break
+        }
+        if name == "pair-exit" {
+          let closed = false
+          for i in 0..100 {
+            if (try live.poll()).is_err() { closed = true; break }
+          }
+          assert closed
+          break
+        }
+        assert live.poll()?.rows.is_empty()
+      }
+    }
+  }
+}

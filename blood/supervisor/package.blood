@@ -2,7 +2,7 @@ Package {
   name: "supervisor"
   toolchain: "0.0.22"
   deps: [
-    Dep { name: "acp", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "5ff13ce6cbad1856f4b242e1bda41f44688c3e26", path: "blood/acp" }, caps: [.Process, .Clock] },
-    Dep { name: "engine", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "5ff13ce6cbad1856f4b242e1bda41f44688c3e26", path: "blood/engine" } }
+    Dep { name: "acp", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "17a639c2e3ef4398940c8b74a47b174937bb5493", path: "blood/acp" }, caps: [.Process, .Clock] },
+    Dep { name: "engine", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "17a639c2e3ef4398940c8b74a47b174937bb5493", path: "blood/engine" } }
   ]
 }
