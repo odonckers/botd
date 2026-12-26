@@ -1,0 +1,144 @@
+namespace acp
+
+const NEXT: str = "00000000-0000-0000-0000-000000000003"
+const OFFER: str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"_meta":{"botd.sh/turnCorrelationV1":true}}}}"#
+const ACCEPT: str = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"_meta":{"other":42,"botd.sh/turnCorrelationV1":true}}}}"#
+const OPENED: str = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}"#
+const DONE: str = r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#
+const CHUNK: str = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"first-only"}}}}"#
+const TOOL: str = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"tool_call","toolCallId":"call_read","title":"Read","kind":"read"}}}"#
+
+fn tagged(frame: str, turn: str) -> str {
+  frame.replace("\"params\":{", "\"params\":{\"_meta\":{\"other\":42,\"botd.sh/turnId\":\"$turn\"},")
+}
+
+fn agreed() -> Session fails { Error } {
+  let s = session(THREAD)
+  assert s.begin_correlated("/lab", "", "")? == OFFER
+  assert !s.correlated()
+  let _ = s.receive(ACCEPT)?
+  assert s.correlated() && s.receive(OPENED)?.ready
+  move s
+}
+
+test "correlation requires mutual opt in and keeps ordinary ACP bytes" {
+  let s = session(THREAD)
+  assert s.begin("/lab", "", "")? == r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}"#
+  let _ = s.receive(ACCEPT)?
+  assert !s.correlated() && s.receive(OPENED)?.ready
+  let first = r#"{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"a","prompt":[{"type":"text","text":"first"}]}}"#
+  assert s.prompt(TURN, "", "first")? == first
+  let other = CHUNK.replace("\"sessionUpdate\":", "\"_meta\":{\"example\":1},\"sessionUpdate\":")
+  assert s.receive(tagged(other, NEXT))?.update.contains(r#""_meta":{"example":1}"#)
+  assert s.receive(DONE)?.stop == "end_turn"
+  assert s.prompt(NEXT, "", "second")? == first.replace("first", "second").replace("\"id\":3", "\"id\":4")
+  for reply in [INIT, ACCEPT.replace("true", "false")] {
+    let legacy = session(THREAD)
+    assert legacy.begin_correlated("/lab", "", "")? == OFFER
+    let _ = legacy.receive(reply)?
+    assert !legacy.correlated() && legacy.receive(OPENED)?.ready
+    assert legacy.prompt(TURN, "", "first")? == first
+    assert legacy.receive(CHUNK)?.delta.contains(TURN)
+    assert legacy.receive(DONE)?.stop == "end_turn"
+    assert (try legacy.prompt(NEXT, "", "second")).is_err()
+  }
+}
+
+test "correlation discards delayed text tools and permissions across clean turns" {
+  let s = agreed()?
+  let first = s.prompt(TURN, "", "first")?
+  assert first.contains("\"id\":3") && first.contains("\"_meta\":{\"botd.sh/turnId\":\"$TURN\"}")
+  assert (try s.prompt(NEXT, "", "overlap")).is_err()
+  assert s.receive(tagged(CHUNK, TURN))?.delta.contains(TURN)
+  assert s.receive(tagged(ASK, TURN))?.fact.contains(TURN)
+  let approved = ROW.replace("\"no\"", "\"once\"")
+  assert s.resolve(THREAD, approved)?.contains("once")
+  assert s.receive(DONE)?.stop == "end_turn"
+  let next = s.prompt(NEXT, "", "second")?
+  assert next.contains("\"id\":4") && next.contains("\"_meta\":{\"botd.sh/turnId\":\"$NEXT\"}")
+  for frame in [CHUNK, tagged(CHUNK, TURN), TOOL, tagged(TOOL, TURN)] {
+    let step = s.receive(frame)?
+    assert step.delta == "" && step.update == "" && step.rows.is_empty()
+  }
+  for frame in [ASK, tagged(ASK, TURN)] {
+    let stale = s.receive(frame)?
+    assert stale.rows.is_empty() && stale.fact == "" && stale.send.contains("cancelled")
+  }
+  assert s.receive(tagged(TOOL, NEXT))?.rows[0].contains(NEXT)
+  let request = s.receive(tagged(ASK, NEXT))?.fact
+  let id = std.json.Cursor.new(request).field("request")?.as_str()?
+  assert request.contains(NEXT) && !approved.contains(id)
+  assert (try s.resolve(THREAD, approved)).is_err()
+  let deny = ROW.replace(TURN, NEXT).replace("165eb8e3-71d4-5564-a1a2-a9e39bd1114f", id)
+  assert s.resolve(THREAD, deny)?.contains("\"optionId\":\"no\"")
+  assert (try s.resolve(THREAD, deny)).is_err()
+  let second = tagged(CHUNK.replace("first-only", "café 雪"), NEXT)
+  assert s.receive(second)?.delta.contains("café 雪")
+  let end = s.receive(DONE.replace("\"id\":3", "\"id\":4"))?
+  assert end.stop == "end_turn" && end.rows[0].contains("café 雪")
+  for row in end.rows { assert !row.contains("first-only") && row.contains(NEXT) }
+  assert (try s.prompt(TURN, "", "repeat")).is_err()
+}
+
+test "correlation isolates cancellation and rejects malformed references" {
+  let s = agreed()?
+  let _ = s.prompt(TURN, "", "test")?
+  let bad = tagged(CHUNK, TURN).replace("\"$TURN\"", "7")
+  assert (try s.receive(bad)).is_err()
+  let duplicate = tagged(ASK, TURN).replace("\"other\":42", "\"botd.sh/turnId\":\"$NEXT\"")
+  assert (try s.receive(duplicate)).is_err()
+  assert s.receive(tagged(ASK, TURN))?.fact.contains(TURN)
+  assert s.cancel()?.contains("session/cancel")
+  assert (try s.resolve(THREAD, ROW)).is_err()
+  assert s.receive(tagged(ASK, TURN))?.send.contains("cancelled")
+  assert s.receive(tagged(CHUNK, TURN))?.delta == ""
+  assert s.receive(DONE.replace("end_turn", "cancelled"))?.stop == "cancelled"
+  assert (try s.prompt(NEXT, "", "after cancel")).is_err()
+}
+
+// Heme #15 runner/runtime/two_test.py ordered transcript, replayed without a provider.
+test "ordered Heme transcript preserves messages with or without negotiated tags" {
+  let prompts = ["Remember λ", "Repeat it", "Again?", "Last\n\"雪\""]
+  for opt_in in [false, true] {
+    let s = session(THREAD)
+    if opt_in {
+      let _ = s.begin_correlated("/lab", "", "")?
+      let _ = s.receive(ACCEPT)?
+    } else {
+      let _ = s.begin("/lab", "", "")?
+      let _ = s.receive(INIT)?
+    }
+    assert s.receive(OPENED.replace("\"a\"", "\"ses_live\""))?.ready
+    for i in 0..prompts.len() {
+      let turn = std.Uuid { hi: 0x4000, lo: 0x8000000000000000 + i }.text()
+      let id = i + 3
+      let sent = s.prompt(turn, "", prompts[i])?
+      assert sent.contains(std.json.encode(prompts[i])) && sent.contains("\"id\":$id")
+      assert sent.contains("botd.sh/turnId") == opt_in
+      let ordinal = i + 1
+      let number = ordinal * 2
+      let message = "msg_history_$number"
+      for text in ["café $ordinal ", "雪"] {
+        let frame = CHUNK.replace("\"a\"", "\"ses_live\"").replace("first-only", text)
+        frame = frame.replace("\"content\":", "\"messageId\":\"$message\",\"content\":")
+        if opt_in { frame = tagged(frame, turn) }
+        let step = s.receive(frame)?
+        assert step.update.contains(message) && step.delta.contains(turn) && step.delta.contains(text)
+      }
+      let stop = s.receive(DONE.replace("\"id\":3", "\"id\":$id"))?
+      assert stop.stop == "end_turn" && stop.rows[0].contains("café $ordinal 雪")
+    }
+  }
+}
+
+test "correlation refuses invalid IDs and continuation with unresolved permissions" {
+  let s = agreed()?
+  assert (try s.prompt("00000000-0000-0000-0000-000000000000", "", "nil")).is_err()
+  let _ = s.prompt(TURN, "", "test")?
+  let unrelated = tagged(ASK, TURN).replace("botd.sh/turnId", "example.org/turnId")
+  assert s.receive(unrelated)?.send.contains("cancelled")
+  assert s.receive(tagged(ASK, TURN))?.fact.contains(TURN)
+  assert s.receive(DONE)?.stop == "end_turn"
+  assert (try s.resolve(THREAD, ROW)).is_err()
+  assert (try s.prompt(NEXT, "", "unsettled")).is_err()
+}

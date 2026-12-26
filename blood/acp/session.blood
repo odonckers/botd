@@ -19,6 +19,10 @@ pub struct Session {
   priv native: str = ""
   priv mode: str = ""
   priv turn: str = ""
+  priv offered: bool = false
+  priv correlated_turns: bool = false
+  priv can_continue: bool = false
+  priv admitted: Set<str> = Set.new<str>()
   priv pending: Map<str, Pending> = Map.new<str, Pending>()
   priv seen: Set<str> = Set.new<str>()
 }
@@ -45,17 +49,41 @@ fn Session.call(mut s: Session, method: str, params: str) -> str {
   "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
 }
 
+/// Use standard ACP v1 without offering turn correlation.
 pub fn Session.begin(mut s: Session, cwd: str, resume: str, mode: str) -> str fails { Error } {
+  s.initialize(cwd, resume, mode, false)?
+}
+
+/// Offer turn correlation. Without an echo only the first prompt is available.
+pub fn Session.begin_correlated(mut s: Session, cwd: str, resume: str, mode: str) -> str fails { Error } {
+  s.initialize(cwd, resume, mode, true)?
+}
+
+/// True only after both peers enable the extension.
+pub fn Session.correlated(s: Session) -> bool { s.correlated_turns }
+
+fn Session.initialize(mut s: Session, cwd: str, resume: str, mode: str, offer: bool) -> str fails { Error } {
   if !(s.phase is .Fresh) || !cwd.starts_with("/") || (try std.Uuid.parse(s.thread)).is_err() { fail Error.Invalid }
   s.cwd = cwd.clone()
   s.native = resume.clone()
   s.mode = mode.clone()
   s.phase = .Init
+  s.offered = offer
+  if offer {
+    return s.call("initialize", r#"{"protocolVersion":1,"clientCapabilities":{"_meta":{"botd.sh/turnCorrelationV1":true}}}"#)
+  }
   s.call("initialize", r#"{"protocolVersion":1,"clientCapabilities":{}}"#)
 }
 
 pub fn Session.prompt(mut s: Session, turn: str, intro: str, text: str) -> str fails { Error } {
-  if !(s.phase is .Ready) || (try std.Uuid.parse(turn)).is_err() || s.turn == turn { fail Error.Invalid }
+  if !(s.phase is .Ready) || s.turn == turn { fail Error.Invalid }
+  let .Ok(id) = try std.Uuid.parse(turn) else { fail Error.Invalid }
+  let meta = ""
+  if s.offered && s.turn != "" && !s.can_continue { fail Error.Invalid }
+  if s.correlated_turns {
+    if id.text() != turn || (id.hi == 0 && id.lo == 0) || !s.admitted.insert(turn.clone()) { fail Error.Invalid }
+    meta = ",\"_meta\":{\"botd.sh/turnId\":\"$turn\"}"
+  }
   s.turn = turn.clone()
   s.stream = Turn {}
   s.phase = .Running
@@ -68,7 +96,7 @@ pub fn Session.prompt(mut s: Session, turn: str, intro: str, text: str) -> str f
     prefix = "{\"type\":\"text\",\"text\":$a},"
   }
   let body = q(text)
-  s.call("session/prompt", "{\"sessionId\":$sid,\"prompt\":[$prefix{\"type\":\"text\",\"text\":$body}]}")
+  s.call("session/prompt", "{\"sessionId\":$sid,\"prompt\":[$prefix{\"type\":\"text\",\"text\":$body}]$meta}")
 }
 
 pub fn Session.cancel(mut s: Session) -> str fails { Error } {
@@ -82,6 +110,10 @@ pub fn Session.cancel(mut s: Session) -> str fails { Error } {
 fn Session.initialized(mut s: Session, result: std.json.Cursor, url: str, token: str) -> Step fails { Error, std.json.Bad } {
   if result.field("protocolVersion")?.as_u64()? != 1 { fail Error.Invalid }
   let caps = result.field("agentCapabilities")?
+  let enabled = false
+  if s.offered {
+    if caps.opt_field("_meta")? is .Some(meta) { enabled = meta.bool_or("botd.sh/turnCorrelationV1", false)? }
+  }
   let method = "session/new"
   let resume = ""
   if s.native != "" {
@@ -106,6 +138,7 @@ fn Session.initialized(mut s: Session, result: std.json.Cursor, url: str, token:
     servers = "{\"type\":\"http\",\"name\":\"botd\",\"url\":$address,\"headers\":[{\"name\":\"Authorization\",\"value\":$auth}]}"
   }
   let cwd = q(s.cwd)
+  s.correlated_turns = enabled
   s.phase = .Opening
   Step { send: s.call(method, "{$resume\"cwd\":$cwd,\"mcpServers\":[$servers]}") }
 }
@@ -145,6 +178,14 @@ pub fn Session.receive_tools(mut s: Session, frame: str, url: str, token: str) -
   }
 }
 
+// Check the envelope before the bridge can mutate the turn or allocate a request.
+fn Session.matches_turn(s: Session, params: std.json.Cursor) -> bool fails { std.json.Bad } {
+  if !s.correlated_turns { return true }
+  if !(s.phase is .Running) { return false }
+  let .Some(meta) = params.opt_field("_meta")? else { return false }
+  meta.str_or("botd.sh/turnId", "")? == s.turn
+}
+
 fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str) -> Step fails { Error, std.json.Bad, std.Malformed } {
   if frame.len() > LIMIT || !valid(frame)? { fail Error.Invalid }
   let f = std.json.Cursor.new(frame)
@@ -157,7 +198,7 @@ fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str)
         return Step { send: "{\"jsonrpc\":\"2.0\",\"id\":$rpc,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}" }
       }
       let params = f.field("params")?
-      if !(s.phase is .Running) || params.field("sessionId")?.as_str()? != s.native {
+      if !(s.phase is .Running) || params.field("sessionId")?.as_str()? != s.native || !s.matches_turn(params)? {
         return Step { send: cancelled(rpc) }
       }
       return s.permission(params, rpc)?
@@ -165,6 +206,7 @@ fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str)
     if method != "session/update" { return Step {} }
     let params = f.field("params")?
     if params.field("sessionId")?.as_str()? != s.native || s.native == "" { fail Error.Invalid }
+    if !s.matches_turn(params)? { return Step {} }
     let update = params.field("update")?
     if update.field("sessionUpdate")?.as_str()? == "" { fail Error.Invalid }
     if !(s.phase is .Running) && !(s.phase is .Cancelling) { return Step {} }
@@ -184,10 +226,12 @@ fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str)
       let reason = result.field("stopReason")?.as_str()?
       if reason != "end_turn" && reason != "cancelled" && reason != "max_tokens" &&
           reason != "max_turn_requests" && reason != "refusal" { fail Error.Invalid }
-      s.pending = Map.new<str, Pending>()
-      s.phase = .Ready
+      let clean = s.correlated_turns && s.phase is .Running && reason == "end_turn" && s.pending.is_empty()
       let step = Step { stop: move reason }
       s.finish(result, mut step)?
+      s.pending = Map.new<str, Pending>()
+      s.can_continue = clean
+      s.phase = .Ready
       step
     }
     _ => fail Error.Invalid
