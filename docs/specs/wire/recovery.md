@@ -70,7 +70,8 @@ authorized route, server, log and role, send that exact body with a fresh
 request `id`. Compare the returned outcome and count the resulting changes.
 For a successful creation, expect the original `through` and `events` values
 and only one creation event across both calls.
-Treat a changed body as new work. The command id alone cannot prove that the bodies match.
+Use a fresh `command_id` for changed work. Reusing the original id on the
+same project can return the original outcome without applying the change.
 
 Keep the original command id for reconciliation if authority changes.
 Check the method before retrying. For example, a lost

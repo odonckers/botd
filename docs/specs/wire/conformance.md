@@ -41,7 +41,12 @@ def exchange(conn, reader, frame):
         if len(data) != size:
             raise SystemExit("Incomplete frame")
         reply = json.loads(data.decode("utf-8"))
-        if reply["type"] != "heartbeat":
+        kind = reply.get("type") if isinstance(reply, dict) else None
+        if not isinstance(kind, str):
+            raise SystemExit("Missing or invalid frame type")
+        if kind == "error" and reply.get("id") is None:
+            raise SystemExit(f"Connection error: {reply.get('code', 'unknown')}")
+        if kind in ("hello", "response", "error"):
             return reply
 
 
@@ -58,13 +63,15 @@ with socket.socket(socket.AF_UNIX) as conn:
         error = exchange(conn, reader, {
             "type": "request", "id": 7, "body": {"method": "wire_probe_missing"}
         })
-        if (error["type"], error["id"], error["code"]) != ("error", 7, "unknown_method"):
+        if (error["type"] != "error" or error.get("id") != 7
+                or error.get("code") != "unknown_method"):
             raise SystemExit("Expected unknown_method for request 7")
         print(error["id"], error["code"])
         reply = exchange(conn, reader, {
             "type": "request", "id": 8, "body": {"method": "describe_server"}
         })
-        if (reply["type"], reply["id"], reply["body"]["kind"]) != ("response", 8, "server"):
+        if (reply["type"] != "response" or reply.get("id") != 8
+                or reply["body"]["kind"] != "server"):
             raise SystemExit("Expected a server description for request 8")
         print(reply["id"], reply["body"]["kind"])
 ```
