@@ -3,9 +3,9 @@ namespace daemon
 // Linux and macOS lab only. BOTD_HEME_ROOT is a private disposable project.
 // BOTD_HEME_GATE and BOTD_HEME_BIN are host executables outside it.
 // BOTD_HEME_PROFILE and BOTD_HEME_MODEL must match the Wire session.
-// BOTD_HEME_PORT selects unauthenticated IPv4 loopback Chat. One prompt,
-// one approved read at most. No resume, client environment or arguments.
-struct Lab { root: str, gate: str, binary: str, name: str, model: str, endpoint: str }
+// BOTD_HEME_PORT selects unauthenticated IPv4 loopback Chat. One prompt by default.
+// Explicit follow-up reserves a second prompt on the same worker. No resume, client environment or arguments.
+struct Lab { root: str, gate: str, binary: str, name: str, model: str, endpoint: str, followup: bool = false }
 
 fn loopback(port: str) -> str {
     let got: Option<u64> = try std.num.parse_u64(port)
@@ -37,7 +37,9 @@ fn lab() -> Option<Lab> needs { std.sys.Env, std.os.Libc } fails { Invalid } {
     let name = std.sys.Env.var_non_empty("BOTD_HEME_PROFILE") ?? ""
     let model = std.sys.Env.var_non_empty("BOTD_HEME_MODEL") ?? ""
     let port = std.sys.Env.var_non_empty("BOTD_HEME_PORT") ?? ""
-    if root == "" && gate == "" && binary == "" && name == "" && model == "" && port == "" { return .None }
+    let reuse = std.sys.Env.var_non_empty("BOTD_HEME_FOLLOWUP") ?? ""
+    if reuse != "" && reuse != "1" { fail Invalid {} }
+    if reuse == "" && root == "" && gate == "" && binary == "" && name == "" && model == "" && port == "" { return .None }
     let endpoint = loopback(port)
     if (!(std.os.target() is .Linux) && !(std.os.target() is .MacOs)) || !controlled_path(root) || name == "" ||
         model == "" || endpoint == "" || gate == binary { fail Invalid {} }
@@ -48,7 +50,7 @@ fn lab() -> Option<Lab> needs { std.sys.Env, std.os.Libc } fails { Invalid } {
         if !controlled_path(path) || path.starts_with("$root/") || std.sys.stat_mode(st) & 0o170122 != 0o100100 ||
             (std.sys.stat_uid(st) != 0 && std.os.current_euid() != .Some(std.sys.stat_uid(st))) { fail Invalid {} }
     }
-    .Some(Lab { root, gate, binary, name, model, endpoint })
+    .Some(Lab { root, gate, binary, name, model, endpoint, followup: reuse == "1" })
 }
 
 fn Lab.profile(lab: Lab, thread: str, project: str, turn: str) -> supervisor.Profile
@@ -63,18 +65,35 @@ fn Lab.profile(lab: Lab, thread: str, project: str, turn: str) -> supervisor.Pro
     settings.push("\"ref\":{\"id\":$model,\"providerID\":\"local\"},\"capabilities\":{\"tools\":true,\"input\":[\"text\"],\"output\":[\"text\"]},")
     settings.push("\"cost\":[],\"limit\":{\"context\":4096,\"output\":512}}}")
     let host = "{\"cwd\":$cwd,\"inboxID\":\"msg_${turn}_u\",\"created\":\"$created\",\"delta\":{},\"fiberID\":$fiber,"
-    host.push("\"assistantIDs\":[\"msg_${turn}_a\",\"msg_${turn}_b\"],\"permissionIDs\":[\"per_$turn\"],")
+    if lab.followup {
+        host.push("\"nextPrompt\":{\"inboxID\":\"msg_${turn}_next\",\"created\":\"$created\"},")
+        host.push("\"assistantIDs\":[\"msg_${turn}_a\",\"msg_${turn}_b\",\"msg_${turn}_c\",\"msg_${turn}_d\"],")
+        host.push("\"permissionIDs\":[\"per_$turn\",\"per_${turn}_next\"],")
+    } else {
+        host.push("\"assistantIDs\":[\"msg_${turn}_a\",\"msg_${turn}_b\"],\"permissionIDs\":[\"per_$turn\"],")
+    }
     host.push("\"modelName\":$model,\"initial\":[],\"settings\":$settings,\"watchStdin\":true,\"read\":true}")
     supervisor.Profile { name: lab.name.clone(), root: lab.root.clone(), command: lab.binary.clone(),
         gate: lab.gate.clone(), args: [], env: ["HEME_SESSION=$host"], mode: "" }
 }
 
 fn admission(lab: Lab, snapshot: str, turn: str) -> str fails { std.json.Bad, std.Malformed } {
+    scoped_project(lab, snapshot, turn, "")?
+}
+
+fn scoped_project(lab: Lab, snapshot: str, turn: str, binding: str) -> str fails { std.json.Bad, std.Malformed } {
     let s = std.json.Cursor.new(snapshot).field("stream")?.field("thread")?
     if s.field("profile")?.as_str()? != lab.name || s.field("permission_mode")?.as_str()? != "approval_required" ||
         s.field("origin")?.as_str()? != "session" || s.field("archived")?.as_bool()? ||
-        s.get_field("native")?.is_some() || s.get_field("role")?.is_some() || s.get_field("ask_before")?.is_some() ||
+        s.get_field("role")?.is_some() || s.get_field("ask_before")?.is_some() ||
         s.get_field("opened_by")?.is_some() { return "" }
+    if binding == "" {
+        if s.get_field("native")?.is_some() { return "" }
+    } else {
+        let native = s.field("native")?
+        if !lab.followup || native.field("profile")?.as_str()? != lab.name ||
+            native.field("native")?.as_str()? != binding { return "" }
+    }
     let model = s.field("model")?
     if model.field("model")?.as_str()? != lab.model { return "" }
     let keys = model

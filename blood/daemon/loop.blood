@@ -52,11 +52,11 @@ fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State, co
         pump(listener, mut clients, mut store, mut state, timeout)?
         flush_changes(mut clients, mut state)
         if config is .Some(profile) {
-            let next: Option<Option<Job>> = try schedule(mut store, mut state, profile)
+            let next: Option<Option<Job>> = try schedule(mut store, mut state, profile, .None)
             let .Some(candidate) = next else { fail Invalid {} }
             let .Some(job) = candidate else { continue }
             flush_changes(mut clients, mut state)
-            let shutdown = run_job(job, listener, signals, mut clients, mut store, mut state)?
+            let shutdown = run_job(job, profile, listener, signals, mut clients, mut store, mut state)?
             let ok: Option<()> = try recover_dispatch(mut store, mut state, config)
             if ok.is_none() { fail Invalid {} }
             flush_changes(mut clients, mut state)
