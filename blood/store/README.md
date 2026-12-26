@@ -58,6 +58,11 @@ have durable schema 5 and event metadata 4.
   indicates a command collision. On Conflict reload the stream. On Busy
   retry with bounded backoff. On Unknown or lost connection close, reopen,
   verify log identity and recover the same command ID before doing more work.
+* For cancellable work use `s.commit_if(log, batch) { still_allowed() }?`.
+  The guard runs once after the writer lock and log check, before append.
+  Keep it short and return false on any recheck error. False rolls back and
+  returns `.None`. True continues the normal commit and returns `.Some(receipt)`.
+  Store errors propagate. Cancellation after the guard cannot stop the write.
 * Page `s.pending(log, after, limit)` by effect position. A marked claim
   blocks another attempt with that marker. Reconcile the external outcome
   before clearing a marker. Commit the target command with the effect UUID

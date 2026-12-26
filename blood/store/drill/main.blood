@@ -1,7 +1,7 @@
 namespace drill
 
 // Only the private socket and synthetic UUIDs made by test_store_recovery.py.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { botd_store.Error, std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { botd_store.Error, std.sys.IoError } {
     provide { botd_store.Pg } {
         let args = std.os.args()
         if args.len() < 2 || !args[0].starts_with("/") { return 2 }
@@ -55,7 +55,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { botd_store.Erro
             events: move events
             rejection: args[4].clone()
         }
-        let r = s.commit(log, b)?
+        let r = if args[5] == "guard" {
+            let result = s.commit_if(log, b) { std.sys.Fs.exists("${args[0]}/allow") ?? false }?
+            let .Some(saved) = result else {
+                if s.receipt(log, b.stream, b.command_id)?.is_some() { return 10 }
+                std.sys.Stdio.write_out("cancelled")?
+                return 0
+            }
+            saved
+        } else { s.commit(log, b)? }
         let .Some(saved) = s.receipt(log, b.stream, b.command_id)? else { return 8 }
         if saved.end_sequence != r.end_sequence || saved.rejection != r.rejection { return 9 }
         if args[5] == "wait" {
