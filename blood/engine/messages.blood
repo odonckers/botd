@@ -1,0 +1,44 @@
+namespace engine
+
+@derive(std.Json, Eq)
+struct Attachment {
+    hash: str
+    name: str
+    media_type: str
+}
+
+@derive(std.Json, Eq)
+struct UserMessage {
+    text: str
+    attachments: Vec<Attachment> = []
+}
+
+fn content_hash(hash: str) -> bool {
+    if hash.len() != 71 || !hash.starts_with("sha256:") { return false }
+    for i in 7..hash.len() {
+        let digit = hash.byte(i)
+        if !std.text.is_ascii_digit(digit) && (digit < 'a' || digit > 'f') { return false }
+    }
+    true
+}
+
+// Keep old envelopes readable even if a previous planner wrote malformed attachments.
+fn UserMessage.matches(message: UserMessage, stored: str) -> bool {
+    let decoded: Option<UserMessage> = try std.json.Cursor.new(stored).decode<UserMessage>()
+    if decoded is .Some(old) { return old == message }
+    false
+}
+
+fn UserMessage.payload(message: UserMessage) -> str {
+    if message.attachments.is_empty() { return "{\"text\":${std.json.encode(message.text)}}" }
+    std.json.encode(message)
+}
+
+// Rust str::trim uses Unicode White_Space.
+fn UserMessage.empty(message: UserMessage) -> bool {
+    if !message.attachments.is_empty() { return false }
+    for c: u32 in message.text.chars() {
+        if !std.text.is_whitespace(std.text.Char(c)) { return false }
+    }
+    true
+}

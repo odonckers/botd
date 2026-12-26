@@ -1,0 +1,197 @@
+namespace supervisor
+
+/// Trusted, fixed-model ACP configuration for one authorized project.
+pub struct Profile {
+  name: str
+  root: str
+  gate: str
+  command: str
+  args: Vec<str>
+  env: Vec<str>
+  mode: str
+}
+
+/// Submit rows in order through Engine.fact. Only delta is transient.
+pub struct Update {
+  rows: Vec<str> = []
+  delta: str = ""
+  stop: str = ""
+}
+
+@derive(Copy)
+enum Phase { Spawned, Releasing, Opening, Binding, Armed, Running, Cancelling, Cancelled, Done, Failed }
+
+/// One linear process, bound to exactly one committed start.
+pub struct Live {
+  priv worker: acp.Worker
+  priv session: acp.Session
+  priv thread: str
+  priv ready: engine.Ready
+  priv release: str
+  priv mode: str
+  priv phase: Phase = .Spawned
+  priv since: u64 = 0
+}
+
+fn has_nul(value: str) -> bool {
+  for i in 0..value.len() {
+    if value.byte(i) == 0 { return true }
+  }
+  false
+}
+
+fn valid_launch(p: Profile) -> bool {
+  if !p.gate.starts_with("/") || p.gate == p.command || has_nul(p.gate) || has_nul(p.root) || has_nul(p.command) { return false }
+  for arg in p.args {
+    if has_nul(arg) { return false }
+  }
+  let names = Set.new<str>()
+  names.insert("BOTD_AGENT")
+  for pair in p.env {
+    if !pair.contains("=") || pair.starts_with("=") || has_nul(pair) { return false }
+    let key = pair.split("=")[0].clone()
+    for i in 0..key.len() {
+      let b = key.byte(i)
+      if b == 95 || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) { continue }
+      if i == 0 || b < 48 || b > 57 { return false }
+    }
+    if !names.insert(key.clone()) { return false }
+  }
+  true
+}
+
+fn matches_start(thread: str, ready: engine.Ready, start: str, p: Profile) -> bool fails { std.json.Bad, std.Malformed } {
+  if !ready.trusted || ready.root != p.root || !p.root.starts_with("/") ||
+      ready.profile != p.name || p.name == "" || !p.command.starts_with("/") ||
+      (p.mode != "" && p.mode != "read-only") { return false }
+  if std.Uuid.parse(thread)?.text() != thread || std.Uuid.parse(ready.turn)?.text() != ready.turn { return false }
+  if !valid_launch(p) { return false }
+  let c = std.json.Cursor.new(start)
+  c.field("type")?.as_str()? == "turn_starting" && c.field("turn")?.as_str()? == ready.turn &&
+    c.field("profile")?.as_str()? == p.name && c.field("permission_mode")?.as_str()? == "approval_required"
+}
+
+/// Check the start payload and trusted profile without spawning a worker.
+pub fn eligible(thread: str, ready: engine.Ready, start: str, profile: Profile) -> bool {
+  let ok: Option<bool> = try matches_start(thread, ready, start, profile)
+  ok ?? false
+}
+
+/// Call only for a fresh applied and claimed start. No frame is sent yet.
+pub fn open(thread: str, ready: engine.Ready, start: str, profile: Profile) -> Live
+    needs { std.sys.Process } fails { acp.Error } {
+  if !eligible(thread, ready, start, profile) { fail acp.Error.Invalid }
+  let argv: Vec<str> = [profile.command.clone()]
+  for arg in profile.args { argv.push(arg.clone()) }
+  let words = std.json.encode(argv)
+  let env = std.json.encode(profile.env)
+  let release = "{\"jsonrpc\":\"2.0\",\"method\":\"supervisor/release\",\"params\":{\"argv\":$words,\"env\":$env}}"
+  if release.len() > 1048576 { fail acp.Error.Limit }
+  let worker = acp.open_env(profile.gate, [], ready.root, ["BOTD_AGENT=1"])?
+  Live { release: move release, worker: move worker, session: acp.session(thread), thread: thread.clone(), ready: ready.clone(), mode: profile.mode.clone() }
+}
+
+/// Register the child before calling begin.
+pub fn Live.pid(live: Live) -> u32 { live.worker.pid() }
+
+/// Group scoped to this child.
+pub fn Live.pgid(live: Live) -> u32 { live.worker.pgid() }
+
+/// Release the command only after durable registration. Poll drives initialization.
+pub fn Live.begin(mut live: Live) needs { std.sys.Clock } fails { acp.Error } {
+  if !(live.phase is .Spawned) { fail acp.Error.Invalid }
+  live.phase = .Failed
+  live.since = std.sys.Clock.now()
+  live.worker.send(live.release)?
+  live.release = ""
+  live.phase = .Releasing
+}
+
+fn Live.observe(mut live: Live, thread: str, payload: str)
+    needs { std.sys.Clock } fails { acp.Error, std.json.Bad } {
+  if thread != live.thread { fail acp.Error.Invalid }
+  let row = std.json.Cursor.new(payload)
+  let kind = row.field("type")?.as_str()?
+  if kind == "native_thread_bound" {
+    if !(live.phase is .Binding) || row.field("native")?.as_str()? != live.session.native_id() ||
+        row.field("profile")?.as_str()? != live.ready.profile { fail acp.Error.Invalid }
+    live.phase = .Armed
+    return
+  }
+  if kind != "turn_running" && kind != "interrupt_requested" && kind != "request_resolved" { return }
+  if row.field("turn")?.as_str()? != live.ready.turn { fail acp.Error.Invalid }
+  if kind == "interrupt_requested" {
+    if live.phase is .Cancelling || live.phase is .Done { return }
+    if !(live.phase is .Running) { live.phase = .Cancelled; return }
+    live.phase = .Cancelling
+    live.since = std.sys.Clock.now()
+    let cancel = live.session.cancel()?
+    live.worker.send(cancel)?
+  } else if kind == "turn_running" {
+    if !(live.phase is .Armed) { fail acp.Error.Invalid }
+    live.phase = .Running
+    live.since = std.sys.Clock.now()
+    let frame = live.session.prompt(live.ready.turn, "", live.ready.text)?
+    live.worker.send(frame)?
+  } else if live.phase is .Running {
+    let answer = live.session.resolve(thread, payload)?
+    live.worker.send(answer)?
+  }
+}
+
+/// Deliver only fresh rows after commit and projection apply, never replay.
+pub fn Live.committed(mut live: Live, thread: str, payload: str)
+    needs { std.sys.Clock } fails { acp.Error } {
+  if live.phase is .Failed { fail acp.Error.Invalid }
+  try { live.observe(thread, payload)? } catch {
+    std.json.Bad { .. } => { live.phase = .Failed; fail acp.Error.Invalid }
+    e => { live.phase = .Failed; fail e }
+  }
+}
+
+fn Live.advance(mut live: Live) -> Update needs { std.sys.Clock } fails { acp.Error } {
+  if live.phase is .Spawned { fail acp.Error.Invalid }
+  if live.phase is .Done || live.phase is .Failed { fail acp.Error.Invalid }
+  if live.phase is .Cancelled { return Update { stop: "cancelled" } }
+  let elapsed = std.sys.Clock.now() - live.since
+  if live.phase is .Cancelling && elapsed >= 250000000 {
+    live.phase = .Cancelled
+    return Update { stop: "cancelled" }
+  }
+  if elapsed >= 1800000000000 || (!(live.phase is .Running) && elapsed >= 30000000000) { fail acp.Error.Transport }
+  if live.phase is .Binding || live.phase is .Armed { return Update {} }
+  let .Some(line) = live.worker.poll()? else { return Update {} }
+  if live.phase is .Releasing {
+    if line != r#"{"jsonrpc":"2.0","method":"supervisor/released"}"# { fail acp.Error.Invalid }
+    let frame = live.session.begin(live.ready.root, live.ready.resume, live.mode)?
+    live.worker.send(frame)?
+    live.phase = .Opening
+    return Update {}
+  }
+  let step = live.session.receive(line)?
+  if live.phase is .Cancelling {
+    if step.stop == "" { return Update {} }
+    live.phase = .Cancelled
+    return Update { stop: "cancelled" }
+  }
+  if step.send != "" { live.worker.send(step.send)? }
+  if step.ready {
+    live.phase = if live.ready.resume == "" { .Binding } else { .Armed }
+    let binding = live.session.binding(live.ready.profile)?
+    let turn = live.ready.turn.clone()
+    return Update { rows: [move binding, "{\"type\":\"turn_running\",\"turn\":\"$turn\"}"] }
+  }
+  if step.stop != "" { live.phase = .Done }
+  Update { rows: step.rows.clone(), delta: step.delta.clone(), stop: step.stop.clone() }
+}
+
+/// At most one bridge poll per tick. A failure requires revoke, close and recovery.
+pub fn Live.poll(mut live: Live) -> Update needs { std.sys.Clock } fails { acp.Error } {
+  try { live.advance()? } catch { e => { live.phase = .Failed; fail e } }
+}
+
+/// Consume and reap the process group after revoking live grants.
+pub fn Live.close(move live: Live) needs { std.sys.Process } {
+  let Live { worker, release: _, session: _, thread: _, ready: _, mode: _, phase: _, since: _ } = move live
+  worker.close()
+}

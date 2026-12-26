@@ -1,0 +1,37 @@
+namespace auth
+
+// Test-only. No process names, paths, ids, raw arguments or environment values.
+pub fn diagnose(pid: i32, uid: u32) -> str needs { Darwin, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let info: Option<Identity> = try identity(pid, uid)
+    let .Some(peer) = info else { return "observer identity" }
+    let ids: Vec<i32> = [pid]
+    if peer.parent != 1 {
+        let parent: Option<Identity> = try identity(peer.parent, uid)
+        let .Some(up) = parent else { return "observer parent-identity" }
+        if up.parent != 1 { return "observer fixture-boundary" }
+        ids.push(peer.parent)
+    }
+    let role = match classify(pid, uid) {
+        .Operator => "operator",
+        .Agent => "agent",
+        .Observer => "observer",
+    }
+    for id in ids {
+        let source = if id == pid { "peer" } else { "parent" }
+        let sample: Option<Evidence> = try evidence(id)
+        let detail = match sample ?? .Unreadable {
+            .Clear => "clear",
+            .Marked => "marker",
+            .Boundary => "argument-boundary",
+            .Missing => "missing-environment",
+            .Truncated => "truncated-environment",
+            .Argmax => "argument-limit",
+            .Unreadable => "environment-read",
+        }
+        if detail != "clear" { return "$role $source-$detail" }
+    }
+    let entry: Option<bool> = try ledger_match(uid, ids, peer.group)
+    let .Some(found) = entry else { return "$role ledger-error" }
+    if found { return "$role ledger-match" }
+    if role == "operator" { "$role clear" } else { "$role unstable" }
+}

@@ -5,19 +5,19 @@ description: How frames are encoded on the wire, the hello exchange that opens a
 
 ## Frames
 
-Each frame is a 4-byte big-endian length, then that many bytes of one JSON object. The object's `type` field names the frame.
+The sender writes a four-byte unsigned big-endian length followed by that many bytes of UTF-8 JSON. Count bytes in the payload only. Each payload is an object with a `type` field. Here the first four bytes appear in hex.
 
 ```
 00 00 00 14  {"type":"heartbeat"}
 ```
 
-A frame is at most 16 MiB (16,777,216 bytes) of JSON. A receiver that reads a larger length cannot find the next frame, so it closes the connection.
+A frame is at most 16 MiB (16,777,216 bytes) of JSON. The receiver MUST close the connection when the length exceeds that limit.
 
 A frame that is not a JSON object, has no `type`, or has a known `type` whose fields do not fit it, is malformed.
 
 ## Hello
 
-The client's first frame is a `hello`. The server answers nothing before it. A first frame of any other type gets a `hello_required` error.
+The client sends `hello` before any request. The server waits for this frame before sending its own greeting. On the local socket a different first frame gets `hello_required`. [TCP authentication](./tcp.md#the-hello-on-tcp) has its own refusal rules.
 
 ```json
 {"type":"hello","protocol":1,"client":"bot 0.1.0"}
@@ -44,7 +44,7 @@ The server answers an accepted client with its own `hello`:
 | `server` | The name clients show for this server. |
 | `log_id` | The id of the server's event log. A client discards any state it kept from a log with another id. |
 | `high_water` | The highest committed sequence. Absent for an empty log. A client whose cursor is beyond it discards its state. |
-| `role` | What this connection may do: `operator` (everything), `observer` (read and subscribe), or `agent` (an agent in a harness the server started; can read its own activity and submit permitted agent commands). |
+| `role` | The authenticated role. See [device roles](./tcp.md#roles) and [agent commands](./frames.md#commands-of-a-bots-agent). Local operator permissions differ from paired permissions. |
 | `heartbeat_ms` | The heartbeat interval. |
 | `paired` | Only in answer to a hello with `pair`: the new device's name, its token and the server's proof. See [Pairing](./tcp.md#pairing). |
 

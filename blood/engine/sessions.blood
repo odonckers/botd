@@ -1,0 +1,244 @@
+namespace engine
+
+fn raw(value: std.json.Cursor) -> str fails { std.json.Bad, std.Malformed } {
+    std.text.from_utf8_slice(value.raw()?)?
+}
+
+fn uuid(value: std.json.Cursor, key: str) -> str fails { std.json.Bad, std.Malformed } {
+    std.Uuid.parse(value.field(key)?.as_str()?)?.text()
+}
+
+fn optional(value: std.json.Cursor, key: str) -> str fails { std.json.Bad, std.Malformed } {
+    if value.get_field(key)? is .Some(field) { return ",\"$key\":${raw(field)?}" }
+    ""
+}
+
+fn settings(value: std.json.Cursor) -> str fails { Invalid, std.json.Bad, std.Malformed } {
+    let profile = std.json.encode(value.field("profile")?.as_str()?)
+    let model = value.field("model")?
+    let _ = model.field("model")?.as_str()?
+    let mode = value.field("permission_mode")?.as_str()?
+    expect(mode == "approval_required" || mode == "auto" || mode == "auto_accept_edits" || mode == "full_access", "invalid permission mode")?
+    "\"profile\":$profile,\"model\":${raw(model)?},\"permission_mode\":\"$mode\""
+}
+
+fn spec(value: std.json.Cursor) -> str fails { Invalid, std.json.Bad, std.Malformed } {
+    let project = uuid(value, "project")?
+    let title = std.json.encode(value.field("title")?.as_str()?)
+    let fields = "\"project\":\"$project\",\"title\":$title,${settings(value)?}"
+    for key in ["tools", "origin", "ask_before", "opened_by"] { fields.push(optional(value, key)?) }
+    fields
+}
+
+fn Engine.batch(state: Engine, thread: str) -> Plan fails { std.Malformed } {
+    let stream = "thread:${std.Uuid.parse(thread)?.text()}"
+    Plan { stream: stream.clone(), expected: state.log.versions.get(stream) ?? 0i64 }
+}
+
+fn Plan.session(mut plan: Plan, log: Log, command: std.json.Cursor, kind: str) fails { Invalid, std.json.Bad, std.Malformed } {
+    if kind == "create" {
+        expect(command.get_field("role")?.is_none() && command.get_field("opened_by")?.is_none(), "client cannot create bot role")?
+        let fields = spec(command)?
+        if log.routes.contains(plan.stream) {
+            if (log.specs.get(plan.stream) ?? "") != fields || (log.routes.get(plan.stream) ?? "") != "session" {
+                plan.reject(r#"{"type":"already_exists"}"#)
+            }
+        } else { plan.rows.push("{\"type\":\"thread_created\",$fields}") }
+        return
+    }
+    if !log.routes.contains(plan.stream) { plan.reject(r#"{"type":"not_created"}"#); return }
+    match kind {
+        "answer_request" => plan.request(log, command)?,
+        "answer_decision" => plan.decision(log, command)?,
+        "send_message" => plan.send(log, command)?,
+        "cancel_queued_turn" | "interrupt" => plan.stop(log, uuid(command, "turn")?, kind == "interrupt")?,
+        "set_model" | "set_archived" | "set_permission_mode" => plan.setting(log, command, kind)?,
+        "rename" => {
+            let title = command.field("title")?.as_str()?
+            if (log.titles.get(plan.stream) ?? "") != title {
+                plan.rows.push("{\"type\":\"thread_renamed\",\"title\":${std.json.encode(title)}}")
+            }
+        },
+        _ => fail Invalid { reason: "unsupported command" }
+    }
+}
+
+fn Plan.send(mut plan: Plan, log: Log, command: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    let turn = uuid(command, "turn")?
+    let item = uuid(command, "item")?
+    let message = command.field("message")?.decode<UserMessage>()?
+    for file in message.attachments { expect(content_hash(file.hash), "invalid attachment hash")? }
+    if message.empty() {
+        plan.reject(r#"{"type":"empty_message"}"#)
+        return
+    }
+    for existing in log.turns {
+        if existing.thread != plan.stream || existing.id != turn { continue }
+        if existing.item != item || !message.matches(existing.message) {
+            plan.reject(r#"{"type":"already_exists"}"#)
+        } else if existing.phase == "cancelled" {
+            plan.reject("{\"type\":\"wrong_phase\",\"turn\":\"$turn\",\"phase\":\"cancelled\"}")
+        }
+        return
+    }
+    for existing in log.items {
+        if existing.thread == plan.stream && existing.id == item {
+            plan.reject("{\"type\":\"item_conflict\",\"item\":\"$item\"}")
+            return
+        }
+    }
+    plan.rows.push("{\"type\":\"turn_queued\",\"turn\":\"$turn\",\"item\":\"$item\",\"message\":${message.payload()}}")
+}
+
+fn Log.waiting(log: Log, stream: str, turn: str) -> bool {
+    for d in log.decisions {
+        if d.request && d.thread == stream && d.turn == turn && d.status == "pending" { return true }
+    }
+    false
+}
+
+fn Plan.finish(mut plan: Plan, log: Log, id: str, outcome: str) {
+    plan.rows.push("{\"type\":\"turn_finishing\",\"turn\":\"$id\",\"outcome\":$outcome}")
+    for d in log.decisions {
+        if d.request && d.thread == plan.stream && d.turn == id && d.status == "pending" {
+            plan.rows.push("{\"type\":\"request_resolved\",\"turn\":\"$id\",\"request\":\"${d.id}\",\"resolution\":{\"kind\":\"expired\"}}")
+        }
+    }
+}
+
+fn Plan.stop(mut plan: Plan, log: Log, id: str, interrupt: bool) fails { Invalid } {
+    for t in log.turns {
+        if t.thread != plan.stream || t.id != id { continue }
+        let waiting = log.waiting(plan.stream, id)
+        let phase = if waiting { "waiting_on_user" } else { t.phase.clone() }
+        if interrupt && phase != "queued" {
+            if phase == "running" || phase == "starting" || waiting {
+                if !t.interrupt { plan.rows.push("{\"type\":\"interrupt_requested\",\"turn\":\"$id\"}") }
+                if waiting { plan.finish(log, id, r#"{"kind":"interrupted"}"#) }
+            }
+        } else if !interrupt && phase == "queued" {
+            plan.rows.push("{\"type\":\"turn_cancelled\",\"turn\":\"$id\"}")
+            if !t.carries.is_empty() { plan.rows.push("{\"type\":\"inbox_dropped\",\"item\":\"${t.carries}\"}") }
+        } else if phase != "cancelled" {
+            plan.reject("{\"type\":\"wrong_phase\",\"turn\":\"$id\",\"phase\":\"$phase\"}")
+        }
+        return
+    }
+    plan.reject("{\"type\":\"turn_not_found\",\"turn\":\"$id\"}")
+}
+
+pub fn Engine.start(state: Engine, thread: str) -> Plan fails { Invalid, std.json.Bad, std.Malformed } {
+    let plan = state.batch(thread)?
+    let .Some(config) = state.log.config.lookup(plan.stream) else { fail Invalid { reason: "unknown thread" } }
+    let next = ""
+    for t in state.log.turns {
+        if t.thread != plan.stream { continue }
+        if t.phase == "starting" || t.phase == "running" || t.phase == "finishing" {
+            plan.reject("{\"type\":\"another_turn_unsettled\",\"turn\":\"${t.id}\"}")
+            return plan
+        }
+        if t.phase == "queued" && next.is_empty() { next = t.id.clone() }
+    }
+    if !next.is_empty() { plan.command_id = derived("start", thread, next)?; plan.rows.push("{\"type\":\"turn_starting\",\"turn\":\"$next\",$config}") }
+    plan.accept(state.log.sequence)
+    plan
+}
+
+pub fn Engine.recover(state: Engine, thread: str) -> Plan fails { Invalid, std.json.Bad, std.Malformed } {
+    let plan = state.batch(thread)?
+    expect(state.log.routes.contains(plan.stream), "unknown thread")?
+    for t in state.log.turns {
+        if t.thread != plan.stream { continue }
+        if t.phase == "starting" || t.phase == "running" {
+            plan.finish(state.log, t.id, r#"{"kind":"interrupted"}"#)
+        } else if t.phase != "finishing" { continue }
+        plan.close_items(state.log, t.id)
+        plan.command_id = derived("recover", thread, t.id)?
+        plan.rows.push("{\"type\":\"turn_settled\",\"turn\":\"${t.id}\",\"checkpoint\":{\"kind\":\"not_captured\"}}")
+    }
+    plan.accept(state.log.sequence)
+    plan
+}
+
+pub fn Engine.runnable(state: Engine) -> Vec<str> {
+    let ids: Vec<str> = []
+    for t in state.log.turns {
+        if t.phase == "queued" || t.phase == "running" || t.phase == "starting" || t.phase == "finishing" {
+            let id = t.thread[7..t.thread.len()].clone()
+            if !ids.contains(id) { ids.push(id) }
+        }
+    }
+    ids
+}
+
+// Only a supervised adapter can report these facts. In particular it cannot
+// supply request_resolved, decision_answered, turn_starting or worker_started.
+pub fn Engine.fact(state: Engine, thread: str, payload: str) -> Plan fails { Invalid, std.json.Bad, std.Malformed } {
+    validate(payload)?
+    let plan = state.batch(thread)?
+    let event = std.json.Cursor.new(payload)
+    let kind = event.field("type")?.as_str()?
+    if kind == "native_thread_bound" {
+        let profile = event.field("profile")?.as_str()?
+        let native = event.field("native")?.as_str()?
+        expect(!native.is_empty(), "empty native id")?
+        let active = false
+        for t in state.log.turns {
+            if t.thread == plan.stream && t.profile == profile && (t.phase == "starting" || t.phase == "running") { active = true }
+        }
+        expect(active, "binding outside active profile")?
+        for s in state.log.sessions {
+            if s.stream == plan.stream && (s.resume != native || s.bound_profile != profile) {
+                plan.rows.push(payload.clone())
+            }
+        }
+        plan.accept(state.log.sequence)
+        return plan
+    }
+    let id = uuid(event, "turn")?
+    if kind == "request_opened" {
+        let request = uuid(event, "request")?
+        for d in state.log.decisions {
+            if d.thread != plan.stream || !d.request || d.id != request { continue }
+            if d.turn == id && d.details == raw(event.field("details")?)? { plan.accept(state.log.sequence) }
+            else { plan.reject(r#"{"type":"already_exists"}"#) }
+            return plan
+        }
+    }
+    for t in state.log.turns {
+        if t.id != id || t.thread != plan.stream { continue }
+        match kind {
+            "turn_running" => {
+                if t.phase == "starting" { plan.rows.push(payload.clone()) }
+                else { expect(t.phase == "running", "turn not starting")? }
+            },
+            "request_opened" | "item_recorded" | "usage_recorded" | "item_closed" => {
+                expect(t.phase == "starting" || t.phase == "running" || (kind != "request_opened" && t.phase == "finishing"), "inactive turn")?
+                if t.phase == "starting" { plan.rows.push("{\"type\":\"turn_running\",\"turn\":\"$id\"}") }
+                plan.rows.push(payload.clone())
+            },
+            "turn_finishing" => {
+                expect(t.phase == "starting" || t.phase == "running", "inactive turn")?
+                let outcome = event.field("outcome")?
+                if outcome.field("kind")?.as_str()? == "failed" { let _ = outcome.field("message")?.as_str()? }
+                else if t.phase == "starting" { plan.rows.push("{\"type\":\"turn_running\",\"turn\":\"$id\"}") }
+                plan.finish(state.log, id, raw(outcome)?)
+            },
+            "turn_settled" => {
+                expect(t.phase == "finishing", "turn not finishing")?
+                plan.close_items(state.log, id)
+                plan.rows.push(payload.clone())
+            },
+            _ => fail Invalid { reason: "unsupported harness fact" }
+        }
+        let check = state.clone()
+        for row in plan.rows {
+            let value = std.json.Cursor.new(row)
+            check.log.thread(plan.stream, value.field("type")?.as_str()?, value, mut check.proof)?
+        }
+        plan.accept(state.log.sequence)
+        return plan
+    }
+    plan.reject("{\"type\":\"turn_not_found\",\"turn\":\"$id\"}")
+    plan
+}

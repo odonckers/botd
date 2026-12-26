@@ -208,7 +208,7 @@ Pins a memory, so it stands in every priming of the agent, or lets it go. Answer
 
 ### `DELETE /v1/memories/{id}`
 
-If several active files in the target mind have the requested memory id, botd-mem returns `409 conflict` without moving any file. Resolve the duplicates before retrying. A matching id in a different mind does not cause a conflict.
+If several active files in the target mind have the requested memory id, memd returns `409 conflict` without moving any file. Resolve the duplicates before retrying. A matching id in a different mind does not cause a conflict.
 
 On success this call forgets a memory. It leaves every layer and every list, and answers `204`. Call: `forget`. Where a forgotten memory goes is the server's choice. botd-mem keeps the file in a `forgotten/` folder.
 

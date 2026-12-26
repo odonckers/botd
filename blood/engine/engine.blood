@@ -1,0 +1,153 @@
+namespace engine
+
+pub struct Engine {
+    log: Log
+    proof: Evidence
+}
+
+pub struct Plan {
+    command_id: str = ""
+    stream: str
+    expected: i64
+    rows: Vec<str> = []
+    result: str = ""
+    rejection: str = ""
+}
+
+fn validate(text: str) fails { Invalid, std.json.Bad } {
+    let input = std.json.Cursor.new(text)
+    let .Some(value) = input.next_doc()? else { fail Invalid { reason: "empty JSON" } }
+    unique_fields(value, 0)?
+    expect(input.at_end(), "trailing JSON")?
+}
+
+pub fn restore(rows: Vec<str>) -> Engine fails { Invalid, std.json.Bad, std.Malformed } {
+    let state = Engine { log: Log { host: "", log_id: "" }, proof: Evidence {} }
+    for text in rows { state.consume(text)? }
+    state
+}
+
+// A failed batch must leave the live projection untouched.
+pub fn Engine.apply(mut state: Engine, rows: Vec<str>) fails { Invalid, std.json.Bad, std.Malformed } {
+    if rows.is_empty() { return }
+    let next = state.clone()
+    for text in rows { next.consume(text)? }
+    state = move next
+}
+
+fn Engine.consume(mut state: Engine, text: str) fails { Invalid, std.json.Bad, std.Malformed } {
+    validate(text)?
+    let row = std.json.Cursor.new(text)
+    let source = row.str_or("log_id", "")?
+    let host = row.str_or("host", "")?
+    if state.log.sequence == 0 {
+        state.log.host = host.clone()
+        state.log.log_id = source.clone()
+    }
+    expect(state.log.host == host && state.log.log_id == source, "log changed")?
+    state.log.apply(row, mut state.proof)?
+}
+
+fn Log.apply(mut log: Log, row: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
+    let sequence = row.field("sequence")?.as_u64()?
+    let version = row.field("version")?.as_i64()?
+    let stream = stream_key(row.field("stream")?.as_str()?)?
+    expect(row.field("schema_version")?.as_u64()? == 4, "unsupported schema")?
+    expect(sequence == log.sequence + 1, "sequence gap or duplicate")?
+    expect(version == (log.versions.get(stream) ?? 0i64) + 1, "stream version gap or duplicate")?
+    let event = row.field("payload")?
+    let kind = event.field("type")?.as_str()?
+    let key = std.Uuid.parse(stream.split(":")[1])?.text()
+    if row.get_field("recorded_at")? is .Some(at) { log.at = at.as_i64()? } else { log.at = 0 }
+    if stream.starts_with("bot:") {
+        log.bot_info(key, kind, event)?
+        log.bot(stream, kind, event, mut proof)?
+    } else if stream.starts_with("thread:") {
+        log.thread(stream, kind, event, mut proof)?
+    } else {
+        expect(stream.starts_with("project:"), "unsupported stream")?
+        log.project(key, kind, event)?
+    }
+    log.versions.insert(stream, version)
+    log.sequence = sequence
+}
+
+fn Plan.reject(mut plan: Plan, reason: str) {
+    plan.rejection = reason.clone()
+    plan.result = "{\"kind\":\"outcome\",\"result\":\"rejected\",\"rejection\":$reason}"
+}
+
+fn Plan.accept(mut plan: Plan, sequence: u64) {
+    let count = plan.rows.len()
+    let through = sequence + count
+    let cursor = if through == 0 { "" } else { ",\"through\":$through" }
+    plan.result = "{\"kind\":\"outcome\",\"result\":\"accepted\",\"events\":$count$cursor}"
+}
+
+fn normalized(answer: std.json.Cursor) -> str fails { Invalid, std.json.Bad } {
+    let kind = answer.field("kind")?.as_str()?
+    if kind == "answers" {
+        expect(answer.get_field("text")?.is_none() && answer.get_field("option")?.is_none(), "conflicting answer")?
+        let replies = answer.field("answers")?.decode<Map<str,Response>>()?
+        return "{\"kind\":\"answers\",\"answers\":${std.json.encode(replies)}}"
+    }
+    expect(answer.get_field("answers")?.is_none(), "conflicting answer")?
+    if kind == "choose" {
+        expect(answer.get_field("text")?.is_none(), "conflicting answer")?
+        let option = std.json.encode(answer.field("option")?.as_str()?)
+        return "{\"kind\":\"choose\",\"option\":$option}"
+    }
+    expect(kind == "text" && answer.get_field("option")?.is_none(), "invalid answer")?
+    let text = std.json.encode(answer.field("text")?.as_str()?)
+    "{\"kind\":\"text\",\"text\":$text}"
+}
+
+pub fn Engine.plan(state: Engine, body: str) -> Plan fails { Invalid, std.json.Bad, std.Malformed } {
+    validate(body)?
+    let input = std.json.Cursor.new(body)
+    let method = input.field("method")?.as_str()?
+    let command_id = uuid(input, "command_id")?
+    expect(command_id.byte(14) != 53, "reserved command id")?
+    if method == "submit_task" { return state.submit(input, command_id)? }
+    let target = match method {
+        "thread_command" => "thread",
+        "project_command" => "project",
+        "bot_command" => "bot",
+        _ => fail Invalid { reason: "unsupported method" }
+    }
+    let id = uuid(input, target)?
+    let command = input.field("command")?
+    let plan = state.target("$target:$id")
+    if target == "thread" {
+        plan.session(state.log, command, command.field("type")?.as_str()?)?
+    } else if target == "project" {
+        plan.project_command(state.log, id, command)?
+    } else {
+        expect(plan.expected != 0, "no_such_bot")?
+        plan.bot_command(state.log, command)?
+    }
+    if plan.rejection.is_empty() { plan.accept(state.log.sequence) }
+    plan
+}
+
+fn Plan.request(mut plan: Plan, log: Log, command: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    let id = std.Uuid.parse(command.field("request")?.as_str()?)?.text()
+    let answer = command.field("answer")?
+    let encoded = normalized(answer)?
+    for d in log.decisions {
+        if !d.request || d.id != id || d.thread != plan.stream { continue }
+        if d.status != "pending" {
+            if !d.matches(answer, encoded)? {
+                plan.reject("{\"type\":\"request_not_open\",\"request\":\"$id\"}")
+            }
+            return
+        }
+        if !d.accepts(answer)? {
+            plan.reject("{\"type\":\"answer_does_not_fit\",\"request\":\"$id\"}")
+            return
+        }
+        plan.rows.push("{\"type\":\"request_resolved\",\"turn\":\"${d.turn}\",\"request\":\"$id\",\"resolution\":{\"kind\":\"answered\",\"answer\":$encoded}}")
+        return
+    }
+    plan.reject("{\"type\":\"request_not_found\",\"request\":\"$id\"}")
+}

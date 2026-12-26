@@ -1,0 +1,39 @@
+namespace daemon
+
+// Retain a cursor, not a second copy of potentially large harness output.
+fn index_output(mut outputs: Map<str,i64>, row: str) fails { Invalid, std.json.Bad, std.Malformed } {
+    let doc = std.json.Cursor.new(row)
+    let stream = doc.field("stream")?.as_str()?
+    let event = doc.field("payload")?
+    let kind = event.field("type")?.as_str()?
+    if kind != "item_recorded" && kind != "item_closed" { return }
+    let .Some(outcome) = event.get_field("outcome")? else { return }
+    if outcome.get_field("result")?.is_none() { return }
+    let item = std.Uuid.parse(event.field("item")?.as_str()?)?.text()
+    outputs.insert("$stream:$item", doc.field("sequence")?.as_i64()?)
+}
+
+fn read_thread(mut c: Client, s: botd_store.Store, state: State, id: u64, body: std.json.Cursor, method: str)
+        needs { botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    let thread = std.Uuid.parse(body.field("thread")?.as_str()?)?.text()
+    if method == "inspect_turn" {
+        // Only a live supervisor can supply observations. Never infer them from history.
+        reply(mut c, id, "{\"kind\":\"turn_observation\",\"thread\":\"$thread\",\"result\":{\"status\":\"unavailable\"}}")?
+        return
+    }
+    let item = std.Uuid.parse(body.field("item")?.as_str()?)?.text()
+    let .Ok(seq) = try state.outputs.get("thread:$thread:$item") else {
+        reply(mut c, id, r#"{"kind":"item_output"}"#)?
+        return
+    }
+    let rows = s.replay(state.log, seq - 1, 1)?
+    if rows.len() != 1 { fail Invalid {} }
+    let doc = std.json.Cursor.new(rows[0])
+    let event = doc.field("payload")?
+    if doc.field("stream")?.as_str()? != "thread:$thread" ||
+        std.Uuid.parse(event.field("item")?.as_str()?)?.text() != item { fail Invalid {} }
+    let raw = event.field("outcome")?.field("result")?.raw()?
+    if raw.len() > MAX_FRAME - 128 { error_reply(mut c, id, "too_large")?; return }
+    let result = std.text.from_utf8_slice(raw)?
+    reply(mut c, id, "{\"kind\":\"item_output\",\"result\":$result}")?
+}

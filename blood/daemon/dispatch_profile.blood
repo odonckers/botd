@@ -1,0 +1,92 @@
+namespace daemon
+
+// Linux and macOS lab only. BOTD_HEME_ROOT is a private disposable project.
+// BOTD_HEME_GATE and BOTD_HEME_BIN are host executables outside it.
+// BOTD_HEME_PROFILE and BOTD_HEME_MODEL must match the Wire session.
+// BOTD_HEME_PORT selects unauthenticated IPv4 loopback Chat. One prompt,
+// one approved read at most. No resume, client environment or arguments.
+struct Lab { root: str, gate: str, binary: str, name: str, model: str, endpoint: str }
+
+fn loopback(port: str) -> str {
+    let got: Option<u64> = try std.num.parse_u64(port)
+    let .Some(n) = got else { return "" }
+    if n == 0 || n > 65535 || "$n" != port { return "" }
+    "http://127.0.0.1:$port/v1"
+}
+
+fn controlled_path(path: str) -> bool needs { std.os.Libc } {
+    if !path.starts_with("/") || path.ends_with("/") || path.contains("//") { return false }
+    let prefix = ""
+    for part in path.split("/") {
+        if part.is_empty() { continue }
+        if part == "." || part == ".." { return false }
+        prefix.push("/$part")
+        let .Ok(st) = try std.os.lstat(prefix) else { return false }
+        if std.sys.stat_uid(st) != 0 && std.os.current_euid() != .Some(std.sys.stat_uid(st)) { return false }
+        let mode = std.sys.stat_mode(st)
+        if prefix != path && (mode & 0o170000 != 0o040000 ||
+            (mode & 0o022 != 0 && mode & 0o1000 == 0)) { return false }
+    }
+    true
+}
+
+fn lab() -> Option<Lab> needs { std.sys.Env, std.os.Libc } fails { Invalid } {
+    let root = std.sys.Env.var_non_empty("BOTD_HEME_ROOT") ?? ""
+    let gate = std.sys.Env.var_non_empty("BOTD_HEME_GATE") ?? ""
+    let binary = std.sys.Env.var_non_empty("BOTD_HEME_BIN") ?? ""
+    let name = std.sys.Env.var_non_empty("BOTD_HEME_PROFILE") ?? ""
+    let model = std.sys.Env.var_non_empty("BOTD_HEME_MODEL") ?? ""
+    let port = std.sys.Env.var_non_empty("BOTD_HEME_PORT") ?? ""
+    if root == "" && gate == "" && binary == "" && name == "" && model == "" && port == "" { return .None }
+    let endpoint = loopback(port)
+    if (!(std.os.target() is .Linux) && !(std.os.target() is .MacOs)) || !controlled_path(root) || name == "" ||
+        model == "" || endpoint == "" || gate == binary { fail Invalid {} }
+    let .Ok(dir) = try std.os.lstat(root) else { fail Invalid {} }
+    if std.sys.stat_mode(dir) & 0o170077 != 0o040000 || std.os.current_euid() != .Some(std.sys.stat_uid(dir)) { fail Invalid {} }
+    for path in [gate.clone(), binary.clone()] {
+        let .Ok(st) = try std.os.lstat(path) else { fail Invalid {} }
+        if !controlled_path(path) || path.starts_with("$root/") || std.sys.stat_mode(st) & 0o170122 != 0o100100 ||
+            (std.sys.stat_uid(st) != 0 && std.os.current_euid() != .Some(std.sys.stat_uid(st))) { fail Invalid {} }
+    }
+    .Some(Lab { root, gate, binary, name, model, endpoint })
+}
+
+fn Lab.profile(lab: Lab, thread: str, project: str, turn: str) -> supervisor.Profile
+        needs { std.sys.Clock } fails { std.Malformed } {
+    let model = std.json.encode(lab.model)
+    let cwd = std.json.encode(lab.root)
+    let created = std.time.format_rfc3339(std.sys.Clock.wall())
+    let fiber = std.Uuid.parse(turn)?.lo >> 1
+    let api = "{\"name\":\"chat-completions\",\"kind\":\"language\",\"metadataKey\":\"openai\",\"nativeKeys\":[],\"baseURL\":\"${lab.endpoint}\"}"
+    let settings = "{\"session\":{\"id\":\"ses_$thread\",\"projectID\":\"$project\"},\"agent\":\"build\",\"model\":{"
+    settings.push("\"model\":{\"kind\":\"language\",\"id\":$model,\"provider\":\"local\",\"api\":$api,\"auth\":{\"type\":\"none\"}},")
+    settings.push("\"ref\":{\"id\":$model,\"providerID\":\"local\"},\"capabilities\":{\"tools\":true,\"input\":[\"text\"],\"output\":[\"text\"]},")
+    settings.push("\"cost\":[],\"limit\":{\"context\":4096,\"output\":512}}}")
+    let host = "{\"cwd\":$cwd,\"inboxID\":\"msg_${turn}_u\",\"created\":\"$created\",\"delta\":{},\"fiberID\":$fiber,"
+    host.push("\"assistantIDs\":[\"msg_${turn}_a\",\"msg_${turn}_b\"],\"permissionIDs\":[\"per_$turn\"],")
+    host.push("\"modelName\":$model,\"initial\":[],\"settings\":$settings,\"watchStdin\":true,\"read\":true}")
+    supervisor.Profile { name: lab.name.clone(), root: lab.root.clone(), command: lab.binary.clone(),
+        gate: lab.gate.clone(), args: [], env: ["HEME_SESSION=$host"], mode: "" }
+}
+
+fn admission(lab: Lab, snapshot: str, turn: str) -> str fails { std.json.Bad, std.Malformed } {
+    let s = std.json.Cursor.new(snapshot).field("stream")?.field("thread")?
+    if s.field("profile")?.as_str()? != lab.name || s.field("permission_mode")?.as_str()? != "approval_required" ||
+        s.field("origin")?.as_str()? != "session" || s.field("archived")?.as_bool()? ||
+        s.get_field("native")?.is_some() || s.get_field("role")?.is_some() || s.get_field("ask_before")?.is_some() ||
+        s.get_field("opened_by")?.is_some() { return "" }
+    let model = s.field("model")?
+    if model.field("model")?.as_str()? != lab.model { return "" }
+    let keys = model
+    while keys.next_field()? is .Some(k) { if k.key_str()? != "model" { return "" } }
+    let tools = s.field("tools")?.decode<Vec<str>>()?
+    if tools.len() != 1 || tools[0] != "read" { return "" }
+    let items = s.field("items")?
+    while items.next_elem()? is .Some(item) {
+        if item.field("turn")?.as_str()? != turn { continue }
+        let msg = item.field("content")?.field("user_message")?
+        if msg.get_field("attachments")?.is_some() || msg.field("text")?.as_str()?.trim().is_empty() { return "" }
+        return std.Uuid.parse(s.field("project")?.as_str()?)?.text()
+    }
+    ""
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "drill"
+    entry: "drill.main"
+    deps: [Dep { name: "botd_store", source: .Path { path: "../store" }, allow_ffi: true }]
+}

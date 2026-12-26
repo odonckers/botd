@@ -1,0 +1,91 @@
+namespace store_admin
+
+// Bind an offline dump to its source, including commands with no events.
+// The digest keeps private meta values out of argv and the manifest.
+fn inventory() -> str {
+    // Keep rejection and payload as stored text. Hash fixed-width digests
+    // in blocks so no aggregate needs to hold the entire log.
+    r"WITH history(kind, pos, digest) AS (
+        SELECT 1, row_number() OVER (ORDER BY convert_to(command_id,'UTF8')),
+               sha256(convert_to(json_build_array(command_id, stream, recorded_at,
+                   first_sequence, end_sequence, rejection)::text,'UTF8'))
+        FROM public.command_receipts
+        UNION ALL
+        SELECT 2, sequence, sha256(convert_to(json_build_array(sequence, stream,
+                   version, command_id, recorded_at, schema_version, type, payload,
+                   origin)::text,'UTF8'))
+        FROM public.events
+    ), blocks AS (
+        SELECT kind, (pos-1)/4096 AS block_no,
+               sha256(string_agg(digest, ''::bytea ORDER BY pos)) AS digest
+        FROM history GROUP BY kind, (pos-1)/4096
+    )
+    SELECT encode(sha256(convert_to(jsonb_build_array(
+        (SELECT encode(sha256(string_agg(digest, ''::bytea ORDER BY kind, block_no)), 'hex')
+         FROM blocks),
+        (SELECT jsonb_object_agg(key,value) FROM public.meta),
+        (SELECT count(*) FROM public.events),
+        (SELECT count(*) FROM public.command_receipts),
+        (SELECT count(*) FROM public.pending_effects),
+        (SELECT count(*) FROM public.peer_receipts),
+        (SELECT count(*) FROM public.steps),
+        (SELECT count(*) FROM public.botd_reach),
+        (SELECT count(*) FROM public.botd_body_files),
+        (SELECT count(*) FROM public.rm_projects),
+        (SELECT count(*) FROM public.rm_threads),
+        (SELECT count(*) FROM public.rm_bots),
+        (SELECT count(*) FROM public.rm_turns),
+        (SELECT count(*) FROM public.rm_items),
+        (SELECT count(*) FROM public.rm_item_results),
+        (SELECT count(*) FROM public.rm_requests)
+    )::text,'UTF8')),'hex') AS fingerprint"
+}
+
+fn private_file(path: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let info = std.sys.Fs.stat(path)?
+    if !(info.kind is .File) || (info.mode & 0o077) != 0 { fail Problem.Database }
+}
+
+fn manifest(directory: str, fingerprint: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let path = "$directory/database.dump"
+    private_file(path)?
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer { let _ = try std.sys.Fs.close(move file) }
+    let hash = digest(file)?
+    let folder = "$directory/attachments"
+    if !(std.sys.Fs.stat(folder)?.kind is .Dir) { fail Problem.Attachment }
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        if !(entry.kind is .File) || !hash_name(entry.name) { fail Problem.Attachment }
+        verify("$folder/${entry.name}", entry.name)?
+        names.push(entry.name.clone())
+    }
+    names.sort()
+    let body = "botd-store-v2\n$fingerprint\n$hash\n"
+    for name in names { body.push("$name\n") }
+    let checksum = std.enc.hex_32(std.crypto.sha256(body))
+    body.push("$checksum\n")
+    body
+}
+
+fn seal(directory: str, fingerprint: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let body = manifest(directory, fingerprint)?
+    let path = "$directory/manifest.tmp"
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+    defer { let _ = try std.sys.Fs.close(move file) }
+    std.sys.Fs.write_all(file, body)?
+    std.sys.Fs.sync(file, .Ordered)?
+    std.sys.Fs.rename(path, "$directory/manifest")?
+}
+
+fn validate(directory: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let path = "$directory/manifest"
+    private_file(path)?
+    let content: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(body) = content else { fail Problem.Database }
+    let lines = body.split("\n")
+    if lines.len() < 5 || !hash_name(lines[1]) { fail Problem.Database }
+    let fingerprint = lines[1].clone()
+    if manifest(directory, fingerprint)? != body { fail Problem.Database }
+    fingerprint
+}

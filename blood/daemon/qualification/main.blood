@@ -1,0 +1,36 @@
+namespace probe
+
+fn listed(path: str, thread: str) -> Option<botlib.client.Client> needs { std.os.Libc } {
+    let catalog = botlib.local.session(path, botlib.client.inventory(path))
+    defer catalog.close()
+    if !catalog.connect() { return .None }
+    for i in 0..12 {
+        let _ = catalog.poll(250)
+        if catalog.client.live { return catalog.client.reopen(catalog.client.epoch, thread) }
+    }
+    .None
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.os.Libc, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 2 || args.len() > 3 { return 2 }
+    let .Some(client) = listed(args[0], args[1]) else { return 3 }
+    let link = botlib.local.session(args[0], move client)
+    defer link.close()
+    if !link.connect() { return 4 }
+    for i in 0..12 {
+        let _ = link.poll(250)
+        if !link.client.live || !link.client.exists { continue }
+        if link.client.title != "Hudson" { return 5 }
+        if args.len() == 2 { return 0 }
+        if link.client.output.state == "" {
+            let epoch = link.client.epoch
+            let bytes = link.client.item_output(epoch, args[2])
+            if bytes.is_empty() || !link.write(bytes.view_of(), 500) { return 6 }
+        }
+        if link.client.output.state == "ready" && link.client.output.item == args[2] &&
+            botlib.text(link.client.output.result, "output") == "test result: ok" { return 0 }
+    }
+    std.sys.Stdio.eprintln(link.client.error)
+    7
+}

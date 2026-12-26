@@ -1,0 +1,52 @@
+namespace acp
+
+/// Configure only model and thinking level. They are not permission modes.
+pub fn Session.configure(mut s: Session, model: str, thinking: str) -> Step fails { Error } {
+  if !(s.phase is .Ready) { fail Error.Invalid }
+  s.model = model.trim()
+  s.thinking = thinking.clone()
+  s.next_option()?
+}
+
+fn Session.options(mut s: Session, result: std.json.Cursor) fails { Error, std.json.Bad } {
+  let .Some(values) = result.opt_field("configOptions")? else { return }
+  let list = values
+  let ids = Map.new<str, str>()
+  let current = Map.new<str, str>()
+  while list.next_elem()? is .Some(option) {
+    let id = option.field("id")?.as_str()?
+    let category = option.str_or("category", id)?
+    if category != "model" && category != "thought_level" { continue }
+    if ids.contains(category) || id == "" { fail Error.Invalid }
+    ids.insert(category.clone(), id.clone())
+    current.insert(category.clone(), option.str_or("currentValue", "")?)
+  }
+  s.ids = move ids
+  s.current = move current
+}
+
+fn Session.next_option(mut s: Session) -> Step fails { Error } {
+  for key in ["model", "thought_level"] {
+    let value = if key == "model" { s.model } else { s.thinking }
+    if value == "" || (key == "model" && value == "default") { continue }
+    let .Some(id) = s.ids.lookup(key) else { fail Error.Invalid }
+    if (s.current.lookup(key) ?? "") == value { continue }
+    // A model change can expose a new thinking option. No other retry is safe.
+    if s.phase is .Config && (s.changing != "model" || key != "thought_level") { fail Error.Invalid }
+    let sid = q(s.native)
+    let config = q(id)
+    let selected = q(value)
+    s.phase = .Config
+    s.changing = key.clone()
+    return Step { send: s.call("session/set_config_option", "{\"sessionId\":$sid,\"configId\":$config,\"value\":$selected}") }
+  }
+  s.phase = .Ready
+  Step { ready: true }
+}
+
+fn Session.configured(mut s: Session, result: std.json.Cursor) -> Step fails { Error, std.json.Bad } {
+  let value = if s.changing == "model" { s.model.clone() } else { s.thinking.clone() }
+  s.current.insert(s.changing.clone(), move value)
+  s.options(result)?
+  s.next_option()?
+}

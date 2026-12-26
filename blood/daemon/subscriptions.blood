@@ -1,0 +1,51 @@
+namespace daemon
+
+struct Subscription { id: u64, thread: str, last: i64, credit: u64 = 0 }
+struct Change { sequence: i64, stream: str, shell: str, record: str }
+
+fn change(row: str, shell: str) -> Change fails { std.json.Bad, std.Malformed } {
+    let doc = std.json.Cursor.new(row)
+    let stream = doc.field("stream")?.as_str()?
+    let seq = doc.field("sequence")?.as_i64()?
+    let record = ""
+    if stream.starts_with("thread:") {
+        let version = doc.field("version")?.as_i64()?
+        let command = std.json.encode(doc.field("command_id")?.as_str()?)
+        let time = doc.field("recorded_at")?.as_i64()?
+        let origin = std.text.from_utf8_slice(doc.field("origin")?.raw()?)?
+        let event = std.text.from_utf8_slice(doc.field("payload")?.raw()?)?
+        record = "{\"kind\":\"thread\",\"version\":$version,\"command\":$command,\"recorded_at\":$time,\"origin\":$origin,\"event\":$event}"
+    }
+    Change { sequence: seq, stream, shell: shell.clone(), record }
+}
+
+fn deliver(mut out: std.bytes.Bytes, mut sub: Subscription, update: Change) fails { Invalid } {
+    if sub.last >= update.sequence { return }
+    let shell = sub.thread.is_empty()
+    if !shell && update.stream != "thread:${sub.thread}" { return }
+    let body = if shell { update.shell.clone() } else { update.record.clone() }
+    let prior = if sub.last == 0 { "" } else { ",\"previous\":${sub.last}" }
+    frame(mut out, "{\"type\":\"event\",\"subscription\":${sub.id},\"sequence\":${update.sequence}$prior,\"body\":$body}")?
+    sub.last = update.sequence
+}
+
+fn broadcast(mut clients: Vec<Client>, changes: Vec<Change>) needs { std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } {
+    for i in 0..clients.len() {
+        if clients[i].closing || clients[i].subscriptions.is_empty() { continue }
+        let fd = std.os.from_raw(clients[i].raw)
+        let ok = authorized(fd)
+        let _ = std.os.into_raw(move fd)
+        if !ok || (try publish(mut clients[i], changes)).is_err() {
+            clients[i].output.clear()
+            clients[i].closing = true
+        }
+    }
+}
+
+fn publish(mut c: Client, changes: Vec<Change>) fails { Invalid } {
+    for update in changes {
+        for j in 0..c.subscriptions.len() {
+            deliver(mut c.output, mut c.subscriptions[j], update)?
+        }
+    }
+}

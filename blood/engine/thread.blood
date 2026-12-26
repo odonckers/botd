@@ -1,0 +1,196 @@
+namespace engine
+
+@derive(std.Json)
+struct Choice { id: str, label: str }
+
+fn Log.thread(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
+    if kind == "item_recorded" || kind == "item_closed" {
+        log.check_turn(thread, uuid(event, "turn")?, kind)?
+    }
+    log.track(thread, kind, event)?
+    match kind {
+        "item_recorded" => { proof.consume_item(thread, event)?; return },
+        "thread_created" => {
+            expect(!log.routes.contains(thread), "duplicate thread")?
+            let expected = proof.workers.contains(thread)
+            let owner = if event.get_field("role")? is .Some(role) {
+                let bot = canonical(role.field("bot")?.as_str()?)
+                let role_name = role.field("type")?.as_str()?
+                expect((role_name == "worker") == expected, "unexpected worker role")?
+                if role_name == "worker" {
+                    let task = canonical(role.field("task")?.as_str()?)
+                    let parent = canonical(role.field("parent")?.as_str()?)
+                    let bound = false
+                    for d in log.decisions {
+                        if d.status == "dispatched" && thread == "thread:${d.worker}" &&
+                            d.task == task && d.thread == "thread:$parent" &&
+                            (log.routes.get(d.thread) ?? "") == "bot:$bot" { bound = true }
+                    }
+                    expect(bound, "unbound worker")?
+                } else { expect(role_name == "standing", "unsupported thread role")? }
+                "bot:$bot"
+            } else {
+                expect(!expected, "missing worker role")?
+                "session"
+            }
+            log.config.insert(thread.clone(), settings(event)?)
+            log.specs.insert(thread.clone(), spec(event)?)
+            log.titles.insert(thread.clone(), event.str_or("title", "")?)
+            log.routes.insert(thread.clone(), owner)
+            return
+        },
+        "native_thread_bound" | "inbox_queued" | "item_closed" | "inbox_dropped" | "thread_archived" | "thread_unarchived" => return,
+        _ => {}
+    }
+    expect(log.routes.contains(thread), "unknown thread")?
+    if kind == "permission_mode_set" || kind == "model_set" {
+        let current = log.config.get(thread) ?? ""
+        log.config.insert(thread.clone(), change_config(current, event, kind == "model_set")?)
+        return
+    }
+    // A rename belongs to the thread stream, outside any turn.
+    if kind == "thread_renamed" {
+        log.titles.insert(thread.clone(), event.field("title")?.as_str()?)
+        return
+    }
+    if kind.starts_with("decision_") || kind.starts_with("request_") {
+        log.decision(thread, kind, event, mut proof)?
+        return
+    }
+    let id = uuid(event, "turn")?
+    log.check_turn(thread, id, kind)?
+    for turn in mut log.turns {
+        if turn.thread != thread || turn.id != id { continue }
+        let phase = turn.phase.clone()
+        match kind {
+            "turn_primed" if phase == "starting" => { turn.extras.push(optional(event, "priming")?) },
+            "usage_recorded" => { turn.usage = raw(event.field("usage")?)? },
+            "prompt_dropped" => { turn.dropped = true },
+            "turn_starting" if phase == "queued" => {
+                turn.phase = "starting"
+                turn.profile = event.field("profile")?.as_str()?
+                turn.config = settings(event)?
+            },
+            "turn_running" if phase == "starting" => { turn.phase = "running"; turn.ran = true },
+            "interrupt_requested" if phase == "running" || phase == "starting" => { turn.interrupt = true },
+            "turn_cancelled" if phase == "queued" => {
+                turn.phase = "cancelled"
+                for item in mut log.items {
+                    if item.thread == thread && item.id == turn.item { item.outcome = r#"{"status":"interrupted"}"# }
+                }
+            },
+            "turn_finishing" if phase == "running" || phase == "starting" => {
+                let result = event.field("outcome")?.field("kind")?.as_str()?
+                expect(result == "interrupted" || result == "failed" || result == "completed", "unknown outcome")?
+                expect(phase != "starting" || result != "completed", "completed before running")?
+                if result == "failed" { let _ = event.field("outcome")?.field("message")?.as_str()? }
+                turn.phase = "finishing"
+                turn.outcome = raw(event.field("outcome")?)?
+            },
+            "turn_settled" if turn.checkpoint.is_empty() && phase == "finishing" => {
+                let checkpoint = event.field("checkpoint")?
+                turn.checkpoint_json = raw(checkpoint)?
+                turn.phase = std.json.Cursor.new(turn.outcome).field("kind")?.as_str()?
+                turn.checkpoint = checkpoint.field("kind")?.as_str()?
+                expect(turn.checkpoint == "captured" || turn.checkpoint == "failed" || turn.checkpoint == "not_captured", "unknown checkpoint")?
+                if turn.checkpoint == "captured" { turn.commit = checkpoint.field("commit")?.as_str()? }
+            },
+            _ => fail Invalid { reason: "invalid turn transition" }
+        }
+        return
+    }
+    expect(kind == "turn_queued", "unknown turn")?
+    proof.consume_item(thread, event)?
+    proof.first_turn(thread, event)?
+    log.turns.push(Turn { thread: thread.clone(), id, extras: optional(event, "hops")?, item: uuid(event, "item")?, message: raw(event.field("message")?)?, carries: event.str_or("carries", "")? })
+}
+
+fn Log.decision(mut log: Log, thread: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
+    let request = kind.starts_with("request_")
+    let identifier = event.field(if request { "request" } else { "decision" })?.as_str()?
+    let id = std.Uuid.parse(identifier)?.text()
+    for d in mut log.decisions {
+        if d.thread != thread || d.id != id || d.request != request { continue }
+        expect(d.status == "pending", "stale decision")?
+        if kind == "decision_withdrawn" { d.status = "withdrawn"; return }
+        let answer = if kind == "request_resolved" {
+            expect(d.turn == canonical(event.field("turn")?.as_str()?), "wrong request turn")?
+            let resolution = event.field("resolution")?
+            d.resolution = raw(resolution)?
+            let result = resolution.field("kind")?.as_str()?
+            if result == "expired" || result == "withdrawn" { d.status = result; return }
+            expect(result == "answered", "unknown resolution")?
+            resolution.field("answer")?
+        } else {
+            expect(kind == "decision_answered", "duplicate or unknown decision")?
+            event.field("answer")?
+        }
+        let how = answer.field("kind")?.as_str()?
+        d.answer = normalized(answer)?
+        if request {
+            expect(d.accepts(answer)?, "request answer does not fit")?
+            d.status = "answered"
+            return
+        }
+        if how == "choose" {
+            expect(answer.get_field("text")?.is_none() && answer.get_field("answers")?.is_none(), "conflicting answer")?
+        } else { expect(answer.get_field("option")?.is_none(), "conflicting answer")? }
+        if how == "text" && !request { d.status = "answered"; return }
+        expect(how == "choose", "unsupported answer")?
+        let option = answer.field("option")?.as_str()?
+        expect(d.options.contains(option), "invalid option")?
+        if d.tool == "start_worker" && option == "approve" {
+            let open = false
+            for task in log.tasks {
+                if task.id == d.task && (task.phase == "queued" || task.phase == "working") &&
+                    (log.routes.get(thread) ?? "") == task.bot { open = true }
+            }
+            expect(open, "grant for inactive task or wrong bot")?
+        }
+        d.choice = option.clone()
+        d.status = if d.tool == "start_worker" && option == "approve" { "approved" } else { "answered" }
+        return
+    }
+    let d = Decision { thread: thread.clone(), id, request, options: [] }
+    d.raised = log.at
+    if kind == "request_opened" {
+        d.turn = uuid(event, "turn")?
+        let running = false
+        for turn in log.turns {
+            if turn.thread == thread && turn.id == d.turn && turn.phase == "running" { running = true }
+        }
+        expect(running, "request outside running turn")?
+        let details = event.field("details")?
+        d.details = raw(details)?
+        let category = details.field("kind")?.as_str()?
+        if category == "approval" {
+            let _ = details.field("summary")?.as_str()?
+            let action = details.field("action")?.as_str()?
+            expect(action == "command" || action == "file_change" || action == "file_read" || action == "tool" || action == "other", "invalid action")?
+            for option in details.field("options")?.decode<Vec<Choice>>()? { d.options.push(option.id.clone()) }
+        } else {
+            expect(category == "question", "unsupported request")?
+            let questions = details.field("questions")?.decode<Vec<Question>>()?
+            let seen = Set.new<str>()
+            for q in questions { expect(seen.insert(q.id.clone()), "duplicate question")? }
+        }
+    } else {
+        expect(kind == "decision_raised", "unknown decision")?
+        d.task = canonical(event.str_or("task", "")?)
+        let category = event.field("kind")?.as_str()?
+        d.details = "{\"kind\":\"$category\"${optional(event, "gate")?}${optional(event, "cause")?}}"
+        d.question = event.field("question")?.as_str()?
+        expect(category == "approval" || category == "question" || category == "attention", "unsupported decision")?
+        if category == "approval" {
+            d.tool = event.field("gate")?.field("tool")?.as_str()?
+            d.options = ["approve", "deny"]
+            if event.get_field("options")? is .Some(options) {
+                expect(options.decode<Vec<str>>()? == d.options, "approval options mismatch")?
+            }
+            if d.tool == "start_worker" { proof.hold(event, d)? }
+        } else if event.get_field("options")? is .Some(options) {
+            d.options = options.decode<Vec<str>>()?
+        }
+    }
+    log.decisions.push(d)
+}

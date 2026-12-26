@@ -187,7 +187,7 @@ A server MAY add fields to the answer and to items. A harness MUST ignore fields
 
 What goes in each layer is the server's choice, inside the promises. This is what each layer is for, and what the installed server puts there.
 
-| Layer | For | In botd-mem |
+| Layer | For | In memd |
 | --- | --- | --- |
 | Standing | Who the agent is and what it must not forget. The same for every event, so a harness can cache it. | Pinned memories, then the agent's traits, each oldest first. Nothing in it depends on the event. |
 | Cued | What the event brings to mind. | Facts, episodes and intents that share a word with the event, ranked by full-text relevance weighted by how often and how lately they were cited, and memories about the people in `subject_ids`, with the intents among them as open promises. The best match and the newest memory about the people come first. |

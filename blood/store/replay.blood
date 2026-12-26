@@ -1,0 +1,96 @@
+namespace botd_store
+
+// Match Event::decode. Versions 1 and 2 also rely on defaults for fields
+// omitted from thread_created. Never touch the original text in events.
+fn upgrade(schema: str, payload: str) -> str fails { Error } {
+    if schema == "4" { return payload.clone() }
+    if schema != "1" && schema != "2" && schema != "3" { fail Error.Invalid }
+    let .Ok(doc) = try std.json.Doc.parse(payload) else { fail Error.Invalid }
+    let root = doc.root()
+    if root.get("provider").is_none() { return payload.clone() }
+    let result = "{"
+    let fields = root.fields()
+    while fields.next(root) is .Some(f) {
+        if f.key_eq("profile") { continue }
+        let key = if f.key_eq("provider") { "profile" } else { f.key_str() }
+        let .Ok(raw) = try std.bytes.to_str(f.value.raw_bytes()) else { fail Error.Invalid }
+        if result.len() > 1 { result.push(",") }
+        result.push("${std.json.encode(key)}:$raw")
+    }
+    result.push("}")
+    result
+}
+
+struct Row {
+    sequence: i64
+    stream: str
+    version: i64
+    command: str
+    at: i64
+    origin: str
+    payload: str
+    name: str
+}
+
+fn page(s: Store, after: i64, high: i64, limit: i64) -> Vec<Row> needs { Pg } fails { Error } {
+    let rows = query(s, r"SELECT sequence,stream,version,command_id,recorded_at,
+        coalesce(origin::text,'null'),payload,schema_version,type,
+        coalesce((SELECT prev.version FROM public.events prev
+                  WHERE prev.stream=e.stream AND prev.version < e.version
+                    AND prev.sequence < e.sequence ORDER BY prev.version DESC LIMIT 1),0)
+        FROM public.events e WHERE sequence > $1 AND sequence <= $2 ORDER BY sequence LIMIT $3",
+        ["$after", "$high", "$limit"])?
+    let out: Vec<Row> = []
+    for row in rows {
+        let sequence = number(row[0])?
+        let version = number(row[2])?
+        if sequence != after + out.len().to_i64() + 1 || version < 1 || version - 1 != number(row[9])? ||
+            !stream_id(row[1]) || !uuid(row[3]) { fail Error.Invalid }
+        let payload = upgrade(row[7], row[6])?
+        if kind(payload)? != row[8] { fail Error.Invalid }
+        out.push(Row { sequence, stream: row[1].clone(), version, command: row[3].clone(),
+            at: number(row[4])?, origin: row[5].clone(), payload, name: row[8].clone() })
+    }
+    if out.len().to_i64() < limit && after + out.len().to_i64() != high { fail Error.Invalid }
+    out
+}
+
+pub fn Store.replay(s: Store, log: str, after: i64, limit: i64) -> Vec<str> needs { Pg } fails { Error } {
+    if after < 0 || limit < 1 || limit > 4096 { fail Error.Invalid }
+    let head = s.head()?
+    if log != head.log_id || after > head.high_water { fail Error.WrongLog }
+    let rows = page(s, after, head.high_water, limit)?
+    let out: Vec<str> = []
+    for r in rows {
+        // Identifiers were checked as canonical UUIDs and known stream tags.
+        let text = "{\"log_id\":\"$log\",\"sequence\":${r.sequence},\"stream\":\"${r.stream}\",\"version\":${r.version},"
+        text.push("\"command_id\":\"${r.command}\",\"recorded_at\":${r.at},\"schema_version\":4,")
+        text.push("\"origin\":${r.origin},\"payload\":${r.payload}}")
+        out.push(move text)
+    }
+    out
+}
+
+// Only the seven derived caches are replaced. The write lock and rollback
+// protect the old projections until every page has folded successfully.
+pub fn Store.rebuild(mut s: Store, log: str) -> i64 needs { Pg } fails { Error } {
+    query(s, "BEGIN ISOLATION LEVEL READ COMMITTED", [])?
+    errdefer { let _ = try query(s, "ROLLBACK", []) }
+    query(s, "LOCK TABLE public.botd_write_lock IN EXCLUSIVE MODE", [])?
+    let head = s.head()?
+    if head.log_id != log { fail Error.WrongLog }
+    for table in ["rm_item_results", "rm_items", "rm_requests", "rm_turns", "rm_threads", "rm_bots", "rm_projects"] {
+        query(s, "DELETE FROM public.$table", [])?
+    }
+    let after = 0i64
+    while after < head.high_water {
+        let rows = page(s, after, head.high_water, 256)?
+        for row in rows {
+            project(s, row.stream, row.at, row.payload, row.name)?
+            after = row.sequence
+        }
+    }
+    query(s, "UPDATE public.meta SET value='6' WHERE key='read_model_version'", [])?
+    if (try query(s, "COMMIT", [])).is_err() { fail Error.Unknown }
+    after
+}

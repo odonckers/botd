@@ -19,7 +19,7 @@ The server makes its certificate again only when the certificate file is missing
 
 ## The hello on TCP
 
-The client's hello carries one of two fields. A device that has paired sends `token`:
+Ellipses in the examples mark abbreviated values. Each line shows a separate frame payload. The client's hello carries one of two fields. A device that has paired sends `token`:
 
 ```json
 {"type":"hello","protocol":1,"client":"botd-ios 0.1.0","token":"bdt_0f1e…"}
@@ -27,7 +27,7 @@ The client's hello carries one of two fields. A device that has paired sends `to
 
 A device that is pairing sends `pair` instead. See [Pairing](#pairing).
 
-The server answers nothing until the hello has authenticated, and then answers as for any connection, with the device's `role` in its hello. A first frame that is not a hello, or a hello with no `token` and no `pair`, with both, or with a token that is unknown or revoked, gets an `unauthenticated` error after a fixed delay of one second, and the connection closes. A hello whose `protocol` the server does not speak gets `version_mismatch` only when its credential is good, without using up a pairing code; otherwise it is refused as any other. A server ignores `token` and `pair` on the local socket and on a bridge.
+The server answers nothing until the hello has authenticated, and then answers as for any connection, with the device's `role` in its hello. A first frame that is not a hello, or a hello with no `token` and no `pair`, with both, or with a token that is unknown or revoked, gets an `unauthenticated` error after a fixed delay of one second, and the connection closes. A hello whose `protocol` the server does not speak gets `version_mismatch` only when its credential is good, without using up a pairing code. Otherwise it is refused as any other. A server ignores `token` and `pair` on the local socket and on a bridge.
 
 Before a connection has authenticated, the server bounds what it costs:
 
@@ -99,7 +99,7 @@ botd-pair://nas.tailnet.ts.net:7443?code=7KQ2-M9XD-4TRB-HC0W&fp=3b0c…&name=nas
 
 ## Roles
 
-The code fixes the device role at pairing. Ordinary codes grant `operator` or `observer` and default to `[server] default_device_role`. A [guest](#directory-guests) requires a dedicated invitation. An observer may describe the server, subscribe, fetch item output, read tasks, list devices, and send the memory calls that read. Every other request gets `forbidden`. [Wire frames](./frames.md) says which role may send each request.
+The code fixes the device role at pairing. Ordinary codes grant `operator` or `observer` and default to `[server] default_device_role`. A [guest](#directory-guests) requires a dedicated invitation. Observers may describe the server, subscribe to permitted views, fetch item output, read tasks, list devices, [look up contacts](./contacts.md#choose-a-bot) and send read-only memory calls. The server returns `forbidden` for requests outside their role. [Wire frames](./frames.md) says which role may send each request.
 
 All paired devices receive `forbidden` for `query_activity` and `prune_activity`. Device pairing does not grant access to the database owner’s activity log.
 
@@ -127,7 +127,7 @@ An operator only. It fails with `not_listening` when `[server] listen` is empty.
 {"type":"response","id":4,"body":{"kind":"devices","devices":[{"device":"owens-iphone","label":"owens-iphone","member":"owen@nas","role":"operator","paired_at":1780308001123,"last_seen":1780309001123,"connections":1}]}}
 ```
 
-Each paired device: its `device` name, its `label`, the `member` it belongs to, its `role`, `paired_at`, `last_seen` (absent until it first connects after pairing; the server writes it to disk at most once a minute, so after a crash it can be up to a minute old) and `connections`, how many of its connections are open now. Never a token or its hash.
+Each paired device: its `device` name, its `label`, the `member` it belongs to, its `role`, `paired_at`, `last_seen` (absent until it first connects after pairing. The server writes it to disk at most once a minute, so after a crash it can be up to a minute old) and `connections`, how many of its connections are open now. Never a token or its hash.
 
 An operator or an observer.
 

@@ -1,0 +1,223 @@
+namespace acp
+
+@derive(Copy)
+enum Phase { Fresh, Init, Opening, Mode, Config, Ready, Running, Cancelling }
+struct Pending { rpc: str, choices: Set<str> }
+
+pub struct Session {
+  priv ids: Map<str, str> = Map.new<str, str>()
+  priv current: Map<str, str> = Map.new<str, str>()
+  priv model: str = ""
+  priv thinking: str = ""
+  priv changing: str = ""
+  priv credential: str = ""
+  priv thread: str
+  priv stream: Turn = Turn {}
+  priv phase: Phase = .Fresh
+  priv seq: u64 = 0
+  priv cwd: str = ""
+  priv native: str = ""
+  priv mode: str = ""
+  priv turn: str = ""
+  priv pending: Map<str, Pending> = Map.new<str, Pending>()
+  priv seen: Set<str> = Set.new<str>()
+}
+
+pub struct Step {
+  rows: Vec<str> = []
+  delta: str = ""
+  send: str = ""
+  fact: str = ""
+  update: str = ""
+  stop: str = ""
+  ready: bool = false
+}
+
+pub fn session(thread: str) -> Session { Session { thread: thread.clone() } }
+
+pub fn Session.native_id(s: Session) -> str { s.native.clone() }
+
+fn q(value: str) -> str { std.json.encode(value) }
+
+fn Session.call(mut s: Session, method: str, params: str) -> str {
+  s.seq += 1
+  let id = s.seq
+  "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
+}
+
+pub fn Session.begin(mut s: Session, cwd: str, resume: str, mode: str) -> str fails { Error } {
+  if !(s.phase is .Fresh) || !cwd.starts_with("/") || (try std.Uuid.parse(s.thread)).is_err() { fail Error.Invalid }
+  s.cwd = cwd.clone()
+  s.native = resume.clone()
+  s.mode = mode.clone()
+  s.phase = .Init
+  s.call("initialize", r#"{"protocolVersion":1,"clientCapabilities":{}}"#)
+}
+
+pub fn Session.prompt(mut s: Session, turn: str, intro: str, text: str) -> str fails { Error } {
+  if !(s.phase is .Ready) || (try std.Uuid.parse(turn)).is_err() || s.turn == turn { fail Error.Invalid }
+  s.turn = turn.clone()
+  s.stream = Turn {}
+  s.phase = .Running
+  s.pending = Map.new<str, Pending>()
+  s.seen = Set.new<str>()
+  let sid = q(s.native)
+  let prefix = ""
+  if intro != "" {
+    let a = q(intro)
+    prefix = "{\"type\":\"text\",\"text\":$a},"
+  }
+  let body = q(text)
+  s.call("session/prompt", "{\"sessionId\":$sid,\"prompt\":[$prefix{\"type\":\"text\",\"text\":$body}]}")
+}
+
+pub fn Session.cancel(mut s: Session) -> str fails { Error } {
+  if !(s.phase is .Running) && !(s.phase is .Cancelling) { fail Error.Invalid }
+  s.phase = .Cancelling
+  s.pending = Map.new<str, Pending>()
+  let sid = q(s.native)
+  "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":$sid}}"
+}
+
+fn Session.initialized(mut s: Session, result: std.json.Cursor, url: str, token: str) -> Step fails { Error, std.json.Bad } {
+  if result.field("protocolVersion")?.as_u64()? != 1 { fail Error.Invalid }
+  let caps = result.field("agentCapabilities")?
+  let method = "session/new"
+  let resume = ""
+  if s.native != "" {
+    let can = false
+    if caps.opt_field("sessionCapabilities")? is .Some(sc) { can = sc.opt_field("resume")?.is_some() }
+    if can { method = "session/resume" }
+    else if caps.bool_or("loadSession", false)? { method = "session/load" }
+    else { fail Error.Invalid }
+    let id = q(s.native)
+    resume = "\"sessionId\":$id,"
+  }
+  let servers = ""
+  if url != "" || token != "" {
+    if url == "" || token == "" || token.contains("\n") || token.contains("\r") ||
+        !caps.field("mcpCapabilities")?.bool_or("http", false)? { fail Error.Invalid }
+    for i in 0..token.len() {
+      if token.byte(i) < 33 || token.byte(i) > 126 { fail Error.Invalid }
+    }
+    s.credential = token.clone()
+    let address = q(url)
+    let auth = q("Bearer $token")
+    servers = "{\"type\":\"http\",\"name\":\"botd\",\"url\":$address,\"headers\":[{\"name\":\"Authorization\",\"value\":$auth}]}"
+  }
+  let cwd = q(s.cwd)
+  s.phase = .Opening
+  Step { send: s.call(method, "{$resume\"cwd\":$cwd,\"mcpServers\":[$servers]}") }
+}
+
+fn Session.opened(mut s: Session, result: std.json.Cursor) -> Step fails { Error, std.json.Bad } {
+  let native = result.str_or("sessionId", s.native)?
+  if native == "" || (s.native != "" && s.native != native) { fail Error.Invalid }
+  let offered = Set.new<str>()
+  if result.opt_field("modes")? is .Some(modes) {
+    let list = modes.field("availableModes")?
+    while list.next_elem()? is .Some(mode) {
+      if !offered.insert(mode.field("id")?.as_str()?) { fail Error.Invalid }
+    }
+  }
+  s.options(result)?
+  s.native = native.clone()
+  if s.mode == "" && offered.is_empty() {
+    s.phase = .Ready
+    return Step { ready: true }
+  }
+  if s.mode == "" || !offered.contains(s.mode) { fail Error.Invalid }
+  let mode = q(s.mode)
+  let sid = q(native)
+  s.phase = .Mode
+  Step { send: s.call("session/set_mode", "{\"sessionId\":$sid,\"modeId\":$mode}") }
+}
+
+pub fn Session.receive(mut s: Session, frame: str) -> Step fails { Error } {
+  s.receive_tools(frame, "", "")?
+}
+
+pub fn Session.receive_tools(mut s: Session, frame: str, url: str, token: str) -> Step fails { Error } {
+  try { s.parse_receive_tools(frame, url, token)? } catch {
+    std.json.Bad { .. } => fail Error.Invalid
+    std.Malformed { .. } => fail Error.Invalid
+    e => fail e
+  }
+}
+
+fn Session.parse_receive_tools(mut s: Session, frame: str, url: str, token: str) -> Step fails { Error, std.json.Bad, std.Malformed } {
+  if frame.len() > LIMIT || !valid(frame)? { fail Error.Invalid }
+  let f = std.json.Cursor.new(frame)
+  if s.credential != "" && reflected(f, s.credential)? { fail Error.Invalid }
+  if f.get_field("method")? is .Some(m) {
+    let method = m.as_str()?
+    if f.get_field("id")? is .Some(id) {
+      let rpc = rpc_id(id)?
+      if method != "session/request_permission" {
+        return Step { send: "{\"jsonrpc\":\"2.0\",\"id\":$rpc,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}" }
+      }
+      let params = f.field("params")?
+      if !(s.phase is .Running) || params.field("sessionId")?.as_str()? != s.native {
+        return Step { send: cancelled(rpc) }
+      }
+      return s.permission(params, rpc)?
+    }
+    if method != "session/update" { return Step {} }
+    let params = f.field("params")?
+    if params.field("sessionId")?.as_str()? != s.native || s.native == "" { fail Error.Invalid }
+    let update = params.field("update")?
+    if update.field("sessionUpdate")?.as_str()? == "" { fail Error.Invalid }
+    if !(s.phase is .Running) && !(s.phase is .Cancelling) { return Step {} }
+    let step = Step { update: std.text.from_utf8_slice(update.raw()?)? }
+    s.project(update, mut step)?
+    return step
+  }
+  if f.field("id")?.as_u64()? != s.seq || f.get_field("error")?.is_some() { fail Error.Invalid }
+  let result = f.field("result")?
+  if !(result.kind()? is .Object) { fail Error.Invalid }
+  match s.phase {
+    .Init => s.initialized(result, url, token)?
+    .Opening => s.opened(result)?
+    .Config => s.configured(result)?
+    .Mode => { s.phase = .Ready; Step { ready: true } }
+    .Running | .Cancelling => {
+      let reason = result.field("stopReason")?.as_str()?
+      if reason != "end_turn" && reason != "cancelled" && reason != "max_tokens" &&
+          reason != "max_turn_requests" && reason != "refusal" { fail Error.Invalid }
+      s.pending = Map.new<str, Pending>()
+      s.phase = .Ready
+      let step = Step { stop: move reason }
+      s.finish(result, mut step)?
+      step
+    }
+    _ => fail Error.Invalid
+  }
+}
+
+/// Never forward reflected endpoint credentials to the engine or Wire.
+fn reflected(value: std.json.Cursor, credential: str) -> bool fails { std.json.Bad } {
+  let cursor = value
+  match value.kind()? {
+    .Str => return value.as_str()?.contains(credential)
+    .Object => {
+      while cursor.next_field()? is .Some(field) {
+        if field.key_str()?.contains(credential) || reflected(field.value, credential)? { return true }
+      }
+    }
+    .Array => {
+      while cursor.next_elem()? is .Some(elem) {
+        if reflected(elem, credential)? { return true }
+      }
+    }
+    _ => {}
+  }
+  false
+}
+
+/// Submit through Engine.fact before the first prompt. H deduplicates unchanged bindings.
+pub fn Session.binding(s: Session, profile: str) -> str fails { Error } {
+  if !(s.phase is .Ready) || s.native == "" || profile == "" { fail Error.Invalid }
+  let name = q(profile)
+  let id = q(s.native)
+  "{\"type\":\"native_thread_bound\",\"profile\":$name,\"native\":$id}"
+}

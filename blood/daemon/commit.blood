@@ -1,0 +1,113 @@
+namespace daemon
+
+fn committed(mut state: State, s: botd_store.Store, through: i64)
+        needs { botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    if through <= state.high { fail Invalid {} }
+    while state.high < through {
+        let rows = s.replay(state.log, state.high, 512)?
+        if rows.is_empty() || rows.len().to_i64() > through - state.high { fail Invalid {} }
+        for row in rows {
+            let ok: Option<()> = try state.projection.apply([row.clone()])
+            if ok.is_none() { fail Invalid {} }
+            let shell: Option<str> = try state.projection.event(row)
+            let .Some(body) = shell else { fail Invalid {} }
+            index_output(mut state.outputs, row)?
+            state.changes.push(change(row, body)?)
+            state.high += 1
+        }
+    }
+    if state.high != through { fail Invalid {} }
+}
+
+struct CommitCheck { operator: bool, ledger: bool, poll: i32, now: u64 }
+
+fn CommitCheck.require(check: CommitCheck, c: Client) fails { Invalid } {
+    if !c.ready || c.closing || !check.operator || !check.ledger || check.poll != 0 ||
+        check.now - c.received >= CLIENT_TIMEOUT_NS { fail Invalid {} }
+}
+
+fn revalidate(fd: std.os.Fd, c: Client, ledger: Ledger)
+        needs { std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid } {
+    let operator = authorized(fd)
+    let owned: Option<()> = try ledger.check()
+    // poll always reports hangup, error and invalid descriptors. Ignore queued input.
+    // Linux also reports a peer write shutdown with POLLRDHUP.
+    let events: i16 = if std.os.target() is .Linux { 0x2000 } else { 0 }
+    let poll = std.os.term_poll(fd.borrow().raw_fd(), events, 0)
+    let check = CommitCheck { operator, ledger: owned.is_some(), poll, now: std.sys.Clock.now() }
+    check.require(c)?
+}
+
+fn command(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    // The router read the store head after the original peer check.
+    revalidate(fd, c, state.ledger)?
+    let key = std.Uuid.parse(body.field("command_id")?.as_str()?)?
+    if key.version() == 5 { error_reply(mut c, id, "reserved_command_id")?; return }
+    let method = body.field("method")?.as_str()?
+    let task = method == "submit_task"
+    if !task {
+        let target = if method == "thread_command" { "thread" } else if method == "project_command" { "project" } else { "bot" }
+        let uuid = std.Uuid.parse(body.field(target)?.as_str()?)?.text()
+        let command = body.field("command")?
+        let _ = command.field(if target == "bot" { "command" } else { "type" })?.as_str()?
+        let saved = try { s.receipt(state.log, "$target:$uuid", key.text())? } catch {
+            botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
+            _ => { error_reply(mut c, id, "unavailable")?; return }
+        }
+        if saved is .Some(old) { outcome(mut c, id, old)?; return }
+    }
+    let json = std.text.from_utf8_slice(body.raw()?)?
+    let p = try { state.projection.plan(json)? } catch {
+        engine.Invalid { reason } => {
+            let code = match reason {
+                "command_id_taken" | "no_default_bot" | "no_such_bot" | "project_not_found" | "unavailable" => reason.clone(),
+                _ => "malformed"
+            }
+            error_reply(mut c, id, code)?
+            return
+        },
+        _ => ?
+    }
+    if task {
+        // The engine resolves bot names and checks the original task fields.
+        let saved = try { s.receipt(state.log, p.stream, key.text())? } catch {
+            botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
+            _ => { error_reply(mut c, id, "unavailable")?; return }
+        }
+        if saved is .Some(old) {
+            if !p.rows.is_empty() || !old.rejection.is_empty() || old.first_sequence == old.end_sequence {
+                error_reply(mut c, id, "command_id_taken")?
+            } else { reply(mut c, id, p.result)? }
+            return
+        }
+        if p.rows.is_empty() { error_reply(mut c, id, "command_id_taken")?; return }
+    }
+    let request = batch(p, key.text(), state.origin)?
+    // Receipt reads can block. Recheck at the last daemon-controlled point.
+    revalidate(fd, c, state.ledger)?
+    let result = try {
+        s.commit_if(state.log, request) { (try revalidate(fd, c, state.ledger)).is_ok() }?
+    } catch {
+        botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
+        _ => { error_reply(mut c, id, "unavailable")?; return }
+    }
+    let .Some(receipt) = result else { fail Invalid {} }
+    if receipt.rejection.is_empty() && !receipt.duplicate && receipt.end_sequence > receipt.first_sequence {
+        if receipt.first_sequence != state.high + 1 { fail Invalid {} }
+        committed(mut state, s, receipt.end_sequence - 1)?
+    }
+    if task && receipt.rejection.is_empty() { reply(mut c, id, p.result)?; return }
+    outcome(mut c, id, receipt)?
+}
+
+fn outcome(mut c: Client, id: u64, receipt: botd_store.Receipt) fails { Invalid } {
+    if !receipt.rejection.is_empty() {
+        reply(mut c, id, "{\"kind\":\"outcome\",\"result\":\"rejected\",\"rejection\":${receipt.rejection}}")?
+        return
+    }
+    let count = receipt.end_sequence - receipt.first_sequence
+    let through = receipt.end_sequence - 1
+    let cursor = if through == 0 { "" } else { ",\"through\":$through" }
+    reply(mut c, id, "{\"kind\":\"outcome\",\"result\":\"accepted\",\"events\":$count$cursor}")?
+}

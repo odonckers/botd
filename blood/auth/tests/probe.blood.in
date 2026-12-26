@@ -1,0 +1,30 @@
+namespace probe
+
+// One byte per request so ledger changes reach the same daemon and peer.
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Stdio } {
+    provide { auth.Darwin } {
+        let args = std.os.args()
+        try {
+            // An executable with only argv[0] is the inert Mac fixture.
+            if args.is_empty() {
+                std.sys.Stdio.write_out("R")?
+                let wait: [u8; 1] = [0]
+                let _ = std.os.Libc.read(0, mut wait)?
+                return 0
+            }
+            let pid = std.num.parse_i32(args[0])?
+            let uid = std.num.parse_u32(args[1])?
+            let request: [u8; 1] = [0]
+            while std.os.Libc.read(0, mut request)? == 1 {
+                let target = if request[0] == 's' { std.os.current_pid().to_i32() } else { pid }
+                if request[0] == 'e' {
+                    std.sys.Stdio.write_out(auth.diagnose(target, uid))?
+                    continue
+                }
+                let allow = auth.operator(target, uid)
+                std.sys.Stdio.write_out(if allow { "1" } else { "0" })?
+            }
+            0u8
+        } catch { _ => 2u8 }
+    }
+}
