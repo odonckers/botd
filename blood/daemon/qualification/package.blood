@@ -5,6 +5,6 @@ Package {
   toolchain: "0.0.22"
   deps: [
     Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "7054f771451784b3031efa8f01390866f27293bc", path: "blood" }, allow_ffi: true },
-    Dep { name: "botd_store", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "ad57c23dc70b88ccdd6d53c46efc0a2f8a9efb4e", path: "blood/store" }, allow_ffi: true }
+    Dep { name: "botd_store", source: .Git { url: "https://github.com/odonckers/botd.git", rev: "a015c8f005d2f2d2fe20e5c79ce2e932e8151468", path: "blood/store" }, allow_ffi: true }
   ]
 }

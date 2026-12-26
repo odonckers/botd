@@ -24,7 +24,7 @@ git diff --exit-code -- package.lock qualification/package.lock
 Fetch first so the compiler can record provenance in a new home. The second fetch checks the lock. Use the initialization script from the exact store revision in the lock.
 
 ```sh
-store=ad57c23dc70b88ccdd6d53c46efc0a2f8a9efb4e
+store=a015c8f005d2f2d2fe20e5c79ce2e932e8151468
 git fetch origin "$store"
 schema=$(mktemp)
 git show "$store:blood/store/initialize.sql" > "$schema"
