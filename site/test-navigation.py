@@ -91,8 +91,17 @@ def check(page, width):
         page.locator("article h1").wait_for()
         assert page.locator('link[rel="canonical"]').get_attribute("href").rstrip("/") == origin + "/libraries"
     capture(page, "libraries")
-    page.goto(origin + "/help#outcome-unknown")
-    page.locator("article #outcome-unknown").wait_for()
+    page.goto(origin + "/help")
+    if drawer.is_visible():
+        drawer.click()
+    nav.locator('a[href="/help#outcome-unknown"]').click()
+    page.wait_for_url(origin + "/help#outcome-unknown")
+    page.wait_for_function("""() => {
+        const answer = document.querySelector("article #outcome-unknown + p");
+        if (!answer || document.documentElement.hasAttribute("data-blume-nav-open")) return false;
+        const r = answer.getBoundingClientRect();
+        return answer.contains(document.elementFromPoint(r.x + 8, r.y + 8));
+    }""")
     capture(page, "help")
     print(f"PASS {width}px first use, sidebar, keyboard search and SDK aliases")
 

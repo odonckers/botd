@@ -50,3 +50,21 @@ const { home = false } = Astro.props;
     a { width: 82px; }
   }
 </style>
+
+<script>
+  // Same-page fragments skip Astro's page swap, so the mobile drawer stays open.
+  document.addEventListener("click", (event) => {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element
+      ? event.target.closest<HTMLAnchorElement>("[data-blume-nav-drawer] a[href]")
+      : null;
+    if (!link || link.origin !== location.origin || !link.hash) return;
+    if (!document.documentElement.hasAttribute("data-blume-nav-open")) return;
+    document.documentElement.removeAttribute("data-blume-nav-open");
+
+    // Let Blume restore focus and unlock the document before positioning the heading.
+    if (link.pathname.replace(/\/$/, "") === location.pathname.replace(/\/$/, "")) {
+      requestAnimationFrame(() => document.getElementById(link.hash.slice(1))?.scrollIntoView());
+    }
+  });
+</script>
