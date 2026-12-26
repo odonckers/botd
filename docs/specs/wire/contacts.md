@@ -42,7 +42,17 @@ A sender must declare its own stable `id`. An ID derived solely from the file na
 
 ### Administrative inventory
 
-The local operator shell, including an authenticated bridge to that socket, remains a management view. It includes the configured bots and tasks. Do not use it as a contact list. Paired devices receive session summaries, session decisions and non-bot projects in their general shell, without the management inventory. Use the directory for bots. For administration only, an operator can request `{"method":"subscribe_management","subscription":1}` to receive the full shell snapshot and subsequent updates. This follows the existing subscribe and unsubscribe protocol. The role check precedes the snapshot. Observers and agents receive `forbidden`. Never use this method as a contact source or fallback. Task management and decision commands use it on paired operators. This affects older paired clients that used the shell for task and bot navigation. Specific authorized thread reads still work. Owner administration, existing transcripts and arbitrary text are outside directory privacy.
+An operator on the local socket or an authenticated bridge receives a management shell with configured bots and tasks. Paired devices receive session summaries, session decisions and non-bot projects in the general shell. Specific authorized thread reads still work.
+
+For task management and decisions, a paired operator requests the full shell with this request body.
+
+```json
+{"method":"subscribe_management","subscription":1}
+```
+
+The server checks the role before sending the snapshot. It returns `forbidden` to observers and agents. Use the normal [subscription and unsubscribe rules](./frames.md#request) for subsequent updates.
+
+Never use this inventory for contact search or as a fallback. Directory privacy does not extend to owner administration, existing transcripts or arbitrary text.
 
 ## Choose a bot
 

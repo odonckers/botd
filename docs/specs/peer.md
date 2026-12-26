@@ -3,7 +3,17 @@ title: Admission for work between two daemons
 description: "How two botd daemons authenticate a direct connection, authorize a task handoff, record a receipt and recover interrupted work."
 ---
 
-This draft specifies how two daemons admit work across a direct link. See the [local handoff guide](../peer-lab.md) for a loopback example. [Client wire version 1](./wire/index.md) does not carry these requests. An operator device token, an address in a command and a directory listing grant no peer authority.
+This draft defines direct work between two daemons. Follow the [local handoff guide](../peer-lab.md) to queue one request for review. Local operators use [Wire review commands](./wire/frames.md#local-peer-task-review). Daemons exchange the work itself over [peer TLS](#peer-tls-v1).
+
+An operator device token, an address in a command and a directory listing grant no peer authority.
+
+| Boundary | Sender | Receiver |
+| --- | --- | --- |
+| [Admission](#admission-v1) | Derive the actor path from authenticated records. | Resolve the path and check current grants independently. |
+| [Request](#handoff-request-v1) | Keep the command UUID and exact bytes. | Reject an invalid envelope before exposing work. |
+| [Commit](#receiver-transaction-v1) | Treat a completed write as uncertain. | Commit the task and duplicate protection together. |
+| [Acceptance](#acceptance-reply-v1) | Verify the command, task and digest before recording acceptance. | Recheck authority before replying. Acceptance grants no execution rights. |
+| [Result](#returning-a-reviewed-summary-over-tls) | Match the reviewed result to its original parent. | Release only the separately authorized summary. |
 
 ## Identity
 
@@ -19,15 +29,15 @@ The sending daemon derives the full path from authenticated records. The receivi
 
 Require an exact, current grant for the person, every intervening bot in order, target bot and action. Each side has independent link and bot grants. No wildcard or fallback to owner. Bind queued work to the local policy revision and invalidate it when that revision changes. Each grant expires at an exclusive deadline. Evaluate against a trusted clock and current policy snapshot. A policy revision is local and never supplied by the other daemon. The checks do not replace restrictions on internal contacts.
 
-Only new messages, handoffs and escalations are eligible for delivery. The receiver-only `StartWorker` and `ReturnResult` actions cannot be sent as frames. Replies and results require separate correlation to accepted work. Never forward memory, logs, decisions, tokens or configuration. Record each denial locally with its reason. Expose a generic refusal to the sender. An allow is valid only at the current boundary for the evaluated operation. Check it again at commit and before disclosing a replay result. Delivery, audit persistence and idempotency still require server and store integration.
+Only new messages, handoffs and escalations are eligible for delivery. The receiver-only `StartWorker` and `ReturnResult` actions cannot be sent as frames. Replies and results require separate correlation to accepted work. Never forward memory, logs, decisions, tokens or configuration. Record each denial locally with its reason. Expose a generic refusal to the sender. An allow is valid only at the current boundary for the evaluated operation. Check it again at commit and before disclosing a replay result. Apply the [receiver transaction](#receiver-transaction-v1) for durable delivery, audit and duplicate handling.
 
 ## Inbound registry v1
 
-This server library stores inbound credentials separately from paired devices. It requires a stable owner-only directory on local storage. One writer holds the directory lock. The files are local state, never peer input. A missing links.json starts with no peers. Refuse an unreadable, shared, linked, malformed or unknown-version registry and refuse a registry bound to another local authority. Protect the parent directory against replacement. Backup restoration can roll back revocations. Revoke and re-enroll before serving traffic from an old backup.
+The receiver stores inbound credentials separately from paired devices. It requires a stable owner-only directory on local storage. One writer holds the directory lock. The files are local state, never peer input. A missing links.json starts with no peers. Refuse an unreadable, shared, linked, malformed or unknown-version registry and refuse a registry bound to another local authority. Protect the parent directory against replacement. Backup restoration can roll back revocations. Revoke and re-enroll before serving traffic from an old backup.
 
 Only the owner-controlled enrollment path may add or remove a binding. Supply the already verified remote authority and return a fresh random 32-byte token once, over a separate authenticated channel. Store only its SHA-256 digest. Never accept an address, a device credential or an unverified key as a peer. Names, authority IDs and key pins must each be unique. Reject replacement in place. Remove the exact old binding before enrolling a new one. A successful change requires a synced replacement file and a synced directory. An uncertain write disables the current handle.
 
-A session binds the verified remote and local authorities to one enrollment. Restart invalidates in-memory sessions. A valid stored credential can authenticate again after restart. Revoke and re-enroll invalidates both the old token and old sessions. Recheck the session and exact route before every operation while holding the registry guard. Link enrollment conveys zero grants. Bind each local policy snapshot and queued operation to the enrollment UUID as well as its local policy revision. Re-enrollment starts without grants even if the authority and revision number are identical. A failed revocation is not durable. Keep the link offline until a successful revoke is verified after reopening. No network endpoint or command dispatch is enabled by this library.
+A session binds the verified remote and local authorities to one enrollment. Restart invalidates in-memory sessions. A valid stored credential can authenticate again after restart. Revoke and re-enroll invalidates both the old token and old sessions. Recheck the session and exact route before every operation while holding the registry guard. Link enrollment conveys zero grants. Bind each local policy snapshot and queued operation to the enrollment UUID as well as its local policy revision. Re-enrollment starts without grants even if the authority and revision number are identical. A failed revocation is not durable. Keep the link offline until a successful revoke is verified after reopening. Enrolling a link starts no listener and dispatches no command.
 
 ## Durable inbound grants
 
