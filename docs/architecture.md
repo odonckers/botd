@@ -38,7 +38,7 @@ Choose an [open protocol](./protocols/index.md) by the request you need to make.
 | [OpenCode](https://github.com/odonckers/opencode) | Tracks the harness source |
 | <a id="botlib"></a>[botlib](https://github.com/odonckers/botlib) | Wire SDK and separate shared client |
 | <a id="botui"></a><a id="pulse"></a>[Pulse](https://github.com/odonckers/pulse) | Shows tasks and sends replies |
-| <a id="botline"></a><a id="oxi"></a>[Oxi](https://github.com/odonckers/oxi) | Connects paired devices |
+| <a id="botline"></a><a id="oxi"></a>[Oxi](https://github.com/odonckers/oxi) | Follows a local thread |
 | <a id="raybot"></a>[Raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests |
 | <a id="botbook"></a><a id="manual"></a>[Manual](https://github.com/odonckers/botd/tree/main/docs) | Publishes the manual |
 | <a id="distribution"></a>[Homebrew tap](https://github.com/odonckers/homebrew-tap) | Installs the release |
