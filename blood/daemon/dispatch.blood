@@ -1,0 +1,141 @@
+namespace daemon
+
+// Exactly one lab worker at a time. Apply through the same cursor as Wire.
+fn persist(mut store: botd_store.Store, mut state: State, plan: engine.Plan, key: str)
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed } {
+    if key.is_empty() || !plan.rejection.is_empty() { fail Invalid {} }
+    let receipt = store.commit(state.log, batch(plan, key, state.origin)?)?
+    if receipt.duplicate || !receipt.rejection.is_empty() || receipt.first_sequence != state.high + 1 ||
+        receipt.end_sequence - receipt.first_sequence != plan.rows.len().to_i64() { fail Invalid {} }
+    if !plan.rows.is_empty() { committed(mut state, store, receipt.end_sequence - 1)? }
+}
+
+fn settle(mut store: botd_store.Store, mut state: State, thread: str)
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid } {
+    let plan = state.projection.recover(thread)?
+    if !plan.rows.is_empty() { persist(mut store, mut state, plan, plan.command_id)? }
+}
+
+// Derive the store key from the applied event, never the Wire request ID.
+fn claim(mut store: botd_store.Store, state: State, thread: str, row: str) -> str
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid } {
+    let plan = engine.Plan { stream: "thread:$thread", expected: 0, rows: [row.clone()] }
+    let effects = plan.effects()?
+    if effects.len() != 1 { fail Invalid {} }
+    let key = effects[0].command_id.clone()
+    if !store.claim(state.log, key, std.time.wall_ns() / 1000000, "dispatch claimed", true)? { fail Invalid {} }
+    key
+}
+
+// Consume a claimed effect with an empty receipt. An interrupted attempt
+// must never resend a prompt or permission on replay.
+fn consume(mut store: botd_store.Store, mut state: State, thread: str, key: str)
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid } {
+    let current = state.projection.recover(thread)?
+    let plan = engine.Plan { stream: current.stream.clone(), expected: current.expected }
+    persist(mut store, mut state, plan, key)?
+}
+
+struct Job { thread: str, project: str, ready: engine.Ready, profile: supervisor.Profile, start: str }
+
+fn schedule(mut store: botd_store.Store, mut state: State, lab: Lab) -> Option<Job>
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid } {
+    for thread in state.projection.runnable() {
+        if state.restricted.contains(thread) { continue }
+        let p = state.projection.start(thread)?
+        if p.rows.len() != 1 || !p.rejection.is_empty() { continue }
+        let row = p.rows[0].clone()
+        let turn = std.json.Cursor.new(row).field("turn")?.as_str()?
+        let snapshot = state.projection.snapshot(thread)?
+        let allowed: Option<str> = try admission(lab, snapshot, turn)
+        let project = allowed ?? ""
+        if project.is_empty() { continue }
+        // Preview cannot authorize release. Re-read authority after commit.
+        let preview = state.projection.clone()
+        let envelope = "{\"log_id\":\"${state.log}\",\"sequence\":${state.high + 1},\"stream\":\"${p.stream}\",\"version\":${p.expected + 1},\"schema_version\":4,\"payload\":$row}"
+        preview.apply([envelope])?
+        let .Some(candidate) = preview.ready(thread)? else { continue }
+        let profile = lab.profile(thread, project, turn)?
+        if !candidate.resume.is_empty() || !supervisor.eligible(thread, candidate, row, profile) { continue }
+        persist(mut store, mut state, p, p.command_id)?
+        let .Some(ready) = state.projection.ready(thread)? else { fail Invalid {} }
+        if !ready.resume.is_empty() || !supervisor.eligible(thread, ready, row, profile) { fail Invalid {} }
+        let _ = claim(mut store, state, thread, row)?
+        return .Some(Job { thread: thread.clone(), project, ready, profile, start: row })
+    }
+    .None
+}
+
+fn controls(mut store: botd_store.Store, mut state: State, mut live: supervisor.Live, job: Job)
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid, acp.Error } {
+    let thread = job.thread.clone()
+    let changes = state.changes.clone()
+    // Check the whole tick for revocation before releasing any answer.
+    for change in changes {
+        if change.stream == "project:${job.project}" { fail Invalid {} }
+        if change.stream == "thread:$thread" {
+            let event = std.json.Cursor.new(change.record).field("event")?
+            let kind = event.field("type")?.as_str()?
+            if kind == "permission_mode_set" || kind == "model_set" || kind == "thread_archived" { fail Invalid {} }
+        }
+    }
+    for change in changes {
+        if change.stream != "thread:$thread" { continue }
+        let event = std.json.Cursor.new(change.record).field("event")?
+        let kind = event.field("type")?.as_str()?
+        if kind == "request_resolved" && event.field("resolution")?.field("kind")?.as_str()? != "answered" { continue }
+        if kind != "request_resolved" && kind != "interrupt_requested" { continue }
+        if event.field("turn")?.as_str()? != job.ready.turn { fail Invalid {} }
+        let row = std.text.from_utf8_slice(event.raw()?)?
+        let key = claim(mut store, state, thread, row)?
+        live.committed(thread, row)?
+        consume(mut store, mut state, thread, key)?
+    }
+}
+
+fn drive(mut live: supervisor.Live, job: Job, listener: std.os.Fd, signals: std.sys.SignalWatcher,
+        mut clients: Vec<Client>, mut store: botd_store.Store, mut state: State) -> bool
+        needs { std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid, acp.Error, std.os.Errno, std.sys.IoError } {
+    live.begin()?
+    while true {
+        if std.sys.Signals.try_recv(signals)?.is_some() { return true }
+        pump(listener, mut clients, mut store, mut state, 5)?
+        controls(mut store, mut state, mut live, job)?
+        flush_changes(mut clients, mut state)
+        let update = live.poll()?
+        for row in update.rows {
+            let plan = state.projection.fact(job.thread, row)?
+            if plan.rows.is_empty() { fail Invalid {} }
+            persist(mut store, mut state, plan, std.Uuid.v4()?.text())?
+            for applied in plan.rows {
+                let kind = std.json.Cursor.new(applied).field("type")?.as_str()?
+                if kind == "native_thread_bound" || kind == "turn_running" { live.committed(job.thread, applied)? }
+            }
+        }
+        flush_changes(mut clients, mut state)
+        if !update.stop.is_empty() { return false }
+    }
+    false
+}
+
+fn run_job(job: Job, listener: std.os.Fd, signals: std.sys.SignalWatcher,
+        mut clients: Vec<Client>, mut store: botd_store.Store, mut state: State) -> bool
+        needs { std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random, Groups }
+        fails { Invalid } {
+    let .Ok(live) = try supervisor.open(job.thread, job.ready, job.start, job.profile) else { return false }
+    if (try state.ledger.register(job.thread, job.ready.turn, live.pid(), live.pgid())).is_err() {
+        live.close()
+        fail Invalid {}
+    }
+    let shutdown: Option<bool> = try drive(mut live, job, listener, signals, mut clients, mut store, mut state)
+    live.close()
+    state.ledger.revoke(job.thread, job.ready.turn)?
+    shutdown ?? false
+}
