@@ -60,7 +60,7 @@ Lock {
       name: "supervisor"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "6cc1690361703098ee336196b30281c3bebbf5eb"
+      commit: "c2f5310e23adcc64bc39f53726d9bede7f37baaa"
       hash: "blake3:98fd2db82f02cacbcf9830013d53f5752ca3384f5259d6fc0eb9e2ada8116334"
       path: "blood/supervisor"
       deps: ["acp", "engine"]

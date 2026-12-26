@@ -158,8 +158,9 @@ def exercise(home, db):
         server.server_close()
 
 
-def build_and_test(heme):
+def build_and_test():
     """Build the pinned components from public sources in a private scratch directory."""
+    heme = "4516754ea78ba0666f523a5f6d737ba8d6669456"
     daemon = Path(__file__).resolve().parent
     lock = (daemon / "package.lock").read_text()
     pins = dict(re.findall(r'name: "([^"]+)"\s+url: "[^"]+"\s+version: "[^"]+"\s+commit: "([a-f0-9]{40})"', lock))
@@ -202,9 +203,9 @@ def build_and_test(heme):
         run(sys.executable, "-B", Path(sys.argv[0]).resolve(), worker, gate, schema, src, cwd=lab)
 
 
-def main(cases=(exercise,), heme="88c3327acb1970b90339f2b7a55e708227a4c246"):
+def main(cases=(exercise,)):
     if len(sys.argv) == 1:
-        build_and_test(heme)
+        build_and_test()
         return 0
     if sys.argv[1] == "--isolated":
         if sys.platform == "linux":

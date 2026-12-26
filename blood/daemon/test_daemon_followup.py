@@ -283,4 +283,4 @@ def exercise(mode, home, db):
 
 if __name__ == "__main__":
     cases = [partial(exercise, mode) for mode in ("text", "fresh", "interrupt", "active-crash", "park-crash", "revoke", "expiry")]
-    sys.exit(test_dispatch.main(cases, "839142306ac996a771b8fda86c7ade3ac4228708"))
+    sys.exit(test_dispatch.main(cases))
