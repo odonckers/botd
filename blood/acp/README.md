@@ -39,6 +39,27 @@ per live thread. The engine owns decisions. The bridge has no store.
    targets must match before prompting. Record the running turn and send
    `s.prompt(turn, intro, text)`. The optional intro is a separate text block.
 
+## Optional ACP v1 turn correlation
+
+Use `s.begin_correlated(cwd, resume, mode)` to offer
+`params.clientCapabilities._meta["botd.sh/turnCorrelationV1"] = true`.
+Only an echo of `true` at the same key under `result.agentCapabilities._meta`
+makes `s.correlated()` true. Without an echo this entry point allows one
+untagged prompt. Ordinary `s.begin` keeps its existing bytes and behavior.
+
+For each newly committed and claimed prompt pass its canonical non-nil turn
+UUID to `s.prompt`. The session rejects reuse. The agent must capture
+`params._meta["botd.sh/turnId"]` at prompt admission and echo that string
+from the originating work at the same path on every `session/update` and
+`session/request_permission`. Never label events from the current prompt
+at delivery. Preserve unrelated metadata. Results retain JSON-RPC IDs.
+
+Missing or stale tags discard updates and cancel permission requests.
+Malformed frames remain errors. Only a clean `end_turn` without pending
+approvals permits another negotiated prompt. The owner must settle the prior
+turn and recheck authority. Correlation grants no permissions and cannot
+detect a peer deliberately mislabeling events.
+
 ## Frames and effects
 
 `worker.send(frame)` accepts one JSON-RPC object without a newline.
