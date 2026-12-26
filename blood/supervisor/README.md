@@ -1,4 +1,4 @@
-# One supervised ACP turn
+# Supervised ACP turns
 
 Use Blood 0.0.22 on POSIX. Pin `supervisor` at `blood/supervisor` with
 `caps: [.Process, .Clock]`. Match the engine and ACP pins in package.lock.
@@ -45,6 +45,33 @@ a directory protected from worker writes.
    verified stale groups at daemon startup. Never retry a claimed prompt.
    Setup allows 30 s, a turn 30 min including approvals, cancellation 250 ms.
 
+## Opt-in follow-up
+
+`open` stays single-use. For a new unbound session use
+`open_reusable(thread, state, start, profile, claim)`. Pass the current
+applied engine, exact turn_starting payload and successful harness.start_turn
+effect key. The library checks the derived key. Only the owner can verify
+the durable claim, registration and authorization. Register and begin as
+above. Reserve any Heme follow-ups and IDs in the original launch environment.
+
+1. Commit and apply each returned row in order. Pass its exact applied payload
+   to `live.committed(thread, payload)` before polling again. Continue to
+   deliver only freshly claimed controls. Never replay answers.
+2. After end_turn commit and apply settlement through the engine. Call
+   `live.park(state)` once with the resulting projection. Settlement itself
+   is not an adapter fact. Close on false, including legacy peers, missing
+   acknowledgments, pending permissions or incomplete text/read history.
+3. Keep polling while idle. EOF, unexpected frames and 30 seconds from
+   completion are terminal. Revoke on policy or identity changes. Before
+   reusing, verify the same worker and ledger identity, project, tools,
+   model and access. Keep the original profile, including argv and env.
+4. Commit, apply and claim the next distinct start. Call
+   `live.next(thread, state, start, profile, claim)` on the parked handle.
+   Commit and apply its sole turn_running row before calling committed.
+   No new launch, grant or automatic dispatch occurs. On failure close and
+   recover without retry. ACP correlation does not guarantee peer history
+   support. The peer can still refuse a follow-up.
+
 ## Verify
 
 Run from this directory with Clang 19. Native tests use an in-process
@@ -63,3 +90,8 @@ On Linux set HEME_LAB to the absolute
 through the heme-acp build. For loopback Chat tests set HEME_SOURCE to a clean
 [Heme checkout](https://github.com/odonckers/heme/blob/88c3327acb1970b90339f2b7a55e708227a4c246/runner/runtime/README.md)
 at that revision with Python 3.11+ and libcurl headers. Rerun `bash qualify.sh`.
+
+For the offline paired read set HEME_CORRELATED to the absolute heme-test
+binary built by the staging and build steps of Heme
+[8391423](https://github.com/odonckers/heme/blob/839142306ac996a771b8fda86c7ade3ac4228708/acp/tests/correlation.sh).
+Run `bash qualify.sh` with HEME_SOURCE and HEME_LAB unset.

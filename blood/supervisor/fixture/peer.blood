@@ -24,7 +24,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Stdio, std.os.Li
     let name = args[0].clone()
     if std.os.env("BOTD_AGENT")? != "1" || std.os.env("FIXTURE")? != "controlled=value" ||
         (try std.os.env("INHERITED")).is_ok() { return 1 }
-    if !read()?.contains("\"initialize\"") { return 1 }
+    let init = read()?
+    if !init.contains("\"initialize\"") { return 1 }
+    if name.starts_with("pair") && init.contains("botd.sh/turnCorrelationV1") { return paired(name)? }
     send(r#""id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}"#)?
     let session = read()?
     if name == "resume" {
@@ -55,4 +57,42 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Stdio, std.os.Li
     std.NotFound { .. } => 3u8
     Invalid { .. } => 4u8
   }
+}
+
+fn paired(name: str) -> u8 needs { std.sys.Stdio, std.os.Libc }
+    fails { Invalid, std.sys.IoError, std.Malformed, std.json.Bad } {
+  send(r#""id":1,"result":{"protocolVersion":1,"agentCapabilities":{"_meta":{"botd.sh/turnCorrelationV1":true}}}"#)?
+  if !read()?.contains("session/new") { return 1 }
+  send(r#""id":2,"result":{"sessionId":"saved"}"#)?
+  let first = ""
+  for n in 3..5 {
+    let line = read()?
+    let prompt = std.json.Cursor.new(line)
+    if prompt.field("id")?.as_u64()? != n || !line.contains("session/prompt") { return 1 }
+    let turn = prompt.field("params")?.field("_meta")?.field("botd.sh/turnId")?.as_str()?
+    if n == 3 { first = turn.clone() }
+    else if turn == first || !line.contains("continue") { return 1 }
+    let pid = std.os.current_pid()
+    let ask = r#""id":7,"method":"session/request_permission","params":{"sessionId":"saved","_meta":{"botd.sh/turnId":"TURN"},"toolCall":{"toolCallId":"r","title":"Read PID","kind":"read"},"options":[{"optionId":"once","name":"Once","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}"#
+    send(ask.replace("TURN", turn).replace("PID", "$pid"))?
+    let reply = read()?
+    if n == 4 && name == "pair-cancel" {
+      if !reply.contains("session/cancel") { return 1 }
+      send(r#""id":4,"result":{"stopReason":"cancelled"}"#)?
+      return 0
+    }
+    let option = if n == 3 { "once" } else { "deny" }
+    if !reply.contains("\"optionId\":\"$option\"") { return 1 }
+    if name == "pair-crash" && n == 4 { return 7 }
+    if name == "pair-truncated" {
+      send(r#""method":"session/update","params":{"sessionId":"saved","_meta":{"botd.sh/turnId":"TURN"},"update":{"sessionUpdate":"tool_call","toolCallId":"r","kind":"read","status":"completed","rawOutput":{"metadata":{"truncated":true}}}}"#.replace("TURN", turn))?
+    }
+    if n == 4 {
+      send(r#""method":"session/update","params":{"sessionId":"saved","_meta":{"botd.sh/turnId":"OLD"},"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"delayed"}}}"#.replace("OLD", first))?
+    }
+    send(r#""method":"session/update","params":{"sessionId":"saved","_meta":{"botd.sh/turnId":"TURN"},"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"accepted"}}}"#.replace("TURN", turn))?
+    send("\"id\":$n,\"result\":{\"stopReason\":\"end_turn\"}")?
+    if name == "pair-exit" { return 7 }
+  }
+  0u8
 }

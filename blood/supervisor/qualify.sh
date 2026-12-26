@@ -11,6 +11,11 @@ export SUPERVISOR_GATE="$work/botd-gate"
 (cd gate && blood build -o "$SUPERVISOR_GATE")
 cp ./*.blood package.lock "$work/"
 cp live.blood.in "$work/live.blood"
+cp continuation.blood.in "$work/continuation.blood"
+if [[ -n "${HEME_CORRELATED:-}" ]]; then
+  test -x "$HEME_CORRELATED"
+  printf 'one\n' > "$work/note.txt"
+fi
 if [[ -n "${HEME_LAB:-}" ]]; then
   test -x "$HEME_LAB/heme-acp"
   echo 'const WITH_HEME: bool = true' >> "$work/live.blood"

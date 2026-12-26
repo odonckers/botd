@@ -19,10 +19,11 @@ pub struct Update {
 }
 
 @derive(Copy)
-enum Phase { Spawned, Releasing, Opening, Binding, Armed, Running, Cancelling, Cancelled, Done, Failed }
+enum Phase { Spawned, Releasing, Opening, Binding, Armed, Running, Cancelling, Cancelled, Finished, Idle, Done, Failed }
 
-/// One linear process, bound to exactly one committed start.
+/// One linear process with at most one active turn.
 pub struct Live {
+  priv reuse: Reuse = Reuse {}
   priv worker: acp.Worker
   priv session: acp.Session
   priv thread: str
@@ -112,6 +113,10 @@ fn Live.observe(mut live: Live, thread: str, payload: str)
   if thread != live.thread { fail acp.Error.Invalid }
   let row = std.json.Cursor.new(payload)
   let kind = row.field("type")?.as_str()?
+  if !live.reuse.turns.is_empty() {
+    live.reuse.acknowledge(kind, payload)?
+    if kind == "turn_running" && std.sys.Clock.now() - live.since >= IDLE_NS { fail acp.Error.Transport }
+  }
   if kind == "native_thread_bound" {
     if !(live.phase is .Binding) || row.field("native")?.as_str()? != live.session.native_id() ||
         row.field("profile")?.as_str()? != live.ready.profile { fail acp.Error.Invalid }
@@ -150,7 +155,9 @@ pub fn Live.committed(mut live: Live, thread: str, payload: str)
 }
 
 fn Live.advance(mut live: Live) -> Update needs { std.sys.Clock } fails { acp.Error } {
-  if live.phase is .Spawned { fail acp.Error.Invalid }
+  if live.phase is .Spawned || live.phase is .Finished { fail acp.Error.Invalid }
+  if live.phase is .Idle { live.check_idle()?; return Update {} }
+  if !live.reuse.facts.is_empty() { fail acp.Error.Invalid }
   if live.phase is .Done || live.phase is .Failed { fail acp.Error.Invalid }
   if live.phase is .Cancelled { return Update { stop: "cancelled" } }
   let elapsed = std.sys.Clock.now() - live.since
@@ -163,7 +170,11 @@ fn Live.advance(mut live: Live) -> Update needs { std.sys.Clock } fails { acp.Er
   let .Some(line) = live.worker.poll()? else { return Update {} }
   if live.phase is .Releasing {
     if line != r#"{"jsonrpc":"2.0","method":"supervisor/released"}"# { fail acp.Error.Invalid }
-    let frame = live.session.begin(live.ready.root, live.ready.resume, live.mode)?
+    let frame = if live.reuse.turns.is_empty() {
+      live.session.begin(live.ready.root, live.ready.resume, live.mode)?
+    } else {
+      live.session.begin_correlated(live.ready.root, live.ready.resume, live.mode)?
+    }
     live.worker.send(frame)?
     live.phase = .Opening
     return Update {}
@@ -174,6 +185,10 @@ fn Live.advance(mut live: Live) -> Update needs { std.sys.Clock } fails { acp.Er
     live.phase = .Cancelled
     return Update { stop: "cancelled" }
   }
+  if live.session.correlated() && step.update != "" {
+    let safe: Option<bool> = try complete_update(step.update)
+    if safe != .Some(true) { live.reuse.partial = true }
+  }
   if step.send != "" { live.worker.send(step.send)? }
   if step.ready {
     live.phase = if live.ready.resume == "" { .Binding } else { .Armed }
@@ -181,17 +196,25 @@ fn Live.advance(mut live: Live) -> Update needs { std.sys.Clock } fails { acp.Er
     let turn = live.ready.turn.clone()
     return Update { rows: [move binding, "{\"type\":\"turn_running\",\"turn\":\"$turn\"}"] }
   }
-  if step.stop != "" { live.phase = .Done }
+  if step.stop != "" {
+    live.phase = .Done
+    if step.stop == "end_turn" && live.session.correlated() {
+      live.phase = .Finished
+      live.since = std.sys.Clock.now()
+    }
+  }
   Update { rows: step.rows.clone(), delta: step.delta.clone(), stop: step.stop.clone() }
 }
 
 /// At most one bridge poll per tick. A failure requires revoke, close and recovery.
 pub fn Live.poll(mut live: Live) -> Update needs { std.sys.Clock } fails { acp.Error } {
-  try { live.advance()? } catch { e => { live.phase = .Failed; fail e } }
+  let update = try { live.advance()? } catch { e => { live.phase = .Failed; fail e } }
+  if !live.reuse.turns.is_empty() && !update.rows.is_empty() { live.reuse.facts = update.rows.clone() }
+  move update
 }
 
 /// Consume and reap the process group after revoking live grants.
 pub fn Live.close(move live: Live) needs { std.sys.Process } {
-  let Live { worker, release: _, session: _, thread: _, ready: _, mode: _, phase: _, since: _ } = move live
+  let Live { worker, reuse: _, release: _, session: _, thread: _, ready: _, mode: _, phase: _, since: _ } = move live
   worker.close()
 }
