@@ -29,6 +29,7 @@ git fetch origin "$store"
 schema=$(mktemp)
 git show "$store:blood/store/initialize.sql" > "$schema"
 python3 test_wire_isolated.py "$schema"
+python3 test_tasks.py "$schema"
 ```
 
 The test uses a fresh temporary cluster, local sockets only and a non-superuser schema owner denied advisory locks. Use a short checkout path to fit the UNIX socket limit. The synthetic launcher starts the fixture under PID 1 to make the ancestry reproducible. It tests rejection of a marked peer, then verifies operator access before testing invalid hellos. A forbidden response in a positive control means peer verification failed. Keep the checks enabled.
@@ -38,6 +39,8 @@ For a manual check, set HOME and all XDG roots to private test directories. Set 
 ## Local contract
 
 Only verified local operators can connect. The daemon rechecks authority before requests and protected writes. It holds the data lock and the separate 0600 `owner.lock` in the private state directory `botd/processes` from before restore through shutdown. The daemon is the only writer. Restart after a store disconnect or unexpected log advance and retry with the same command ID.
+
+`read_task` returns the shell summary and committed [task detail](../../docs/specs/wire/frames.md#tasks) for a local operator. Each read scans the event log in pages.
 
 Wire v1 returns committed receipts, including rejections and empty ranges. `item_output` reads the committed command or tool result by thread and item. `inspect_turn` returns `turn_observation` with status `unavailable` until live evidence exists. Without host configuration messages stay queued.
 
