@@ -1,19 +1,33 @@
 ---
-title: Basics
-description: "Choose between the bundled botd release and current source, connect a model, and give chief a first task on your own machine."
+title: Get started
+description: Try a sample file request in Pulse without a server, accept an invitation or install botd and run your first task.
 ---
 
-Already have a daemon? [Choose a client](./clients.md) and connect to it. You only need to install a server on the machine that will run your tasks.
+- [Try Pulse offline](https://github.com/odonckers/pulse#try-pulse-offline). Build the terminal preview and deny a sample file request. No server or model needed.
+- [Join a server](./join.md). Use an invitation from the operator.
+- [Install botd](./install.md). Run tasks on your own machine or [in Docker](./docker.md).
 
-## Choose a version
+<a id="choose-a-version"></a>
 
-- **Published v0.2.0** includes the `bot` client. [Install with Homebrew](./install.md#install-with-homebrew) or [use Docker](./docker.md). Then [start the bundled client](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start).
-- **Current source** uses `botd` for the CLI and `botui` for the terminal. The examples on this site follow source unless they name a release. [Compare the commands](./upgrading.md#what-changed).
+## Check your installation
 
-## Try the source version
+Already installed? Check which commands your shell uses.
 
-1. [Build botd](./install.md#build-from-source) on macOS or Linux with PostgreSQL 16 or newer.
-2. [Connect a model](./setup.md#connect-a-model) or [choose an ACP agent](./harnesses.md#acp-agents). Use a folder you trust.
-3. [Install botui](./clients.md#botui) and [hand chief a first task](./first-task.md). Then [follow the work](./working-with-bots.md).
+```sh
+botd --help
+```
 
-To see where each piece runs, start with [Architecture](./concepts.md) and the [component map](./architecture.md#repositories).
+- **Bundled client** with a separate `bot` command. [Connect a model](https://github.com/odonckers/botd/blob/v0.2.0/docs/setup.md#connect-a-model), then [run your first task](https://github.com/odonckers/botd/blob/v0.2.0/docs/first-task.md).
+- **Source build** with `botd serve`. [Continue below](#run-a-task-locally).
+
+If you have both, [compare the commands](./upgrading.md#what-changed) first.
+
+<a id="try-the-source-version"></a>
+
+## Run a task locally
+
+1. [Connect a model](./setup.md#connect-a-model) or [configure an ACP agent](./harnesses.md#acp-agents).
+2. [Run your first task](./first-task.md) and save its ID.
+3. [Open a conversation](./clients.md#open-a-conversation) with the same bot.
+
+[Resume a task](./first-task.md#resume-a-task) · [Get help](./help.md)

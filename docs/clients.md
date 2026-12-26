@@ -75,7 +75,7 @@ The [Raycast extension](https://github.com/odonckers/raybot) offers **Sessions**
 
 ## Oxi
 
-See [Oxi](https://github.com/odonckers/oxi) for desktop and iOS clients.
+[Build Oxi on an Apple silicon Mac](./oxi.md) to follow a local thread. The browser demo uses a sample request.
 
 ## Command line
 

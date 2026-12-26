@@ -19,6 +19,11 @@ const jetbrainsMono = {
   variants: [{ src: `${files}/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2`, weight: "100..800", style: "normal" }],
 } as const;
 
+const replay = {
+  label: "Replay a tool denial offline",
+  href: "https://github.com/odonckers/heme/blob/main/runner/README.md#reproduce",
+};
+
 export default defineConfig({
   title: "botd",
   description: "Run bots on your own server and build clients with open protocols.",
@@ -34,37 +39,129 @@ export default defineConfig({
     fonts: { display: inter, body: inter, mono: jetbrainsMono },
   },
   markdown: { code: { theme: { light: ansiLight, dark: ansiDark } } },
-  // Four sections in reading order, each named with one noun and opened by
-  // a root page of the same title. Pages that do a task are titled with a
-  // verb ("Install botd"); every other page with a noun ("Commands").
-  // Status, plans and the brand live in the repository.
+  // Keep product overviews, procedures, protocol contracts and rationale distinct.
   navigation: {
     actions: [
-      { label: "Guides", href: "/basics" },
-      { label: "Ecosystem", href: "/ecosystem" },
-      { label: "Protocols", href: "/protocols" },
+      { label: "Get started", href: "/basics" },
+      { label: "Products", href: "/ecosystem" },
+      { label: "Build", href: "/protocols" },
+      { label: "Reference", href: "/reference" },
+      { label: "Help", href: "/help" },
     ],
     sidebar: [
-      { label: "Basics", root: "/basics", items: ["/install", "/first-task", "/clients", "/working-with-bots", "/server", "/docker", "/setup", "/backup", "/upgrading"] },
-      { label: "Architecture", root: "/concepts", items: ["/ecosystem", "/why", "/household", "/architecture", "/turn-lifecycle"] },
-      { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses"] },
       {
-        label: "Protocols",
+        label: "Get started",
+        root: "/basics",
+        items: [
+          { label: "Try Pulse offline", href: "https://github.com/odonckers/pulse#try-pulse-offline" },
+          { label: "Join a server", root: "/join" },
+          "/install",
+          { label: "Connect a model", root: "/setup" },
+        ],
+      },
+      {
+        label: "Tutorials",
+        items: [
+          "/first-task",
+          { label: "Read the bot directory", href: "/wire#read-the-bot-directory" },
+          { label: "Build a Wire client", root: "/protocols/front-end" },
+          { label: "Test a memory server", root: "/protocols/memory-server" },
+          "/peer-lab",
+          replay,
+        ],
+      },
+      {
+        label: "How-to guides",
+        items: [
+          { label: "Open a conversation", root: "/clients" },
+          { label: "Resume a task", href: "/first-task#resume-a-task" },
+          { label: "Work with bots", root: "/working-with-bots" },
+          { label: "Run a server", root: "/server" },
+          { label: "Pair or revoke a device", href: "/server#remote-access" },
+          { label: "Run botd in Docker", root: "/docker" },
+          "/backup",
+          { label: "Verify a restore", href: "/backup#restore" },
+          "/upgrading",
+        ],
+      },
+      {
+        label: "Products",
+        root: "/ecosystem",
+        items: [
+          "/botd", "/pulse", "/oxi", "/heme", "/memd",
+          { label: "botlib", href: "https://github.com/odonckers/botlib" },
+          { label: "memlib", href: "https://github.com/odonckers/memlib" },
+        ],
+      },
+      {
+        label: "Concepts",
+        root: "/concepts",
+        items: [
+          "/why", "/turn-lifecycle",
+          { label: "Who can see the household budget?", root: "/household" },
+          "/architecture", "/wire", "/glossary",
+        ],
+      },
+      {
+        label: "Build",
         root: "/protocols",
         items: [
-          "/libraries",
-          "/protocols/front-end",
-          "/protocols/memory-server",
+          {
+            label: "SDKs",
+            root: "/libraries",
+            items: [
+              { label: "Blood for Wire", href: "https://github.com/odonckers/botlib/tree/main/blood" },
+              { label: "Blood for memory", href: "https://github.com/odonckers/memlib/blob/main/blood/README.md" },
+              { label: "Go", href: "https://github.com/odonckers/botlib/tree/main/go" },
+              { label: "Python", href: "/libraries#read-a-snapshot" },
+              { label: "Rust", href: "https://github.com/odonckers/botd/tree/main/crates/botd-client" },
+              { label: "Swift", href: "https://github.com/odonckers/botlib#swift" },
+              { label: "TypeScript", href: "https://github.com/odonckers/botlib/tree/main/typescript" },
+            ],
+          },
+          { label: "Read the bot directory", href: "/wire#read-the-bot-directory" },
+          replay,
+        ],
+      },
+      {
+        label: "Specifications",
+        items: [
           "/specs/wire",
-          "/specs/wire/framing",
-          "/specs/wire/frames",
-          "/specs/wire/tcp",
-          "/specs/wire/notifications",
-          "/specs/wire/contacts",
-          "/specs/wire/bot-editor",
-          "/specs/agent-tools",
-          "/specs/priming",
-          "/specs/memory",
+          "/specs/wire/conformance",
+          "/specs/wire/recovery",
+          { label: "Wire framing and encoding", root: "/specs/wire/framing" },
+          { label: "Reconnect and resume a Wire stream", href: "/specs/wire/framing#reconnecting-a-client" },
+          { label: "Wire message types", root: "/specs/wire/frames" },
+          "/specs/wire/tcp", "/specs/wire/notifications", "/specs/wire/contacts",
+          "/specs/wire/bot-editor", "/specs/agent-tools",
+          { label: "Priming requests and budgets", root: "/specs/priming" },
+          { label: "Memory REST API", root: "/specs/memory" },
+          { label: "Memory REST responses and errors", href: "/specs/memory#replaying-the-public-examples" },
+          "/specs/peer",
+          { label: "Conversation files", href: "https://github.com/odonckers/heme/blob/main/docs/conversation.md" },
+        ],
+      },
+      {
+        label: "Program reference",
+        root: "/reference",
+        items: [
+          { label: "botd commands", root: "/commands" },
+          { label: "botd log filters", href: "/commands#botd-log" },
+          "/configuration", "/harnesses", "/souls",
+          { label: "Pulse controls", href: "https://github.com/odonckers/pulse#review-requests" },
+          { label: "memd settings", href: "https://github.com/odonckers/memd#configuration" },
+        ],
+      },
+      {
+        label: "Help",
+        root: "/help",
+        items: [
+          { label: "Command missing from help", href: "/help#missing-command" },
+          { label: "Cannot connect", href: "/help#connection" },
+          { label: "Read-only access", href: "/help#read-only-access" },
+          { label: "Outcome unknown", href: "/help#outcome-unknown" },
+          { label: "Unknown method", href: "/help#unknown-method" },
+          { label: "Missing memories after restore", href: "/help#restore" },
         ],
       },
     ],
@@ -82,7 +179,7 @@ export default defineConfig({
     { from: "/status", to: "https://github.com/odonckers/botd/blob/main/ROADMAP.md#status", status: 301 },
     { from: "/files", to: "https://github.com/odonckers/botd/blob/main/plans/files.md", status: 301 },
     { from: "/task-order", to: "https://github.com/odonckers/botd/blob/main/plans/task-order.md", status: 301 },
-    { from: "/sdks", to: "https://github.com/odonckers/botd/blob/main/plans/sdks.md", status: 301 },
+    { from: "/sdks", to: "/libraries", status: 301 },
     { from: "/bitloop", to: "https://github.com/odonckers/heme", status: 301 },
     { from: "/specs/conversation", to: "https://github.com/odonckers/heme/blob/main/docs/conversation.md", status: 301 },
     { from: "/skills", to: "https://github.com/odonckers/botd/blob/main/plans/skills.md", status: 301 },

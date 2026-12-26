@@ -23,6 +23,9 @@ Before the hello exchange on the local Unix socket, botd requires kernel credent
 
 ## Pages
 
+- [Check a Wire implementation](./conformance.md) with two requests on one local connection.
+- [Test Wire client recovery](./recovery.md) with a disposable daemon and a scripted server.
+
 - [Wire framing](./framing.md): how frames are encoded, the hello exchange, heartbeats, and how old and new peers stay compatible.
 - [Wire frames](./frames.md): every frame type, request method and error code.
 - [Wire over TCP](./tcp.md): TLS with a pinned certificate, pairing a device, device tokens, roles, and the requests that manage devices.

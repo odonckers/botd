@@ -1,15 +1,21 @@
 ---
-title: Oxi, the lookout
-description: Review a sample edit in the Oxi demo. Read about the planned desktop and iOS clients and the existing Rune preview.
+title: Oxi
+description: Follow a botd thread on a Mac with Oxi. Try a sample permission request in the browser and choose a client for daily work.
 mode: custom
 ---
 
 <div class="botd-home">
 
-## Follow the Oxi plans
+<a id="follow-the-oxi-plans"></a>
 
-See how a review could move from the terminal to a phone. The illustration starts with an open request. Choose **Approve once** to watch the result return. This example runs entirely in your browser. The planned Oxi clients will share thread state with [Pulse](./pulse.md) through the daemon. The current desktop preview keeps the Rune name.
+## Follow a thread on Mac
 
-[Client plans](./ecosystem.md#clients) · [Run a server](./server.md) · [All guides](./index.md)
+On an Apple silicon Mac, [build Oxi from source](https://github.com/odonckers/oxi/blob/main/apps/oxi/build-mac.sh) to follow a [thread](./concepts.md#tasks-and-threads) on a local botd. From the Oxi checkout, run `sh apps/oxi/build-mac.sh`. It checks the Blood toolchain and prints the path to Oxi.app.
+
+## Review an edit on another device
+
+Select **Approve once** in the browser demo to see how a review could move between devices. The demo grants no access.
+
+[All guides](./index.md)
 
 </div>

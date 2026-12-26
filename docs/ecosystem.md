@@ -1,28 +1,26 @@
 ---
-title: Ecosystem
-description: Follow a request from Pulse through botlib to botd. See where the harness, memory service and open protocols fit.
+title: How the products work together
+description: Follow one edit request from a terminal to the daemon. See who can approve it, where the answer goes and what survives a disconnect.
 ---
 
-[Try Pulse](./clients.md#try-pulse) to see a request in a terminal, or [write a client](./protocols/index.md) that displays the same request. The [project status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) distinguishes released commands, Blood previews and planned work.
+A bot asks to edit a file just as you close your terminal. When you reconnect, the question may still be open. Another operator may already have answered. [botd](./botd.md) keeps the record that lets both clients find out.
 
 ## Clients
 
-[Pulse](https://github.com/odonckers/pulse) draws the conversation and reads your keys. [Oxi](https://github.com/odonckers/oxi) is the project for native Blood clients on desktop and iOS. The existing Rune desktop preview keeps its name.
+[Pulse](./pulse.md) shows what the bot wants to do and the answers you can give. [Try a sample request](https://github.com/odonckers/pulse#try-pulse-offline) without changing a file.
 
-When you answer a request in Pulse, three layers handle it.
+A connected client sends your answer over [Wire](./wire.md). The daemon checks your access and rejects a second answer if another operator got there first. When you reconnect, the client can [recover the current state](./specs/wire/framing.md#reconnecting-a-client).
 
-1. The shared client in [botlib](https://github.com/odonckers/botlib/tree/main/blood) tracks the pending request. It rebuilds the thread after a gap or reconnect.
-2. The independent SDK encodes the answer as a [Wire](./specs/wire/index.md) frame. Pulse sends it through a [trusted bridge](./commands.md#botd-bridge).
-3. **botd** checks access and whether the request is still open. Only the daemon commits the decision, schedules work and records the result. Other clients learn what happened from daemon events.
-
-A new client can use a [library](./libraries.md) or implement Wire directly. Keep credentials and TLS in the trusted transport.
+The [Oxi demo](./oxi.md) shows how the same review could work on another device.
 
 ## Harnesses
 
-The daemon supervises the [harness](./harnesses.md) that runs a model turn. [Heme](https://github.com/odonckers/heme) ports the runner from the [OpenCode fork](https://github.com/odonckers/opencode) to Blood. Its reference is OpenCode’s behavior, including tool calls, retries and cancellation. A synthetic ACP peer can test the connection without establishing runner parity.
+A [harness](./harnesses.md) runs a model turn. [Heme](./heme.md) can replay a recorded turn offline. After you approve the request, the agent can try the edit. The tool result tells you whether it worked.
+
+[Follow a turn](./turn-lifecycle.md) to see what the daemon records.
 
 ## Memory
 
-In the Blood design, [memlib](https://github.com/odonckers/memlib/tree/main/blood) is the client SDK. [memd](https://github.com/odonckers/memd/tree/main/blood) owns access checks, Markdown files, IDs, indexing and recall. The [memory protocol](./specs/memory.md) defines how clients access those memories. [Priming](./specs/priming.md) defines how the server prepares context for a turn.
+To check who approved the edit, [read the activity log](./commands.md#botd-log). To see what the bot saved for future conversations, [inspect its memories](./commands.md#botd-memory). The [memory server](./memd.md) selects relevant context for a new turn.
 
-For the Rust implementation, see [Layers and protocols](./architecture.md). For the design rationale, read [Why a daemon?](./why.md).
+[Explore the architecture](./architecture.md) · [Why a daemon?](./why.md)

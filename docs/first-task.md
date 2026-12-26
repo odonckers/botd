@@ -1,69 +1,79 @@
 ---
-title: Hand a bot its first task
-description: "A first run of botd: talk to chief, the bot botd starts with, hand it a small task in a folder of yours, and read every step it took."
+title: Run your first task
+description: Give chief a short writing task in an empty folder. Save the task ID and use it to follow the same work after you leave the terminal.
 ---
 
-In this tutorial you talk to chief, the bot botd starts with, hand it a small task in a folder of your own, and read what it did. You end with a finished task, and you will have used the commands you need every day.
+Ask [chief](./configuration.md#chief), the default bot, to write a ferry notice. Save the [task](./concepts.md#tasks-and-threads) ID so you can return to it from another terminal.
 
 ## What you need
 
-- botd installed, as [Install botd](./install.md) says, and [botui](https://github.com/odonckers/pulse) for the terminal UI.
-- An inference [provider](./harnesses.md#providers) and a profile for it in `config.toml`, or, on your own machine, [Claude Code](https://code.claude.com) installed and signed in.
-- A folder with a few files in it, such as a repository you know.
+Check that `botd --help` lists `serve`. If you have the separate `bot` command, [follow the bundled setup and tutorial](./basics.md#choose-a-version).
 
-## 1. Say hello to chief
+Use a shell on the daemon machine with operator access and a [configured model](./setup.md#connect-a-model). Sending the prompt may incur charges.
 
-Open a terminal and run:
+<a id="1-say-hello-to-chief"></a>
+
+## 1. Find chief
 
 ```sh
-botui
+botd bots
 ```
 
-The TUI, [botui](https://github.com/odonckers/pulse), opens on chief's standing thread. Write `hello, what can you do?` and press enter. chief's answer streams into the middle of the screen. This thread is where you talk to chief from now on, and it keeps its history when you close `botui`.
-
-Press `^x ?` to see every key, then `^x q` to quit `botui`. chief keeps running in the daemon.
+Look for `chief`. If it is missing, check the [model setup](./setup.md#connect-a-model) and the [bot files](./configuration.md#bot-files) before continuing.
 
 ## 2. Hand chief a task
 
-Go to your folder and hand chief some work:
+Run this once. It creates an empty folder for the task.
 
 ```sh
-cd ~/code/my-project
-botd run --wait "List the five largest files in this folder and say what each one is for."
+work=$(mktemp -d) &&
+task=$(botd run --bot chief --project "$work" --title "Ferry notice" \
+  "Write a two-line notice. The ferry leaves at nine. Bring a ticket.") &&
+printf '%s\n' "$task"
 ```
 
-`botd run` files the work as a task in the folder you are in, and prints the task's id. With `--wait`, it stays and prints each status line chief reports as it works, then the summary when the task is done.
+Look for `chief took the task` and a task ID. Save the full ID. A reply can take longer.
 
-## 3. Read the task
+If the connection breaks before you see an ID, do not submit the task again. [Find the original task](#resume-a-task).
 
-List your tasks, finished ones included:
+<a id="3-read-the-task"></a>
+
+## Resume a task
+
+On the same server, find **Ferry notice** in the list below. If titles repeat, compare the task details and full IDs. If you cannot identify the original task, stop and check with the operator.
 
 ```sh
 botd tasks --all
 ```
 
-Each task is one line: the start of its id, its phase, its bot, its title and its latest status. Open yours in full with the start of its id:
+In a new terminal, replace `"$task"` with the full ID you saved or found in the list.
 
 ```sh
-botd task 0193b0a1
+botd task "$task"
 ```
 
-You see the brief chief wrote, its journal of status reports, the outcome, and the threads it started to do the work.
+The detail view shows the full ID and the task state. Run the second command again to see new reports or the outcome.
 
-## 4. See every step it took
+If the bot asks for permission, [inspect the request](./commands.md#botd-decide). You can [cancel this task](./commands.md#botd-task) if it asks for access you did not expect.
+
+<a id="4-see-every-step-it-took"></a>
+
+<a id="4-check-recent-activity"></a>
+
+## Check recent activity (optional)
+
+The [activity log](./commands.md#botd-log) can show other people’s work. Skip this step on a shared screen. For this task alone, use `botd task "$task"`.
 
 ```sh
 botd log
 ```
 
-The activity log lists the newest steps botd took: the prompt it sent, each wait for the model, each reply and tool call. Nothing botd does is hidden from this log.
-
 ## What you did
 
-You talked to a bot in its standing thread, handed it a task with `botd run`, followed the task with `botd tasks` and `botd task`, and read the steps behind it with `botd log`.
+You handed work to the daemon and found it again without sending the prompt twice. The terminal can close while the daemon continues to run.
 
 ## Next
 
-- [Set up your bots](./setup.md): make more bots, and change what chief and the others do.
-- [Commands](./commands.md): `botd run`, `botd capture`, `botd decide` and every other command.
-- [Architecture](./concepts.md): what bots, tasks, threads and sessions are, and how they relate.
+To start a conversation in [botui](./clients.md#botui), run `botui attach chief`. Press **i** and wait for **INSERT** before typing.
+
+[Follow tasks across terminals](./working-with-bots.md).

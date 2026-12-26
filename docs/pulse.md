@@ -1,6 +1,6 @@
 ---
-title: Pulse, the console
-description: Try the Pulse terminal preview with a local fixture. Open a thread, review messages and follow a request for an edit.
+title: Pulse
+description: See how Pulse displays a thread and helps you review a request. Try a sample decision before connecting to a server.
 mode: custom
 ---
 
@@ -8,8 +8,12 @@ mode: custom
 
 ## Try Pulse
 
-Try the Blood terminal preview with a local fixture before you connect it to a daemon. Open a thread and inspect the messages and pending requests. In the demo, request an edit and switch to [Oxi](./oxi.md) to see the approval step. A real decision takes effect only when the daemon accepts it.
+Pulse is a terminal client for [botd](./botd.md). In the [offline example](https://github.com/odonckers/pulse#try-pulse-offline), a bot asks for file access. Deny the request and look for **Reviewed**. The example changes no files.
 
-[Try Pulse](./clients.md#try-pulse) · [Compare clients](./clients.md) · [All guides](./index.md)
+The **Request an edit** button above runs a browser demo. For live work, [compare terminal clients](./clients.md) before trying the Pulse source preview.
+
+If you [lost a reply](./help.md#outcome-unknown), **do not resend**. Follow [Pulse’s inspection steps](https://github.com/odonckers/pulse/blob/main/blood/README.md#if-the-outcome-is-unknown) on the same server.
+
+[All guides](./index.md)
 
 </div>
