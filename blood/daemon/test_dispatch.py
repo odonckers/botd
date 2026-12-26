@@ -160,10 +160,10 @@ def exercise(home, db):
 
 def build_and_test():
     """Build the pinned components from public sources in a private scratch directory."""
+    heme = "4516754ea78ba0666f523a5f6d737ba8d6669456"
     daemon = Path(__file__).resolve().parent
     lock = (daemon / "package.lock").read_text()
     pins = dict(re.findall(r'name: "([^"]+)"\s+url: "[^"]+"\s+version: "[^"]+"\s+commit: "([a-f0-9]{40})"', lock))
-    heme = "88c3327acb1970b90339f2b7a55e708227a4c246"
 
     def run(*args, cwd=daemon):
         subprocess.run(args, cwd=cwd, check=True)
@@ -200,10 +200,10 @@ def build_and_test():
             for engine in ("vm", "native"):
                 run("blood", "test", "--engine", engine)
         run("blood", "build", "--dev", "-o", lab / "botd")
-        run(sys.executable, "-B", Path(__file__).resolve(), worker, gate, schema, src, cwd=lab)
+        run(sys.executable, "-B", Path(sys.argv[0]).resolve(), worker, gate, schema, src, cwd=lab)
 
 
-def main():
+def main(cases=(exercise,)):
     if len(sys.argv) == 1:
         build_and_test()
         return 0
@@ -213,10 +213,11 @@ def main():
             if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
                 raise RuntimeError("cannot enable subreaper")
         sys.argv.pop(1)
-        wire.exercise = exercise
         with tempfile.TemporaryDirectory(dir="/tmp") as work:
             os.chdir(work)
-            wire.qualify(sys.argv[3])
+            for case in cases:
+                wire.exercise = case
+                wire.qualify(sys.argv[3])
         os.write(int(sys.argv[5]), b"+")
         return 0
     read, write = os.pipe()
@@ -237,7 +238,7 @@ def main():
         os._exit(2)
     os.setsid()
     os.set_inheritable(write, True)
-    args = [sys.executable, "-B", __file__, "--isolated", *sys.argv[1:], str(write)]
+    args = [sys.executable, "-B", sys.argv[0], "--isolated", *sys.argv[1:], str(write)]
     os.execve(sys.executable, args, {"PATH": os.environ["PATH"], "DISPATCH_RESTART_ONLY": os.getenv("DISPATCH_RESTART_ONLY", "")})
 
 

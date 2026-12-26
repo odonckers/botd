@@ -21,6 +21,13 @@ test "only a plain text read session with exact host settings can run" {
     let snapshot = r#"{"stream":{"thread":{"profile":"lab","model":{"model":"example"},"permission_mode":"approval_required","origin":"session","archived":false,"tools":["read"],"project":"00000000-0000-4000-8000-000000000001","items":[{"turn":"t","content":{"user_message":{"text":"read"}}}]}}}"#
     assert admission(lab, snapshot, "t")? != ""
     assert admission(lab, snapshot, "other")? == ""
+    let bound = snapshot.replace("\"profile\":", r#""native":{"native":"ses_a","profile":"lab"},"profile":"#)
+    assert admission(lab, bound, "t")? == ""
+    assert scoped_project(lab, bound, "t", "ses_a")? == ""
+    lab.followup = true
+    assert scoped_project(lab, bound, "t", "ses_b")? == ""
+    assert scoped_project(lab, bound, "t", "ses_a")? != ""
+    assert admission(lab, bound, "t")? == ""
     for bad in [snapshot.replace("lab", "unknown"), snapshot.replace("approval_required", "auto"),
             snapshot.replace("example", "other"), snapshot.replace("\"read\"", "\"shell\""),
             snapshot.replace("\"text\":", "\"attachments\":[],\"text\":"),

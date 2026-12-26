@@ -1,7 +1,7 @@
 namespace daemon
 
-// The claimed start stays pending until the process is gone and settlement
-// is durable. Recovery retires matching outbox entries without sending ACP.
+// The claimed start stays pending through settlement. A parked worker has
+// no pending authority and cannot receive a prompt on restart. Recovery retires matching outbox entries without sending ACP.
 fn pending_harness(store: botd_store.Store, log: str) -> Vec<str>
         needs { botd_store.Pg } fails { botd_store.Error, std.json.Bad } {
     let rows: Vec<str> = []
@@ -48,7 +48,8 @@ fn recover_dispatch(mut store: botd_store.Store, mut state: State, config: Optio
             // A crash can fall between committing the start and claiming it.
             let .Some(lab) = config else { continue }
             let .Some(ready) = state.projection.ready(thread)? else { continue }
-            if ready.turn != turn || ready.root != lab.root || admission(lab, snapshot, turn)?.is_empty() { continue }
+            if ready.resume != "" && ready.resume != "ses_$thread" { continue }
+            if ready.turn != turn || ready.root != lab.root || scoped_project(lab, snapshot, turn, ready.resume)?.is_empty() { continue }
         }
         settle(mut store, mut state, thread)?
         for other in pending {
