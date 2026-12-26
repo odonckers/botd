@@ -105,6 +105,7 @@ fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: Sta
         if state.restricted.contains(thread) { error_reply(mut c, id, "forbidden")?; return }
     }
     match method {
+        "read_task" => wire_tasks(mut c, mut s, mut state, id, body, method)?,
         "subscribe" | "subscribe_management" | "unsubscribe" => subscribe(mut c, s, state, id, body, method)?,
         "thread_command" | "project_command" | "bot_command" | "submit_task" => command(fd, mut c, mut s, mut state, id, body)?,
         "inspect_turn" | "item_output" => read_thread(mut c, s, state, id, body, method)?,

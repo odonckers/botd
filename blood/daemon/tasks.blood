@@ -1,0 +1,110 @@
+namespace daemon
+
+// The shell owns the summary. Only committed bot events carry the brief,
+// journal text and terminal result. Read them through the same high water.
+struct TaskHistory {
+    brief: str = ""
+    journal: str = ""
+    outcome: str = ""
+    count: u64 = 0
+}
+
+fn TaskHistory.record(mut history: TaskHistory, row: std.json.Cursor, task: str)
+        fails { std.json.Bad, std.Malformed } {
+    let event = row.field("payload")?
+    let .Some(key) = event.get_field("task")? else { return }
+    if std.Uuid.parse(key.as_str()?)?.text() != task { return }
+    match event.field("type")?.as_str()? {
+        "task_submitted" | "subtask_created" => {
+            history.brief = std.json.encode(event.field("brief")?.as_str()?)
+        },
+        "task_reported" => {
+            let at = row.field("recorded_at")?.as_i64()?
+            let line = std.json.encode(event.field("line")?.as_str()?)
+            if history.count > 0 { history.journal.push(",") }
+            history.journal.push("{\"at\":$at,\"line\":$line}")
+            history.count += 1
+        },
+        "task_cancelled" => { history.outcome = r#","outcome":{"result":"cancelled"}"# },
+        "task_finished" => {
+            let outcome = event.field("outcome")?
+            let result = outcome.field("result")?.as_str()?
+            let key = if result == "done" { "summary" } else { "reason" }
+            let value = std.json.encode(outcome.field(key)?.as_str()?)
+            history.outcome = ",\"outcome\":{\"result\":\"$result\",\"$key\":$value}"
+        },
+        _ => {}
+    }
+}
+
+enum TaskRead {
+    Missing
+    TooLarge
+    Found { body: str }
+}
+
+fn task_detail(s: botd_store.Store, state: State, task: str) -> TaskRead
+        needs { botd_store.Pg } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    let snapshot: Option<str> = try state.projection.snapshot("")
+    let .Some(shell) = snapshot else { fail Invalid {} }
+    let tasks = std.json.Cursor.new(shell).field("tasks")?
+    let summary = ""
+    let bot = ""
+    let subtasks: Vec<str> = []
+    let before: Vec<str> = []
+    loop {
+        let .Some(item) = tasks.next_elem()? else { break }
+        if item.field("id")?.as_str()? == task {
+            summary = std.text.from_utf8_slice(item.raw()?)?
+            bot = item.field("bot")?.as_str()?
+            break
+        }
+    }
+    if summary.is_empty() { return .Missing }
+    let related = std.json.Cursor.new(shell).field("tasks")?
+    loop {
+        let .Some(item) = related.next_elem()? else { break }
+        if item.field("bot")?.as_str()? != bot { continue }
+        if item.str_or("parent", "")? == task { subtasks.push(item.field("id")?.as_str()?) }
+        let phase = item.field("phase")?.as_str()?
+        if phase != "working" && phase != "queued" { continue }
+        let links = item.field("after")?
+        loop {
+            let .Some(link) = links.next_elem()? else { break }
+            if link.field("task")?.as_str()? == task { before.push(item.field("id")?.as_str()?); break }
+        }
+    }
+    subtasks.sort()
+    before.sort()
+    let history = TaskHistory {}
+    let at = 0i64
+    while at < state.high {
+        let rows = s.replay(state.log, at, 512)?
+        if rows.is_empty() || rows.len().to_i64() > state.high - at { fail Invalid {} }
+        for text in rows {
+            let row = std.json.Cursor.new(text)
+            if row.field("stream")?.as_str()? != "bot:$bot" { continue }
+            history.record(row, task)?
+            if history.journal.len() > MAX_FRAME { return .TooLarge }
+        }
+        at += rows.len().to_i64()
+    }
+    if history.brief.is_empty() || history.count != std.json.Cursor.new(summary).field("journal_len")?.as_u64()? { fail Invalid {} }
+    let links = if before.is_empty() { "" } else { ",\"before\":${std.json.encode(before)}" }
+    let body = "{\"kind\":\"task\",\"task\":{\"summary\":$summary,\"brief\":${history.brief},\"journal\":[${history.journal}],\"subtasks\":${std.json.encode(subtasks)}$links${history.outcome}}}"
+    if body.len() > MAX_FRAME - 128 { return .TooLarge }
+    .Found { body }
+}
+
+fn wire_tasks(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor, method: str)
+        needs { std.sys.Clock, botd_store.Pg } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    if method != "read_task" { error_reply(mut c, id, "unknown_method")?; return }
+    let task = std.Uuid.parse(body.field("task")?.as_str()?)?.text()
+    let detail: Option<TaskRead> = try task_detail(s, state, task)
+    let .Some(result) = detail else { error_reply(mut c, id, "unavailable")?; return }
+    match result {
+        .Missing => error_reply(mut c, id, "no_such_task")?,
+        .TooLarge => error_reply(mut c, id, "too_large")?,
+        .Found { body } => reply(mut c, id, body)?,
+    }
+}
