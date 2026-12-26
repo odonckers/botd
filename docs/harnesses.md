@@ -1,169 +1,75 @@
 ---
-title: Harnesses
-description: "Choose a model provider, an ACP agent, Claude Code or pi. Check which harnesses the daemon can run and how each one signs in."
+title: Harnesses and providers
+description: Compare direct model connections, ACP agents and personal command line tools. See how each profile signs in and when it asks for approval.
 ---
 
-> **Check availability.** Run `botd status` to see which profiles the local daemon registered. The configuration accepts `codex`, but `botd serve` skips the [native Codex profile](#codex) in this build.
-
-botd attaches a bot to a **harness**, the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts.
-
-botd runs a model two ways, and we suggest both:
-
-- **Directly, through an API.** The botd harness runs the agent loop itself, [`botd-loop`](https://github.com/odonckers/heme), and calls an inference **provider** you choose with your own API key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. Nothing sits between you and the model but botd, which you can read, configure and log. See [The botd harness](#the-botd-harness).
-- **Through ACP.** The `acp` harness drives any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), an open standard that editors such as Zed and JetBrains IDEs use too. Mistral Vibe, OpenCode, Gemini CLI and Goose speak it, and Claude Code and Codex can through adapters. botd talks to the agent only through the protocol, so any ACP agent is a full peer of botd's own loop. See [ACP agents](#acp-agents).
-
-Claude Code and pi are [fallbacks](#fallbacks) for one person on their own machine. Each uses its own protocol and sign-in.
-
-A **profile** is one setup of one harness, configured as a `[profiles.<profile>]` table in `config.toml`. A bot or a preset names a model as `profile/model`, so the same bot can run on Mistral at home and on another provider at work. When nothing names a model, a thread takes the first registered profile in this order — the botd harness, an ACP agent, pi, then Claude Code. The [glossary](./glossary.md#where-a-bots-thinking-comes-from) has a picture of the three words.
-
-Whichever harness runs the turn, it reaches botd's data and tools the same way: through MCP. botd serves its [agent tool endpoint](./specs/agent-tools.md) to each harness as an MCP server named `botd` (pi, which loads no MCP, gets the same tools through a small extension), so a bot on OpenCode or Vibe hands off tasks, reads its memory and reports to you exactly as a bot on the botd harness does.
-
-## Why botd keeps its own loop
-
-botd could leave every turn to an outside harness and only serve data to it. We keep a loop of our own because three things need botd to own the turn:
-
-- **Apps that run the loop themselves.** A phone app needs a loop it can link and run inside the app, for a quick chat when your daemons are out of reach. botd-loop is a library that can. An outside harness such as OpenCode or pi runs as its own process and cannot go inside an iPhone app.
-- **Approvals on every tool call.** A household can trust a bot only if botd sees each edit, command and fetch before it runs, and asks when the rules say so. On its own loop, botd gates every call the same way. Outside harnesses each gate a little differently, and pi does not ask at all, so botd can run it only with full access.
-- **A complete record.** botd logs every prompt, reply and tool call when it runs the loop. Through another harness it sees only what that harness reports.
-
-So botd-loop stays a plain loop: a conversation, a few tools, a short system prompt, and no extras. Features belong in botd, outside the loop, where every harness gets them. ACP agents are full peers of the loop, not a second tier.
-
-Every harness sits behind the same [harness interface](./architecture.md). The engine and every front end see the same threads, turns, approvals and events, whichever harness a thread runs in.
-
-```mermaid
-flowchart LR
-  engine[botd engine] --> iface{{harness interface}}
-  iface --> botdh[botd: botd-loop, direct to an API]
-  botdh --> provider{{provider, with your key}}
-  provider --> hosted[(Mistral, Fireworks AI, any OpenAI-compatible API)]
-  provider --> local[(a model on your own network: Ollama, vLLM, LM Studio)]
-  iface --> acp[acp: any ACP agent]
-  acp --> agents[Mistral Vibe, Gemini CLI, Goose, OpenCode]
-  iface -. fallback .-> claude[claude: Claude Code]
-  iface -. fallback .-> pi[pi: pi --mode rpc]
-```
+A **harness** runs the conversation and tools. A **profile** names one configuration of a harness. In `desk/default`, `desk` is the profile and `default` selects its default model.
 
 ## The harnesses
 
-`harness` in a profile's table says which harness it runs.
+With [current source](./install.md#build-from-source), `botd status` lists profiles registered on the local daemon. A profile can still need a working account or model.
 
-| `harness` | Runs | Signs in with | First models |
-| --- | --- | --- | --- |
-| `claude` | `claude`, stream-json | Claude Code's own sign-in, or an API key | Claude |
-| `codex` | [App Server tests only](#codex) | Unavailable in the daemon | — |
-| `pi` | `pi --mode rpc` | pi's own sign-in, or an API key | Every model pi supports |
-| `acp` | Any [Agent Client Protocol](https://agentclientprotocol.com) agent | The agent's own sign-in, or an API key | Mistral Vibe |
-| `botd` | Nothing: botd is the harness | A [provider](#providers), with your API key or none for a local server | Mistral, then any OpenAI-compatible server |
+| Choose | When you have | What controls tool use |
+| --- | --- | --- |
+| [botd](#the-botd-harness) | A local model server or a provider key | botd permission settings |
+| [ACP](#acp-agents) | An agent that speaks the Agent Client Protocol | Modes the agent offers and botd recognizes |
+| [pi](#pi) | A personal pi setup | Full access only |
+| [Claude Code](#claude) | A personal Claude Code setup | Supported Claude Code modes |
 
-Profiles named `claude`, `codex`, `pi` and `mistral` need no `harness`: botd knows them. `claude` and `codex` exist without a table. The others exist once their table has at least one key. Any other name needs a `harness`, an `acp` profile needs a `binary` too, and a `botd` profile needs a `provider`.
-
-### The botd skill
-
-botd hands every agent it runs a built-in `botd` skill, built for the session when it opens, that says what botd is, which bot the agent is and what it may change. It is never written into your project or into the files of your agent's own home. Each harness takes it the way it has:
-
-| Harness | How the skill arrives |
-| --- | --- |
-| `claude` | As a plugin folder botd keeps in its own data directory and passes with `--plugin-dir`. |
-| `botd` | In the system prompt, as a `<skill name="…">` block after the tool list. |
-| `acp` | As the first text block of the first prompt of a new session. The protocol has no system prompt, so a resumed session is not given it again. A prompt the agent does not accept does not use it up: it goes ahead of the next one. |
-| `pi` | In the first prompt of a new session, ahead of your message. A resumed session already has it, but a resume that finds pi's session file gone starts a new session, and that one is given it. |
-| `codex` | Unavailable in the daemon. |
-
-A harness with no way to hand a skill over is given none, and botd never falls back to writing a file into your project. An agent without the skill still has `botd help --agent`, which holds the same rules.
+<a id="why-botd-keeps-its-own-loop"></a>
 
 ## The botd harness
 
-With `harness = "botd"`, botd is the harness. It keeps the conversation, sends it to the model, runs the tools the model calls, and loops until the model answers without a tool call or the turn is interrupted.
-
-The loop is modeled on pi's: one small loop, a handful of tools, a short system prompt, and nothing hidden. It is written in Rust inside botd, not run as pi, and it runs as tasks in the server, not as a child process. Only the commands it runs are processes.
-
-### Where the conversation lives
-
-The adapter may not reach botd's store, so it keeps each conversation as a file of its own, in botd's data folder: `$XDG_DATA_HOME/botd/conversations/<profile>/<id>.jsonl`. It is plain JSONL you can read, in the shape pi keeps its sessions, and [Conversation files](https://github.com/odonckers/heme/blob/main/docs/conversation.md), in botd-loop, specifies it. Every line is an entry with an id and the id of its parent, and the newest line is the end of the conversation. A line marks where each botd turn starts. The thread's native reference is the conversation's id.
-
-Every thread operation is real, not emulated:
-
-- **Resume** reads the file. A thread whose file is gone cannot resume, and botd says so. A last line that a crash cut short is cut off the file, so nothing is ever glued onto it, and every line is on disk before the loop acts on it. A tool call that never got a reply, as a crash leaves it, is answered with an "interrupted" reply in the next request, so the server does not refuse it. A recorded id that is not a plain conversation id is a broken thread.
-- **Steer** adds your message before the model's next call. A message that arrives after the loop decided to stop waits for the next turn, and so does one with an attachment.
-- **Rollback** appends a line that points back at the end of a turn, or at the start. Nothing is rewritten, so the file keeps what was cut.
-- **Fork** copies the entries up to a turn into a file of its own for the new thread.
-- **Compact** asks the model for a summary and appends it. The next request starts from the summary.
-
-The botd harness takes no attachments yet: a message with one fails its turn and says so.
-
-### Tools
-
-botd's own tools, one set for every model, one kind each. `tools` in a profile, bot file or `[ask]` decides which the model is offered at all. A tool it is not offered, it cannot call.
-
-| Kind | Tools |
-| --- | --- |
-| `read` | `read`, `grep`, `find`, `ls` |
-| `edit` | `edit`, `write` |
-| `shell` | `bash` |
-| `web` | `fetch`, and `search` where a search script is configured |
-
-The agent tool endpoint's tools (`botd` commands, `message_bot`, memory and the rest) reach the model whatever the kinds. The loop is a small MCP client over HTTP for the endpoint: it lists the tools when the thread's first turn starts and offers them as `botd__<name>`. They run without asking, as they do for Claude Code. The endpoint is on this machine, so it is reached without any proxy, and its token never passes through one. If the endpoint does not answer, the turn fails and says so. Skills are not built yet, so the loop offers none.
-
-Every command runs in the thread's folder, in a process group of its own, recorded in the process ledger like any harness process. An interrupt, or closing the session, kills the group, and anything a command left running ends with the command. Its environment is the profile's, and never holds the API key: a command never sees the key. Standard error joins standard output, and the model gets the last 2000 lines or 50 KiB. `read`, `grep` and `find` give the first 2000 lines or 50 KiB, and say how to ask for more.
-
-botd runs no sandbox of its own at first, and a path may name any file you can, so `bash` needs approval in every mode but `full_access`, and the docs say so plainly. A thread you give `web` can send a URL out, and the page it fetches can say what to fetch next, so three limits hold in every mode:
-
-- **Credentials stay closed.** `read`, `grep`, `find`, `ls`, `edit` and `write` refuse the files in the `env_files` of every configured profile and the `key_file` of every provider, and `/proc/self` and the daemon's own `/proc/<pid>`, by any name: a relative path, a symlink, a hard link. Leaving the thread's folder is allowed, and `bash` is not covered, so it asks in the modes that ask.
-- **Secrets are stripped.** Every key and token botd holds is replaced with `[redacted]` in what a tool brings back, before it goes to the model or the conversation file: the key of every provider, the values of `env`, `env_files` and `inherit_env` of every configured profile, and the thread's tool token. A secret shorter than six characters is left alone, as in the activity log.
-- **`fetch` stays off this machine's network.** It refuses loopback, private (`10/8`, `172.16/12`, `192.168/16`), shared (`100.64/10`), link-local (`169.254/16`, `fe80::/10`), unique-local (`fc00::/7`), unspecified and multicast addresses, and IPv4-mapped forms of them, whether the URL writes the address, a name resolves to it, or a redirect points at it. The host of `base_url` and the hosts in `fetch_allow` are the exceptions. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names, so botd can check only an address written in the URL or a redirect. A body is read a chunk at a time and cut at 2 MiB.
-
-In `approval_required`, `fetch` asks before it runs and shows the URL. In the other modes it asks nothing.
-
-`search` needs a search backend, and botd does not pick one for you. `[profiles.<profile>] search` names a script that takes a query and prints results, in the same form as the [routine scripts](https://github.com/odonckers/botd/blob/main/ROADMAP.md#routines-webhooks-and-scripts). The script must be an executable file. botd runs it in the thread's folder with the profile's environment, gives it the query as its one argument, and waits 60 seconds at most. With no script, `web` gives only `fetch`, and the model is offered no `search`.
-
-### Approvals
-
-The permission modes work as they do for every harness. botd asks you through the same decision queue.
-
-| Mode | Asks before |
-| --- | --- |
-| `approval_required` | every edit, every command and every `fetch` |
-| `auto_accept_edits` | every command |
-| `full_access` | nothing |
-
-The ask is a request with two options, allow once and deny. It names the file an edit or write would really touch, with symlinks resolved, and shows the lines an edit removes and adds or the start of what a write puts in the file, cut short. For a command it shows the command, and for `fetch` the URL. A denied call is not run, and the model is told the user denied it. An interrupt withdraws a request that is open. There is no "always" option yet.
-
-`auto` is not offered: it means the harness's own judgement of what to ask, and the botd harness has none. botd does not invent one.
-
-### What a `botd` profile declares
-
-`approval_required`, `auto_accept_edits` and `full_access`; resume, rollback, fork and compact; interrupt; a model change that applies at once; command approval; MCP tools; and steering with text. It declares no plan mode, no subagents and no structured questions, because the loop has none. A change of permission mode applies from the next turn.
-
-### The system prompt
-
-The system prompt is short, as pi's is: what the agent is, the tools it has with a line each, a few rules, the project's `AGENTS.md` (or else `CLAUDE.md`) when the user trusts the project, today's date and the working folder. A bot's soul, instructions and memory reach the model in the message, as they do for every harness, so the prompt holds none of them.
+botd sends the conversation to the selected provider and runs tool calls itself. This gives botd direct control over approvals. With an outside agent, botd can show only the actions the agent reports.
 
 ### Providers
 
-A provider is an inference service and your API key for it, as a `[providers.<provider>]` table. A `botd` profile names one in its `provider` key, and several profiles may name the same one. Its `api` names the wire format, and `base_url` says where to send it. `mistral` and `openai` need neither. [Configuration](./configuration.md#providersprovider) lists every key.
+| Service | Provider settings |
+| --- | --- |
+| Local OpenAI-compatible server | `api = "openai"` and the server’s API base URL. Omit the key for a server that needs none. |
+| Mistral or OpenAI | Name the provider `mistral` or `openai` for the built-in address and format. Supply `key_file` and `model`. |
+| Another chat completions service | Set `api = "openai"` and the service’s HTTPS base URL. Use its exact model ID. |
 
-| `api` | For | First |
-| --- | --- | --- |
-| `mistral` | Mistral's chat completions API | Yes |
-| `openai` | Any OpenAI-compatible chat completions server: Ollama, LM Studio, vLLM, llama.cpp, OpenRouter | Yes |
-| `gemini` | Google's Gemini API | Later |
-| `anthropic` | Anthropic's Messages API | Later |
-
-A local server needs no key:
+For Mistral, use these tables in place of the local provider and profile in [setup](./setup.md#connect-a-model). Use a private file owned by the daemon user with permissions set to `600`. Store only the key in it. Check the destination before sending work. A hosted provider receives prompts and tool results.
 
 ```toml
-[providers.local]
-api = "openai"
-base_url = "http://127.0.0.1:11434/v1"   # Ollama
+[providers.mistral]
+key_file = "~/.config/botd/keys/mistral"
+model = "mistral-small-latest"
 
-[profiles.local]
+[profiles.desk]
 harness = "botd"
-provider = "local"
+provider = "mistral"
 ```
+
+See [provider settings](./configuration.md#providersprovider) for field names and defaults.
+
+<a id="what-a-botd-profile-declares"></a>
+
+### Tools
+
+The profile can offer file reads, edits, shell commands and web access. A shell command can reach files outside the project with the daemon user’s permissions.
+
+### Approvals
+
+| Mode | Actions that ask first |
+| --- | --- |
+| `approval_required` | Edits, shell commands and web fetches |
+| `auto_accept_edits` | Shell commands |
+| `full_access` | None of these actions |
+
+Bot actions such as handing work to another bot have [separate access rules](./configuration.md#access).
+
+<a id="where-the-conversation-lives"></a>
+<a id="the-system-prompt"></a>
+
+### The botd skill
+
+botd supplies instructions about the bot’s role and permitted actions when a session starts. The instructions stay out of your project files. The [configuration reference](./configuration.md) covers local data and project settings.
 
 ## ACP agents
 
-The `acp` harness speaks the [Agent Client Protocol](https://agentclientprotocol.com), an open standard for talking to coding agents, and is the second of botd's two main paths. botd reaches the agent only through the protocol, asks you before it acts, and records every step, as with the botd harness. Mistral Vibe is the first agent botd configures for you, below. Gemini CLI, Goose, OpenCode and other agents speak ACP too, and a profile for one is a few lines:
+An [Agent Client Protocol](https://agentclientprotocol.com) profile names the executable and arguments that start the agent. Here is a profile for Goose installed and signed in as the daemon user.
 
 ```toml
 [profiles.goose]
@@ -172,226 +78,58 @@ binary = "goose"
 args = ["acp"]
 ```
 
-botd learns what the agent can do when the server starts. It runs the agent once, reads its `initialize` reply, opens one session in an empty folder with no MCP server, and offers nothing the two do not show. So an agent that is not installed or not signed in then offers no permission modes until the server restarts.
+Adding this profile leaves `desk/default` selected. To use Goose for new threads, change `default_model` in the existing `[threads]` table to `"goose/default"`. Restart botd and look for `goose` in `botd status`. If it’s missing, check the executable and sign-in under the daemon account.
 
-An agent with no session modes gets `approval_required`, because ACP agents ask before they act and botd passes every request to you. An agent with modes botd cannot name gets no permission mode, because botd cannot tell what they allow. One that cannot load or resume a session cannot resume a thread in a new process, and botd says so on the thread. An agent whose tools botd cannot limit runs only where `tools` lists every kind. botd advertises no client capability, so the agent reads files and runs commands itself. botd's own tools reach the agent as an HTTP MCP server named `botd`, sent inside `session/new`, so the token is on no command line. A thread that needs them, such as a task's worker, does not start on an agent without HTTP MCP.
+To try Goose for just one session, keep your default and run this from a scratch folder after restarting botd.
 
-For agents botd knows, such as Mistral Vibe, a small table in the adapter maps botd's permission modes, tool kinds and telemetry setting to the agent's own. An agent botd does not know gets only what plain ACP gives.
-
-## Mistral
-
-Mistral comes both of botd's main ways: its own agent, Vibe, through ACP, and its API with the botd harness, under [Providers](#providers). Configure either, or both.
-
-### Mistral Vibe, through ACP
-
-[Mistral Vibe](https://docs.mistral.ai/vibe/) is Mistral's coding agent. It ships `vibe-acp`, an ACP server that editors such as Zed, JetBrains IDEs and Xcode already use. botd drives it the same way.
-
-```toml
-[profiles.mistral]
-# harness = "acp" and binary = "vibe-acp" are the defaults for this name.
-home = "~/.vibe"   # passed as VIBE_HOME
+```sh
+session=$(botd new --project . --model goose/default "Reply with just the word ready.")
+botd sessions --inspect "$session"
+botui attach --session "$session"
 ```
 
-Sign in once with `vibe --setup` in a terminal, or put `MISTRAL_API_KEY` in a key file named in `env_files`. botd never offers a sign-in of its own and never reads Vibe's stored key.
+Check for `goose` under `recorded.profile` and read the reply in [botui](./clients.md#botui). With `default`, Goose chooses the model. `recorded.model` shows what you requested. Check Goose’s logs for that turn to confirm which model answered.
 
-What botd maps, and how:
+Task workers need an agent that accepts an HTTP MCP server.
 
-| botd | Mistral Vibe |
-| --- | --- |
-| `approval_required` | the `ask` mode |
-| `auto_accept_edits` | the `accept-edits` mode |
-| `auto` | the `smart-approve` mode, which Vibe may hide; botd offers it only when the session lists it |
-| `full_access` | the `auto-approve` mode |
-| Model | the session's `model` config option, set before each turn |
-| A `thinking` model option | the session's `thought_level` config option, where the model has levels |
-| Interrupt | `session/cancel` |
-| Resume a thread | `session/resume` where Vibe offers it, else `session/load`, with the recorded session id |
-| Fork | not yet: `session/fork` copies the whole session, and a botd fork may cut at a turn |
-| `tools` | `enabled_tools`, set with `VIBE_ENABLED_TOOLS` for the process, which beats Vibe's user and project config files (agent files are checked below): `web` is `web_fetch` and `web_search`, `read` is `read_file` and `grep`, `edit` is `edit` and `write_file`, `shell` is `bash` |
-| No telemetry | `VIBE_ENABLE_TELEMETRY=false`, always |
+<a id="mistral"></a>
 
-botd checks three things Vibe could otherwise get past it:
+## Mistral Vibe, through ACP
 
-- **Tool limits.** A Vibe agent file can set its own tools, and Vibe lets it win. So when `tools` leaves out a kind, botd refuses the thread if any file in `$VIBE_HOME/agents/` or the project's `.vibe/agents/` sets `enabled_tools` or `disabled_tools`, and names the file.
-- **Project trust.** Vibe keeps its own list of trusted folders. When botd does not trust a project and Vibe does, botd refuses to open the session and says which entry to change.
-- **Sign-in at start.** botd learns Vibe's modes when the server starts, waiting 10 seconds at most. A Vibe that is signed out or silent then is logged as degraded and offers no permission mode until botd restarts.
-
-Vibe's approval options reach you unchanged, as with every harness. A Mistral plan you signed in to through Vibe serves only you, like a Claude or ChatGPT plan. A shared bot is run on an API key.
-
-For the Mistral API itself, with no CLI, use the botd harness: see [Providers](#providers).
+The `mistral` profile defaults to `vibe-acp`. It uses Vibe’s own sign-in. For a direct model connection without Vibe, use the [Mistral provider](#providers).
 
 ## Fallbacks
 
-Claude Code and pi bring their own loop, their own tools and their own sign-in. botd drives each one unmodified, through the protocol it ships, and maps it to the same threads, approvals and events.
+<a id="accounts-and-terms"></a>
+<a id="one-person-per-plan"></a>
+<a id="plan-limits-assume-ordinary-use"></a>
+<a id="use-an-api-key-for-heavy-or-shared-bots"></a>
 
-Neither Claude Code nor Codex speaks ACP itself today. Adapters do exist: [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp), built on the Claude Agent SDK, and [codex-acp](https://github.com/agentclientprotocol/codex-acp), built on the Codex App Server. Both began at Zed and now live in the Agent Client Protocol project. The `acp` harness runs either one as a full ACP agent, like any other:
-
-```toml
-[profiles.claude-acp]
-harness = "acp"
-binary = "claude-agent-acp"
-env_files = { ANTHROPIC_API_KEY = "~/.config/botd/keys/anthropic" }
-```
-
-botd's own checks have not covered these adapters yet. Give an adapter an API key. For a Claude plan login, use the `claude` harness below, which runs the unmodified `claude` command you signed in to.
-
-We suggest the fallbacks for one person on their own machine. A plan login serves only the person who signed in, and the vendor's own program decides what the agent sends and where. A daemon that runs all the time, or that others use, runs on the botd harness or an ACP agent, with an API key you hold. [Accounts and terms](#accounts-and-terms) has the rules.
-
-## Claude
-
-The `claude` harness is [Claude Code](https://code.claude.com), signed in with your Claude plan or an API key. A profile named `claude` exists with no configuration.
-
-botd runs Claude Code the way you would run it from a script: the unmodified `claude` command, signed in by you. Anthropic's terms allow that for your own use. This section says what that means for how you set botd up.
-
-The rules come from Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) and [Consumer Terms](https://www.anthropic.com/legal/consumer-terms). If this section and those disagree, those win. Tell us in an issue, and we fix it.
-
-### What botd does with your sign-in
-
-You sign in with `claude` itself, in a terminal, before botd starts a session. botd then starts `claude -p` with your own config directory, so the CLI uses your sign-in as it would anywhere else.
-
-botd never:
-
-- offers a sign-in screen of its own;
-- asks for, reads, copies, stores, logs or forwards your session or OAuth token;
-- replaces Claude Code's system prompt or changes how it identifies itself;
-- passes `--bare`, which skips the plan sign-in.
-
-For the same reason, botd refuses a config that passes `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` in `env`, `env_files` or `inherit_env`. A plan signs in through `claude`, and an API key goes in `env_files`.
-
-### One person per plan
-
-A plan login serves only the person who signed in. Your own devices can attach to your botd: your laptop, your phone, Raycast, a second terminal. Other people cannot use botd on your plan, even on your machine.
-
-When someone else wants to use your server, they attach to a profile set up with their own API key, or they run their own botd. A server shared by a team runs on an API key or a cloud account the team holds, never on one person's plan.
-
-### Plan limits assume ordinary use
-
-Anthropic's plan limits "assume ordinary, individual usage of Claude Code and the Agent SDK". botd can run many sessions and bots at once, which can go past that without you noticing. Keep the number of sessions you run at once modest, and run heavy or always-on work on an API key.
-
-When Anthropic refuses a turn for billing, puts the account on hold, or a limit is reached, the turn fails with that reason first, in plain words. Claude Code reports when a usage limit resets only with `CLAUDE_CODE_RETRY_WATCHDOG` set; set it in the profile's `env` to see the time.
-
-### Use an API key for heavy or shared bots
-
-A second Claude profile with an API key keeps that work off your plan. Create a key in the [Claude Console](https://platform.claude.com), save it in a file only you can read, and name the file in `env_files`:
-
-```toml
-[profiles.claude-api]
-harness = "claude"
-display_name = "Claude (API key)"
-home = "~/.config/claude-api"
-env_files = { ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic" }
-```
-
-`home` gives the profile its own Claude Code config directory, so it does not pick up your plan sign-in. Choose the profile in the model picker. [Configuration](./configuration.md#profilesprofile) lists every key.
-
-### Two sign-ins, picked by folder
-
-If you have two Claude logins of your own, such as work and personal, give each its own profile and let the folder a project sits in choose which one it uses.
-
-Make one profile for each login. Each needs its own `home`, the config directory botd passes to Claude Code as `CLAUDE_CONFIG_DIR`:
-
-```toml
-[profiles.claude-work]
-harness = "claude"
-display_name = "Claude (work)"
-home = "~/.config/claude-work"
-
-[profiles.claude-personal]
-harness = "claude"
-display_name = "Claude (personal)"
-home = "~/.config/claude-personal"
-```
-
-Sign in to each one yourself, with `claude` and the same directory, before botd starts a session on it:
-
-```sh
-CLAUDE_CONFIG_DIR=~/.config/claude-work claude
-CLAUDE_CONFIG_DIR=~/.config/claude-personal claude
-```
-
-Then set the default model by folder. The model is `profile/model`, so naming the profile picks the sign-in:
-
-```toml
-[threads]
-default_model = "claude-personal/opus"
-
-[[folders]]
-path = "~/work"
-
-[folders.threads]
-default_model = "claude-work/opus"
-```
-
-A new session in a project under `~/work` now takes `claude-work/opus`, and so the work login. A session anywhere else takes the personal one. This holds for a session you start with `botd new` or from the TUI, for a `botd ask` that runs in a project (`--here`, or `[ask] run_in = "here"`) when `[ask]` and its preset name no model, and for a worker a bot starts on a task in the project when the bot's file names no model or model options. The server asks for the project's settings when the thread starts, so an edit to `config.toml` or to a project's `.botd.toml` applies to the next thread.
-
-A thread already running keeps its profile, and you can pick another model in the model picker. A project can choose a model in its own `.botd.toml`, which wins over the folder. A bot whose file names a model keeps it everywhere, and a bot's own standing thread takes `[threads] default_model`, as it has no project. See [Settings by folder](./configuration.md#settings-by-folder-folders) for the rules.
-
-Both logins are yours, so this stays within [one person per plan](#one-person-per-plan).
-
-### Projects you have not trusted
-
-Without `--bare`, `claude -p` runs a project's hooks and starts the MCP servers in its `.mcp.json`, with no trust prompt. botd runs Claude Code in a project you have not trusted without that project's own Claude Code settings, and every project starts untrusted. Read the project's settings, then run `botd project trust` in its folder. [`botd project`](./commands.md#botd-project) lists what is skipped until you do.
-
-### The botd tools
-
-A bot's standing thread and its worker threads get an MCP server named `botd`, which holds the tools they call to start workers, message threads and report tasks. botd passes it with `--mcp-config`, and the config names an environment variable, `BOTD_TOOL_TOKEN`, in its `Authorization` header, so the thread's token is in the Claude Code process's environment and never on its command line. Its tools run without asking, because they act only as the thread. [Agent tool endpoint](./specs/agent-tools.md) lists them. A plain session gets no `botd` server.
-
-### Claude Code versions
-
-botd supports the Claude Code versions it was checked against and refuses newer minor versions until they are checked. Claude Code plans to make `--bare` the default for `-p`, and bare mode does not use your plan. botd raises its version limit only after it confirms that `-p` still uses your sign-in.
-
-## Codex
-
-The native `codex` profile is still unavailable in `botd serve`. The offline tests use a pinned Codex App Server with a disposable home and a local scripted provider. They do not require an account.
-
-In those tests, threads share one App Server per profile. Closing an active session while another session is open interrupts only the closing thread. The adapter waits for Codex to confirm that the turn ended. If it cannot confirm the stop, it shuts down the server and reports each unfinished turn as failed so the caller can retry. Closing the last session stops the server.
+Keep personal plan logins for your own use. For shared work, choose an account and credentials that permit it.
 
 ## pi
 
-[pi](https://github.com/badlogic/pi-mono) is a small, open coding harness with many providers and models. botd drives it through its RPC mode, as it drives Claude Code, for anyone who already uses pi or wants a model only pi reaches.
+The [pi](https://github.com/badlogic/pi-mono) profile runs pi with its own credentials. It can run commands without asking. Choose another harness if you need approval prompts.
 
-```toml
-[profiles.pi]
-# harness = "pi" and binary = "pi" are the defaults for this name.
-home = "~/.pi/agent"   # passed as PI_CODING_AGENT_DIR
-```
+## Claude
 
-| botd | pi |
-| --- | --- |
-| Turn | `prompt`, ended by `agent_settled` |
-| Steer | `steer` |
-| Interrupt | `abort` |
-| Model | `set_model`, from `get_available_models` |
-| A `thinking` model option | `set_thinking_level` |
-| Compact | `compact` |
-| Resume | pi's session files, kept in `$XDG_DATA_HOME/botd/pi-sessions/<profile>/` with `--session-dir`. botd stores pi's session id and opens the file with `switch_session`. If the file is gone, the thread starts a new pi session. |
-| Fork and rollback | Not offered. pi's `fork` switches the process's own session, and its entries do not map to botd's turns reliably. |
-| Attachments | Not sent yet. |
-| `tools` | `--tools`: `read` is `read`, `grep`, `find` and `ls`, `edit` is `edit` and `write`, `shell` is `bash`. pi has no web tool, so a thread allowed only `web` gets no built-in tool. |
-| The botd tools | A small extension file in a private temporary folder registers them as `mcp__botd__<tool>` and calls botd's endpoint over HTTP itself. The folder also holds the token in a file the extension reads once and deletes, so the token is never in pi's environment or in the extension, and botd removes the folder when the thread closes. |
-| No network of its own | `PI_OFFLINE=1`, always |
+<a id="what-botd-does-with-your-sign-in"></a>
+<a id="claude-code-versions"></a>
+<a id="projects-you-have-not-trusted"></a>
+<a id="the-botd-tools"></a>
 
-A thread that limits tools or has the botd tools loads no extension of the user's, because an extension could widen the tool set while it runs. A thread with the botd tools loads only botd's extension. pi's MCP support is not loaded, so no server in `~/.pi/agent/mcp.json` or a trusted project's `.pi/mcp.json` starts, and a server named `botd` there changes nothing. A thread with no botd tools starts pi with `--no-mcp`.
+The `claude` profile uses [Claude Code](https://code.claude.com). Sign in through its CLI as the daemon user. If the profile fails to start, check the version reported at startup. Review project hooks and servers before [trusting a project](./commands.md#botd-project).
 
-Two things follow for a user of pi. Adding the endpoint turns the user's own pi extensions off for that thread. And an extension of the user's that replaces pi's MCP support is not told about `--no-mcp`, so where it loads, such as in a thread that does not limit tools and has no endpoint, it still starts the servers it knows.
+### Two sign-ins, picked by folder
 
-The token for the botd tools is on no command line and not in pi's environment. pi's `bash` tool can read its own environment, so botd replaces the token and every value the profile sets in `env` wherever it records text, arguments, results or pi's error output.
+Give each [profile](./configuration.md#profilesprofile) a separate `home`. Sign in with `CLAUDE_CONFIG_DIR` set to that directory. Use [folder settings](./configuration.md#settings-by-folder-folders) to select the matching profile for new sessions.
 
-botd starts pi with `--no-approve` when it has not trusted the project, so project prompts, skills and extensions stay unloaded. For a trusted project it leaves the decision to pi and never passes `--approve`. Context files such as `AGENTS.md` and `CLAUDE.md` still load. A pi extension that asks the user a question gets a cancelled answer, because botd has no surface for it yet.
+## Codex
 
-botd treats pi as signed in when `get_available_models` lists at least one model. The probe runs `pi --version`, then a throwaway RPC process with no session, extensions, MCP or tools. Steering carries text only. The profile's `PI_CODING_AGENT` is removed from pi's environment.
-
-pi can sign in to some vendors' consumer plans. A plan's terms decide whether a third-party agent may use it, and Anthropic's do not allow it for a Claude plan, so give a pi profile API keys, or sign-ins whose terms allow it. botd cannot see which pi uses.
-
-pi asks before nothing: its tools run with the permissions of its process. So a pi profile offers only `full_access`, and botd says so. For approvals, use the botd harness, which works the same way with botd asking first.
-
-## Accounts and terms
-
-- **Plan logins stay in their harness.** A Claude, ChatGPT or Mistral plan is signed in to through the vendor's own CLI, by the one person who runs the server. botd drives that harness unmodified and never touches the plan's tokens. The botd harness never uses a plan login.
-- **API keys are yours to use directly.** The botd harness sends a provider's key only to that provider's `base_url`, read from its `key_file`. It never appears on a command line or in `botd log`.
-- **Shared bots run on keys.** A daemon with more than one member runs its bots on API keys or cloud accounts its owners hold, through any harness.
-- **Nothing else leaves the machine.** The botd harness sends requests only to the configured `base_url`, to the pages a thread you gave `web` fetches, and, for `search`, through your search script. The key goes only to `base_url`, and botd's own tool endpoint, which is on this machine, is reached without any proxy so its token never passes through one. It reports nothing to anyone.
+The daemon skips native `codex` profiles even when configuration validation succeeds.
 
 ## Usage
 
-Every API turn records its input and output tokens, as the model's reply reports them, summed over the turn's model calls. Cached input tokens are counted where the server reports them. botd does not guess prices.
+For direct API calls, token counts depend on what the provider reports. Check the provider account for charges.
+
+[Connect a model and check the first reply](./setup.md#connect-a-model).
