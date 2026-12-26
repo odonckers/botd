@@ -39,11 +39,14 @@ For a manual check, set HOME and all XDG roots to private test directories. Set 
 
 Only verified local operators can connect. The daemon rechecks authority before requests and protected writes. It holds the data lock and the separate 0600 `owner.lock` in the private state directory `botd/processes` from before restore through shutdown. The daemon is the only writer. Restart after a store disconnect or unexpected log advance and retry with the same command ID.
 
-Wire v1 returns committed receipts, including rejections and empty ranges. `item_output` reads the committed command or tool result by thread and item. `inspect_turn` returns `turn_observation` with status `unavailable` until live evidence exists. Queuing does not start a harness. No remote listener or provider is configured.
+Wire v1 returns committed receipts, including rejections and empty ranges. `item_output` reads the committed command or tool result by thread and item. `inspect_turn` returns `turn_observation` with status `unavailable` until live evidence exists. Without host configuration messages stay queued.
 
-For the supervisor follow-up, `state.ledger` holds `Ledger { dir: str, held: std.sys.CStat }`. The daemon owns the descriptor. Register the verified group and durable start identity before releasing a worker. Revoke only after verifying group exit. Proposed methods in namespace `daemon`:
+## Synthetic dispatch
 
-```blood
-fn Ledger.register(ledger: Ledger, thread: str, turn: str, pid: u32, pgid: u32) fails { Invalid }
-fn Ledger.revoke(ledger: Ledger, thread: str, turn: str) fails { Invalid }
-```
+Run `python3 -B test_dispatch.py` with Blood 0.0.22, PostgreSQL 17 tools, Clang and libcurl 7.83+ headers. On macOS set `PATH="$(brew --prefix postgresql@17)/bin:$PATH"` and export `LIBRARY_PATH="$(pg_config --libdir)"`. The check builds the pinned gate, Heme 88c3327 and daemon. It uses disposable SQL, local Wire and synthetic Chat. Linux is verified. Native Darwin verification is pending.
+
+- Set `BOTD_HEME_ROOT` to a private absolute directory. Set `BOTD_HEME_GATE` and `BOTD_HEME_BIN` to trusted absolute executables outside it.
+- Set `BOTD_HEME_PROFILE` and `BOTD_HEME_MODEL` to match the session. Set `BOTD_HEME_PORT` for unauthenticated HTTP on 127.0.0.1. Partial configuration fails startup.
+- Trust the project. Use a fresh session with `approval_required`, exactly `["read"]` tools and a text prompt. This path supports one active process, one prompt per binding and up to one read. No resume, provider discovery, credentials or remote listener.
+
+The daemon claims the start and syncs the gate leader, group and kernel start identity before release. Registration covers only this supervised path. Before binding Wire, restart checks the pending claim, configured program, owner, group and Linux or Darwin start identity before stopping a surviving group. Incomplete records or unverifiable exits block restart. Use a reaping init. Recovery settles claimed work without resending prompts or answers.
