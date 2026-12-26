@@ -12,7 +12,7 @@ fn repo() -> PathBuf {
 fn table(page: &str, heading: &str) -> Vec<Vec<String>> {
     let section = page
         .split_once(&format!("\n{heading}\n"))
-        .unwrap_or_else(|| panic!("the glossary has no `{heading}` section"))
+        .unwrap_or_else(|| panic!("the page has no `{heading}` section"))
         .1;
     section
         .lines()
@@ -110,22 +110,23 @@ fn a_retired_word_is_found_where_a_page_uses_it() {
     assert!(holds("The API driver runs", "api driver"));
 }
 
-/// Both entry points publish the agreed repository split. Compare the
-/// Markdown itself so a link or a reordered row cannot drift unnoticed.
+/// The manual links each component by name and omits release details.
+/// Keep its order, destinations and purposes in sync with the README.
 #[test]
 fn component_map_matches_the_readme() {
-    fn component_map(page: &str) -> &str {
-        let header = "| Layer | Component | Repository | Responsibility | Builds on | Status |";
-        let start = page.find(header).expect("missing repository table");
-        let section = &page[start..];
-        let table = section
-            .split_once("\n\n")
-            .map_or(section, |(table, _)| table);
-        assert!(table.lines().count() > 2, "empty repository table");
-        table
-    }
-
     let readme = std::fs::read_to_string(repo().join("README.md")).unwrap();
     let page = std::fs::read_to_string(repo().join("docs/architecture.md")).unwrap();
-    assert_eq!(component_map(&readme), component_map(&page));
+    let components = table(&readme, "## Repositories");
+    let manual = table(&page, "## Repositories");
+    assert!(!components.is_empty(), "empty repository table");
+    assert_eq!(manual.len(), components.len());
+
+    for (source, row) in components.iter().zip(&manual) {
+        let name = &source[1];
+        let (_, url) = source[2].split_once("](").expect("repository link");
+        // Legacy fragment targets precede the link in some rows.
+        let (_, link) = row[0].split_once('[').expect("component link");
+        assert_eq!(link, format!("{name}]({url}"));
+        assert_eq!(row[1], source[3], "purpose of {name}");
+    }
 }

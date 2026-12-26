@@ -1,0 +1,80 @@
+namespace supervisor
+
+const THREAD: str = "00000000-0000-4000-8000-000000000001"
+const TURN: str = "00000000-0000-4000-8000-000000000002"
+
+fn fixture(root: str) -> Profile {
+  Profile { gate: "/trusted/gate", name: "local", root: root.clone(), command: "/usr/bin/false", args: [], env: [], mode: "" }
+}
+
+test "only a matching trusted approval-required start is eligible" {
+  let p = fixture("/lab")
+  let r = engine.Ready { trusted: true, profile: "local", root: "/lab", resume: "", turn: TURN, text: "test" }
+  let start = "{\"type\":\"turn_starting\",\"turn\":\"$TURN\",\"profile\":\"local\",\"permission_mode\":\"approval_required\",\"model\":{\"model\":\"default\"}}"
+  assert eligible(THREAD, r, start, p)
+  assert !eligible(THREAD, r, start.replace("approval_required", "auto"), p)
+  assert !eligible(THREAD, r, start.replace(TURN, THREAD), p)
+  assert !eligible(THREAD, r, start, fixture("/elsewhere"))
+  r.trusted = false
+  assert !eligible(THREAD, r, start, p)
+}
+
+test "invalid profiles cannot override worker identity or relax approval" {
+  let p = fixture("/lab")
+  let r = engine.Ready { trusted: true, profile: "local", root: "/lab", resume: "", turn: TURN, text: "test" }
+  let start = "{\"type\":\"turn_starting\",\"turn\":\"$TURN\",\"profile\":\"local\",\"permission_mode\":\"approval_required\",\"model\":{\"model\":\"default\"}}"
+  assert !eligible(THREAD, r, "{}", p)
+  assert !eligible(THREAD, r, start.replace("local", "other"), p)
+  assert !eligible("invalid", r, start, p)
+  p.mode = "auto"
+  assert !eligible(THREAD, r, start, p)
+  p.mode = ""
+  p.env = ["BOTD_AGENT=0"]
+  assert !eligible(THREAD, r, start, p)
+  p.env = ["NAME=first", "NAME=second"]
+  assert !eligible(THREAD, r, start, p)
+  p.env = ["INVALID KEY=value"]
+  assert !eligible(THREAD, r, start, p)
+  p.env = []
+  p.gate = ""
+  assert !eligible(THREAD, r, start, p)
+  p.gate = p.command.clone()
+  assert !eligible(THREAD, r, start, p)
+  p.gate = "/trusted/gate"
+  p.command = "peer"
+  assert !eligible(THREAD, r, start, p)
+}
+
+fn envelope(n: u64, row: str) -> str {
+  let seq = n + 2
+  "{\"sequence\":$seq,\"version\":$n,\"schema_version\":4,\"stream\":\"thread:$THREAD\",\"payload\":$row}"
+}
+
+fn initial(root: str, prompt: str) -> engine.Engine fails { engine.Invalid, std.json.Bad, std.Malformed } {
+  let path = std.json.encode(root)
+  let text = std.json.encode(prompt)
+  engine.restore([
+    "{\"sequence\":1,\"version\":1,\"schema_version\":4,\"stream\":\"project:00000000-0000-4000-8000-000000000008\",\"payload\":{\"type\":\"project_created\",\"title\":\"Test\",\"root\":$path}}",
+    r#"{"sequence":2,"version":2,"schema_version":4,"stream":"project:00000000-0000-4000-8000-000000000008","payload":{"type":"project_trusted"}}"#,
+    envelope(1, r#"{"type":"thread_created","project":"00000000-0000-4000-8000-000000000008","title":"Lab","profile":"local","model":{"model":"default"},"permission_mode":"approval_required"}"#),
+    envelope(2, "{\"type\":\"turn_queued\",\"turn\":\"$TURN\",\"item\":\"00000000-0000-4000-8000-000000000003\",\"message\":{\"text\":$text}}")
+  ])?
+}
+
+test "a restart settles a claimed start without another dispatch" {
+  let state = initial("/lab", "test")?
+  let plan = state.start(THREAD)?
+  assert plan.effects()?.len() == 1 && plan.effects()?[0].kind == "harness.start_turn"
+  state.apply([envelope(3, plan.rows[0])])?
+  assert state.ready(THREAD)?.is_some()
+  let recovery = state.recover(THREAD)?
+  assert recovery.effects()?.is_empty()
+  let n = 3u64
+  for row in recovery.rows {
+    n += 1
+    state.apply([envelope(n, row)])?
+  }
+  assert state.snapshot(THREAD)?.contains("interrupted")
+  assert state.ready(THREAD)?.is_none() && state.start(THREAD)?.rows.is_empty()
+  assert state.runnable().is_empty()
+}

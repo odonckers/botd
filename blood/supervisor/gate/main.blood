@@ -1,0 +1,37 @@
+namespace gate
+
+/// Wait on the private stdin pipe. EOF without a full release never launches.
+pub fn main() -> u8 needs { std.sys.Stdio, std.os.Libc } {
+  provide { std.sys.ProcSys } {
+    try {
+      let buf = std.bytes.Bytes.new()
+      while buf.len() <= 1048576 {
+        if std.sys.Stdio.read_in(mut buf)? == 0 { return 1 }
+        if buf.view_of()[buf.len() - 1] != 10 { continue }
+        let line = buf.to_str()?
+        let row = std.json.Cursor.new(line)
+        if row.field("method")?.as_str()? != "supervisor/release" { return 1 }
+        let params = row.field("params")?
+        let argv = params.field("argv")?.decode<Vec<str>>()?
+        if argv.is_empty() || !argv[0].starts_with("/") { return 1 }
+        let vars = params.field("env")?.decode<Vec<str>>()?
+        let env = std.sys.EnvMap.empty()
+        for pair in vars {
+          let key = pair.split("=")[0].clone()
+          if key.len() >= pair.len() { return 1 }
+          env = env.set(key, pair[key.len()+1..pair.len()])?
+        }
+        env = env.set("BOTD_AGENT", "1")?
+        std.sys.Stdio.write_out("{\"jsonrpc\":\"2.0\",\"method\":\"supervisor/released\"}\n")?
+        std.sys.exec_replace(argv[0], argv, env)?
+        return 1
+      }
+      1u8
+    } catch {
+      std.sys.IoError { .. } => 1u8
+      std.Malformed { .. } => 2u8
+      std.json.Bad { .. } => 2u8
+      std.os.Errno { .. } => 3u8
+    }
+  }
+}

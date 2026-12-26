@@ -1,0 +1,53 @@
+namespace daemon
+
+test "worker identity requires a live group leader and a complete start time" {
+    let stat = "42 (odd ) name) S 1 42 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 123 0"
+    assert leader_ticks(stat, 42) == "123"
+    assert leader_ticks(stat, 43) == ""
+    assert leader_ticks(stat.replace("S 1 42", "S 1 41"), 42) == ""
+    assert leader_ticks(stat.replace(") S", ") Z"), 42) == ""
+    assert leader_ticks("42 (short) S 1 42", 42) == ""
+}
+
+test "synthetic provider only accepts a canonical loopback port" {
+    assert loopback("8080") == "http://127.0.0.1:8080/v1"
+    for bad in ["", "0", "65536", "080", "443@host", "443/path", "-1"] {
+        assert loopback(bad) == ""
+    }
+}
+
+test "only a plain text read session with exact host settings can run" {
+    let lab = Lab { root: "/project", gate: "/gate", binary: "/heme", name: "lab", model: "example", endpoint: loopback("8080") }
+    let snapshot = r#"{"stream":{"thread":{"profile":"lab","model":{"model":"example"},"permission_mode":"approval_required","origin":"session","archived":false,"tools":["read"],"project":"00000000-0000-4000-8000-000000000001","items":[{"turn":"t","content":{"user_message":{"text":"read"}}}]}}}"#
+    assert admission(lab, snapshot, "t")? != ""
+    assert admission(lab, snapshot, "other")? == ""
+    for bad in [snapshot.replace("lab", "unknown"), snapshot.replace("approval_required", "auto"),
+            snapshot.replace("example", "other"), snapshot.replace("\"read\"", "\"shell\""),
+            snapshot.replace("\"text\":", "\"attachments\":[],\"text\":"),
+            snapshot.replace("\"archived\":", "\"role\":{},\"archived\":"),
+            snapshot.replace("\"example\"", "\"example\",\"thinking\":\"high\"")] {
+        assert admission(lab, bad, "t")? == ""
+    }
+}
+
+test "outbox recovery cannot consume another turns effects" {
+    let snapshot = r#"{"stream":{"thread":{"requests":[{"turn":"a","id":"req"}]}}}"#
+    let answer = std.json.Cursor.new(r#"{"kind":"harness.answer","payload":{"request":"req"}}"#)
+    let interrupt = std.json.Cursor.new(r#"{"kind":"harness.interrupt","payload":{"turn":"b"}}"#)
+    assert belongs(answer, "a", snapshot)?
+    assert !belongs(answer, "b", snapshot)?
+    assert !belongs(interrupt, "a", snapshot)?
+    assert belongs(interrupt, "b", snapshot)?
+}
+
+test "Darwin registration checks the effective owner, leader and start time" {
+    let record = std.bytes.Bytes.new()
+    for i in 0..34u64 {
+        let value: u32 = match i { 3 | 25 => 42, 5 => 501, 30 => 1234, 32 => 5678, _ => 0 }
+        record.push_u32_le(value)
+    }
+    assert darwin_start(record.view_of(), 42, 501) == "darwin:1234:5678"
+    assert darwin_start(record.view_of(), 42, 502) == ""
+    assert darwin_start(record.view_of(), 43, 501) == ""
+    assert darwin_start(record.view_of()[0..128], 42, 501) == ""
+}

@@ -1,19 +1,17 @@
 ---
 title: Configuration
-description: Where botd keeps its files, how its settings are layered and reloaded, and every key in its TOML config files, with types and defaults.
+description: Look up botd file paths, configuration keys and defaults. Check which setting takes precedence and when the daemon reads a change.
 ---
 
-> **Draft specification.** This page describes software that is still being built. Names, defaults and behavior can change. The reference tables are generated from the schema in `crates/botd-config`, and a test fails when they differ from it.
-
-All settings live in TOML files under the XDG config directory. No setting is stored in the database. The settings screen and `botd config set` edit the same files and keep your comments.
+The main file is `config.toml` in the directory printed by `botd config path config`. An empty file is valid. Use `botd config get KEY` to see which value won and where it came from.
 
 ## Default keys
 
-For the terminal shortcuts, press **?** in botui or see [how to open a conversation](./clients.md#open-a-conversation) and [inspect tool output](./clients.md#read-tool-output). Current source no longer accepts `[keys]` in the daemon config. See [what changed](./upgrading.md#what-changed).
+Keyboard shortcuts belong to [Pulse](https://github.com/odonckers/pulse). See [conversation controls](./clients.md#open-a-conversation) and [tool output](./clients.md#read-tool-output). botd rejects `[keys]`.
 
 ## Directory layout
 
-botd uses the XDG base directories on Linux and macOS alike. When a variable is unset, the default in brackets applies.
+`botd paths` shows resolved locations on this machine. The [environment variables](#environment-variables) table lists the base directories. Keep credentials, attachments and database files private.
 
 <!-- generated from the schema: layout -->
 
@@ -47,49 +45,38 @@ botd uses the XDG base directories on Linux and macOS alike. When a variable is 
 
 <!-- end of generated table -->
 
-Secrets (the private key, token hashes, saved device tokens) are written readable only by you. botd writes nowhere else, except inside a project's git repository (worktrees and refs under `refs/botd/`) and wherever a harness writes on its own. One exception: when you make `config.toml` a symbolic link, `botd config set` and `unset` write through to the file it points to. They create no directory outside the botd directories.
-
 ## Layering and reload
 
-Each process reads these layers in order. A later layer overrides an earlier one key by key.
+Later values override earlier ones for the same key.
 
-1. Built-in defaults.
-2. `config.toml`.
-3. The `[[folders]]` entries of `config.toml` whose folder holds the project, from the widest folder to the narrowest. See [Settings by folder](#settings-by-folder-folders).
-4. The project's `.botd.toml`, for project-scoped keys only.
-5. `BOTD_*` environment variables. See [Environment variables](#environment-variables).
-6. Command-line flags, including `-c table.key=value`, which you can repeat.
+1. Built-in defaults
+2. `config.toml`
+3. Matching [folder settings](#settings-by-folder-folders), widest folder first
+4. The project’s `.botd.toml` for project-scoped keys
+5. `BOTD_*` environment settings
+6. Command-line overrides such as `-c schedule.missed=skip`
 
-**Each machine's file configures that machine.** A server reads its own `config.toml`. A client reads `[hosts]` and `[ask]` from its own file. When the client and the server run on the same machine, one file holds both. A client changes a remote server's settings only by asking that server to edit its own file.
+The client reads its own host and ask settings. The daemon reads the files on its machine. A local override cannot reconfigure a remote daemon.
 
-**Unknown keys are errors.** A key the schema does not define, or a value of the wrong type, is reported with its file, line and the nearest valid key. A server does not start with an invalid file. A running server that sees an invalid edit keeps its last valid configuration and shows the error in connected clients. A project file that sets a key that is not project-scoped, or whose overrides break a rule between keys, is ignored as a whole, and the client shows why. So is a project file that is a symbolic link, is not a regular file, is larger than 1 MiB or is not UTF-8. botd reads no configuration file larger than 1 MiB, and `config.toml` must also be a regular file or a link to one.
+**Boot** means a restart is required. **Live** marks settings eligible for reload. The daemon updates thread defaults, the default bot, notification settings, `store.inline_limit` and the default device role while running. Restart after changing a harness profile or provider. A value printed by `config get` reflects the file and overrides. It cannot confirm what an existing session uses.
 
-**Reload.** The server watches its files. A key marked **live** applies at once. A key marked **boot** applies at the next start. **Not yet available:** `botd config get` shows a changed boot key as pending until the restart. Profile keys that are live apply to the next session that starts. Sessions already running keep the old value. **Not yet available:** the server looks at `config.toml` every two seconds, but so far applies only `store.inline_limit` from it. A change to any other server key, a profile key included, applies at the next start.
+An invalid main file blocks startup. A running daemon keeps the last valid settings after a bad edit. An invalid project file loses all its overrides. Files must be regular UTF-8 files up to 1 MiB. A project file cannot be a symbolic link.
 
 ### The `botd config` command
 
-| Command                           | What it does                                                                                            |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `botd config path [kind]`       | Prints a directory: `config`, `data`, `state`, `cache` or `runtime`. With no kind, prints all five.     |
-| `botd config get <key>`         | Prints the effective value and the layer it came from.                                                  |
-| `botd config set <key> <value>` | Validates the value, then writes it to the file in place. An invalid value changes nothing.             |
-| `botd config unset <key>`       | Removes the key from the file, so the default applies.                                                  |
-| `botd config check [file]`      | Validates `config.toml`, or the given bot, preset or `.botd.toml` file, and prints every error.        |
-| `botd config schema`            | Prints the schema as JSON Schema, for editor completion. `--format markdown` prints this page's tables. |
+Keys use dots, as in `schedule.missed`. `botd config set schedule.missed skip` writes a setting. `botd config unset schedule.missed` removes it. Command arguments can appear in shell history and process listings. Use a private file for credentials.
 
-Keys are written as `table.key`, for example `threads.permission_mode` or `profiles.work.binary`. A table value such as `profiles.work.env_files` is set whole, as a TOML inline table: `botd config set profiles.work.env_files '{ ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic-work" }'`. Do not put a secret in the arguments of `botd config set` or a `-c` flag: other processes on the machine can read them, and your shell may keep them in its history. Write the secret to a file only you can read and name the file in `env_files`, or edit `config.toml` in your editor. When `botd config set` writes a secret value, it makes `config.toml` readable only by you and says so. `get`, `set` and `unset` act on this machine's file. **Not yet available:** for server tables they act on the file of the host you name with `--host`, or the default host.
+`botd config check` reports a file error with its location. An invalid argument returns 2. An invalid file returns 3. For example, the argument `schedule.missed=never` fails with this diagnostic when passed to `-c`.
 
-`set` and `unset` hold a lock on `.config.toml.lock` beside `config.toml` while they edit, so two edits at once both land. When another edit holds the lock, they print `waiting for another botd config edit to finish` and wait. When `config.toml` is a symlink, they write to the file it points to, and create that file if it does not exist yet and its directory does. They create no directory outside the botd directories. They refuse to change a file you cannot write, unless the edit changes nothing. A new `config.toml` is readable only by you.
-
-`botd config` exits with status 2 for a usage error, such as an unknown key or an invalid value in an argument or a `-c` flag, and with status 3 when a configuration file or `BOTD_*` variable is invalid. `botd config check` on a workflow file exits with status 2, because workflow files have no schema yet.
+```text
+-c schedule.missed: `schedule.missed`: `never` is not one of `run_once`, `skip`
+```
 
 ## config.toml
 
-Every table is optional. An empty file is valid.
-
 ### `[server]`
 
-Read by the server.
+The local socket works with the default empty listener list. Adding a TCP address exposes the listener on that interface. Changing the daemon name affects every [author address](./commands.md#who-wrote-a-step).
 
 <!-- generated from the schema: config.server -->
 
@@ -107,16 +94,15 @@ Read by the server.
 
 ```toml
 [server]
-listen = ["100.64.0.12:7443"]   # a tailnet address
 name = "home-mac"
 default_device_role = "observer"
 ```
 
-`name` is the daemon's name, and it makes the address of everyone on the daemon: you, as `owen@home-mac`, and each bot, as `chief@home-mac`. The name of the account that runs botd is your name, and a bot's name is its file's name. Every message, event and step names its author by that address, and `botd log --from` filters by it. See [Who wrote a step](./commands.md#who-wrote-a-step). With `name` empty, the name is the machine's host name, lowercased and cut at its first `.`, with every other character but letters and digits made `-`, so `Owens-MacBook-Pro.local` is `owens-macbook-pro`. A name you set must be lowercase letters, digits and `-`, at most 64, and it applies when the server starts. Changing it changes every address, and a link to another daemon, once links exist, would have to be made again.
-
 ### `[store]`
 
-Read by the server.
+The managed database runs under your account. Keep `postgres.password` with its cluster. The PostgreSQL tools must match the cluster’s major version. A [backup](./backup.md) includes the database and attachments.
+
+An external database must already exist. Use a dedicated database and a role with `CREATEROLE` for [activity log](./commands.md#botd-log) access controls. Setup can restrict advisory lock functions for other users of that database. Keep the connection on a trusted network or a local socket.
 
 <!-- generated from the schema: config.store -->
 
@@ -131,34 +117,12 @@ Read by the server.
 
 ```toml
 [store]
-durability = "normal"
+durability = "full"
 ```
-
-With the default `database = "managed"`, the server runs `initdb` once to create the cluster in `$XDG_DATA_HOME/botd/postgres/`, then starts `postgres` as its own child process before the engine and stops it after the engine. The cluster listens on no network port. It has a Unix socket in the runtime directory, `$XDG_RUNTIME_DIR/botd/.s.PGSQL.5432`, in a folder and with permissions only you can use, and it needs PostgreSQL 16 or newer installed. If a server was killed and left its `postgres` running, the next start stops it and starts a fresh one. The cluster shuts down by itself when the server's process ends, however it ends.
-
-The cluster has one role, `botd`, and logging in to the socket takes a password. `initdb` sets it from a random one that botd writes first to `$XDG_DATA_HOME/botd/postgres.password`, readable by you only and kept outside the cluster's directory. That keeps out a process that only finds the socket, such as a tool that tries it. It does not keep out an agent that runs with all your rights, which can read the file too. Keep the file with the cluster: without it botd cannot log in, and says so. A cluster belongs to the major version of PostgreSQL that made it. If the one botd finds is another version, botd stops and names both; set `postgres_bin` to the directory of the version that made it, or convert the cluster with `pg_upgrade`.
-
-botd does not run as root, because `initdb` refuses to. Start it as a user, or set `database` to a URL.
-
-If `$XDG_DATA_HOME/botd/botd.db` is there, botd imported its log into an empty database once, with every event, receipt and pending effect and the numbers they had, and rebuilt the read models from it. It does that only while the database holds no log. The file is opened to read and is never changed, and stays where it is.
-
-With a URL, botd connects to your server and starts nothing. It creates its tables in the `public` schema of the database the URL names, so create that database first. It also creates the roles that limit what an agent reads from the [activity log](./commands.md#botd-log), which belong to the whole server and carry the log's id in their names, so the user needs `CREATEROLE`. The URL has the form `postgres://user@host[:port]/database`, with the user always named, and botd refuses one that holds a password anywhere, whatever its shape. Write a `:`, `/`, `?`, `@` or `#` in the user name as `%3A`, `%2F`, `%3F`, `%40` or `%23`. Connections are not encrypted yet, so use a socket (`postgres://you@%2Fvar%2Frun%2Fpostgresql/botd`) or a network you trust.
-
-The activity log's migration also takes away from `PUBLIC`, in the database the URL names and in no other, the right to call the functions that take an advisory lock: `pg_advisory_lock`, `pg_advisory_xact_lock`, their `_shared` forms and their `pg_try_` forms. The right is kept by a superuser and by the functions' owner, so botd and your own tools that run as one are not affected. An agent's question runs as a role of its own, and any role may take any advisory lock by default, so without this an agent could hold a lock for as long as its statement runs. botd's writers take none and are not held up by one: they lock a table no agent can lock. The revoke only closes a door botd does not use. If the user in the URL may not revoke (it is neither a superuser nor the owner of the functions), PostgreSQL refuses, botd skips it and goes on, and nothing else changes. If another program in that database needs advisory locks as an ordinary role, give the right back with `GRANT EXECUTE ON FUNCTION pg_advisory_lock(bigint) TO PUBLIC`, and the same for each of the others.
-
-`durability = "full"` is `synchronous_commit = on` and `"normal"` is `synchronous_commit = off`.
-
-The same database holds the activity log. botd records each prompt it sends, reply it receives, tool call, wait for the model, decision, memory call and refused command as a row of the `steps` table, with the time it happened, and joins them with the domain events in the `activity` view. A step that takes time has a `start` row and an `end` row, which the `spans` view pairs. Recording never makes a turn wait: steps go to a queue that one writer empties in batches, and when the database stays away so long that the queue fills (4096 steps or 64 MiB), the oldest queued steps are dropped and a `log.dropped` step says how many. A step is redacted before it is queued: the database password, the values of config keys marked secret, the values the credential keys lead to (the variables `inherit_env` passes through and what each file in `env_files` holds), and the same values in what a harness prints or a tool reads, never reach the log. Events are redacted too, before they are written.
-
-A step body larger than `inline_limit` is stored as a file in `$XDG_DATA_HOME/botd/attachments/`, named by its content hash, and the row links it. The limit applies to bodies written after it changes. A body whose file cannot be written is lost: its row keeps the summary and a body that says so, and the command it belongs to is not failed.
-
-Read the log with `botd log`, described in the [activity log](./commands.md#botd-log).
-
-Back up the database and its attachments with `botd backup`, and restore them with `botd restore`. See [Back up and restore](./backup.md).
 
 ### `[threads]`
 
-Read by the server. Applies to new threads, including worker threads, unless a preset or bot file sets its own value.
+Defaults apply to new threads. A bot or preset can override them. Check the [harness](./harnesses.md) before relying on a permission mode.
 
 <!-- generated from the schema: config.threads -->
 
@@ -174,30 +138,15 @@ Read by the server. Applies to new threads, including worker threads, unless a p
 
 <!-- end of generated table -->
 
-Permission modes, from most to least careful:
-
-| Mode                | The agent asks before                        |
-| ------------------- | -------------------------------------------- |
-| `approval_required` | Editing files and running commands.          |
-| `auto_accept_edits` | Running commands. File edits go ahead.       |
-| `auto`              | Only what the harness's own reviewer flags.  |
-| `full_access`       | Nothing.                                     |
-
-Every turn's file changes are checkpointed, so you can revert edits in any mode.
-
 ```toml
 [threads]
-default_model = "claude/opus"
-default_model_options = { effort = "high" }
-permission_mode = "auto"
-run_in = "worktree"
+permission_mode = "approval_required"
+follow_up = "queue"
 ```
-
-`ask_before` lists steps that wait for your approval in every thread of every bot, on top of the bot's own `[access] ask_before`. [Access](#access) says which steps there are and how a gated step waits. A plain session has no agent tools, so it has no steps to gate.
 
 ### `[worktrees]`
 
-Read by the server. Worktrees are created under `$XDG_DATA_HOME/botd/worktrees/`.
+Worktrees give threads separate Git checkouts. Review uncommitted work before enabling automatic removal.
 
 <!-- generated from the schema: config.worktrees -->
 
@@ -213,13 +162,10 @@ Read by the server. Worktrees are created under `$XDG_DATA_HOME/botd/worktrees/`
 ```toml
 [worktrees]
 submodules = "none"
-remove_on_thread_delete = true
-remove_after = "30d"
+remove_on_thread_delete = false
 ```
 
 ### `[git]`
-
-Read by the server.
 
 <!-- generated from the schema: config.git -->
 
@@ -238,17 +184,13 @@ Read by the server.
 
 ```toml
 [git]
-branch_naming = "generated"
-branch_prefix = "od"
+branch_prefix = "review"
 commit_style = "conventional_commits"
-writer_model = "claude/haiku"
 ```
 
 ### `[profiles.<profile>]`
 
-Read by the server. Each table is one [profile](./glossary.md#where-a-bots-thinking-comes-from): one setup of one [harness](./harnesses.md), with its own sign-in and settings. Two profiles share no session, credential, model catalog or environment, so you can keep a work account and a personal account apart, even on the same harness.
-
-The configuration defines `claude` and `codex` by default. With Claude Code on `PATH`, `botd new` can use its default model without a config file. This build skips the [native Codex profile](./harnesses.md#codex) even when the CLI is installed. Check the available profiles with `botd status`. `mistral` (harness `acp`, running `vibe-acp`) needs no `harness` either, and exists once its table has a key. Any other name needs a `harness`. A `botd` profile names a `provider` too.
+A [profile](./glossary.md#where-a-bots-thinking-comes-from) selects a harness. `botd status` lists registered profiles. A valid declaration alone does not guarantee availability. The daemon skips [Codex profiles](./harnesses.md#codex) with the message `this build has no codex adapter`.
 
 <!-- generated from the schema: config.profiles -->
 
@@ -268,26 +210,19 @@ The configuration defines `claude` and `codex` by default. With Claude Code on `
 | `fetch_allow`   | array of strings        | `[]`                                          | boot    | no             | Hosts a `botd` profile's `fetch` may reach although they are on this machine or its network: names or addresses, with no scheme or port, as in `["docs.internal", "10.0.0.7"]`. `fetch` refuses loopback, private, shared (`100.64.0.0/10`), link-local, unspecified and multicast addresses, so a page the model reads cannot send it to a service on this machine. The host of the provider's `base_url` is always allowed. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names, and botd can check only addresses written in the URL. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server. |
 | `hidden_models` | array of strings        | `[]`                                          | live    | no             | Model ids to leave out of the model picker. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `idle_timeout`  | duration                | `"5m"`                                        | live    | no             | Close a session's process after this long with no turn running. The thread resumes in a new process on the next message. From `10s` to `7d`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `max_sessions`  | integer                 | `5`                                           | live    | no             | How many sessions the profile runs at once, from 1 to 64. A turn that needs a new session while the profile is at the cap closes its longest-idle session first; when every session is running a turn, it waits until one closes. A plan's limits assume ordinary, individual use, and the cap keeps an always-on server within it. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                                                                                                                                                                                                           |
+| `max_sessions`  | integer                 | `5`                                           | live    | no             | Maximum concurrent sessions for this profile, from 1 to 64. At the limit, a new session replaces the longest-idle session. If all sessions are busy, it waits until one closes. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                                                                                                                                                                                                                                                                                                                                                               |
 
 <!-- end of generated table -->
 
 ```toml
-[profiles.claude]
-binary = "/opt/homebrew/bin/claude"
-
-[profiles.claude-work]
-harness = "claude"
-display_name = "Claude (work)"
-home = "~/.config/claude-work"
-env_files = { ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic-work" }
+[profiles.review]
+harness = "acp"
+binary = "vibe-acp"
 ```
 
 ### `[providers.<provider>]`
 
-Read by the server. Each table is one [provider](./glossary.md#where-a-bots-thinking-comes-from): an inference service and your API key for it. Only a profile on the [botd harness](./harnesses.md#the-botd-harness) uses one, by naming it in its `provider` key. Every other harness reaches its models through its own sign-in.
-
-`mistral` and `openai` need no `api`: botd knows their wire format and address. Any other name needs an `api`, and a `base_url` unless it is OpenAI's or Mistral's own. A provider exists once its table has a key.
+A [botd harness](./harnesses.md#the-botd-harness) profile names a provider. This example assumes a local service with an OpenAI-compatible API.
 
 <!-- generated from the schema: config.providers -->
 
@@ -301,27 +236,18 @@ Read by the server. Each table is one [provider](./glossary.md#where-a-bots-thin
 <!-- end of generated table -->
 
 ```toml
-[providers.mistral]
-key_file = "~/.config/botd/keys/mistral"
-
 [providers.local]
 api = "openai"
-base_url = "http://127.0.0.1:11434/v1"   # Ollama; no key
+base_url = "http://127.0.0.1:11434/v1"
 
-[profiles.mistral-api]
-harness = "botd"
-provider = "mistral"
-
-[profiles.local]
+[profiles.home]
 harness = "botd"
 provider = "local"
 ```
 
 ### `[hosts.<name>]`
 
-Read by the client. Each table is a server this client can reach, with the routes to try in order. The pinned certificate and device token for a host are kept in `$XDG_DATA_HOME/botd/client/credentials.toml`, not here. `botd host add` writes these tables for you.
-
-A host named `local` always exists. It reaches the server on this machine through the local socket. `botd` commands use the host marked `default`, or `local` when none is.
+The client tries routes in order. `botd host add` stores the route here and keeps pairing credentials in the data directory. Without a default host, the client selects `local`.
 
 <!-- generated from the schema: config.hosts -->
 
@@ -333,7 +259,7 @@ A host named `local` always exists. It reaches the server on this machine throug
 
 <!-- end of generated table -->
 
-Route keys:
+Each entry in `routes` has these fields.
 
 <!-- generated from the schema: config.hosts.routes -->
 
@@ -347,24 +273,17 @@ Route keys:
 <!-- end of generated table -->
 
 ```toml
-[hosts.home]
-default = true
-routes = [
-  { kind = "bridge", command = ["ssh", "home-mac", "botd", "bridge"] },
-  { kind = "tcp", address = "home-mac.tailnet.ts.net:7443" },
-]
-
 [hosts.local]
 autostart = false
 ```
 
 ### Tables that moved to botui
 
-The terminal client [botui](https://github.com/odonckers/pulse) reads `~/.config/botui/config.toml`. Move `[tui]`, `[tools]` and `[notifications]` there and remove `[keys]`. botd rejects all four tables in its config file and in `-c` flags. It also rejects `ask.mode = "tui"`. Run `botui --session <id>` to open an ask's session in the TUI.
+`[tui]`, `[tools]` and `[notifications]` are invalid in `config.toml`. The daemon’s notification table is `[notify]`.
 
 ### `[notify]`
 
-Read by the server. When something waits on you, the server tells the front ends you are using now. A front end reports whether it is in use, in the background or idle; the TUI reports it from terminal focus events and your input. A front end that has not reported is never in use, and you are told through the notifiers. When no front end is in use, the server tries the front ends that registered as notifiers, and then the notifiers below in order until one succeeds. The [wire notifications](./specs/wire/notifications.md) page has the rules.
+A [notification](./specs/wire/notifications.md) can include question text and choices. Only configure destinations allowed to receive that information.
 
 <!-- generated from the schema: config.notify -->
 
@@ -376,7 +295,7 @@ Read by the server. When something waits on you, the server tells the front ends
 
 <!-- end of generated table -->
 
-Notifier keys:
+Each entry in `notifiers` has these fields.
 
 <!-- generated from the schema: config.notify.notifiers -->
 
@@ -390,21 +309,13 @@ Notifier keys:
 
 <!-- end of generated table -->
 
-A notification carries the question, its choices and the decision's id, never a token, so a notifier can show an ask but cannot answer it. Nothing leaves the machine unless you add a `command` or `webhook` notifier. With `notifiers = []` only the front ends in use and the registered notifiers are told, and nothing is recorded when there is none. A `command` notifier runs in the server's own environment, so a script finds `PATH` and `HOME` and also any secret the server's environment holds, in your home folder and in a process group the server kills when the script runs past 10 seconds. It gets the notification as JSON on standard input, and a `webhook` notifier gets it as the body of a `POST`, signed in `X-Botd-Signature` when it has a `secret`. The text is what the agent wrote, so a script that forwards it sends it wherever the script sends it. A webhook's URL can carry a token, so botd treats the whole `notifiers` value as secret: it shows the names and redacts every value, in `botd config` output, in logs, in the diff of a change and on the wire. Every notification sent and every notifier that failed is a `notify.sent` or `notify.failed` step in the [activity log](./commands.md#botd-log).
-
 ```toml
 [notify]
 idle_after = "10m"
-notifiers = [
-  { kind = "system" },
-  { kind = "command", events = ["decision"], command = ["~/.config/botd/scripts/ntfy-push"] },
-  { kind = "webhook", events = ["task_failed"], url = "https://hooks.example.com/botd", secret = "~/.config/botd/webhook-secret" },
-]
+notifiers = []
 ```
 
 ### `[schedule]`
-
-Read by the server. Scheduled tasks themselves are created from a front end, the command line or a bot, and are stored with your threads.
 
 <!-- generated from the schema: config.schedule -->
 
@@ -424,7 +335,7 @@ timezone = "America/New_York"
 
 ### `[bots]`
 
-Read by the server. Each bot is its own file. See [Bot files](#bot-files).
+The default names a bot in [Bot files](#bot-files).
 
 <!-- generated from the schema: config.bots -->
 
@@ -437,14 +348,12 @@ Read by the server. Each bot is its own file. See [Bot files](#bot-files).
 
 ```toml
 [bots]
-default = "writer"
+default = "chief"
 ```
-
-`max_hops` is the most bot-to-bot steps that may follow one action of yours: a message, a hand-off or an escalation from one bot to another is a step, and so is each one a bot sends after reading one. A step past the limit is refused, and an item in your [decision queue](./commands.md#botd-decide) says so. `0` lets no bot reach another. See [Access](#access).
 
 ### `[ask]`
 
-Read by the client. How `botd ask` starts a session. An ask is a plain session like any other: it is kept, listed by `botd sessions` and resumed with `botd ask -r` or `botui attach --session`. It goes to no bot, so it gets no priming and files no task. See [`botd ask`](./commands.md#botd-ask).
+The client reads these settings for [`botd ask`](./commands.md#botd-ask). A resumed session keeps its original settings.
 
 <!-- generated from the schema: config.ask -->
 
@@ -462,14 +371,13 @@ Read by the client. How `botd ask` starts a session. An ask is a plain session l
 
 ```toml
 [ask]
-mode = "continue"
-model = "claude/haiku"
-tools = ["web", "read"]
+mode = "once"
+run_in = "scratch"
 ```
 
 ### `[memory]`
 
-Read by the server at start. Which memory server bots use. The default, [memd](https://github.com/odonckers/memd), reads its own `$XDG_CONFIG_HOME/botd-mem/config.toml`, where its `[priming]` table lives. See [`botd memory`](./commands.md#botd-memory).
+The default connects to [memd](https://github.com/odonckers/memd). The executable and socket setting use the name `botd-mem`. [Memory commands](./commands.md#botd-memory) use the selected service. The transport supports Unix sockets and loopback HTTP. An HTTPS URL can pass validation but fails when the client connects.
 
 <!-- generated from the schema: config.memory -->
 
@@ -481,20 +389,12 @@ Read by the server at start. Which memory server bots use. The default, [memd](h
 
 ```toml
 [memory]
-server = "http://127.0.0.1:4673"
+server = "botd-mem"
 ```
 
 ## Bot files
 
-`$XDG_CONFIG_HOME/botd/bots/<name>.toml`. The file name without `.toml` is the bot's name: lowercase letters, digits and `-`. A bot is a long-lived agent with one standing thread. Its working directory is its home, `$XDG_DATA_HOME/botd/bots/<name>/`, where it keeps its own notes. Changes apply from its next turn.
-
-A bot's `id` keeps its standing thread and its history when you rename the file. botd writes one into chief's file. Without an `id` key, the id comes from the file name, so renaming the file makes a new bot: add `id = "…"` (any lowercase UUID) before you rename one.
-
-A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Souls](./souls.md).
-
-A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](https://github.com/odonckers/botd/blob/main/plans/skills.md) and [Marketplace](https://github.com/odonckers/botd/blob/main/plans/marketplace.md). Neither is built yet.
-
-An `[access]` table in the file says whom the bot may reach and what it may do. See [Access](#access).
+`bots/<name>.toml` declares one bot. Its name comes from the filename. Use lowercase letters, digits and hyphens. A [soul](./souls.md) can supply its voice.
 
 <!-- generated from the schema: bot -->
 
@@ -516,18 +416,13 @@ An `[access]` table in the file says whom the bot may reach and what it may do. 
 
 ### Changing a bot
 
-botd looks at the `bots/` directory every two seconds and applies an added, edited or removed file without a restart, from the bot's next turn. A bot whose file names no model, options or permission mode takes them from `[threads]`, so a change there reaches it too.
+**Preserve the existing ID when renaming.** If `id` is absent, botd derives it from the name. Record the current UUID from `botd bots --json` on the local operator socket. Set that exact UUID in the original file and verify it before renaming. A new UUID creates a different identity. Keep a copy of the original file and its soul.
 
-- A file that does not load, or names a profile that is not configured, is reported in the server log and leaves its bot as it was. A server that starts while the file is broken runs that bot with no soul and no instructions until it is fixed.
-- A `bots/` directory that cannot be listed changes nothing: no bot is removed because botd could not read the folder.
-- A bot is never named `botd` or for you. `botd` is the daemon's own name in the [origin](./commands.md#who-wrote-a-step) of what it writes, and your name, the account that runs the daemon, is your own address, so a bot of that name would write as you. A file that names either is reported and ignored, as is a bot another bot tries to create under either.
-- No two files may have the same `id`. botd uses the first, by name, and reports the second with both paths.
-- Change a bot's profile and its standing thread is archived and replaced. Changing only the model or the permission mode keeps the same thread.
-- Delete a file and the bot leaves the shell. Its threads and its memory stay.
+The daemon watches the directory for changes. A change of profile replaces the standing thread and archives the old one. Removing a declaration leaves the bot’s history and memory intact. Check the server log for unreadable files, reserved names or duplicate IDs.
 
 ### chief
 
-The first time botd starts and finds no `bots/` directory, it writes one bot file, `chief.toml`, and its soul, [`chief.soul.md`](./souls.md#chiefs-soul), and `[bots] default` already names it. chief is an ordinary bot. Edit it, rename it or delete it, and botd leaves your change alone: it never writes the file again. To get the original back, delete the whole `bots/` directory while botd is stopped.
+The initial `chief.toml` uses the thread defaults. The ID below stands for the UUID generated on your machine. Keep yours. See [chief’s soul](./souls.md#chiefs-soul) for the matching Markdown file.
 
 ```text
 # ~/.config/botd/bots/chief.toml
@@ -552,11 +447,9 @@ create_bots = "ask"
 configure = ["self", "settings", "all"]
 ```
 
-The file names no model, so chief runs on `threads.default_model`: by default the first registered [profile](./harnesses.md). Its `[access]` lets it message and hand tasks to every bot, read the bots below it, and write new bots, which you see whole in the decision queue first. Its `sessions` lets it open plain sessions on a project with `botd new`. Its `configure` lets it change any setting, any bot's file and its own soul through `botd`, though a change to any `[access]` table, `ask_before` list or permission mode waits for your yes, and chief can never give any bot more access than it has itself. A soul it changes waits for your yes too, because `soul` is `ask` by default. See [Set up your bots](./setup.md).
-
 ### Access
 
-The `[access]` table of a bot file says what the bot may do beyond its own tasks. With no table, a bot reaches no other bot, starts worker threads for its own tasks, and opens no session. Nothing here limits you: you can message any bot.
+`[access]` belongs in a bot file. It controls requests through the [agent tool endpoint](./specs/agent-tools.md). It cannot prevent a process with write access from editing files directly.
 
 <!-- generated from the schema: bot.access -->
 
@@ -575,68 +468,22 @@ The `[access]` table of a bot file says what the bot may do beyond its own tasks
 
 <!-- end of generated table -->
 
-`talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager` (the bot this one reports to), `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager, and bots that report to you are peers of each other) and `all`. A bot is never in its own list, so `all` leaves it out. A group name is not a bot name, so a file called `team.toml` is not used. The address of a bot on a linked daemon, such as `support@acme`, is not accepted yet.
+`talk_to` and `delegate_to` accept local names and groups. `manager` is the bot above this one. `reports` includes direct reports. `team` includes all descendants. `peers` includes bots with the same manager. `all` excludes the requesting bot.
 
 ```toml ~/.config/botd/bots/writer.toml
-description = "Drafts posts and docs."
-instructions = "You write. Ask the researcher for facts, and take anything you cannot settle to chief."
-
+description = "Drafts articles."
+instructions = "Prepare a draft for review."
 [access]
 reports_to = "chief"
-talk_to = ["peers"]
-delegate_to = []
-ask_before = ["hand_off_task"]
+talk_to = ["manager"]
+ask_before = ["message_bot"]
 ```
 
-**Checked when the request arrives.** An agent's request to message, hand off to, escalate to or create a bot is checked against the files as they are at that moment, so an edit applies to the bot's next request. A refusal changes nothing, says which key would allow the request, and is a step in [`botd log`](./commands.md#botd-log). A refusal never says whether a bot you may not reach exists: it answers that no bot you can reach has that name. An agent cannot change any of these keys through botd's tools: a bot never gives itself or another bot more access.
-
-**What the table binds.** Access binds the tools botd gives an agent. It does not bind an agent that can write the folder the bot files are in: an agent that may run commands or edit files where it likes, as the permission modes `auto` and `full_access` allow, can edit a bot file, and botd reads the edit as yours. Keep every bot's project and home out of `$XDG_CONFIG_HOME/botd/`, run a bot that must not widen itself in a mode that holds edits and commands for your approval, and watch `botd log` for edits you did not make.
-
-**The tree.** `reports_to` names the bot above this one. A file whose `reports_to` names a bot with no file, or that is part of a loop, is not used, and the server log names the bots involved. A bot whose file stops loading keeps its place in the tree, its soul and its instructions, and reaches no bot until the file loads again: `talk_to` and `delegate_to` read as empty, `oversee` as `none`, `create_bots` as `no` and `escalate` as off, and its `ask_before` holds as it did. So an edit that was meant to narrow a bot's access and has a typo narrows it all the way, and the log says which file is broken.
-
-**Which keys act.** Every key of the table acts, through the tools on the [agent tool endpoint](./specs/agent-tools.md) and `botd log`. `oversee` and `escalate` also give reach: a bot may message the bot it reports to, if `escalate` is on, and every bot it oversees, about a task they share, whatever its `talk_to` says.
-
-**Changing settings.** `configure` names what a bot may change with `botd config set`, `botd config unset` and `botd soul edit`: `self` (its own bot file and soul), `settings` (`config.toml` and the preset files), bot names, and the groups. A bot with no `configure` changes nothing, and an agent that asks is refused with the key that would allow it. Every change is checked against the config schema before a file is written, written to the same TOML file you edit, and logged as a `config.changed` step in [`botd log`](./commands.md#botd-log) with its diff and the bot that made it. What waits for your yes, in the decision queue:
-
-- every key under `[access]` and every `ask_before` list in a bot file;
-- anything that changes what a session may run, where, or on what instructions or model: `permission_mode`, `tools`, `run_in`, `preset`, `model`, `model_options` and `instructions` in `[ask]`, in a bot file or in a preset, `plan` in a preset, `threads.default_model`, `threads.default_model_options`, `threads.run_in`, the `instructions` and `writer_model` of `[git]`, and `worktrees.remove_*`;
-- what starts or redirects work on its own: `bots.default` and `schedule.enabled`;
-- a change to the file of another bot, whatever the key, unless that bot reports to the bot that asks or below it, has no more `[access]` than it and runs in no wider permission mode, because what the asker writes into such a bot's instructions or model steers more than the asker may do itself;
-- every table of `config.toml` that can run commands, open the network, name a credential or reach another server: `[profiles]`, `[providers]`, `[server]`, `[store]`, `[hosts]` and `[memory]`.
-
-Each key of the tables below says which of these it is: **free** for an agent with `configure`, **waits** for your yes, or **never** for an agent. The same column is in `botd config schema`.
-
-A bot never gives itself or another bot more than it has: a `reports_to` that moves a bot out of its place, a name added to `talk_to` or `delegate_to` that the bot does not reach itself, or a wider `create_bots`, `configure`, `soul` or `permission_mode` is refused before it is shown to you. A bot's `id`, `threads.ask_before`, `threads.permission_mode` and `bots.max_hops` are yours alone, and a key that holds a secret cannot be set or unset by an agent. Keys are compared as parsed, so a quoted or spaced spelling of a key is the same key. A secret never appears in a diff, in the approval or in `botd log`, not as a changed line and not as the line next to one, and unsetting one shows that it was removed and not what it held.
-
-`soul` says what happens when the bot changes a soul it may configure, and the setting of the bot whose soul changes decides: `ask` (the diff waits for your yes, the default), `tell` (written at once, and the diff is in `botd log`) or `locked` (only you can change it). A bot changes only a soul that is its own file, `bots/<name>.soul.md`: a change that points a bot's `soul` at another path, and a soul that another declared bot reads too, are yours alone. Other edits to a bot whose `soul` you pointed elsewhere go through as usual. The approval of a change that moves a bot under the bot that asks says that it widens that bot's own reach.
-
-The skill botd hands an agent is built for each session when it opens, and says which bot the agent is. A worker is told that it changes no settings. The rules of what an agent may change are in `botd help --agent`, and the skill points there. A change from an agent is made only through a running server. With no server answering, `botd` refuses when `BOTD_AGENT` is set in its environment or in the environment of any process above it, which botd sets for every agent it runs, and it refuses for anyone while a server holds the lock on the data directory or a runtime record names a live process, each looked for where the environment says and where it does not: under the account's home directory and in `/run/user/<uid>`. On Linux and macOS, the server checks the environment of the connecting process and its ancestors for the same marker. Clearing the variable for one command still leaves the agent identifiable if a marked ancestor stays alive and its environment is readable. macOS hides the environment of some system programs, including `/bin/sh`. An agent the server cannot tie to a thread changes nothing. This is a guard against a `botd` command doing what the server would refuse, and it is not a sandbox: an agent that can run a shell can still edit the files directly, or start `botd` from a process botd cannot trace to the agent, and what it writes that way is not checked. Keep an agent that must not do that in a permission mode that does not allow a shell.
-
-**Not built yet.** `skills` (what happens when the bot writes a [skill](https://github.com/odonckers/botd/blob/main/plans/skills.md#bots-that-write-skills)) is specified and not accepted yet: the server rejects it as an unknown key, so that no file says more than botd does. So are the steps `run_script` and `send` of `ask_before`. `configure` takes no `routines` or `scripts` until there are such files.
-
-**Sessions.** `sessions` lets a bot open, list, read, message and stop plain sessions through `botd`, from its shell. `none` (the default) refuses all of it. `start` lets it run `botd new --project <folder> <prompt>`, which opens a session on a project folder and sends it the prompt as its first message; the project must be a folder that exists, and botd resolves its symbolic links and refuses a path with a `..` part. It also lets the bot read, message and stop the sessions it opened, with `botd session show`, `send` and `stop`. `manage` adds `botd sessions`, which lists the newest 100 plain sessions that are not archived, and lets the bot read, message and stop any plain session, whoever opened it. A bot's standing thread and a worker thread are never reached this way: they are not sessions. Only the bot's own threads may do any of it, and a worker may not. It goes through `botd`, not the tool endpoint, so a bot that cannot run `botd` cannot open or reach sessions. A session a bot opens is a session like any other, and you can attach to it, read it and stop it. It carries the bot as its origin, so the log says which bot opened it, and the thread records the bot as the one that opened it. A message a bot sends into a session reaches it framed with the bot's name, so the agent in the session knows it is not you, and the log says which bot sent it. A session runs on the bot's own harness and model, in no wider a permission mode than the bot's own thread runs in and with no more tools. It starts with no bot and no tasks, and it has no agent tools, so it cannot open sessions in turn. A bot has at most 3 sessions it opened that are open at once: not archived, with a turn running or waiting. A call past that is refused, and the bot can try again when one finishes or you archive it. `start_session` in `ask_before` holds the step: the decision shows the bot, the resolved project, the profile and model, the permission mode, the tools and the prompt whole, and the session opens when you approve, only if the folder still resolves to the same place. `read_session`, `message_session` and `stop_session` hold the three ways of reaching a session in the same way: the decision shows the bot, the session's id, title and project and, for a message, the text whole, and the step is done when you approve, only if the bot may still reach the session. A `message_session` into a session that runs in a wider permission mode than the bot, or with a kind of tool the bot lacks, waits for your yes whatever `ask_before` says, and the decision names the session's mode and tools, because the message makes the session do work the bot could not. `stop_session` also withdraws the decisions the session has open. `start_session` never holds `botd sessions`. A refused call is a step in the bot's thread, and so is a held one. A call with an invalid project, title or prompt is refused and is not logged as a refusal of the bot's access.
-
-**Approvals.** `ask_before` lists the steps that wait for your yes:
-
-| Step | What waits |
-| --- | --- |
-| `message_bot` | A message to another bot, and an escalation to the bot above. |
-| `hand_off_task` | Handing a task to another bot. |
-| `start_worker` | Starting a worker thread. |
-| `start_session` | Opening a plain session with `botd new`. |
-| `read_session` | Reading a plain session with `botd session show`. |
-| `message_session` | Sending a message into a plain session with `botd session send`. |
-| `stop_session` | Stopping a plain session's work with `botd session stop`. |
-| `create_bot` | Writing a new bot file. |
-| `configure` | Any change with `botd config set`, `botd config unset` or `botd soul edit` by this bot, whether or not it would wait anyway. |
-
-A gated step is an approval in the [decision queue](./commands.md#botd-decide), showing everything the step would do, whole. The agent that asked is told so and goes on with other work. When you approve, botd does the step, checking access again, and tells the agent what came of it. When you deny, the agent is told that, with your words. A step in `[threads] ask_before` or in the bot's file is gated, and one list cannot lift what the other asks for. `create_bots = "ask"` gates `create_bot` too. An escalation by a bot that reports to you is not gated, because it is already a decision in your queue.
-
-**New bots never outrank their maker.** A bot file written by `create_bot` reports to its maker or to a bot below it. Its `talk_to` and `delegate_to` reach no bot its maker may not reach in the same way. `create_bot` takes bot names for those two lists, and no group, because a group would mean other bots for the new bot than for its maker. Its `escalate`, `oversee` and `create_bots` are no more than its maker's, its `ask_before` holds every step its maker's does, and its permission mode is no higher than its maker's. It never takes the name of a bot that was removed, or of a file that does not load, and never a name that has a soul file, so a new bot cannot inherit the history, memory or soul of another.
+botd writes valid operator edits immediately. An agent needs your approval to change access rules or make sensitive edits to commands, permissions or model settings. Only the operator can set secret values. The [decision queue](./commands.md#botd-decide) shows the proposed action. Access is checked again before approval takes effect.
 
 ## Preset files
 
-`$XDG_CONFIG_HOME/botd/presets/<name>.toml`. A [preset](./glossary.md#terms) is a starting point for a worker thread, which you start yourself, fan out to several presets at once, or let a bot start. The file name without `.toml` is the preset's name. Changes apply to threads started afterwards.
+`presets/<name>.toml` supplies a [preset](./glossary.md#terms) for new workers or asks. Existing threads keep their settings.
 
 <!-- generated from the schema: preset -->
 
@@ -655,57 +502,31 @@ A gated step is an approval in the [decision queue](./commands.md#botd-decide), 
 <!-- end of generated table -->
 
 ```toml ~/.config/botd/presets/reviewer.toml
-description = "Reads the working tree changes and reports bugs, without editing."
-# Use the model and profile selected by threads.default_model.
+description = "Reviews a draft."
+instructions = "List unclear claims and missing sources."
 permission_mode = "approval_required"
-plan = true
-instructions = "You are a code reviewer. Report bugs and missing tests, most serious first. Do not edit files."
 ```
-
-**A bot starts a worker from a preset** with `preset` in `start_worker`. The preset is read when the call is made and resolved to what the worker runs. The profile, model and options are the preset's, or `threads.default_model` and `threads.default_model_options` where it says none. The permission mode is the call's `permission_mode` if it has one, else the preset's, else `threads.permission_mode`; the argument replaces the preset's mode, and only the result is checked. A mode the call or the preset names that is wider than the bot's own refuses the step, and a mode that only `threads.permission_mode` supplies is cut to the bot's, so a preset never gives a worker more than the bot that starts it has. A tool the bot lacks refuses the step too. A preset with `plan = true` or `run_in = "worktree"` is refused for a bot, because a bot-started worker has neither yet. The preset's `instructions` go ahead of the prompt. A preset that runs on another profile or model than the bot's is held for your yes, whatever `ask_before` says, and the approval names the preset, the profile and model, the mode, the tools, the steps held and the instructions and prompt whole. It is done only if the preset resolves to the same text when you approve, so editing the preset in between refuses the step. The preset's `ask_before` is copied onto the thread when it starts, so later edits to the file change threads started afterwards and leave this one as it was. The worker's own steps wait for your yes in those steps, on top of the lists in its bot's file and in `[threads]`, and a worker it starts holds the same steps in turn: a step held for a thread is held in every thread below it.
 
 ## Workflow files
 
-`$XDG_CONFIG_HOME/botd/workflows/<name>.toml`. A workflow is a declarative file of steps. Its format is not specified yet.
+`botd config check` has no schema for `workflows/*.toml`. It returns 2 for this file type.
 
 ## Settings by folder: `[[folders]]`
 
-A `[[folders]]` entry in `config.toml` names a folder and sets project-scoped keys for every project under it. Use it to give all the projects in one place the same settings, above all `threads.default_model`: the model names a profile, and a profile has its own sign-in, so a folder can choose the account its projects use.
+Each entry requires an absolute `path` or one starting with `~/`. After resolving links, `~/work` matches `~/work/shop` and excludes `~/workshop`. The closest folder wins regardless of declaration order.
 
-| Key    | Type   | Meaning                                                                                                                  |
-| ------ | ------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `path` | string | Required. The folder: an absolute path, or one starting with `~/`. A relative path is an error. It applies to every project under it. |
-
-An entry also holds the tables of `.botd.toml`, with the same project-scoped keys of `[threads]`, `[worktrees]` and `[git]`, written as `[folders.threads]` and so on. It has no scripts and no worktree setup, which only a project's own file may hold. The permission mode is never project-scoped, so no entry can set it.
-
-A folder holds a project when the project's root is the folder or inside it, compared by path components after links are resolved. `~/work` holds `~/work/shop`, and does not hold `~/workshop`. When several entries hold a project, the narrower folder overrides the wider one, whatever order they have in the file. The project's `.botd.toml`, environment variables and flags override all of them.
+Only project-scoped keys from `threads`, `worktrees` and `git` are valid here. A bad entry invalidates `config.toml`. See [account selection by folder](./harnesses.md#two-sign-ins-picked-by-folder).
 
 ```toml
-[threads]
-default_model = "claude-personal/opus"
-
 [[folders]]
 path = "~/work"
-
-[folders.threads]
-default_model = "claude-work/opus"
-
-[[folders]]
-path = "~/work/side-project"
-
-[folders.threads]
-default_model = "claude-personal/opus"
+[folders.git]
+branch_prefix = "team"
 ```
-
-A new session, an ask that runs in a project and a worker of a bot whose file names no model or model options, on a task with a project, take the model of the project they start in, so `threads.default_model` set in an entry picks the profile. The server reads these layers when the thread starts, and `describe_server` answers them when a client names a project ([Defaults by project](./specs/wire/frames.md#defaults-by-project)). A thread that has started keeps its profile. A client that talks to a server without that field gets the server's own default model.
-
-An error in an entry, such as a key that is not project-scoped, is an error in `config.toml`: it is reported with its file and line, and a server does not start with it. That differs from a project file, which botd ignores as a whole when it has an error. `botd config get` shows the entry's file and line as the layer a value came from. [Two Claude sign-ins, picked by folder](./harnesses.md#two-sign-ins-picked-by-folder) shows the entries in use.
 
 ## Project file: .botd.toml
 
-A project may carry `.botd.toml` at its repository root. It holds scripts, worktree setup, and project-scoped overrides of `[threads]`, `[worktrees]` and `[git]`. Only keys marked project-scoped in the tables above are allowed. Anything else makes botd ignore the whole file and say why.
-
-A project file arrives with a clone or a pull, so botd never runs its commands unseen. A script or setup command runs only after you approved that exact command text for that project on that server. When the command text changes, botd asks again.
+A project can supply scripts, worktree commands and [project defaults](./specs/wire/frames.md#defaults-by-project) at its root. Review commands before approving them. A project cannot set `threads.permission_mode`.
 
 <!-- generated from the schema: project -->
 
@@ -720,22 +541,7 @@ A project file arrives with a clone or a pull, so botd never runs its commands u
 
 <!-- end of generated table -->
 
-Scripts and setup commands get `BOTD_PROJECT_ROOT` (the main checkout) and `BOTD_WORKTREE_PATH` (the folder they run in) in their environment.
-
 ```toml ~/code/shop/.botd.toml
-[scripts.test]
-command = "cargo test --workspace"
-description = "Run the test suite"
-
-[scripts.dev]
-command = "cargo run -- serve"
-
-[worktree]
-setup = ["cp ../shop/.env .env", "cargo fetch"]
-
-[threads]
-run_in = "worktree"
-
 [git]
 branch_prefix = "shop"
 commit_style = "conventional_commits"
@@ -743,18 +549,13 @@ commit_style = "conventional_commits"
 
 ## Environment variables
 
-Any key in a table that is not a map can be set as `BOTD_<TABLE>_<KEY>`, in upper case. The first part after `BOTD_` is the table, and the rest is the key. Values are parsed as the key's type. Arrays are comma-separated, or a TOML array when the value starts with `[`. A value that starts with `[` and is not a TOML array is an error. For example:
+`BOTD_<TABLE>_<KEY>` overrides a setting. Named profiles, providers and hosts use TOML only. An unknown key under a recognized table is an error. Array values accept comma-separated items or a TOML array.
 
 ```sh
-BOTD_STORE_DURABILITY=full
-BOTD_SERVER_LISTEN=0.0.0.0:7443,[::]:7443
-BOTD_SERVER_LISTEN='["[::]:7443"]'
-BOTD_SCHEDULE_MISSED=skip
+BOTD_SCHEDULE_MISSED=skip botd config get schedule.missed
 ```
 
-Keys under `[profiles.<profile>]`, `[providers.<provider>]`, `[hosts.<name>]` cannot be set this way, because their names may contain underscores. A `BOTD_` variable that starts with a table name but names an unknown key is an error, like an unknown key in the file. botd sets `BOTD_PROJECT_ROOT` and `BOTD_WORKTREE_PATH` for the commands it runs. These name no table and are not configuration.
-
-botd also reads the XDG base directory variables:
+`BOTD_PROJECT_ROOT` and `BOTD_WORKTREE_PATH` identify directories for project commands. They are separate from setting overrides.
 
 <!-- generated from the schema: xdg -->
 

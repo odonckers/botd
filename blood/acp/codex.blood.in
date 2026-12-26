@@ -1,0 +1,34 @@
+namespace acp
+
+test "native codex-acp v1 captured command approval" {
+  provide { std.sys.Host } {
+    let python = std.os.env("ACP_PYTHON")?
+    let w = open(python, ["-I", "-B", "test_codex_peer.py"], std.os.env("ACP_CASE")?)?
+    defer w.close()
+    let s = session(THREAD)
+    w.send(s.begin("/lab", "", "read-only")?)?
+    let answered = false
+    let finished = false
+    let closed = false
+    let streamed = false
+    for i in 0..1000 {
+      let .Some(frame) = w.poll()? else { continue }
+      let step = s.receive(frame)?
+      if step.send != "" { w.send(step.send)? }
+      if step.ready { w.send(s.prompt(TURN, "", "Go")?)? }
+      if step.fact != "" {
+        assert !answered && step.fact.contains("allow_for_session") && step.send == ""
+        let id = std.json.Cursor.new(step.fact).field("request")?.as_str()?
+        let payload = ROW.replace("165eb8e3-71d4-5564-a1a2-a9e39bd1114f", id).replace("\"no\"", "\"allow_once\"")
+        w.send(s.resolve(THREAD, payload)?)?
+        answered = true
+      }
+      if step.delta.contains("command_output") && step.delta.contains("added 1 package") { streamed = true }
+      for row in step.rows {
+        if row.contains("item_closed") { closed = row.contains("\"exit_code\":0") && row.contains("added 1 package") }
+      }
+      if step.stop == "end_turn" { finished = true; break }
+    }
+    assert answered && finished && closed && streamed
+  }
+}

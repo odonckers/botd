@@ -1,0 +1,5 @@
+Package {
+    name: "auth"
+    toolchain: "0.0.22"
+    ffi: .Some { value: Ffi { symbols: ["proc_pidinfo", "sysctl"] } }
+}

@@ -1,68 +1,46 @@
 ---
-title: Why a daemon
-description: "botd runs agents as a service of the system, on inference you choose, open through published protocols, with memory owned by whoever owns the data."
+title: Why run a daemon?
+description: See why botd keeps work on the host, how that lets you switch clients and what choosing a model provider means for your files and memories.
 ---
 
-We think AI agents will soon be as basic to a computer as files, networks and printers. Today each agent lives inside one app. Its threads, its memory and what it knows about you stay in that app, and other programs cannot reach them. We think agents should be part of the operating system instead: a service any person, program or other agent can reach, through protocols anyone can read and build on.
+You start a report in a terminal and close the window before it finishes. Later, you want to check the result from another machine. Where should the report’s history live?
 
-botd is our attempt at that service. It is a daemon, not an app, for the same reason a print spooler or a mail server is a daemon: the work belongs to the system, and many things need to share it.
+<a id="agents-belong-to-the-system-not-to-an-app"></a>
 
-## Agents belong to the system, not to an app
+## One conversation across clients
 
-When an agent lives inside one app, only that app can use it. You cannot start a task in your terminal, check on it from a launcher and hand it to another agent, because each of those is a different silo with its own copy of the agent.
+With [botd](./concepts.md#the-daemon), the machine doing the work keeps the record. Another authorized client can open the same conversation. A script can submit work and a person can review the outcome in a different client.
 
-botd turns that around. One daemon per machine owns your bots, their tasks and their sessions, and keeps working when nothing is attached. It runs as a user service, through launchd or systemd, like any other part of the system. Front ends come and go: the [botui](https://github.com/odonckers/pulse) TUI, a one-line `botd ask`, the [Raycast extension](https://github.com/odonckers/raybot), a script, or another agent. They all see the same bots and the same work, and several can attach at once.
+That choice has a cost. The host must stay awake and reachable for you to follow the work remotely. If it stops, the [turn can be interrupted](./turn-lifecycle.md#what-survives-a-disconnect).
 
-## Your own inference, your own system
+<a id="your-own-inference-your-own-system"></a>
 
-A service you rely on should not depend on one vendor's app. So botd runs the agent loop itself. It sends the conversation to an inference provider you choose, with your own API key, runs the tools the model asks for, and asks you before it acts. The provider can be Mistral, Fireworks AI, any OpenAI-compatible API, or a model on a server in your own house. Changing it is one line of config, and your bots, their memory and their history stay where they are.
+## Who sees the report
 
-That is what makes botd a system you can own rather than a front end to someone else's. Every request the loop sends is to a `base_url` you wrote. Every tool call is in a log you can read. The loop is a small, open library, [`botd-loop`](https://github.com/odonckers/heme), that any program can use.
-
-botd can also drive any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com), such as Mistral Vibe, Gemini CLI or Goose. It reaches them only through the protocol, so you can swap one for another. For Claude Code and pi, botd can use their own protocols and sign-in. A plan login serves only the person who signed in, so we suggest them for one person on their own machine. [Harnesses](./harnesses.md) has all three.
-
-Why keep a loop of our own, when an ACP agent can run the turn? Because three promises need botd to own it: a phone app can link the loop and run it inside the app, botd can ask before every tool call, and the log holds every step. botd-loop stays a plain loop so it stays easy to trust, and every harness, ours or not, reaches botd's data and tools the same way, through its MCP endpoint. [Why botd keeps its own loop](./harnesses.md#why-botd-keeps-its-own-loop) says more.
-
-## Where this leads: bots you can trust at home
-
-The test we hold botd to is a family's bots on the home NAS. One keeps the household budget. The kids can ask it how much is left for the month, and it answers within the rules you set. You can let it near your finances because you hold every part: the machine it runs on, the inference account, the file that says what it may do and who may ask it, and a record of everything it did.
-
-None of that needs a new idea. It needs the pieces a careful system already has: a service you run, a provider you chose, permissions written down, gates that wait for you, and logs. [Bots for a household](./household.md) shows the setup and says which parts work today.
-
-## Open protocols and open endpoints
-
-A service is only as open as the way in. Every line between two parts of botd is a published specification or a plain command:
-
-- The [wire protocol](./specs/wire/index.md) is how front ends talk to the daemon. Anyone can write a new front end, or a new daemon that the existing front ends can attach to.
-- [Priming](./specs/priming.md) and the [memory protocol](./specs/memory.md) are how bots reach their memory, and how any other client reads and fixes it.
-- The [agent tool endpoint](./specs/agent-tools.md) is how agents call back into the daemon.
-
-These specifications live in this repository, beside the code that implements them. A change that a front end or another server could notice goes into the specification first. [Layers and protocols](./architecture.md) draws each part and the protocol between them.
+Choosing a terminal and choosing who sees the report are separate decisions. The [botd harness](./harnesses.md#why-botd-keeps-its-own-loop) sends model requests to the provider you configure. An [ACP agent](https://agentclientprotocol.com) manages its own model calls. Check where that agent sends data before giving it sensitive files.
 
 ## Memory belongs to whoever owns the data
 
-An agent's memory is often the most personal thing about it: what you asked, what it learned about you, what your team decided. It should not be locked inside the product that wrote it.
+Suppose the agent should remember that you prefer weekly figures. You might want to keep that preference when you change providers, or correct it without editing old reports.
 
-In botd, memory is its own service, reached only through the open memory protocol:
+An independent [memory service](./specs/memory.md) makes both possible. You can [inspect or edit a memory](./commands.md#botd-memory) separately from the conversation. Removing a memory leaves earlier messages and copies already sent to a provider intact.
 
-- **You can read it.** [memd](https://github.com/odonckers/memd), the memory server botd uses by default, keeps each memory as a plain Markdown file under `$XDG_DATA_HOME/botd-mem/minds/`. Open it in any editor, search it with `grep`, or back it up with the rest of your files.
-- **Anyone you allow can use it.** Any program that speaks the memory protocol, not only botd, can list, search, edit, pin and forget memories, with a token for each agent.
-- **You can take it with you.** Export a mind, import it elsewhere, or swap botd-mem for another memory server by changing one line of config. botd keeps working, because it knows memory only through the protocol.
-- **An organization keeps its own.** A team runs its own daemon and memory server, so the memory of shared bots stays with the team that owns the data, not with a vendor and not on one person's laptop. See [Working across machines](https://github.com/odonckers/botd/blob/main/plans/machines.md).
+## Open protocols and open endpoints
 
-[memd](https://github.com/odonckers/memd) is the server botd uses by default, and [`botd memory`](./commands.md#botd-memory) how to see or fix what a bot remembers.
+A client author needs a reliable way to ask what happened during a disconnect. A memory server author needs to know what context a bot needs for the next turn. Publishing [Wire](./specs/wire/index.md) and [Priming](./specs/priming.md) lets each build against the part they need.
 
 ## What this asks of botd
 
-Treating agents as part of the system shapes how botd is built:
+When two clients show the same approval, the daemon has to decide whether it is still open. A client that missed the answer needs a way to catch up. Keeping decisions with the work gives both clients one record to consult.
 
-- **Nothing hidden.** Every setting is in a TOML file you can read, every process is one you can see with `botd status`, and nothing runs that you did not set up.
-- **Nothing phones home.** No telemetry. Data leaves your machine only where you send it.
-- **Standard places.** Config, data and state live in the XDG directories under `botd`, where other tools expect to find them.
-- **Your inference.** botd calls the provider you configure, with your key. It does not resell a model, and it never routes another person's work through your plan login.
-- **Terminal first.** A focused TUI, botui, with vim motions, and mouse and tap everywhere. No browser, no Electron, no Node.
-- **Not only for code.** A bot can take on any project in any folder. Git features turn on only where Git is.
+<a id="where-this-leads-bots-you-can-trust-at-home"></a>
 
-## Where it stands
+## Sharing a computer at home
 
-botd is early. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today, and the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) has the order of the rest.
+A shared record also raises a privacy question. If a second person can read the report, can they see the inputs too? [The household budget example](./household.md) shows why the distinction matters.
+
+<a id="where-it-stands"></a>
+
+## Next
+
+[Hand a bot its first task](./first-task.md) and follow the work from another terminal.

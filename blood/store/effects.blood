@@ -1,0 +1,53 @@
+namespace botd_store
+
+pub struct Effect {
+    pub command_id: str
+    pub target: str
+    pub kind: str
+    pub schema_version: i32
+    pub payload: str
+    pub origin: str
+}
+
+fn enqueue(s: Store, b: Batch, effect: Effect) needs { Pg } fails { Error } {
+    if !uuid(effect.command_id) || !stream_id(effect.target) || effect.kind.is_empty() ||
+        effect.schema_version < 0 || (try std.json.Doc.parse(effect.payload)).is_err() { fail Error.Invalid }
+    foreign_work(effect.origin)?
+    let added = query(s, r"INSERT INTO public.pending_effects
+        (command_id,source_command,target,kind,schema_version,payload,created_at,origin)
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8::jsonb
+        WHERE NOT EXISTS (SELECT FROM public.command_receipts WHERE command_id=$1)
+        ON CONFLICT(command_id) DO NOTHING RETURNING position", [effect.command_id.clone(),
+        b.command_id.clone(), effect.target.clone(), effect.kind.clone(), "${effect.schema_version}",
+        effect.payload.clone(), "${b.recorded_at}", effect.origin.clone()])?
+    if added.is_empty() { fail Error.Taken }
+}
+
+pub fn Store.pending(s: Store, log: str, after: i64, limit: i64) -> Vec<str> needs { Pg } fails { Error } {
+    if s.log_id()? != log { fail Error.WrongLog }
+    if after < 0 || limit < 1 || limit > 4096 { fail Error.Invalid }
+    let rows = query(s, r"SELECT row_to_json(e) FROM (
+        SELECT position, command_id, source_command, target, kind, schema_version,
+        payload::json, created_at, attempts, last_attempt_at, last_error, origin
+        FROM public.pending_effects WHERE position > $1 ORDER BY position LIMIT $2) e", ["$after", "$limit"])?
+    let result: Vec<str> = []
+    for row in rows { result.push(row[0].clone()) }
+    result
+}
+
+pub fn Store.claim(mut s: Store, log: str, command: str, at: i64, marker: str, mark: bool) -> bool needs { Pg } fails { Error } {
+    if s.log_id()? != log { fail Error.WrongLog }
+    if marker.is_empty() { fail Error.Invalid }
+    let rows = query(s, r"UPDATE public.pending_effects SET attempts=attempts+1,last_attempt_at=$2,
+        last_error=CASE WHEN $4::boolean THEN $3 ELSE NULL END
+        WHERE command_id=$1 AND last_error IS DISTINCT FROM $3 RETURNING position",
+        [command.clone(), "$at", marker.clone(), "$mark"])?
+    !rows.is_empty()
+}
+
+pub fn Store.clear_error(mut s: Store, log: str, command: str, expected: str) -> bool needs { Pg } fails { Error } {
+    if s.log_id()? != log { fail Error.WrongLog }
+    let rows = query(s, r"UPDATE public.pending_effects SET last_error=NULL
+        WHERE command_id=$1 AND last_error=$2 RETURNING position", [command.clone(), expected.clone()])?
+    !rows.is_empty()
+}

@@ -272,7 +272,6 @@ dependencies = [
  "botd-harness",
  "botd-memory",
  "botd-store",
- "botd-vcs",
  "schemars",
  "serde",
  "serde_json",
@@ -317,7 +316,6 @@ dependencies = [
  "botd-loop",
  "botd-loop-tools",
  "bytes",
- "futures-util",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -498,9 +496,6 @@ dependencies = [
 [[package]]
 name = "botd-vcs"
 version = "0.2.0"
-dependencies = [
- "botd-domain",
-]
 
 [[package]]
 name = "bstr"

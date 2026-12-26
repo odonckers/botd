@@ -127,6 +127,8 @@ export default defineConfig({
         label: "Specifications",
         items: [
           "/specs/wire",
+          "/specs/wire/conformance",
+          "/specs/wire/recovery",
           { label: "Wire framing and encoding", root: "/specs/wire/framing" },
           { label: "Reconnect and resume a Wire stream", href: "/specs/wire/framing#reconnecting-a-client" },
           { label: "Wire message types", root: "/specs/wire/frames" },

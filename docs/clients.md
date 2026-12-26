@@ -1,114 +1,82 @@
 ---
-title: Use clients
-description: "Try the Pulse terminal preview from source, open a conversation with botui, review a request or reach a local daemon from Raycast."
+title: Open a bot conversation
+description: Open a conversation with chief in botui, review a request and reconnect after a lost connection. Try Pulse offline with sample data.
 ---
 
-The daemon runs tasks. Clients display them and send your decisions. On the same machine, use the daemon's local socket. For another machine, [pair a device or configure a bridge](./server.md#remote-access). A network route alone grants no access.
+Run `botd --help`. If the list lacks `serve`, you have the [bundled release](./install.md). In that case, run `bot` to open the terminal or `bot --help` for commands.
 
-Using **v0.2.0**? Run `bot` for its bundled terminal UI or `bot --help` for the CLI. The examples below are for current source.
-
-## Try Pulse
-
-Pulse is an opt-in Blood terminal preview. Try the offline fixture first. It shows sample messages and keeps your answers on this machine. You need Linux, Git, [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and Clang 19.
-
-```sh
-git clone https://github.com/odonckers/pulse.git
-cd pulse
-git switch --detach 9192484e10b50388a19985d01636be475733c848
-cd blood
-blood pkg fetch
-blood check
-blood build -o ./pulse
-./pulse --fixture
-```
-
-Look for **FIXTURE**. Press **Tab** to review the file request, **D** to select denial and **Enter** to confirm. Press **Ctrl-Q** to quit.
-
-For a live trial, use a disposable [source build](./install.md#build-from-source) with synthetic data and its matching `botd` on your `PATH`. Run [`botd bots`](./commands.md#botd-bots). If `chief` is missing, check the daemon’s [model setup](./setup.md#connect-a-model) before continuing.
-
-Once `chief` appears, run `./pulse attach chief` from the same directory. Live requests use numbered options. Follow the [Pulse guide](https://github.com/odonckers/pulse/blob/9192484e10b50388a19985d01636be475733c848/blood/README.md) for access, reconnects and uncertain outcomes. Keep [botui](#botui) installed to switch back.
+With current source, use [botui](#botui) for daily work. [Try Pulse](#try-pulse) with sample data.
 
 ## botui
 
-The [Pulse repository](https://github.com/odonckers/pulse) builds the Rust terminal client `botui` from the package `botd-tui`. With [botd installed](./install.md#build-from-source) and the pinned Rust toolchain available, install the standalone terminal client from source.
+Use the same toolchain as your [botd installation](./install.md#build-from-source). Install the terminal client from the [Pulse repository](https://github.com/odonckers/pulse).
 
 ```sh
-cargo install --locked --git https://github.com/odonckers/pulse botd-tui
-botui
+cargo install --locked --git https://github.com/odonckers/pulse --rev ad8b8d22669f49038137887c83c86e0c657e5ac5 botd-tui
 ```
 
-To work on another daemon, use `botui --host nas` with a configured host named `nas`. Keep the server name visible when two machines both have a bot named chief. A host alias selects the route and can differ from that server name.
+[Connect a model](./setup.md#connect-a-model) if you haven’t already. Run `botd bots` to find a bot, then `botui attach chief` to open chief’s conversation.
 
 ### Open a conversation
 
-1. Press **Ctrl+B** in sessions or **c** from the conversation pane to open contacts.
-2. Filter public contacts or type the complete address of a private bot you know, such as `chief@home`. A private bot does not appear in search. Internal bots cannot be opened.
-3. **Enter** opens for reading. An operator can press **Tab** to start writing. Wait for **INSERT** before typing. If a request is open, read it first. An observer can read but cannot send.
+On a second machine, [set up remote access](./server.md#remote-access) first. For a host named `nas`, run `botui --host nas`. Check the server name before writing. Two servers can each have a bot named chief.
 
-If the connection drops, reopen the contact after reconnecting. An older daemon may lack the directory. See [contact identity and visibility](./specs/wire/contacts.md).
+Press **Ctrl+B** in sessions or **c** in the conversation pane. Pick a public contact. For a private bot, type its full address, such as `chief@home` on a server named `home`. Press **Enter** to read. To write as an operator, press **Tab** instead. Wait for **INSERT** before typing. A pending request takes priority.
 
 ### Switch conversations in a terminal
 
-Press **Ctrl+X** then **p** to open the Command Center. Search for a session
-and press **Ctrl+T** to keep both conversations open. In a standard terminal,
-click a title or press **Ctrl+X** then **[** or **]** to switch tabs.
-Each thread keeps its own unsent draft. An exclamation mark flags a pending
-decision. Press **Ctrl+X** then **c** to close one of several tabs.
-The task keeps running on the daemon. Tabs and drafts stay in the current
-client process.
+Press **Ctrl+X**, then **p**. Find a session and press **Ctrl+T** to open another tab. Switch with **Ctrl+X**, then **[** or **]**. Drafts stay in this client until you close it.
 
 ### Choose a model for a new session
 
-1. Press **Ctrl+X** then **p** and select **New session** in the project. The draft uses the project default until you choose a model.
-2. Before sending the first message, press **Ctrl+X** then uppercase **M**. Type `profile/model`, such as `work/vendor/model`, and press **Enter**. Check the choice above the composer. This step sends no message.
-3. Write your prompt and press **Enter**. If the profile is unavailable, correct the choice in the same draft. If the client reports **Send unconfirmed**, check the session list and history before trying again.
-
-**Esc** cancels a change. To restore the project default, open the model picker again and press **Enter** with the field empty. Only an operator can choose a model. A different profile or model starts without the default model’s options. To choose from a shell, use [botd new](./commands.md#botd-new). Check `botd status` on the selected host for registered profiles. The harness determines which models are available.
+Press **Ctrl+X**, then **p** and choose **New session**. Before sending, press **Ctrl+X**, then uppercase **M**. Enter a [profile and model](./harnesses.md) such as `desk/default`, then press **Enter**. Check the choice above the composer.
 
 ### Review a request before answering
 
-A long command or proposed file can extend above the visible conversation. With the conversation focused, press **v** or tap **review** to start at the first line. The title shows which rows are visible. Scroll with **j** and **k**, the arrow keys or the mouse wheel. Press **gg** for the beginning or **G** for the end.
-
-Number keys cannot answer while you are in review. Press **Esc** to return to the conversation, check that the same request is still open, then press the number beside your choice or tap its label. Options depend on the harness. An observer can read a request but cannot answer it.
+With the conversation focused, press **v** to read a long request. Scroll with the arrow keys. Press **Esc**, check that the same request is still open and press the number beside your choice. Leave it pending if you can’t see enough to decide.
 
 ### Approve or deny a bot’s next step
 
-When a bot needs permission to start a worker or hand off a task, open **Tasks** with **Ctrl+X** then **l**. Pending decisions appear above the tasks. Press **gg** for the first row, then **j** or **k** to select a decision. Press **Enter** or tap the row to open the review.
-
-Check the tool name and read the full question. Use **j**, **k** or the mouse wheel to scroll, **gg** to return to the beginning and **G** to reach the end. Check who receives the work and what information it contains.
-
-Press **a** to select approval or **d** to select denial. Check the choice at the bottom of the review. Press **Enter** or tap **confirm** to send it. **Esc** closes the review without sending. Resizing clears the selection. Observers can only read.
-
-A changed request or lost connection closes the review. If the outcome is unconfirmed, check the conversation and run [`botd decide`](./commands.md#botd-decide) before taking further action. Botui keeps that decision locked while it remains open.
+For a handoff or worker request, press **Ctrl+X**, then **l** to open **Tasks**. Select the pending decision and press **Enter**. Check the recipient and the work being shared. Press **a** to approve or **d** to deny. Read the selection and press **Enter** to confirm. **Esc** leaves it pending.
 
 ### Interrupt a turn or reconnect
 
-Press **Ctrl+C** to interrupt the running turn. Wait for its outcome and check the project before retrying. An interruption can leave work already done in place.
+Press **Ctrl+C** to interrupt a turn in botui. Check what already ran before trying again.
 
-While offline, botui hides cached messages and closes the review view. A reconnect to the same server, log and role keeps unsent drafts in memory. Read the latest messages and decisions before sending anything again. If you see **Input ignored**, check which request is open. A key pressed for an earlier request cannot answer its replacement.
-
-If the server identity or your role changes, botui closes the view. Reopen the client and select the conversation again. Closing the client discards unsent drafts. To open a known session directly, use the ID printed by [botd new](./commands.md#botd-new).
-
-```sh
-botui attach --session "$SESSION_ID"
-```
+After a disconnect, check the server, conversation and latest replies. Reopen the contact if necessary. If an answer is unconfirmed, inspect [pending decisions](./commands.md#botd-decide) on that server. Verify the outcome before sending anything again.
 
 ### Read tool output
 
-**Ctrl+O** expands the available previews and folds them again. For a body marked **output omitted**, press **o**, select an item with **[** or **]**, then press **Enter** to fetch it. Scrolling alone does not fetch anything. The detail view displays up to 16 KiB of text. The result can be unavailable or refused. **Esc** closes the view.
+With the conversation pane focused, press **Ctrl+O** to expand previews. For **output omitted**, press **o**, select with **[** or **]** and press **Enter** to fetch the detail. **Esc** closes it.
 
-Press **?** for keys. In `~/.config/botui/config.toml`, the `[tui]` setting `avatars = "animate"` opts into motion on supported Kitty terminals. Use `"text"` for initials. The [Pulse repository](https://github.com/odonckers/pulse) lists the settings and tool shortcuts.
+## Try Pulse
+
+Pulse is a terminal preview for Apple silicon Macs and x86-64 Linux. Use sample data and keep your everyday client installed. Follow the [Pulse build guide](https://github.com/odonckers/pulse/blob/ad8b8d22669f49038137887c83c86e0c657e5ac5/blood/README.md#build-and-try-offline). From `blood/`, run `./pulse --fixture` in a terminal at least 34 columns wide and 10 rows tall.
+
+1. Look for **FIXTURE** and **Allow file access?**
+2. Press **Tab**, then lowercase **d**. Check **Deny? Enter confirms**.
+3. Press **Enter**. Look for **Reviewed**. Press **Ctrl+Q** to quit.
+
+For a live trial, start a disposable botd on the same machine. Use the same user and XDG directories. Run `unset PULSE_LOCAL`, then `./pulse attach chief`. Look for **local / chief**. Pulse connects directly to the socket without needing `botd` on its `PATH`.
+
+Quit with **Ctrl+Q** before switching. To open a specific thread, set `THREAD_ID` to its full UUID and run `./pulse attach --thread "$THREAD_ID"`.
+
+If `subscribe_management` returns `unknown_method`, the running daemon may be too old even if `botd --help` lists `serve` and `bridge`. Restart the disposable daemon with a current source build and reconnect.
+
+As an operator, press **Tab** to review a live request. Press the number beside your choice (**1** or **2**). Check the label and ID under **Confirm**. Press **Enter** to send or **Esc** to cancel. If Pulse says **Review in botui**, quit with **Ctrl+Q**. Open the same conversation with `botui attach chief` or `botui attach --thread "$THREAD_ID"` on that server.
+
+If an open conversation disconnects with no command in doubt, Pulse can retry once. If you see **Outcome unknown**, **do not resend**. Save the command ID, thread ID and server name. Ask the operator to verify that command in the server history. A matching message alone can’t confirm it.
 
 ## raybot
 
-The [Raycast extension source](https://github.com/odonckers/raybot) offers **Sessions**, **New Session**, **Decisions** and **botd Status**. Start a local daemon first. If Raycast uses a different environment from your shell, copy the socket path shown by `botd status` into **Socket Path**. Use only a socket you trust.
+The [Raycast extension](https://github.com/odonckers/raybot) offers **Sessions**, **New Session**, **Decisions** and **botd Status**. If it can’t find your local daemon, compare **Socket Path** with the socket in `botd status`.
 
 <a id="botline"></a>
 
 ## Oxi
 
-See [Oxi](./architecture.md#oxi) for the existing desktop and iOS clients and the [ecosystem guide](./ecosystem.md#clients) for the planned Blood apps. For a device connecting to a server, read [how pairing works](./specs/wire/tcp.md#pairing).
+[Build Oxi on an Apple silicon Mac](./oxi.md) to follow a local thread. The browser demo uses a sample request.
 
 ## Command line
 
-Run `botd status` to check the server and `botd sessions` to list sessions on current source. [Commands](./commands.md) covers task submission, logs and decisions. [Work with bots](./working-with-bots.md) shows how to keep a tab per bot.
+To follow work without leaving your shell, [submit a task and check its outcome](./working-with-bots.md).

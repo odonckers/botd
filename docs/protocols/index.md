@@ -1,69 +1,41 @@
 ---
 title: Protocols
-description: Connect a client to botd without a source checkout. Find the guides and specifications for Wire, agent tools, memory and Priming.
+description: Choose an interface for a client, an agent, a memory server or a second daemon. Find the specification and a first exchange to test.
 ---
-
-Choose a [project guide](#what-you-can-build) or go straight to the [specifications](#specifications).
 
 ## Connect a client
 
-You can implement [Wire v1](../specs/wire/index.md) in any language without checking out botd. Try a read-only handshake first. You need Python 3 and a running local daemon under your account. Use the socket path printed by `botd status` on [current source](../install.md#build-from-source).
+Start with [Wire](../specs/wire/index.md). [Read the public directory](./front-end.md) with Python and a local botd socket. The example exchanges [hello frames](../specs/wire/framing.md#hello), sends one read request and prints the number of listed bots. An empty directory is a successful result.
 
-Run this in a terminal after replacing the example path. It sends one [hello](../specs/wire/framing.md#hello) and prints the server name and your role. It starts no task.
-
-```sh
-python3 - /path/to/server.sock <<'PY'
-import json, socket, sys
-
-with socket.socket(socket.AF_UNIX) as conn:
-    conn.settimeout(5)
-    conn.connect(sys.argv[1])
-    hello = b'{"type":"hello","protocol":1,"client":"example 1"}'
-    conn.sendall(len(hello).to_bytes(4, "big") + hello)
-    with conn.makefile("rb") as stream:
-        header = stream.read(4)
-        size = int.from_bytes(header, "big")
-        if len(header) != 4 or not 0 < size <= 16 * 1024 * 1024:
-            sys.exit("Invalid frame length")
-        data = stream.read(size)
-        if len(data) != size:
-            sys.exit("Incomplete frame")
-        reply = json.loads(data)
-        if reply.get("type") != "hello" or reply.get("protocol") != 1:
-            sys.exit("Wire handshake failed")
-        print(reply["server"], reply["role"])
-PY
-```
-
-To stay connected, handle [heartbeats](../specs/wire/framing.md#heartbeats). Subscribe to the state you need and apply events after the snapshot. For another machine, follow [Wire over TCP](../specs/wire/tcp.md) or use a [trusted bridge](../commands.md#botd-bridge).
-
-Choose a [client library](../libraries.md) if you prefer an SDK. See the [ecosystem](../ecosystem.md) for how the components fit together.
+To connect from another machine, choose [pairing over TCP](../specs/wire/tcp.md) or a [trusted bridge](../commands.md#botd-bridge). For a longer session, handle [heartbeats and reconnection](../specs/wire/framing.md#heartbeats).
 
 ## What you can build
 
-| You are building | It speaks | Start with |
-| --- | --- | --- |
-| A front end such as an editor plugin or a script | The [wire protocol](../specs/wire/index.md), as a client | [Write a front end](./front-end.md) |
-| A daemon that botd's front ends can attach to | The [wire protocol](../specs/wire/index.md), as a server, and the [agent tool endpoint](../specs/agent-tools.md) for its agents | The [wire protocol](../specs/wire/index.md), then [Wire frames](../specs/wire/frames.md) |
-| A memory server that bots remember through | [Priming](../specs/priming.md) and the [memory protocol](../specs/memory.md) | [Write a memory server](./memory-server.md) |
-| A tool or agent that reads what a bot remembers | The [memory protocol](../specs/memory.md), as a client | The [memory protocol](../specs/memory.md) |
-
-## Examples to read
-
-- The [Raycast extension](https://github.com/odonckers/raybot) is a front end written in TypeScript, outside this repository. It lists sessions as they change, starts and messages them, and answers decisions, over the local socket.
-- The `botd-client` crate is the client every Rust front end uses, [botui](https://github.com/odonckers/pulse) and `botd`'s own commands among them, and `botd-protocol` holds the frame types and the published [JSON Schema](https://github.com/odonckers/botd/tree/main/crates/botd-protocol/schema).
-- [memd](https://github.com/odonckers/memd) is the reference memory server, in its own repository.
+| Goal | First implementation step |
+| --- | --- |
+| Open a conversation | [Resolve a contact](../specs/wire/contacts.md#choose-a-bot) and subscribe to its current standing thread. |
+| Build a task view | Read [task summaries and details](../specs/wire/frames.md#tasks). Check the connection's [inventory](../specs/wire/contacts.md#administrative-inventory) before showing administrative controls. |
+| Implement a compatible daemon | Decode [framed messages](../specs/wire/framing.md). Match requests by ID and test [snapshot and event delivery](../specs/wire/frames.md). |
+| Connect an agent | Discover the tools available to its thread through the [agent endpoint](../specs/agent-tools.md#the-protocol). |
+| Serve a bot's memories | [Test a memory server](./memory-server.md) before connecting botd. |
+| Read or edit memories | Check [capabilities](../specs/memory.md#capabilities) before choosing a REST operation. |
+| Hand work to another daemon | Try the [local peer handoff](../peer-lab.md) with two disposable Linux profiles. |
 
 ## Specifications
 
-Each protocol is specified beside the code that implements it, so you can build on it without reading that code. These pages say what any implementation must do; what botd itself does is in [Reference](../reference.md).
+| Interface | Participants and scope |
+| --- | --- |
+| [Wire](../specs/wire/index.md) | A client and a daemon exchange requests, replies, state updates and [notifications](../specs/wire/notifications.md). |
+| [Bot management](../specs/wire/bot-editor.md) | An operator client checks which settings a daemon exposes over Wire and handles conflicting edits. |
+| [Agent tool endpoint](../specs/agent-tools.md) | A bot thread calls tools over loopback HTTP using MCP. |
+| [Memory REST API](../specs/memory.md) | A client and a memory server exchange JSON over HTTP. This also defines file import and export. |
+| [Priming](../specs/priming.md) | A harness requests context for a turn over HTTP or the specified MCP extension. |
+| [Peer admission](../specs/peer.md) | Two daemons authenticate a separate link, admit work and exchange receipts. Device pairing grants no peer access. |
+| [Conversation files](https://github.com/odonckers/heme/blob/main/docs/conversation.md) | Heme and other readers exchange a recorded conversation. |
 
-| Specification | Between | Version | Reference implementation |
-| --- | --- | --- | --- |
-| [Wire protocol](../specs/wire/index.md) | Front ends and the daemon | 1, draft | The `botd-protocol` crate |
-| [Agent tool endpoint](../specs/agent-tools.md) | Agents and the daemon | Draft | The `botd-server` crate |
-| [Priming](../specs/priming.md) | The daemon and a memory server | 0.6-draft | botd-mem and botd |
-| [Memory protocol](../specs/memory.md) | Anyone and a memory server | 0.1, draft | botd-mem and the `botd-memory` crate |
-| [Conversation files](https://github.com/odonckers/heme/blob/main/docs/conversation.md) | Any program that runs botd-loop, and a person reading the file | 1, draft | The `botd-loop` crate |
+## Examples to read
 
-Check the version of each draft against the server you target. [Wire compatibility](../specs/wire/framing.md#compatibility) explains how to handle additions within a version.
+- Inspect [Pulse](https://github.com/odonckers/pulse) for a terminal client or the [Raycast extension](https://github.com/odonckers/raybot) for a TypeScript client.
+- Choose an available [client library](../libraries.md). For the reasoning behind the client and server split, see [SDK design](https://github.com/odonckers/botd/blob/main/plans/sdks.md).
+- Compare a memory service with [memd](https://github.com/odonckers/memd) and the [public HTTP exchanges](../specs/memory.md#replaying-the-public-examples).
+- See the [ecosystem](../ecosystem.md) for how the components fit together and [Reference](../reference.md) for botd commands and settings.

@@ -3,7 +3,7 @@ title: Wire notifications
 description: How a front end reports presence, and how the server routes a notification to the front end in use, a registered notifier or a configured one.
 ---
 
-When something waits on the person, the server decides where to tell them. A front end says whether it is in use ([Presence](#presence)), and the server tells the front ends in use. When none is, it tries the front ends that registered as notifiers, then the notifiers in the server's `[notify]` table ([Routing](#routing)). A notification never carries a way to answer ([What a notification carries](#what-a-notification-carries)).
+A client reports [presence](#presence). When a decision needs attention, the server first tries clients in use. If none are active, it tries registered notifiers, then the configured notifiers in `[notify]`. See [routing](#routing) for delivery rules. A [notification](#what-a-notification-carries) never includes a way to answer.
 
 ## Presence
 
@@ -61,13 +61,13 @@ A notification carries no token and no way to answer. Only an operator connectio
 
 ## Routing
 
-The server notifies about an event only when it is in `[notify] events`. For each such event it picks the first of these that takes it:
+The server considers only events in `[notify] events`. A connection accepts a frame when the server can queue it. A full queue declines the frame.
 
-1. **Front ends in use.** Every connection that is in use, except one that shows the event's thread, is offered the `notification` frame. When at least one took it, the server stops here. It also stops here when none took it but a connection in use shows the event's thread: the person is looking at it, and nothing is sent or recorded. When no connection in use took it and none shows the thread, because their queues are full, the server goes on to the next step.
-2. **Registered notifiers.** Every connection registered as a notifier that takes the event is offered the frame. When at least one took it, the server stops here.
-3. **Configured notifiers.** The server tries each table of `[notify] notifiers` in order, skipping a table whose `events` leaves the event out, until one succeeds. With `notifiers = []` the server tells only the front ends in use and the registered notifiers, and nothing is recorded when there is none.
+1. Offer the frame to every active client except those showing the event's thread. Stop if any accepts. Also stop if an active client shows the thread. If none accepted in that case, send and record nothing.
+2. Offer the frame to all registered notifiers that handle the event. Stop if any accepts.
+3. Try configured `[notify] notifiers` in order. Skip entries that exclude the event. Stop on the first success. With `notifiers = []`, record nothing if no client or registered notifier accepted.
 
-A connection takes a frame when the server could queue it. A connection whose queue is full does not take it. A front end in use shows what it is sent as its own `[notifications]` table says: the bell, a desktop notification, and which events.
+The client's `[notifications]` settings choose which events appear and whether to ring a bell or display a desktop notification.
 
 Configured notifiers run apart from the server's work on events and commands, so a slow one never delays a turn or an answer:
 

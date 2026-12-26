@@ -1,0 +1,53 @@
+namespace daemon
+
+// Restriction is sticky across later local events, as in the Rust Wire hub.
+fn restrict_history(mut restricted: Set<str>, row: str) fails { Invalid, std.json.Bad, std.Malformed } {
+    let doc = std.json.Cursor.new(row)
+    let stream = doc.field("stream")?.as_str()?
+    if !stream.starts_with("thread:") { return }
+    let source = doc.field("origin")?
+    if source.kind()? is .Null { return }
+    let author = source.field("author")?.as_str()?
+    if !author.starts_with("botd@") { return }
+    let .Some(actors) = source.get_field("on_behalf_of")? else { return }
+    let chain = actors
+    loop {
+        let .Some(actor) = chain.next_elem()? else { break }
+        let address = actor.as_str()?
+        let parts = address.split("@")
+        if parts.len() != 2 { fail Invalid {} }
+        if "botd@${parts[1]}" != author {
+            let _ = restricted.insert(std.Uuid.parse(stream.split(":")[1])?.text())
+            return
+        }
+    }
+}
+
+fn visible_shell(data: str, restricted: Set<str>) -> str fails { std.json.Bad, std.Malformed } {
+    let shell = std.json.Cursor.new(data)
+    let text = "{"
+    loop {
+        let .Some(field) = shell.next_field()? else { break }
+        let key = field.key_str()?
+        if text.len() > 1 { text.push(",") }
+        text.push("${std.json.encode(key)}:")
+        if key != "threads" && key != "decisions" && key != "agent_decisions" {
+            text.push(std.text.from_utf8_slice(field.value.raw()?)?)
+            continue
+        }
+        let rows = field.value
+        let first = true
+        text.push("[")
+        loop {
+            let .Some(row) = rows.next_elem()? else { break }
+            let id = row.field(if key == "threads" { "id" } else { "thread" })?.as_str()?
+            if restricted.contains(id) { continue }
+            if !first { text.push(",") }
+            first = false
+            text.push(std.text.from_utf8_slice(row.raw()?)?)
+        }
+        text.push("]")
+    }
+    text.push("}")
+    text
+}

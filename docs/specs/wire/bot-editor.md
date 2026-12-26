@@ -3,6 +3,8 @@ title: Editing a bot
 description: Review the bot configuration fields, defaults and permissions, apply a single operator edit and handle reloads and conflicting updates safely.
 ---
 
+Use the [administrative inventory](./contacts.md#administrative-inventory) to select a bot by UUID. An operator can read the [conditional form](#conditional-form-v1) to discover editable fields. A local file schema alone cannot establish remote write access.
+
 ## First conversation
 
 Offer “Connect to your server” with an invitation or a saved host. Verify the server and pair with consent. When [the authenticated directory](./contacts.md) lists chief, offer “Open Chief” on that server. Otherwise show listed bots and “Add by address”. A private Chief needs an address the person supplies. Never guess it, publish it on setup, or use management inventory to fill the picker. Show the server when names repeat. Open the verified standing thread and wait for it to connect. Never send automatically. Show observers a read-only conversation.
@@ -126,7 +128,7 @@ Determine the effective destination after inheritance, including when clearing a
 - For a model or options change on the same profile, show **This changes how the bot handles future turns in the current conversation.** Recheck the active settings after reload.
 - When resetting options, distinguish **Use server defaults** from **Clear all options**. The latter overrides defaults with an empty map.
 
-These are requirements for a future control. The current form supplies no model edits or provider verification.
+These requirements apply to editors that offer model changes. The conditional form supports preview only. It cannot save a model or verify a provider.
 
 ## Previewing a model change
 

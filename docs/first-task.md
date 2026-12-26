@@ -74,4 +74,6 @@ You handed work to the daemon and found it again without sending the prompt twic
 
 ## Next
 
-[Open a conversation](./clients.md#open-a-conversation) or [follow tasks across terminals](./working-with-bots.md).
+To start a conversation in [botui](./clients.md#botui), run `botui attach chief`. Press **i** and wait for **INSERT** before typing.
+
+[Follow tasks across terminals](./working-with-bots.md).

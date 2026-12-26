@@ -1,55 +1,78 @@
 ---
 title: Client libraries
-description: "Choose a client package for Blood, Rust, Swift, TypeScript, Go or Python, read a live botd snapshot and keep access scoped to one daemon."
+description: Choose a Wire client for botd or a memory client for memd. Find the package, connection options and first check for your language.
 ---
-
-A client needs a running daemon. [Learn how a session and a thread differ](./concepts.md) before choosing an SDK. For a direct implementation start with [Write a front end](./protocols/front-end.md).
 
 ## Choose a client
 
-The table links to current source. For the released Rust daemon, use [`botd-client` v0.2.0](https://crates.io/crates/botd-client/0.2.0). The [Blood preview](./ecosystem.md#clients) separates the Wire SDK from the shared thread client.
+- **Follow a thread or send a command to botd.** [Try a Wire hello](#wire-for-botd) and check that your client can read back the frame.
+- **Save a memory or get context for a turn.** [Ask memd what it supports](#memory-for-memd) before sending any data.
 
-| Language | Package and examples | Connection |
+Choose each client independently. An app that only talks to botd can leave memory access to the daemon. Installing a daemon does not add an SDK to your project.
+
+## Wire for botd
+
+[Run botlib’s hello example](https://github.com/odonckers/botlib#try-wire-v1-from-source) with Git and Python 3.11 or newer. Run the Python block from the checkout root. If it prints `Wire v1 hello OK`, the SDK encoded and decoded a frame without a daemon or credentials. To [read a snapshot](#read-a-snapshot), connect to a running daemon.
+
+| Language | Package and guide | Connection |
 | --- | --- | --- |
-| Blood | [`botlib` and `botlib.client`](https://github.com/odonckers/botlib/tree/main/blood) | Trusted bridge, source preview |
-| Rust | [`botd-client`](https://github.com/odonckers/botd/tree/main/crates/botd-client) | Local socket, bridge or paired TCP |
-| TypeScript | [`@botd/client`](https://github.com/odonckers/botlib/tree/main/typescript) | Socket or bridge |
-| Python | [`botd`](https://github.com/odonckers/botlib/tree/main/python) | Socket or bridge |
-| Go | [`github.com/odonckers/botlib/go`](https://github.com/odonckers/botlib/tree/main/go) | Socket or bridge |
-| Swift | [`BotdClient`](https://github.com/odonckers/botlib/tree/main/swift) | Explicit trusted socket on macOS or paired TLS on Apple platforms |
+| Go | [`github.com/odonckers/botlib/go/botd`](https://github.com/odonckers/botlib/tree/main/go) | Unix socket or bridge |
+| Python | [`botd`](https://github.com/odonckers/botlib/tree/main/python) from `python/` | Unix socket or bridge |
+| TypeScript | [`@botd/client`](https://github.com/odonckers/botlib/tree/main/typescript) built from `typescript/` | Unix socket or bridge |
+| Swift | [`BotdClient`](https://github.com/odonckers/botlib#swift) from the root Swift package | Trusted macOS socket or paired TLS on Apple platforms |
+| Blood | [`botlib`](https://github.com/odonckers/botlib/tree/main/blood) from `blood/`, including `botlib.client` | Source preview for a subset of Wire over a local socket or an app-provided byte stream |
 
-The TypeScript name `@botd/client` identifies the source package. It is unavailable on the public npm registry. The Blood, TypeScript, Python, Go and Swift clients live in [botlib](./architecture.md#botlib). Use the source tree and check its [schema revision](https://github.com/odonckers/botlib/blob/main/protocol/SOURCE) against the target server. A newer feature may be unavailable even when the wire version matches.
+For an optional [Wire](./specs/wire/index.md) operation, check the [SDK schema revision](https://github.com/odonckers/botlib/blob/main/protocol/SOURCE) and the target daemon’s support. To implement Wire directly, [write a front end](./protocols/front-end.md).
 
-For the Go client, use the module path declared by your checkout. When
-updating from the previous repository, change imports from
-`github.com/odonckers/botd-sdk/go` to `github.com/odonckers/botlib/go`
-together and run `go mod tidy`.
+## Memory for memd
+
+| Language | Where to start | First result |
+| --- | --- | --- |
+| Blood | [Install the `memlib` root package](https://github.com/odonckers/memlib/tree/main/blood#install-in-a-clean-project) and [connect to a private Unix socket](https://github.com/odonckers/memlib/tree/main/blood#connect). | `capabilities()` returns the server, protocol versions and supported calls. |
+| Go, Python, TypeScript or Swift | Use the [memory REST API](./specs/memory.md#first-connection) directly. memlib has no SDK for these languages. | `GET /v1/capabilities` returns the same information. |
+
+The Blood SDK is a source preview. Run its [tests with disposable data](https://github.com/odonckers/memlib/tree/main/blood#verify-from-the-repository-root) to try writes safely. An [advertised call](./specs/memory.md#capabilities) can still fail with `forbidden`. Check the agent’s grant. If a write loses its reply, read back the state before retrying.
+
+Use [Priming](./specs/priming.md) to request context for a turn. To provide a service for other clients, [write a memory server](./protocols/memory-server.md).
+
+## Rust clients
+
+The botd repository provides [`botd-client` for Wire](https://github.com/odonckers/botd/tree/main/crates/botd-client) and [`botd-memory` for memory requests](https://github.com/odonckers/botd/tree/main/crates/botd-memory).
 
 ## Read a snapshot
 
-With a local daemon already running and Python 3.11 or newer, run this from the root of a botlib checkout. It reads the local socket, waits for a live snapshot and prints a count. It starts no agent and sends no message.
+Count the threads visible to your connection, including idle threads. With a running local daemon under your account, run this read-only watcher from the [botlib](https://github.com/odonckers/botlib) checkout root using Python 3.11 or newer.
 
 ```sh
-PYTHONPATH=python/src python3 - <<'PYTHON'
+PYTHONPATH=python/src python3 -u - <<'PY'
 import asyncio
 import botd
 
 async def main():
     async with await botd.connect(routes=[{"kind": "socket"}]) as client:
-        view = client.shell()
-        shell = await asyncio.wait_for(view.until(lambda _: True, live=True), 10)
-        print(len(shell.get("threads", [])))
+        async for view in client.shell():
+            if view.sync in ("stale", "failed"):
+                raise SystemExit(f"Count unavailable ({view.sync})")
+            if view.sync == "live" and view.value is not None:
+                print("Live threads:", len(view.value["threads"]))
 
-asyncio.run(main())
-PYTHON
+try:
+    asyncio.run(main())
+except botd.BotdError as error:
+    raise SystemExit(error.code)
+except KeyboardInterrupt:
+    pass
+PY
 ```
 
-For a long-lived view, handle stale data explicitly. Keep the last snapshot labeled as stale and wait for the same server to resume or supply a fresh snapshot. See [How a turn runs](./turn-lifecycle.md#what-survives-a-disconnect).
+With one visible thread you’ll see `Live threads: 1`. Press Ctrl-C to stop. The watcher exits on a [stale view](./turn-lifecycle.md#what-survives-a-disconnect) without repeating the cached count. For `stale` or `unreachable`, check the daemon and socket path, then rerun. For `failed`, check the connection’s permissions.
+
+Go uses `Shell()`, TypeScript and Swift use `shell()`, and Blood can [follow a selected thread](https://github.com/odonckers/botlib/tree/main/blood#shared-thread-client).
 
 ## Swift and pairing
 
-On macOS, `try await Client.connect(socketPath: path)` expects a trusted absolute Unix socket path under 104 UTF-8 bytes, with no NUL. The caller must trust the directory and socket. Local connections send no device token and have no paired fingerprint. For a remote server, [pair over TLS](./specs/wire/tcp.md#pairing) and protect the returned credentials in the app.
+For a local Mac, pass a trusted absolute socket path to `Client.connect(socketPath:)`. For a remote daemon, [pair over TLS](./specs/wire/tcp.md#pairing) and store the credentials in the app’s Keychain.
 
 ## Contacts and settings
 
-[Resolve a contact](./specs/wire/contacts.md) on its authenticated connection. Keep a paired contact's certificate fingerprint and bot ID separate from device credentials. If either changes, require a fresh selection. An observer cannot send. Directory access alone does not grant permission to [edit a bot](./specs/wire/bot-editor.md).
+[Resolve a contact](./specs/wire/contacts.md) on its authenticated connection. If the paired server fingerprint or bot ID changes, ask the user to select the contact again. An observer cannot send. Directory access alone does not grant permission to [edit a bot](./specs/wire/bot-editor.md).

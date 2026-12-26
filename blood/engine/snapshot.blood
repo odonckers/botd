@@ -1,0 +1,134 @@
+namespace engine
+
+// Elements are encoded JSON. Keep protocol order independent of map iteration.
+fn array(elements: Vec<str>) -> str {
+    let text = "["
+    for i in 0..elements.len() {
+        if i > 0 { text.push(",") }
+        text.push(elements[i])
+    }
+    text.push("]")
+    text
+}
+
+fn field(key: str, value: str) -> str {
+    if value.is_empty() { return "" }
+    ",\"$key\":${std.json.encode(value)}"
+}
+
+fn Session.common(s: Session, log: Log) -> str {
+    let title = std.json.encode(log.titles.get(s.stream) ?? "")
+    let config = log.config.get(s.stream) ?? ""
+    let fields = "\"id\":\"${s.id}\",\"project\":\"${s.project}\",\"title\":$title,$config"
+    fields.push(",\"tools\":${s.tools},\"origin\":${std.json.encode(s.origin)},\"archived\":${s.archived}")
+    fields.push(",\"created_at\":${s.created},\"last_activity_at\":${s.updated}")
+    fields
+}
+
+fn Session.summary(s: Session, log: Log) -> str {
+    let count = 0u64
+    let queued = 0u64
+    let pending = 0u64
+    let status = "idle"
+    for t in log.turns {
+        if t.thread != s.stream || t.phase == "cancelled" { continue }
+        count += 1
+        if t.phase == "queued" { queued += 1 }
+        if t.phase == "running" || t.phase == "starting" || t.phase == "finishing" { status = "running" }
+    }
+    for d in log.decisions {
+        if d.thread != s.stream || d.status != "pending" { continue }
+        pending += 1
+        if d.request { status = "waiting" }
+    }
+    let role = field("bot", s.bot)
+    role.push(field("task", s.task))
+    role.push(field("parent", s.parent))
+    "{${s.common(log)}$role,\"turns\":$count,\"queued_turns\":$queued,\"status\":\"$status\",\"open_decisions\":$pending}"
+}
+
+fn Turn.record(t: Turn, ordinal: u64) -> str {
+    let phase = "{\"phase\":\"${t.phase}\"}"
+    if !t.checkpoint_json.is_empty() {
+        phase = "{\"phase\":\"settled\",\"outcome\":${t.outcome},\"checkpoint\":${t.checkpoint_json}}"
+    } else if t.phase == "finishing" {
+        phase = "{\"phase\":\"finishing\",\"outcome\":${t.outcome}}"
+    }
+    let config = if t.config.is_empty() { "null" } else { "{${t.config}}" }
+    let record = "{\"id\":\"${t.id}\",\"ordinal\":$ordinal,\"prompt\":\"${t.item}\",\"state\":$phase,\"settings\":$config"
+    record.push(",\"interrupt_requested\":${t.interrupt},\"ran\":${t.ran},\"prompt_dropped\":${t.dropped},\"usage\":${t.usage}")
+    record.push(field("carries", t.carries))
+    record.push(t.extras)
+    record.push("}")
+    record
+}
+
+fn Decision.fields(d: Decision) -> str {
+    let fields = "\"kind\":${d.details},\"question\":${std.json.encode(d.question)},\"options\":${std.json.encode(d.options)}"
+    fields.push(field("task", d.task))
+    fields
+}
+
+fn Decision.record(d: Decision) -> str {
+    if d.request {
+        return "{\"id\":\"${d.id}\",\"turn\":\"${d.turn}\",\"details\":${d.details},\"resolution\":${d.resolution}}"
+    }
+    let status = if d.status == "pending" { "open" } else if d.status == "withdrawn" { "withdrawn" } else { "answered" }
+    let answer = if d.answer.is_empty() { "" } else { ",\"answer\":${d.answer}" }
+    "{\"id\":\"${d.id}\",${d.fields()},\"raised_at\":${d.raised},\"state\":\"$status\"$answer}"
+}
+
+fn Decision.summary(d: Decision, s: Session) -> str {
+    let fields = "\"thread\":\"${s.id}\",\"project\":\"${s.project}\",\"raised_at\":${d.raised}"
+    if d.request {
+        let task = field("task", s.task)
+        return "{$fields,\"request\":\"${d.id}\",\"turn\":\"${d.turn}\",\"details\":${d.details}$task}"
+    }
+    "{$fields,\"decision\":\"${d.id}\",${d.fields()}}"
+}
+
+fn Item.record(item: Item) -> str fails { Invalid, std.json.Bad, std.Malformed } {
+    let outcome = item.outcome.clone()
+    if outcome != "null" {
+        let value = std.json.Cursor.new(item.outcome)
+        if value.get_field("result")? is .Some(result) {
+            let kind = result.field("kind")?.as_str()?
+            expect(kind == "command" || kind == "tool", "unknown item result")?
+            let detail = if kind == "command" { "\"output\":\"\"${optional(result, "exit_code")?}" }
+                else { "\"output\":null${optional(result, "is_error")?}" }
+            outcome = "{\"status\":${raw(value.field("status")?)?},\"result\":{\"kind\":\"$kind\",$detail}}"
+        }
+    }
+    "{\"id\":\"${item.id}\",\"turn\":\"${item.turn}\",\"content\":${item.content},\"outcome\":$outcome}"
+}
+
+fn Session.snapshot(s: Session, log: Log) -> str fails { Invalid, std.json.Bad, std.Malformed } {
+    let turns: Vec<str> = []
+    let requests: Vec<str> = []
+    let decisions: Vec<str> = []
+    let items: Vec<str> = []
+    let inbox: Vec<str> = []
+    for t in log.turns {
+        if t.thread == s.stream {
+            let ordinal = turns.len() + 1
+            turns.push(t.record(ordinal))
+        }
+    }
+    for item in log.items {
+        if item.thread == s.stream { items.push(item.record()?) }
+    }
+    for entry in log.inbox {
+        if entry.thread != s.stream { continue }
+        let carried = field("carried_by", entry.carrier)
+        inbox.push("{\"id\":\"${entry.id}\",${entry.fields}$carried,\"dropped\":${entry.dropped},\"attempts\":${entry.attempts}}")
+    }
+    for d in log.decisions {
+        if d.thread != s.stream { continue }
+        if d.request { requests.push(d.record()) } else { decisions.push(d.record()) }
+    }
+    let version = log.versions.get(s.stream) ?? 0i64
+    let text = "{\"kind\":\"thread\",\"stream\":{\"id\":\"${s.id}\",\"version\":$version,\"thread\":{${s.common(log)}${s.role}${s.extras}${s.native}"
+    text.push(",\"turns\":${array(turns)},\"items\":${array(items)},\"requests\":${array(requests)}")
+    text.push(",\"decisions\":${array(decisions)},\"inbox\":${array(inbox)}}}}")
+    text
+}

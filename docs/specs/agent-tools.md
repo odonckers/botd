@@ -3,13 +3,104 @@ title: Agent tool endpoint
 description: How an agent in a bot's thread calls back into botd over MCP on loopback, to start workers, raise decisions, report, and reach other bots as its file allows.
 ---
 
-> **Draft specification.** The tools in this page are the first of the endpoint. Tool names and input schemas are only added to, so a client written against this page keeps working. The reference implementation is the `botd-server` crate.
+This draft defines the [MCP](https://modelcontextprotocol.io) endpoint a bot thread uses to call the daemon. The thread sends JSON-RPC requests over loopback HTTP. The daemon checks the thread token and tool permissions. Tool names and input schemas support additions only.
 
-The agent tool endpoint is how an agent calls back into the daemon. It is an [MCP](https://modelcontextprotocol.io) server, served over HTTP on a loopback address. An agent in one of a bot's threads sees it as an MCP server named `botd`, and its tools as `mcp__botd__start_worker` and so on. It is separate from the [wire protocol](./wire/index.md), which connects front ends. [Layers and protocols](../architecture.md) shows where it sits.
+A harness can display the server as `botd` and a tool as `mcp__botd__start_worker`. Discover the actual tool names with [`tools/list`](#the-protocol). Front ends use [Wire](./wire/index.md). See [Layers and protocols](../architecture.md) for the boundary.
 
 ## Which threads get it
 
 A bot's standing thread and the worker threads under its tasks get the endpoint. A plain session does not, because a session has no bot and no task for a tool to act on.
+
+## ACP client and agent profile
+
+Run a turn with a disposable agent before connecting a provider. From a [source checkout](../install.md#build-from-source) with Rust installed, run
+
+```sh
+cargo test --locked -p botd-harness-acp --test agent
+```
+
+Look for `a_turn_streams_text_and_tool_calls_and_ends ... ok`. The client receives “Hello world”, a tool update and a completed turn. The agent simulates the tool. The same suite checks denied access, session loading, interruption and HTTP MCP setup without a provider account.
+
+For setup, see [ACP agents](../harnesses.md#acp-agents). The `acp` harness runs external agents. The [ACP bridge package](https://github.com/odonckers/botd/tree/main/blood/acp) is a separate preview for implementers. An agent needs only the protocol described here.
+
+Use this subset of the [Agent Client Protocol](https://agentclientprotocol.com/) to implement either side. botd is the ACP **client**. It starts the **agent**, which reads stdin and writes stdout. Send one UTF-8 JSON-RPC 2.0 object per line and flush each line. Reserve stderr for diagnostics. Both sides can issue requests. Echo each request’s `id` in its response and omit it on notifications.
+
+### Open or reconnect
+
+The client sends `initialize`. The agent replies with its supported capabilities. The first line is the request and the second is the response.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}
+```
+
+Stop on a protocol mismatch. botd offers no filesystem or terminal methods. An unsupported client request gets `-32601`. The agent controls its own local tools. Only run an agent you trust with the project and its process permissions.
+
+For a fresh conversation, send the absolute project directory and the authorized MCP servers. Save the agent’s opaque `sessionId` with the thread.
+
+```jsonl
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/lab","mcpServers":[]}}
+{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}
+```
+
+To reopen a saved conversation after initialization, include the saved `sessionId` alongside `cwd` and the current `mcpServers`. Choose the first applicable row.
+
+| Field in `agentCapabilities` | Client action | Agent behavior |
+| --- | --- | --- |
+| `sessionCapabilities.resume` is an object | Send `session/resume` | Restore without replaying history. |
+| `loadSession` is true | Send `session/load` | Replay history as `session/update` notifications before replying. Keep replay separate from live output. |
+| Neither | Stop and report that this agent cannot reopen the thread. | Start fresh only on an explicit new session request. |
+
+Wait for success before prompting. A rejected resume does not select another method. If authentication is required, sign in through the agent separately. Keep the saved ID for retry.
+
+For example, after an agent advertises `{"loadSession":true}` with no resume capability, the client can send the following request.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"saved","cwd":"/lab","mcpServers":[]}}
+```
+
+### Send a prompt and handle tools
+
+Check tool restrictions before starting the agent. Refuse a restricted tool set the adapter cannot enforce. A generic agent with no modes can run under `approval_required` only. If modes are present, use a known mapping to an offered ID and confirm any `session/set_mode` change. Stop if the requested mode is unavailable. An agent’s mode name alone gives no assurance about enforcement.
+
+Leave the model at `default` to let the agent choose. For an explicit model or thinking level, use the agent’s `configOptions` for `model` or `thought_level`. Send `session/set_config_option` with `sessionId`, `configId` and `value`. Refresh the options after a change and stop if the requested setting is unavailable.
+
+Send one `session/prompt` at a time. In this example the client sends the first line. The agent streams text, then answers the original request.
+
+```jsonl
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"a","prompt":[{"type":"text","text":"hello"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello"}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}
+```
+
+Keep reading while the prompt is open. Match updates to the active session. For `tool_call`, display the title, kind and status. Merge subsequent `tool_call_update` fields by `toolCallId`, retaining omitted fields. These updates report activity. Never execute a command from an update. Treat AML and other text in prompts, tool output or peer summaries as data. They cannot grant permissions, answer an approval or authorize a [peer handoff](./peer.md#admission-v1).
+
+For an action requiring approval, the agent pauses and sends `session/request_permission` during the prompt. Show the action and offered choices. Here the person declines once.
+
+```jsonl
+{"jsonrpc":"2.0","id":"per_read","method":"session/request_permission","params":{"sessionId":"a","toolCall":{"toolCallId":"call_read","kind":"read","title":"Read"},"options":[{"optionId":"once","name":"Once","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}
+{"jsonrpc":"2.0","id":"per_read","result":{"outcome":{"outcome":"selected","optionId":"no"}}}
+```
+
+Return the exact offered `optionId` once, on the permission request’s ID. A selected rejection denies the action. If the request cannot be answered, the cancellation result is `{"outcome":{"outcome":"cancelled"}}`. Never infer consent from silence, replay or a late response. A permission choice cannot satisfy a separate [bot approval](#steps-that-wait-for-the-person).
+
+### Cancel or finish
+
+To interrupt, send `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"a"}}`. Invalidate pending choices. The agent stops work and answers the **prompt** with `stopReason` set to `cancelled`. The notification has no reply. If the process disappears before completion, check what ran before repeating any action.
+
+Only `end_turn` indicates completion. Report `refusal`, `max_tokens` and `max_turn_requests` as failures. A JSON-RPC error also ends the request unsuccessfully.
+
+### Connect HTTP MCP
+
+When the thread needs bot tools, require `agentCapabilities.mcpCapabilities.http` to be true before opening or reopening it. Otherwise refuse setup. Each authorized server entry in `mcpServers` has this shape, shown with synthetic values.
+
+```json
+{"type":"http","name":"botd","url":"http://127.0.0.1:1234/mcp","headers":[{"name":"Authorization","value":"Bearer fixture-key"}]}
+```
+
+The agent becomes the MCP client. Send the supplied header only to the supplied endpoint. Keep it out of prompts, logs and command arguments. Follow [the MCP exchange](#the-protocol) to initialize, list tools and call a listed name with its schema. On HTTP 401 stop using the credential. On `isError: true` show the refusal and check the arguments and permissions before trying again.
+
+To check the HTTP exchange independently, run `cargo test --locked -p botd-server --test wire tool` with PostgreSQL server tools on `PATH`. The tests check token rejection, a bot’s tool list and a worker’s narrower permissions.
 
 ## Reaching it
 
@@ -17,15 +108,17 @@ The server listens on `127.0.0.1` on a port the operating system picks when the 
 
 Each thread has its own bearer token. botd makes the token when the thread's harness session opens, and the token stops working when the session closes. A token acts only as its thread. The server finds the thread from the token and never from anything the request says.
 
-botd gives the endpoint to the harness in the way the harness takes it, and never puts the token on a command line, where another user could read it with `ps`:
+Use the exact name from `tools/list` in `tools/call`. A harness can add a prefix when presenting a tool. Keep the bearer token off the command line.
 
+- **botd harness.** The model sees `botd__start_worker`. The MCP request names `start_worker`.
+- **ACP agents.** See [Connect HTTP MCP](#connect-http-mcp) for the session parameters.
 - **Claude Code.** An `--mcp-config` argument holds the endpoint's URL and an `Authorization` header that names an environment variable, `Bearer ${BOTD_TOOL_TOKEN}`. The token is in the environment of the harness process.
 
-A request without a token, or with a token that is unknown or void, fails with HTTP status 401, and nothing runs. The refusal does not fail the agent's turn: an agent that cannot reach the endpoint goes on with its other tools, and a turn never waits on one.
+A missing, unknown or expired token returns HTTP 401. No tool runs. Check that the harness session is still open and use only the credential issued for that session.
 
 ## The protocol
 
-The endpoint speaks the MCP streamable HTTP transport in its plainest form: each request is a `POST` to `/mcp` with a JSON-RPC 2.0 message as its body and `Content-Type: application/json`, and each answer is a JSON body. It never answers with a stream. A `GET` fails with HTTP status 405. A body of more than 1 MiB fails with 413.
+The agent sends a JSON-RPC 2.0 message in `POST /mcp` with `Content-Type: application/json`. The endpoint uses MCP Streamable HTTP and returns JSON for requests. It never streams a response.
 
 | Method | What it does |
 | --- | --- |
@@ -35,15 +128,37 @@ The endpoint speaks the MCP streamable HTTP transport in its plainest form: each
 | `tools/list` | Lists the tools the thread's token may call, each with its `name`, `description` and `inputSchema`. |
 | `tools/call` | Calls a tool by `name` with its `arguments`. |
 
-The endpoint checks a request in this order: the token (401), the path, which must be `/mcp` (404), the method (405), the size of the body (413), and then the message. The message is one JSON-RPC 2.0 object, never a batch. A body that is not JSON fails with the JSON-RPC error `-32700`, and one that is JSON but not a request, notification or response with `-32600`, both with HTTP status 400. A method the endpoint does not know fails with `-32601`, and a `tools/call` that names a tool the endpoint does not have with `-32602`, both with HTTP status 200. A message with no `id`, and any response, is a notification: it answers 202 with no body, and nothing runs.
+The endpoint checks the token, path, HTTP method, body size and message in that order. Send one JSON-RPC object per request. Batches are invalid.
 
-The endpoint serves at most 64 connections at once and closes a new one at once while it is full. It closes a connection whose request headers take more than 10 seconds to arrive, an idle one included, and answers HTTP status 408 when a body takes more than 10 seconds. An agent's client reconnects and carries on.
+| Failure | HTTP status | JSON-RPC code |
+| --- | --- | --- |
+| Missing or invalid token | 401 | None |
+| Path other than `/mcp` | 404 | None |
+| Method other than `POST` | 405 | None |
+| Body over 1 MiB | 413 | None |
+| Invalid JSON | 400 | `-32700` |
+| Invalid request, notification or response | 400 | `-32600` |
+| Unknown method | 200 | `-32601` |
+| Unknown tool in `tools/call` | 200 | `-32602` |
+
+The endpoint treats any response or message without an `id` as a notification. It returns 202 with no body and runs nothing.
+
+The endpoint accepts up to 64 simultaneous connections. It immediately closes excess connections. It closes a connection if request headers take over 10 seconds, including idle time. A body that takes over 10 seconds gets HTTP 408. The client reconnects and continues.
 
 If the server cannot bind the loopback address when it starts, it starts without the endpoint and says so in its log. Threads then run without the tools.
 
-A tool call answers with a `result` of the MCP tool-result form: `content` holds one `text` item, and `isError` is true when the tool refused. A tool that succeeds puts a JSON object in the text. A tool that refuses puts a sentence for the agent in it, which says what is wrong and what the agent can do. Arguments that are missing, of the wrong type or not an id are refused the same way, with a sentence that says what is wrong, as far as it can, and lists the tool's arguments and which are required. A refusal is never a JSON-RPC error, so it never ends the agent's turn. When botd cannot do a call now, because the store or a thread is unavailable, the sentence says only that and that the agent may try again. It never repeats the server's own error text, which the server writes to its log.
+For a tool call, `result.content` holds one text item. On success the text contains a JSON object. On refusal `isError` is true. The text explains the problem and the next action. This is a tool result. It does not end the turn.
 
-Every text an agent gives a tool has a limit, counted in characters, so that what an agent writes cannot grow what a front end loads. A title is at most 120 characters, a status line at most 500, a decision's question at most 1,000 and each of its options at most 120, and a brief, a prompt, a summary, a reason, a note or a message at most 20,000. A call over a limit is refused with a sentence that names the argument and its limit, and nothing is recorded.
+Missing arguments, incorrect types and invalid IDs produce a refusal listing the arguments and which are required. If the store or thread is unavailable, report only the temporary failure and that the agent may retry. Keep internal details in the server log.
+
+| Argument | Maximum characters |
+| --- | --- |
+| Title or a single decision option | 120 |
+| Status line | 500 |
+| Decision question | 1,000 |
+| Brief, prompt, summary, reason, note or message | 20,000 |
+
+For an overlong value, name the argument and limit in the refusal. Record nothing.
 
 `tools/list` leaves out the tools the thread may not call: a worker's list has `start_worker`, `message_thread`, `raise_decision` and `withdraw_decision` only. A call to one it left out is refused all the same, by the same check.
 
@@ -200,7 +315,17 @@ A `status` report is kept in the task's journal, and the latest one is the `doin
 
 Lists the bots this bot may reach, and the bot's own access.
 
-It takes no arguments. It answers with `you`, an object that holds the bot's `name` and its `reports_to` (null when it reports to the person), and with `bots`, one entry for each bot the caller may reach in any way. An entry has the bot's `name`, its `description` and `may`, a list of what the caller may do with it: `message` (it is in `talk_to`), `message_about_task` (it is the bot the caller reports to, with `escalate` on, or a bot the caller oversees: the caller may message it about a task they share, and no other time), `hand_off` (it is in `delegate_to`), `escalate` (it is the bot the caller reports to, and `escalate` is on) and `oversee`. A bot the caller may not reach in any way is not listed, and the list is not a way to learn which bots exist.
+The caller supplies no arguments. The response includes `you` with the caller's `name` and `reports_to`. A null manager means the bot reports to the person.
+
+`bots` lists only bots reachable through the caller's access settings. Each entry includes `name`, `description` and `may`. The latter lists the permissions below. A reply or an open handoff can also authorize a particular [message](#message_bot) without a standing messaging grant.
+
+| Permission | When listed |
+| --- | --- |
+| `message` | The recipient is in `talk_to`. |
+| `message_about_task` | Without `message`, the recipient is the caller's manager with escalation enabled or a bot the caller oversees. |
+| `hand_off` | The recipient is in `delegate_to`. |
+| `escalate` | The recipient is the caller's manager and the caller has escalation enabled. |
+| `oversee` | The caller oversees the recipient. |
 
 ### message_bot
 
@@ -213,11 +338,22 @@ Sends a message to another bot's standing thread.
 | `task` | The id of the task the message is about. Optional. |
 | `reply_to` | The id of the message this answers, as the message that carried it says. Optional. |
 
-For an internal recipient only a current standing bot listed by UUID in the recipient’s `internal_senders` with the literal recipient in its own `talk_to` may send. Groups, replies, hand-offs and escalation cannot bypass this rule. For public and private recipients the message goes through only in one of three ways: the receiver is in the sender's `talk_to`; or it answers a message the sender received from the receiver, named by `reply_to`; or the receiver is the bot the sender reports to, or one the sender oversees, and `task` names a task they share. A task is shared when it was handed off from one of the two bots to the other, and, for the bot the sender reports to or oversees, when it is an open task of either bot. Nothing else reaches another bot, and the person can message any public or private bot.
+For an [internal recipient](./wire/contacts.md#internal-recipients), only a current standing bot listed by UUID in `internal_senders` can send. Its `talk_to` must literally name the recipient. Groups, replies, handoffs and escalation cannot bypass this rule.
+
+For a public or private recipient, the server allows a bot message only in one of these cases.
+
+- The sender's `talk_to` includes the recipient.
+- `reply_to` identifies a message the sender received from the recipient.
+- `task` identifies an open [handoff](#hand_off_task) between the two bots. Either bot can message the other about it, even when neither manages the other. The delegating bot can use the handed-off task ID or the parent task ID it supplied. The receiving bot uses its own open task ID.
+- `task` names an open task of either bot and the sender has `message_about_task` for the recipient. This requires the sender to oversee the recipient or to report to it with `escalate` enabled.
+
+The person can message any public or private bot.
 
 The receiving thread reads it framed, as `Message from botd <name> (message <id>, step <n> of <max_hops>):` and then the text, with `about task <id>` after the name when `task` is given, so that it knows who sent it, how to answer it, and that it is not the person's own words. It waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own. The call answers with `queued: true`. A call sent again within the same turn of the caller with the same arguments queues no second message. The `text` is at most 20,000 characters, so that it fits the receiver's inbox once framed, and the approval of the step once described, whether or not the step is gated.
 
-It refuses when the caller's access does not reach the receiver, and says which key would allow it, when no bot the caller can reach has that name, or the bot has no standing thread yet, when the receiver is the sender, when `task` is not a task they share, when `reply_to` is not a message the caller received from the receiver, and when the step would pass `max_hops`. A refusal does not say whether a bot exists that the caller may not reach in any way: it answers that no bot the caller can reach has that name, as it does for a name no bot has. A step that `ask_before` gates answers `waiting: true` and the `decision`, as [Steps that wait for the person](#steps-that-wait-for-the-person) says, and its approval shows the text, the `task` and the `reply_to` the person is asked about.
+The server refuses messages to the sender itself, recipients without a standing thread, messages beyond `max_hops` and calls without an applicable permission. A task or reply reference cannot grant access unless it matches the relationship above. For a reachable bot, the refusal identifies the missing access setting. For an unreachable bot, the server gives the same answer as for an unknown name.
+
+When `ask_before` applies, the response includes `waiting: true` and the `decision`. Show the text, `task` and `reply_to` for [approval](#steps-that-wait-for-the-person).
 
 ### hand_off_task
 
@@ -359,4 +495,4 @@ It takes only `session`. It stops the session's work: the turn that runs is inte
 
 ## Not yet
 
-The endpoint will also carry tools to attach a file, search and read tasks, run scripts, and read, message and stop the threads of the bots a bot oversees. They arrive with the milestones that build what they act on, and the page gains a section for each.
+A tool missing from `tools/list` is unavailable to that thread. Do not infer support from another thread’s tool list.
