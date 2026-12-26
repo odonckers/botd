@@ -60,7 +60,7 @@ Use the enrolled certificate as the sole trust anchor for the other side. Verify
 
 Before sending any credential, exchange fixed identity records inside TLS. Each endpoint writes its own issuer UUID as 16 bytes in network order, one unsigned byte for the daemon name length and 64 bytes for the ASCII name padded on the right with zeroes. Compare all 81 bytes against the expected peer. The receiver must be bound to the registry's local authority. The sender then writes its 32-byte inbound credential for this receiver. Only after the receiver verifies the credential against the authenticated peer does it send a single byte of value 1. Close on failure. Never echo a token or include it in an error. The acknowledgment reports authentication at the instant of credential verification. The receiver rechecks enrollment after flushing it. A concurrent revoke can close an acknowledged connection. Registry contention shares the handshake deadline. A successful handshake establishes a session, granting no access by itself. Check the current session and policy before accepting each operation. After a revoke, refuse new handshakes and reject old sessions at admission.
 
-No pairing exchange, service listener or command dispatch is specified here.
+For listener requirements see [Opt-in receiver lifecycle](#opt-in-receiver-lifecycle).
 
 ## Handoff request v1
 
@@ -221,6 +221,22 @@ In a private owner directory, use an existing registry `links.json`, a private `
 | bot | Array of exact bot grants with expiry |
 
 Use the registry's actor and grant encoding. The registry supplies independent link grants. Generate a fresh policy generation at startup. Do not write tokens or keys into the profile JSON. Reject invalid profiles before serving. The listener must stop before engine shutdown. A listener failure must also stop the service.
+
+### Local grant fields
+
+Use these case-sensitive fields in local grant files. [Handoff requests](#handoff-request-v1) use a different actor representation.
+
+| Field | JSON value |
+| --- | --- |
+| `scope.person` | Actor with a person subject |
+| `scope.bots` | Ordered array of bot actors, immediate sender last |
+| `scope.recipient` | Receiving bot actor |
+| `scope.action` | Case-sensitive action label |
+| `expires` | Exclusive expiry in Unix milliseconds |
+
+The policy labels are `Message`, `HandOff`, `Escalate`, `StartWorker`, `ReturnResult` and `AcceptResult`. Use `HandOff` for the local handoff grant and `handoff` for the frame’s `kind`. The original sender needs a separate [result permission](#preparing-for-a-reviewed-result) to accept a summary.
+
+An actor contains `address` (qualified as `name@daemon`) and `principal`. The principal contains `issuer` (daemon UUID) and `subject`, either `{"Person":"<uuid>"}` or `{"Bot":"<uuid>"}`. See the [grant example](../peer-lab.md#approve-a-specific-path).
 
 ### Offline peer administration
 

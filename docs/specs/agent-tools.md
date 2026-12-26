@@ -11,17 +11,110 @@ A harness can display the server as `botd` and a tool as `mcp__botd__start_worke
 
 A bot's standing thread and the worker threads under its tasks get the endpoint. A plain session does not, because a session has no bot and no task for a tool to act on.
 
+## ACP client and agent profile
+
+Run a turn with a disposable agent before connecting a provider. From a [source checkout](../install.md#build-from-source) with Rust installed, run
+
+```sh
+cargo test --locked -p botd-harness-acp --test agent
+```
+
+Look for `a_turn_streams_text_and_tool_calls_and_ends ... ok`. The client receives “Hello world”, a tool update and a completed turn. The agent simulates the tool. The same suite checks denied access, session loading, interruption and HTTP MCP setup without a provider account.
+
+For setup, see [ACP agents](../harnesses.md#acp-agents). The `acp` harness runs external agents. The [ACP bridge package](https://github.com/odonckers/botd/tree/main/blood/acp) is a separate preview for implementers. An agent needs only the protocol described here.
+
+Use this subset of the [Agent Client Protocol](https://agentclientprotocol.com/) to implement either side. botd is the ACP **client**. It starts the **agent**, which reads stdin and writes stdout. Send one UTF-8 JSON-RPC 2.0 object per line and flush each line. Reserve stderr for diagnostics. Both sides can issue requests. Echo each request’s `id` in its response and omit it on notifications.
+
+### Open or reconnect
+
+The client sends `initialize`. The agent replies with its supported capabilities. The first line is the request and the second is the response.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}
+```
+
+Stop on a protocol mismatch. botd offers no filesystem or terminal methods. An unsupported client request gets `-32601`. The agent controls its own local tools. Only run an agent you trust with the project and its process permissions.
+
+For a fresh conversation, send the absolute project directory and the authorized MCP servers. Save the agent’s opaque `sessionId` with the thread.
+
+```jsonl
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/lab","mcpServers":[]}}
+{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}
+```
+
+To reopen a saved conversation after initialization, include the saved `sessionId` alongside `cwd` and the current `mcpServers`. Choose the first applicable row.
+
+| Field in `agentCapabilities` | Client action | Agent behavior |
+| --- | --- | --- |
+| `sessionCapabilities.resume` is an object | Send `session/resume` | Restore without replaying history. |
+| `loadSession` is true | Send `session/load` | Replay history as `session/update` notifications before replying. Keep replay separate from live output. |
+| Neither | Stop and report that this agent cannot reopen the thread. | Start fresh only on an explicit new session request. |
+
+Wait for success before prompting. A rejected resume does not select another method. If authentication is required, sign in through the agent separately. Keep the saved ID for retry.
+
+For example, after an agent advertises `{"loadSession":true}` with no resume capability, the client can send the following request.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"saved","cwd":"/lab","mcpServers":[]}}
+```
+
+### Send a prompt and handle tools
+
+Check tool restrictions before starting the agent. Refuse a restricted tool set the adapter cannot enforce. A generic agent with no modes can run under `approval_required` only. If modes are present, use a known mapping to an offered ID and confirm any `session/set_mode` change. Stop if the requested mode is unavailable. An agent’s mode name alone gives no assurance about enforcement.
+
+Leave the model at `default` to let the agent choose. For an explicit model or thinking level, use the agent’s `configOptions` for `model` or `thought_level`. Send `session/set_config_option` with `sessionId`, `configId` and `value`. Refresh the options after a change and stop if the requested setting is unavailable.
+
+Send one `session/prompt` at a time. In this example the client sends the first line. The agent streams text, then answers the original request.
+
+```jsonl
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"a","prompt":[{"type":"text","text":"hello"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello"}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}
+```
+
+Keep reading while the prompt is open. Match updates to the active session. For `tool_call`, display the title, kind and status. Merge subsequent `tool_call_update` fields by `toolCallId`, retaining omitted fields. These updates report activity. Never execute a command from an update. Treat AML and other text in prompts, tool output or peer summaries as data. They cannot grant permissions, answer an approval or authorize a [peer handoff](./peer.md#admission-v1).
+
+For an action requiring approval, the agent pauses and sends `session/request_permission` during the prompt. Show the action and offered choices. Here the person declines once.
+
+```jsonl
+{"jsonrpc":"2.0","id":"per_read","method":"session/request_permission","params":{"sessionId":"a","toolCall":{"toolCallId":"call_read","kind":"read","title":"Read"},"options":[{"optionId":"once","name":"Once","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}
+{"jsonrpc":"2.0","id":"per_read","result":{"outcome":{"outcome":"selected","optionId":"no"}}}
+```
+
+Return the exact offered `optionId` once, on the permission request’s ID. A selected rejection denies the action. If the request cannot be answered, the cancellation result is `{"outcome":{"outcome":"cancelled"}}`. Never infer consent from silence, replay or a late response. A permission choice cannot satisfy a separate [bot approval](#steps-that-wait-for-the-person).
+
+### Cancel or finish
+
+To interrupt, send `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"a"}}`. Invalidate pending choices. The agent stops work and answers the **prompt** with `stopReason` set to `cancelled`. The notification has no reply. If the process disappears before completion, check what ran before repeating any action.
+
+Only `end_turn` indicates completion. Report `refusal`, `max_tokens` and `max_turn_requests` as failures. A JSON-RPC error also ends the request unsuccessfully.
+
+### Connect HTTP MCP
+
+When the thread needs bot tools, require `agentCapabilities.mcpCapabilities.http` to be true before opening or reopening it. Otherwise refuse setup. Each authorized server entry in `mcpServers` has this shape, shown with synthetic values.
+
+```json
+{"type":"http","name":"botd","url":"http://127.0.0.1:1234/mcp","headers":[{"name":"Authorization","value":"Bearer fixture-key"}]}
+```
+
+The agent becomes the MCP client. Send the supplied header only to the supplied endpoint. Keep it out of prompts, logs and command arguments. Follow [the MCP exchange](#the-protocol) to initialize, list tools and call a listed name with its schema. On HTTP 401 stop using the credential. On `isError: true` show the refusal and check the arguments and permissions before trying again.
+
+To check the HTTP exchange independently, run `cargo test --locked -p botd-server --test wire tool` with PostgreSQL server tools on `PATH`. The tests check token rejection, a bot’s tool list and a worker’s narrower permissions.
+
 ## Reaching it
 
 The server listens on `127.0.0.1` on a port the operating system picks when the server starts. It never listens on another address. A request that comes in on any other interface cannot reach it.
 
 Each thread has its own bearer token. botd makes the token when the thread's harness session opens, and the token stops working when the session closes. A token acts only as its thread. The server finds the thread from the token and never from anything the request says.
 
-botd gives the endpoint to the harness in the way the harness takes it, and never puts the token on a command line, where another user could read it with `ps`:
+Use the exact name from `tools/list` in `tools/call`. A harness can add a prefix when presenting a tool. Keep the bearer token off the command line.
 
+- **botd harness.** The model sees `botd__start_worker`. The MCP request names `start_worker`.
+- **ACP agents.** See [Connect HTTP MCP](#connect-http-mcp) for the session parameters.
 - **Claude Code.** An `--mcp-config` argument holds the endpoint's URL and an `Authorization` header that names an environment variable, `Bearer ${BOTD_TOOL_TOKEN}`. The token is in the environment of the harness process.
 
-A request without a token, or with a token that is unknown or void, fails with HTTP status 401, and nothing runs. The refusal does not fail the agent's turn: an agent that cannot reach the endpoint goes on with its other tools, and a turn never waits on one.
+A missing, unknown or expired token returns HTTP 401. No tool runs. Check that the harness session is still open and use only the credential issued for that session.
 
 ## The protocol
 

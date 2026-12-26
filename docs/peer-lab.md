@@ -3,17 +3,31 @@ title: Test a local peer handoff
 description: "Queue one task for owner review between two isolated botd profiles on Linux, then verify the handoff over loopback."
 ---
 
-This Linux lab queues one task for review between two isolated botd profiles on the same host. Neither profile needs access to the other's sessions, provider account or private key. Use only disposable profiles and loopback. Do not use this procedure to expose a listener to a LAN, NAS, tailnet or the internet. The receiver does not execute the task.
+Verify that a peer can queue work for review without starting a worker. On Linux, use a [source checkout](./install.md#build-from-source) with Rust and PostgreSQL server tools (`initdb`, `pg_ctl` and `postgres`) on `PATH`. Run as an unprivileged user from the repository root.
+
+```sh
+cargo test --locked -p botd-server --test peer_tls local_peer_approval_is_connection_bound_durable_and_does_not_execute
+```
+
+Look for one passing test. It uses disposable identities and loopback connections. The review decision survives a restart and the task remains queued. No provider account is needed.
+
+## Choose a peer operation
+
+- To queue a task manually, [prepare two identities](#prepare-two-identities) and follow the steps through [delivery](#deliver-review-and-reconcile).
+- To attach work to an existing task, use [parent dispatch](#dispatch-from-an-active-task) instead of standalone delivery.
+- To reconcile a lost prompt, [recover the review](#recover-a-pending-review-after-a-restart). To cut off access, [revoke the enrollment](#revoke-a-running-receiver-enrollment).
+
+These commands use a [source build](./install.md#build-from-source). Check `botd peer-admin --help` before creating profiles. Keep this lab on one Linux host with disposable profiles. Never expose either listener beyond loopback.
 
 ## Prepare two identities
 
 Use separate local owner environments with separate home and XDG paths. Keep profiles outside bot workspaces and under owner-controlled parents. In these examples `mac` and `nas` are logical daemon names. Set the same names in the respective server configurations. The sender needs a non-internal local bot with an explicit UUID and the receiver needs an eligible bot with an available harness. Verify the receiver roster using `botd bots --json` once it starts. Do not reuse production credentials.
 
-Run the following in the sender environment with a new absolute directory path.
+In the sender’s Bash terminal, create a private directory under the disposable home. Keep this terminal open.
 
 ```sh
 umask 077
-mkdir -m 700 "$SENDER"
+SENDER=$(mktemp -d "$HOME/peer-send.XXXXXXXX") || exit 1
 botd peer-admin init "$SENDER" --name mac --role sender
 ```
 
@@ -21,11 +35,11 @@ In the receiver environment, use a different new directory.
 
 ```sh
 umask 077
-mkdir -m 700 "$RECEIVER"
+RECEIVER=$(mktemp -d "$HOME/peer-receive.XXXXXXXX") || exit 1
 botd peer-admin init "$RECEIVER" --name nas --role receiver
 ```
 
-Each owner records their daemon name, issuer UUID and 64-digit public key fingerprint. Exchange only the public certificates and public identity metadata. Verify all three values for both peers by a separate trusted channel. The numeric key array in identity.json contains the same 32 fingerprint bytes. Keep each .pk8 file on its own side.
+Expect `No access granted` on both sides. Record the names, issuer UUIDs (`MAC_UUID`, `NAS_UUID`) and 64-digit hexadecimal public key fingerprints (`MAC_PIN`, `NAS_PIN`). Exchange only the public certificates and public identity metadata. Verify all three values for both peers by a separate trusted channel. The numeric key array in identity.json contains the same 32 fingerprint bytes. Keep each .pk8 file on its own side.
 
 ## Enroll without granting access
 
@@ -37,11 +51,11 @@ pair=("$RECEIVER" --receiver-name nas --receiver-issuer "$NAS_UUID" --receiver-k
 botd peer-admin enroll "${pair[@]}" --sender-cert "$SENDER_CERT"
 ```
 
-Confirm only if both identities match. Save the printed enrollment UUID and revision. The first revision has no grants. Transfer receiver.der and transfer.token into the sender directory through a confidential authenticated channel. Set both copies to mode 0600. The raw token is reusable until revocation. Never print it or put it in command arguments. Protect the original transfer file until the owner can dispose of it securely. Partial initialization or an uncertain write requires inspection. Keep the listener stopped and do not retry by overwriting key material.
+Type `enroll` only if both identities match. Press Enter to cancel. Save the printed enrollment UUID and revision. The first revision has no grants. Transfer receiver.der and transfer.token into the sender directory through a confidential authenticated channel. Set both copies to mode 0600. The raw token is reusable until revocation. Never print it or put it in command arguments. Protect the original transfer file until the owner can dispose of it securely. Partial initialization or an uncertain write requires inspection. Keep the listener stopped and do not retry by overwriting key material.
 
 ## Approve a specific path
 
-Use [the peer profile formats](./specs/peer.md#local-receiver-profile-version-1). All JSON files are private, mode 0600. A grant contains a scope and an exclusive expiry in Unix milliseconds. Each actor binds a stable subject UUID and qualified address to the issuer's UUID. This example illustrates one grant. Replace the placeholders, including the expiry of zero, which deliberately permits nothing.
+Use the [local grant format](./specs/peer.md#local-grant-fields). Keep JSON files private, mode 0600. This template represents one grant. Replace the UUIDs and addresses and choose a short expiry. The example expires at zero so it cannot authorize delivery.
 
 ```json
 {
@@ -57,27 +71,39 @@ Use [the peer profile formats](./specs/peer.md#local-receiver-profile-version-1)
 
 The owner address must match the local account in the sender environment. Only the manual one-bot path is supported. The profile owner attests the stable person ID. This account mapping does not provide independent authentication of multiple people on a shared OS account.
 
-Put the reviewed grant in a one-element array in receiver grants.json. Run the following with the saved enrollment and current revision, then record the new revision. This replaces the entire link grant list. An empty array clears it.
+Put the reviewed grant in a one-element array in `$RECEIVER/grants.json`. Set `ENROLLMENT` and `REVISION` from the enrollment output. Check every entry before typing `grants`. This replaces the entire link grant list. An empty array clears it. Save the new revision.
 
 ```bash
 botd peer-admin grants "${pair[@]}" --enrollment "$ENROLLMENT" --revision "$REVISION"
 ```
 
-Prepare receiver.json and sender.json using the version 1 formats. Use each identity.json binding as the corresponding local or remote binding. Set eligible to the three actor objects. On the receiver, use the updated enrollment and revision, listen on 127.0.0.1 with a selected local port, set max_hops to 1 and supply an independent bot grant array. On the sender, use the reviewed enrollment and revision, the same endpoint in connect, and one object each for link and bot. A grant on one side cannot substitute for the other's permission.
+Prepare [receiver.json](./specs/peer.md#local-receiver-profile-version-1) and [sender.json](./specs/peer.md#manual-sender-profile-version-1). Use each identity.json binding as the corresponding local or remote binding. Set eligible to the three actor objects. On the receiver, use the updated enrollment and revision, listen on 127.0.0.1 with a selected local port, set max_hops to 1 and supply an independent bot grant array. On the sender, use the reviewed enrollment and revision, the same endpoint in connect, and one object each for link and bot. A grant on one side cannot substitute for the other's permission.
 
 ## Deliver, review and reconcile
 
-Start the [receiver](./server.md#receive-a-handoff-in-an-isolated-local-lab). In the sender directory prepare work.json with only title and brief. Pick and save a fresh UUID as COMMAND for this task. Run the following from a trusted sender terminal.
+Start the [receiver](./server.md#receive-a-handoff-in-an-isolated-local-lab) in its own profile. Keep it running.
+
+```sh
+botd serve --peer-receiver "$RECEIVER"
+```
+
+Create `$SENDER/work.json` with only the work you intend to disclose. You can use this example.
+
+```json
+{"title":"Review the build","brief":"Check whether the example builds offline."}
+```
+
+Save a fresh UUID as `COMMAND` for this task. Run the following from the trusted sender terminal.
 
 ```sh
 botd peer-send "$SENDER" "$COMMAND"
 ```
 
-Review the sender, receiver, scope and text before typing `send`. Only a matching receipt confirms queueing. If interrupted, keep the entire outbox and use the same command UUID. A pending retry reviews the original work even if work.json changed. A confirmed retry reads the saved task ID without contacting the peer. Never use a new UUID to resolve an uncertain submission.
+Review the sender, receiver, scope and text before typing `send`. Look for `Task:` and a UUID. Only a matching receipt confirms queueing. If interrupted, keep the entire outbox and use the same command UUID. A pending retry reviews the original work even if work.json changed. A confirmed retry prints `Cached task:` and the saved ID without contacting the peer. Never use a new UUID to resolve an uncertain submission.
 
-On the receiving host run `botd peer-review "$TASK"`. Preserve the review UUID. Use `botd peer-review "$TASK" --status` after a lost answer. A decision records intent only. It cannot authorize execution or tools.
+Set `TASK` to the receipt’s task UUID. In another terminal with the receiver’s home and XDG paths, run `botd peer-review "$TASK"`. Save the review UUID. For this lab type `deny`. Expect `Recorded denial` and `No work started.` Use `botd peer-review "$TASK" --status` after a lost answer. A decision records intent only. It cannot authorize execution or tools.
 
-To withdraw enrollment, stop the receiver and wait for exit. Use the latest reviewed revision, verify both pins again and confirm the operation. A stale version leaves the current enrollment unchanged.
+To withdraw enrollment, stop the receiver and wait for exit. Use the latest reviewed revision, verify both pins again and type `revoke` to confirm. A stale version leaves the current enrollment unchanged.
 
 ```bash
 botd peer-admin revoke "${pair[@]}" --enrollment "$ENROLLMENT" --revision "$REVISION"
