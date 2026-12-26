@@ -3,7 +3,7 @@ title: Client packages
 description: "Packages that make a botd front end or a memory server a few lines of code, in Rust, TypeScript, Python and Go, with the TUI built on the Rust one."
 ---
 
-> **Being built.** This page describes the packages as they will work. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
+> **Package design.** Use the [library list](https://botd.sh/libraries) for available packages and import paths. Names below are proposals.
 
 Anyone can write a front end or a memory server for botd today, from the [wire protocol](../docs/specs/wire/index.md) and the [memory protocol](../docs/specs/memory.md) alone. [Write a front end](../docs/protocols/front-end.md) does it in under 100 lines of Python. But each new program redoes the same work: framing, the hello, command ids, heartbeats, reconnecting, and folding a snapshot and its events into a view that stays right. These packages do that work once, in each language, so a front end or a memory server is only the part that is new.
 
@@ -110,7 +110,7 @@ One set of checks covers every package, so a package in a fifth language can pro
 
 botd is Rust only, so the other languages live together in `odonckers/botd-sdk`, one folder each, pinned to one botd commit. Moving the pin regenerates the types in every language at once. The Raycast extension moves onto the TypeScript client.
 
-Rust, TypeScript, Python and Go come first because they cover the front ends people build most: terminal tools, desktop and web apps, scripts and services. Swift comes next, for an iPhone app that reaches your daemons and runs [Bitloop](./bitloop.md) for quick chats. Kotlin can follow for Android.
+Rust, TypeScript, Python and Go come first because they cover the front ends people build most: terminal tools, desktop and web apps, scripts and services. Swift comes next, for an iPhone app that reaches your daemons and runs [an embedded loop](./bitloop.md) for quick chats. Kotlin can follow for Android.
 
 ## In what order
 
@@ -118,4 +118,4 @@ Rust, TypeScript, Python and Go come first because they cover the front ends peo
 2. `botd-memory-server`, with botmemd moved onto it, and `bot memory check`.
 3. `odonckers/botd-sdk` with the TypeScript client, then the Raycast extension on it.
 4. Python, then Go, each with both packages.
-5. Paired TLS routes in every package, once the daemon listens on TCP in [milestone 7](https://github.com/odonckers/botd/blob/main/ROADMAP.md#milestones).
+5. Verify [paired TLS](../docs/specs/wire/tcp.md) support in each package.

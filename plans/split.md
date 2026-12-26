@@ -3,7 +3,7 @@ title: botd-tui, botd-mem, botd-loop and one botd command
 description: "The plan to move the TUI, the memory server and botd's own agent loop into their own repos, each built only on a published botd package, to fold the bot command into botd, and to give each repo its own docs site at <project>.botd.sh."
 ---
 
-> **Historical plan.** The [current component map](../docs/architecture.md#repositories) lists the repositories, commands and distribution status. The earlier names and proposed steps below describe the original plan.
+> **Historical plan.** The [current component map](../docs/architecture.md#repositories) lists repository responsibilities and distribution status. See the [installation comparison](../docs/upgrading.md#what-changed) for command names. The earlier names and proposed steps below describe the original plan.
 
 botd ships its own agent loop, Bitloop, as crates in its workspace, and three binaries: `botd`, which runs the daemon, `bot`, the command line and the TUI in one, and `botmemd`, the memory server. That puts a front end and a memory server inside the daemon's repo and gives the daemon's tools two names. This plan splits them along the lines that matter:
 
@@ -190,7 +190,7 @@ Each new site needs, through infra: a Pages entry in `services/github/repos/page
 | Homebrew | `Formula/botd.rb` installs `botd` and `depends_on "odonckers/tap/botd-mem"`, so `brew install odonckers/tap/botd` still brings memory. A new `Formula/botd-mem.rb` installs `botd-mem`. A new `Formula/botd-tui.rb` installs `botui` and does not require botd, so a laptop can attach to a NAS without a local daemon. Install docs show `brew install odonckers/tap/botd odonckers/tap/botd-tui`. |
 | crates.io, loop | `botd-loop` and `botd-loop-tools` publish from botd-loop, and `bitloop` and `bitloop-tools` get one last release whose README points there. botd publishes `botd-harness-botd` in place of `botd-harness-bitloop`. The Swift package releases from botd-loop with an XCFramework attached. |
 | crates.io | The `botd-tui` crate keeps its name and moves to the new repo, now with the `botui` binary, so `cargo install botd-tui` installs `botui`. botd stops publishing it. botd-mem publishes as `botd-mem` (the name is free). `botmemd` gets one last release whose README points to botd-mem. |
-| Release flow | botd-tui and botd-mem each get the same release workflow as botd: `chore: version X.Y.Z` on main, archives for four targets, the tap formula, the crate. The infra side is [odonckers/infra#47](https://github.com/odonckers/infra/pull/47). |
+| Release flow | botd-tui and botd-mem each get the same release workflow as botd: `chore: version X.Y.Z` on main, archives for four targets, the tap formula, the crate. The infra side is `odonckers/infra#47`. |
 | Rex | botui's new-tab key runs `rex run -- botui attach ...`, and resume records `botui` argv. The capture key in a Rex `init.lua` calls `botd capture`. Tabs resumed from an old record fail once and are reopened by hand. |
 | botd-sdk | The README and Go docs name `ssh nas botd bridge`. CI and tests drop `BOT_BIN` for `BOTD_BIN`. The rule "no shelling out to `bot`" names `botd`. |
 | botd-raycast | CI and tests drop `BOT_BIN`. The extension already speaks the wire protocol and calls no binary. |
@@ -204,7 +204,7 @@ Each new site needs, through infra: a Pages entry in `services/github/repos/page
 
 Each step ends in a state that builds, passes CI and can ship.
 
-1. **Infra.** Create `odonckers/botd-tui` and `odonckers/botd-mem` and make each a release publisher ([infra#47](https://github.com/odonckers/infra/pull/47), merged). `odonckers/botd-loop` follows the same way ([infra#48](https://github.com/odonckers/infra/pull/48)), a publisher with `cargo` and no Homebrew, since it is a library.
+1. **Infra.** Create `odonckers/botd-tui` and `odonckers/botd-mem` and make each a release publisher (`odonckers/infra#47`, merged). `odonckers/botd-loop` follows the same way (`odonckers/infra#48`), a publisher with `cargo` and no Homebrew, since it is a library.
 2. **botui on the published client.** Copy `crates/botd-tui` with its history into the new repo, add the binary, its config and CI, and build against `botd-client` from crates.io. Every gap this finds becomes a `botd-client` change in botd first. botd still ships its own TUI at this point, so nothing breaks.
 3. **botd-mem on the published package.** The same for botmemd: copy it with its history, rename it, give it its own config and paths with the one-time move, and pass `botd memory check` in CI. botd still ships botmemd, so nothing breaks.
 4. **botd-loop on its own.** Copy `crates/bitloop` and `crates/bitloop-tools` with their history, and botd-sdk's `bitloop/` with its history and the `Bitloop` part of its `Package.swift`, into the new repo, under the new names. Publish `botd-loop` and `botd-loop-tools` 0.3.0, in step with botd's next version. botd still builds its own copies until step 5, so nothing breaks.

@@ -3,11 +3,11 @@ title: Marketplace
 description: Install a bot, a whole team of bots, or a skill from a marketplace, a Git repository where every package is vetted in a pull request.
 ---
 
-> **Planned for milestone 12.** This page describes the marketplace as it will work. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
+> **Proposal.** The examples describe the design. Check [current availability](../ROADMAP.md#status) before using any command or setting.
 
 A marketplace is a Git repository of packages. A package is a bot, a team of bots, or a skill, with everything it needs: bot files, souls, skills, scripts, routines and presets. You can install one bot that writes release notes, or a team of forty bots with their reporting tree, their scripts and their skills, and have it working in your botd in one step.
 
-The official marketplace is [odonckers/botd-marketplace](https://github.com/odonckers/botd-marketplace). Anyone can run another: a marketplace is only a repository in the format on this page, so a team can keep a private one for its own bots.
+The examples use `odonckers/botd-marketplace` as a proposed repository name. Anyone can run another: a marketplace is only a repository in the format on this page, so a team can keep a private one for its own bots.
 
 ## What a package holds
 

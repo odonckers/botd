@@ -3,52 +3,46 @@
   botd
 </h1>
 
-<p align="center"><strong>One pulse across machines.</strong></p>
-
-botd is a self-hosted daemon for bots that keep working after you close the terminal.
-
 <a id="goals"></a>
 
-Choose the machine and the model. Start a task from your laptop and let botd run it on your server. If a tool needs permission, botd waits for your decision. Reconnect from another client to review the work and its history.
-
-[Read the manual](https://botd.sh/) · [Install botd](https://botd.sh/install) · [Build a client](https://botd.sh/protocols) · [Project status](./ROADMAP.md#status)
+botd runs your bots on a machine you control. Give a bot a task, close the terminal and reconnect to review the result or answer a request for approval.
 
 ## Install
 
-On macOS or Linux, Homebrew installs PostgreSQL and the **v0.2.0** Rust bundle with `botd`, `bot` and a [memory server](./docs/upgrading.md#what-changed).
+[Install botd](https://botd.sh/install) on macOS or Linux. To check which commands you have and whether the server is running, run these commands in a terminal.
 
 ```sh
-brew install odonckers/tap/botd
+command -v botd
+botd --help
 botd status
 ```
 
-A stopped service is normal on first install. [Set up a model](https://github.com/odonckers/botd/blob/v0.2.0/docs/setup.md), then run `bot` to open the terminal UI. Or try this in a project you trust.
+Look for the executable path, the command list and the server’s `running` line. A new installation can show `no`. Choose the guide that matches the commands, even if two builds report the same version.
 
-```sh
-bot run "List the five largest files here and explain what each one does."
-```
+| What help lists | Next step |
+| --- | --- |
+| `service` and `status` without `serve` | The bundle includes the `bot` client and `botmemd`. [Set up a model](https://github.com/odonckers/botd/blob/v0.2.0/docs/setup.md) and [start a task](https://github.com/odonckers/botd/blob/v0.2.0/docs/first-task.md). |
+| `serve` and `bridge` | The source build combines server and client commands in `botd`. [Set up the server](https://botd.sh/server) and [start a task](https://botd.sh/first-task). |
 
-Once `bot run` prints the task ID, you can close the terminal. Find it later with `bot tasks --all`. Run `bot task` with the ID to read the result. [Walk through your first task](https://github.com/odonckers/botd/blob/v0.2.0/docs/first-task.md).
+If the path is missing or unexpected, [check the installation](https://botd.sh/install#start). Before switching builds, [back up your data](https://botd.sh/backup) and [test the upgrade](https://botd.sh/upgrading).
+
+[How bots work](https://botd.sh/basics) · [Commands for the combined CLI](https://botd.sh/commands) · [Configuration](https://botd.sh/configuration)
 
 <a id="build"></a>
 
 ## Try Pulse from source
 
-**Already using botd?** Run `botd --help`. If it lists `serve`, you have the combined CLI from source. Both builds can report 0.2.0. [Back up](./docs/backup.md) before [switching versions](./docs/upgrading.md).
-
-[Build botd from source](./docs/install.md#build-from-source) and start `botd serve`. In another terminal, follow the [Pulse source instructions](https://github.com/odonckers/pulse) or use the [Rust `botui` fallback](./docs/clients.md#botui).
-
-Pulse is part of the move to Blood. The previews are opt-in. Rust still handles the daemon, authentication and distribution.
+[Pulse](https://botd.sh/clients#try-pulse) is a terminal client available as a source preview. It connects to a running daemon. The [client guide](https://botd.sh/clients) also covers the separate `botui` executable.
 
 <a id="works-well-with"></a>
 
 ## Build a client
 
-[Write a front end](./docs/protocols/front-end.md) with [botlib](https://github.com/odonckers/botlib) or implement [Wire v1](https://botd.sh/specs/wire). Clients send requests and display committed state. Only botd schedules work and commits decisions. For a memory integration, start with [Memory](./docs/specs/memory.md) and [Priming](./docs/specs/priming.md).
+Choose a [client library](https://botd.sh/libraries) or [implement Wire](https://botd.sh/protocols). Wire is the open protocol. The botlib repository provides an SDK and a shared client. Only botd schedules work and records decisions.
 
 ## Repositories
 
-Try [offline replay](./blood/replay/README.md) or the [recovery drill](./blood/store-recovery/README.md) to evaluate Blood against Rust. See [how the layers fit together](./docs/architecture.md).
+[Explore the components](https://botd.sh/ecosystem) or [trace a request](./docs/architecture.md).
 
 | Layer | Component | Repository | Responsibility | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -59,14 +53,18 @@ Try [offline replay](./blood/replay/README.md) or the [recovery drill](./blood/s
 | Upstream tracking | OpenCode | [opencode](https://github.com/odonckers/opencode) | Tracks the harness source | [OpenCode upstream](https://github.com/anomalyco/opencode) | Fork |
 | Client libraries | botlib | [botlib](https://github.com/odonckers/botlib) | Wire SDK and separate shared client | Wire v1 | Blood source preview |
 | Terminal | Pulse | [pulse](https://github.com/odonckers/pulse) | Shows tasks and sends replies | botlib | Blood source preview, Rust `botui` fallback |
-| Desktop and iOS | Oxi | [oxi](https://github.com/odonckers/oxi) | Connects paired devices | Wire | Rune and iOS today, native Blood apps planned |
+| Mac | Oxi | [oxi](https://github.com/odonckers/oxi) | Follows a local thread | Wire | Blood source preview for Apple silicon |
 | Raycast | Raybot | [raybot](https://github.com/odonckers/raybot) | Lists sessions and sends requests | Local Wire | Source |
 | Documentation | Manual | [botd/docs](https://github.com/odonckers/botd/tree/main/docs) | Publishes the manual | Blume | Live |
 | Distribution | Homebrew tap | [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Installs the release | Published binaries | `botd` formula |
 
+## Support
+
+For help with startup, check [server setup](https://botd.sh/server). If a problem persists, [report it](https://github.com/odonckers/botd/issues) with the install method, operating system, command, what you expected and what happened. Use a minimal example with invented data.
+
 ## Contributing
 
-See the [build and test guide](./CONTRIBUTING.md) and [design goals](./docs/why.md).
+See the [build and test guide](./CONTRIBUTING.md) and [roadmap](./ROADMAP.md#status).
 
 ## Security
 

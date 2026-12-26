@@ -3,7 +3,7 @@ title: Skills
 description: Give a bot know-how it loads only when a job calls for it, as Agent Skills folders that you attach to the bot by name in its bot file.
 ---
 
-> **Planned for milestone 12.** This page describes skills as they will work. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
+> **Proposal.** The examples describe the design. Check [current availability](../ROADMAP.md#status) before using any command or setting.
 
 A skill is know-how a bot loads when a job calls for it: how to write a release note, how to file an expense, how your team reviews a pull request. A bot's soul says who it is and its instructions say what its job is. Its skills say how to do the parts of the job that need more than a line.
 
@@ -14,7 +14,7 @@ botd does not invent a format for skills. A skill is an [Agent Skills](https://a
 | Soul | Who the bot is. | `bots/<name>.soul.md` | Every turn. |
 | Instructions | What the bot does. | `instructions` in `bots/<name>.toml` | Every turn. |
 | Skills | How to do one kind of job. | `skills/<skill>/SKILL.md` | The name and description every turn. The rest only when the agent opens it. |
-| Memory | What the bot has learned. | The [memory server](../docs/botmemd.md) | Primed each turn. |
+| Memory | What the bot has learned. | The [memory server](../docs/memd.md) | Primed each turn. |
 
 ## The skills folder
 
@@ -72,7 +72,7 @@ The agent sees each skill's name and description on every turn and reads the res
 All three save work, in different ways.
 
 - **A skill** is know-how for a model. It costs tokens when the agent opens it, and it makes the agent better at a job.
-- **A [script](https://github.com/odonckers/botd/blob/main/ROADMAP.md#routines-webhooks-and-scripts)** is a capability that runs with no model and costs no tokens. Every bot can call approved scripts as tools.
+- **A [script](../ROADMAP.md#routines-webhooks-and-scripts)** is a capability that runs with no model and costs no tokens. Every bot can call approved scripts as tools.
 - **A routine** decides when work runs: on a schedule, a webhook or an event.
 
 A skill can carry scripts of its own in its folder, which the agent runs from its shell, under the thread's `shell` tool limit and its permission mode. They run as you, so botd treats a skill's scripts like any script: a skill whose folder holds an executable file is shown in full and waits for your yes before a bot can have it, and botd records the hash of every file it approved. A skill changed after approval waits again.

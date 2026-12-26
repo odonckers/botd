@@ -3,7 +3,7 @@ title: Task order
 description: A task can come after other tasks of its bot. It either starts only once they are done, or runs beside them and finishes only once they are done.
 ---
 
-> **Built.** This page is the design behind task order. The reference is [Task order](../docs/concepts.md#task-order), [`order_task`](../docs/specs/agent-tools.md#order_task) and [`bot task`](../docs/commands.md#bot-task).
+> **Built.** This page is the design behind task order. The reference is [Task order](../docs/concepts.md#task-order), [`order_task`](../docs/specs/agent-tools.md#order_task) and [`botd task`](https://botd.sh/commands#botd-task).
 
 Work comes in order. A stack of pull requests is the common case: each one builds on the branch below it and merges only after that one merges. Today a task can have subtasks, and a parent finishes after its subtasks, but two tasks side by side cannot say which comes first. This page adds that.
 
@@ -86,36 +86,15 @@ Cancelling a parent cancels its subtasks, as it does today. Cancelling a task ne
 
 ### From the command line
 
-```sh
-bot run --after <task> "Write the docs for file links"
-bot run --finish-after <task> "Add the watcher"
-bot task <task> --after <other>
-bot task <task> --finish-after <other>
-bot task <task> --not-after <other>
-```
-
-`--after` and `--finish-after` can each be given more than once. `bot task <task>` lists what the task comes after, what it still waits on, and the tasks that come after it.
+Set dependencies when [creating a task](https://botd.sh/commands#botd-run) or [editing an existing task](https://botd.sh/commands#botd-task).
 
 ### Agent tools
 
-The [agent tool endpoint](../docs/specs/agent-tools.md) gains one tool and one argument. Like `create_subtask`, both are a bot's standing thread's to call, on its own bot's tasks.
-
-- **`order_task`** takes `task`, `after` (the task it comes after), `kind` (`start_after` or `finish_after`, default `start_after`), and `remove` (true to remove the link). It answers with the task's `after` and `waiting_on`, as the shell shows them.
-- **`create_subtask`** takes `after`, a list of `{"task": id, "kind": …}`, so a bot can make and order a subtask in one call.
-
-The botd skill tells a bot when to use them: when the brief or the person names an order, and when one piece of work builds on another.
+A coordinator can [create a subtask](../docs/specs/agent-tools.md#create_subtask) with dependencies or [change the order](../docs/specs/agent-tools.md#order_task) as the work changes.
 
 ### Wire protocol
 
-These change the [wire protocol](../docs/specs/wire/frames.md) when the work is built:
-
-- `submit_task` takes an optional `after`, a list of `{"task": id, "kind": "start_after" | "finish_after"}`.
-- `bot_command` gains the command `order_task`, with `task`, `after`, `kind` and `remove`, as the agent tool has them. An operator may send it.
-- A task summary in the shell gains `after`, the links the task holds, each `{"task": id, "kind": …}`, and `waiting_on`, the links that still hold it back, with the start links it takes from the tasks above it. Both are absent when empty, so a front end that does not know them shows the task as it does today.
-- `read_task` gains `before`, the ids of the tasks that come after this one.
-- The bot stream gains two events, `task_ordered` and `task_unordered`. Each names the task, the task it comes after and, for `task_ordered`, the kind.
-- `report_task`, `start_worker` and `hand_off_task` refuse with `task_waiting`, which lists the tasks the task waits on.
-- `order_task` refuses with `order_loop` and `too_many_links`.
+Use the [Wire frame reference](../docs/specs/wire/frames.md) for request and reply fields. A client needs to distinguish all dependencies (`after`) from the ones still holding up the task (`waiting_on`).
 
 ## In the TUI
 
@@ -125,4 +104,4 @@ A task card in the task pane shows a line under its title while it waits: `waits
 
 - **Links across bots,** such as one bot's task waiting on a task another bot owns. These need a fact to cross two streams, and wait for linked daemons.
 - **A task that starts when another starts,** or a delay after another task ends. Neither has come up in real work. `start_after` and `finish_after` cover the stack of pull requests and the plain "this, then that".
-- **Moving work in order without a coordinator,** such as botd starting the next worker by itself when a task is done. The bot is told and decides. A [routine](https://github.com/odonckers/botd/blob/main/ROADMAP.md#milestones) can do it by script when you want it to.
+- **Moving work in order without a coordinator,** such as botd starting the next worker by itself when a task is done. The bot is told and decides. The [routines proposal](../ROADMAP.md#routines-webhooks-and-scripts) covers scripted coordination.

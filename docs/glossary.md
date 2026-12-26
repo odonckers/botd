@@ -20,6 +20,10 @@ In `work/vendor/model`, `work` selects a [profile](./configuration.md#profilespr
 | bot | A named agent with a standing conversation. It can own tasks and use memory. |
 | bot file | The [TOML declaration](./configuration.md#bot-files) for one bot. |
 | botd harness | The [built-in harness](./harnesses.md#the-botd-harness) that calls a model provider directly. |
+| botd-mem | The [separately installed memory server](./install.md#install-the-memory-server) for a source build. |
+| botlib | A [collection of client libraries](./libraries.md) that speak Wire. |
+| botmemd | The memory server included in the [bundled release](./upgrading.md#what-changed). |
+| botui | A [terminal client](./clients.md#botui) installed separately from the combined CLI. |
 | capture | A thought a bot can file as a note, a subtask or a task. |
 | chief | The initial bot created when botd starts without a bots directory. |
 | client | A program that connects to the daemon. A front end is a client with a user interface. |
@@ -28,7 +32,7 @@ In `work/vendor/model`, `work` selects a [profile](./configuration.md#profilespr
 | harness | The software that runs an agent’s turns and handles its tools. |
 | Heme | An [experimental harness](./architecture.md#heme) for supervised turns. |
 | host | A local name for a daemon and its connection routes. |
-| memd | The default [memory server](https://github.com/odonckers/memd). Its executable is `botd-mem`. |
+| memd | The [default memory service](./memd.md). |
 | memory server | A service that stores learned information and selects relevant memories for a turn. |
 | model | The inference model requested from a harness. Its ID can include slashes. |
 | origin | The [attribution](./commands.md#who-wrote-a-step) that botd records for a step or event. |
@@ -38,7 +42,7 @@ In `work/vendor/model`, `work` selects a [profile](./configuration.md#profilespr
 | profile | A named configuration of a harness, including its account or provider settings. |
 | project | A working folder on the daemon’s machine. |
 | provider | An inference service that accepts model requests. |
-| Pulse | The [terminal client](https://github.com/odonckers/pulse) for botd. |
+| Pulse | A [terminal client available as a source preview](./clients.md#try-pulse). |
 | session | A conversation on a project without a bot or task. An ask creates a session by default. |
 | soul | An optional [Markdown file](./souls.md) that describes a bot’s voice and values. |
 | standing thread | The ongoing conversation with a bot, shared across connections. |
@@ -46,19 +50,18 @@ In `work/vendor/model`, `work` selects a [profile](./configuration.md#profilespr
 | task | Work assigned to one bot, with its own ID, status and outcome. |
 | thread | A conversation that runs one turn at a time. |
 | turn | The work an agent does in response to one input, including tool calls. |
-| Wire | The protocol clients use to exchange requests, replies and events with botd. |
+| Wire | The [open protocol](./specs/wire/index.md) clients use to exchange requests, replies and events with botd. |
 | worker thread | A conversation that a bot starts to handle part of a task. |
 
 ## Retired words
 
-Use this table to interpret older configuration examples.
+Check [profiles and providers](./configuration.md#profilesprofile) before adapting an example. A provider describes how to reach a model service. A profile selects a harness.
 
-| Retired | Use instead |
+| Older term | Current term |
 | --- | --- |
 | provider instance | profile |
-| `[providers.<instance>]` | `[profiles.<profile>]` |
+| `[providers.<instance>]` | `[profiles.<profile>]` for harness settings |
 | `driver` | `harness` |
 | API driver | botd harness |
 | `harness = "bitloop"` | `harness = "botd"` |
-| botmemd | botd-mem |
 | profile file | preset file |

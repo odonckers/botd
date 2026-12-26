@@ -3,7 +3,7 @@ title: Files a task touched
 description: botd keeps no artifact store. A task links to the files its work made or changed, in place on your disk, and the link follows a file you move or rename.
 ---
 
-> **Planned for milestone 5.** This page describes file links as they will work. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
+> **Proposal.** The examples describe the design. Check [current availability](../ROADMAP.md#status) before using any command or setting.
 
 botd has no artifact store. The plans, reports, notes and code a bot writes are plain files, in the folders where you would put them yourself, and you open them with the tools you already use. A task keeps a link to each file its work made, changed or was handed. A link is more than a path, so when you move or rename the file, the task still finds it.
 
@@ -90,11 +90,11 @@ bot files forget <file>           # drop the link; the file stays
 bot files untag [--all]           # remove botd's tags from files
 ```
 
-Agents see each file's current path and state in `read_task`. Front ends get the file records in a task's snapshot, and these events as they happen: `file.linked`, `file.moved`, `file.changed`, `file.lost` and `file.found`. They are written into the [wire protocol](../docs/specs/wire/frames.md) with the rest of milestone 5's task events.
+Agents see each file's current path and state in `read_task`. Front ends get the file records in a task's snapshot, and these events as they happen: `file.linked`, `file.moved`, `file.changed`, `file.lost` and `file.found`. These events would need a [Wire specification](../docs/specs/wire/frames.md).
 
 ## Settings
 
-The `[files]` table in `config.toml`. It is not in the [configuration reference](../docs/configuration.md) until milestone 5 adds it to the schema.
+The `[files]` table in `config.toml`. It is not in the [configuration reference](../docs/configuration.md) because it is a proposal.
 
 ```text
 [files]
