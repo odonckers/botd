@@ -1,0 +1,19 @@
+namespace supervisor
+
+const SECOND: str = "00000000-0000-4000-8000-000000000022"
+
+test "reuse requires the exact applied start and matching effect claim" {
+  let state = initial("/lab", "test")?
+  let p = fixture("/lab")
+  let plan = state.start(THREAD)?
+  let key = plan.effects()?[0].command_id.clone()
+  let row = plan.rows[0].clone()
+  assert (try admission(THREAD, state, row, p, key)).is_err()
+  state.apply([envelope(3, row)])?
+  assert admission(THREAD, state, row, p, key)?.ready.turn == TURN
+  assert (try admission(THREAD, state, row, p, TURN)).is_err()
+  assert (try admission(THREAD, state, row.replace("default", "other"), p, key)).is_err()
+  assert (try admission(THREAD, state, row.replace(TURN, SECOND), p, key)).is_err()
+  assert (try admission(SECOND, state, row, p, key)).is_err()
+  assert (try admission(THREAD, state, row, fixture("/other"), key)).is_err()
+}
