@@ -1,0 +1,192 @@
+namespace engine
+
+fn Engine.target(state: Engine, stream: str) -> Plan {
+    Plan { stream: stream.clone(), expected: state.log.versions.get(stream) ?? 0i64 }
+}
+
+fn Plan.project_command(mut plan: Plan, log: Log, id: str, command: std.json.Cursor) fails { Invalid, std.json.Bad } {
+    let kind = command.field("type")?.as_str()?
+    for p in log.projects {
+        if p.id != id { continue }
+        if kind == "create" {
+            if p.removed || command.field("root")?.as_str()? != p.root || command.field("title")?.as_str()? != p.title {
+                plan.reject(r#"{"type":"already_exists"}"#)
+            }
+        } else if p.removed {
+            if kind != "remove" { plan.reject(r#"{"type":"removed"}"#) }
+        } else if kind == "rename" {
+            let title = command.field("title")?.as_str()?
+            if p.title != title { plan.rows.push("{\"type\":\"project_renamed\",\"title\":${std.json.encode(title)}}") }
+        } else if kind == "trust" {
+            if !p.trusted { plan.rows.push(r#"{"type":"project_trusted"}"#) }
+        } else if kind == "untrust" {
+            if p.trusted { plan.rows.push(r#"{"type":"project_untrusted"}"#) }
+        } else if kind == "remove" { plan.rows.push(r#"{"type":"project_removed"}"#) }
+        else { fail Invalid { reason: "unsupported project command" } }
+        return
+    }
+    if kind != "create" { plan.reject(r#"{"type":"not_created"}"#); return }
+    let title = std.json.encode(command.field("title")?.as_str()?)
+    let root = std.json.encode(command.field("root")?.as_str()?)
+    plan.rows.push("{\"type\":\"project_created\",\"title\":$title,\"root\":$root}")
+}
+
+fn Task.open(task: Task) -> bool {
+    task.phase == "queued" || task.phase == "working"
+}
+
+fn Log.below(log: Log, child: str, ancestor: str) -> bool {
+    let at = child.clone()
+    for i in 0..log.tasks.len() {
+        let parent = ""
+        for t in log.tasks { if t.id == at { parent = t.parent.clone(); break } }
+        if parent.is_empty() { return false }
+        if parent == ancestor { return true }
+        at = parent
+    }
+    false
+}
+
+fn Log.cycle(log: Log, task: str, after: str, order: str) -> bool {
+    if task == after || log.below(task, after) || log.below(after, task) { return true }
+    let needed = Set.new<str>()
+    let _ = needed.insert(after.clone())
+    for i in 0..log.tasks.len() {
+        let changed = false
+        for t in log.tasks {
+            if !t.open() || !needed.contains(t.id) { continue }
+            if t.id == task || (order == "start_after" && log.below(t.id, task)) { return true }
+            for child in log.tasks {
+                if child.parent == t.id && child.open() && needed.insert(child.id.clone()) { changed = true }
+            }
+            for link in log.orders {
+                if link.task == t.id || (link.kind == "start_after" && log.below(t.id, link.task)) {
+                    if needed.insert(link.after.clone()) { changed = true }
+                }
+            }
+        }
+        if !changed { break }
+    }
+    false
+}
+
+fn Plan.order(mut plan: Plan, log: Log, id: str, after: str, kind: str, remove: bool) fails { Invalid } {
+    expect(kind == "start_after" || kind == "finish_after", "unknown order kind")?
+    let held = ""
+    let count = 0u64
+    for link in log.orders {
+        if link.task != id { continue }
+        count += 1
+        if link.after == after { held = link.kind.clone() }
+    }
+    if remove {
+        if !held.is_empty() { plan.rows.push("{\"type\":\"task_unordered\",\"task\":\"$id\",\"after\":\"$after\"}") }
+        return
+    }
+    if held == kind { return }
+    for other in log.tasks {
+        if other.bot != plan.stream || other.id != after { continue }
+        if !other.open() && other.phase != "done" {
+            plan.reject("{\"type\":\"task_not_open\",\"task\":\"$after\",\"phase\":\"${other.phase}\"}")
+        } else if log.cycle(id, after, kind) {
+            plan.reject("{\"type\":\"order_loop\",\"task\":\"$id\",\"after\":\"$after\"}")
+        } else if held.is_empty() && count >= 16 {
+            plan.reject("{\"type\":\"too_many_links\",\"task\":\"$id\",\"limit\":16}")
+        } else {
+            plan.rows.push("{\"type\":\"task_ordered\",\"task\":\"$id\",\"after\":\"$after\",\"kind\":\"$kind\"}")
+        }
+        return
+    }
+    plan.reject("{\"type\":\"no_such_task\",\"task\":\"$after\"}")
+}
+
+fn Plan.bot_command(mut plan: Plan, log: Log, command: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    let kind = command.field("command")?.as_str()?
+    let id = uuid(command, "task")?
+    expect(kind == "cancel_task" || kind == "order_task", "unsupported bot command")?
+    for t in log.tasks {
+        if t.bot != plan.stream || t.id != id { continue }
+        if !t.open() {
+            if kind != "cancel_task" || t.phase != "cancelled" {
+                plan.reject("{\"type\":\"task_not_open\",\"task\":\"$id\",\"phase\":\"${t.phase}\"}")
+            }
+        } else if kind == "cancel_task" {
+            plan.rows.push("{\"type\":\"task_cancelled\",\"task\":\"$id\"}")
+            for other in log.tasks {
+                if other.open() && other.bot == plan.stream && log.below(other.id, id) {
+                    plan.rows.push("{\"type\":\"task_cancelled\",\"task\":\"${other.id}\"}")
+                }
+            }
+        } else {
+            let remove = false
+            if command.get_field("remove")? is .Some(flag) { remove = flag.decode<bool>()? }
+            plan.order(log, id, uuid(command, "after")?, command.str_or("kind", "start_after")?, remove)?
+        }
+        return
+    }
+    plan.reject("{\"type\":\"no_such_task\",\"task\":\"$id\"}")
+}
+
+fn task_id(command: str) -> str fails { std.Malformed } {
+    let id = std.Uuid.parse(command)?
+    let name = std.bytes.Bytes.new()
+    name.push_u64_be(0x747974332d74736b)
+    name.push_u64_be(0x7300000000000001)
+    name.push_u64_be(id.hi)
+    name.push_u64_be(id.lo)
+    version_five(name)
+}
+
+fn Engine.submit(state: Engine, body: std.json.Cursor, command: str) -> Plan fails { Invalid, std.json.Bad, std.Malformed } {
+    let name = body.str_or("bot", "")?
+    let prompt = body.field("prompt")?.as_str()?
+    let title = body.str_or("title", "")?
+    if title.trim().is_empty() { title = title_of(prompt) }
+    expect(!prompt.trim().is_empty() && characters(prompt) <= 20000 && characters(title) <= 120, "malformed")?
+    let project = ""
+    if body.get_field("project")? is .Some(selector) {
+        let key = selector.field("kind")?.as_str()?
+        expect(key == "name" || key == "path", "malformed")?
+        let value = selector.field(key)?.as_str()?
+        for p in state.log.projects {
+            if !p.removed && ((key == "name" && p.title == value) || (key == "path" && p.root == value)) { project = p.id.clone(); break }
+        }
+        expect(!project.is_empty(), "project_not_found")?
+    }
+    expect(!name.is_empty(), "no_default_bot")?
+    for b in state.log.bots {
+        if b.name != name || b.removed { continue }
+        expect(!b.standing.is_empty(), "unavailable")?
+        let plan = state.target("bot:${b.id}")
+        let id = task_id(command)?
+        plan.result = "{\"kind\":\"task_submitted\",\"task\":\"$id\",\"bot\":\"${b.id}\"}"
+        for t in state.log.tasks {
+            if t.id != id { continue }
+            expect(t.bot == plan.stream && t.brief == prompt && t.project == project && (state.proof.titles.get(id) ?? "") == title, "command_id_taken")?
+            return plan
+        }
+        let selected = field("project", project)
+        plan.rows.push("{\"type\":\"task_submitted\",\"task\":\"$id\",\"title\":${std.json.encode(title)},\"brief\":${std.json.encode(prompt)}$selected}")
+        if body.get_field("after")? is .Some(values) {
+            let links = values
+            let ordered: Vec<Order> = []
+            loop {
+                let .Some(link) = links.next_elem()? else { break }
+                let after = uuid(link, "task")?
+                let kind = link.str_or("kind", "start_after")?
+                let found = false
+                for prior in mut ordered {
+                    if prior.after == after { prior.kind = kind.clone(); found = true }
+                }
+                if !found { ordered.push(Order { task: id.clone(), after, kind }) }
+            }
+            expect(ordered.len() <= 16, "too_many_links")?
+            for link in ordered {
+                plan.order(state.log, id, link.after, link.kind, false)?
+                expect(plan.rejection.is_empty(), "invalid task link")?
+            }
+        }
+        return plan
+    }
+    fail Invalid { reason: "no_such_bot" }
+}

@@ -1,0 +1,144 @@
+namespace acp
+
+@derive(Copy)
+pub enum Error { Launch, Transport, Closed, Invalid, Limit, Busy }
+
+pub struct Worker {
+  priv child: std.sys.IoChild
+  priv input: std.bytes.Bytes
+  priv scanned: u64
+  priv output: str
+  priv sent: u64
+}
+
+pub fn open(command: str, args: Vec<str>, cwd: str) -> Worker needs { std.sys.Process } fails { Error } {
+  open_env(command, args, cwd, Vec.new<str>())?
+}
+
+pub fn open_env(command: str, args: Vec<str>, cwd: str, env: Vec<str>) -> Worker needs { std.sys.Process } fails { Error } {
+  let cmd = std.sys.command(command)
+  cmd.args = args.clone()
+  cmd.cwd = cwd.clone()
+  cmd.env = .Some { value: env.clone() }
+  let options = std.sys.SpawnOptions.piped()
+  options.stderr = .Null
+  let child = try { std.sys.spawn_io(cmd, options)? } catch { std.sys.IoError { .. } => fail Error.Launch }
+  Worker { child: move child, input: std.bytes.Bytes.new(), scanned: 0, output: "", sent: 0 }
+}
+
+pub fn Worker.close(move worker: Worker) needs { std.sys.Process } {
+  let Worker { child, input: _, scanned: _, output: _, sent: _ } = move worker
+  child.abort()
+}
+
+const LIMIT: u64 = 1048576
+
+fn valid(frame: str) -> bool fails { std.json.Bad } {
+  let c = std.json.Cursor.new(std.bytes.of_str(frame))
+  if !unique(c)? || c.field("jsonrpc")?.as_str()? != "2.0" { return false }
+  let method = c.get_field("method")?.is_some()
+  let success = c.get_field("result")?.is_some()
+  let error = c.get_field("error")?.is_some()
+  if method {
+    if success || error || c.field("method")?.as_str()? == "" { return false }
+  } else if success == error || c.get_field("id")?.is_none() { return false }
+  c.skip_value()?
+  c.at_end()
+}
+
+fn Worker.flush(mut worker: Worker) fails { Error } {
+  if worker.output == "" { return }
+  let bytes = std.bytes.of_str(worker.output)
+  let n = try { worker.child.write_some(bytes[worker.sent..bytes.len()])? } catch {
+    std.sys.IoError { kind, .. } => {
+      if kind is .WouldBlock { return }
+      fail Error.Transport
+    }
+  }
+  worker.sent += n
+  if worker.sent == worker.output.len() {
+    worker.output = ""
+    worker.sent = 0
+  }
+}
+
+pub fn Worker.send(mut worker: Worker, frame: str) fails { Error } {
+  if worker.output != "" { fail Error.Busy }
+  if frame.len() > LIMIT { fail Error.Limit }
+  if frame.contains("\n") || frame.contains("\r") || !(try { valid(frame)? } catch { std.json.Bad { .. } => false }) {
+    fail Error.Invalid
+  }
+  worker.output = "$frame\n"
+  worker.flush()?
+}
+
+pub fn Worker.poll(mut worker: Worker) -> Option<str> fails { Error } {
+  worker.flush()?
+  for pass in 0..2 {
+    let size = worker.input.len()
+    let end = std.bytes.find(worker.input, worker.scanned, size, std.bytes.of_str("\n"))
+    if end > LIMIT { fail Error.Limit }
+    if end < size {
+      let bytes = worker.input.view_of()
+      let line = try { std.text.from_utf8_slice(bytes[0..end])? } catch { std.Malformed { .. } => fail Error.Invalid }
+      if !(try { valid(line)? } catch { std.json.Bad { .. } => false }) { fail Error.Invalid }
+      let tail = std.bytes.Bytes.new()
+      tail.push_bytes(bytes[end+1..size])
+      worker.input = move tail
+      worker.scanned = 0
+      return .Some { value: move line }
+    }
+    worker.scanned = size
+    if pass == 1 { break }
+    let n = try { worker.child.read_stdout_within(mut worker.input, 5000000)? } catch {
+      std.sys.IoError { kind, .. } => {
+        if kind is .TimedOut { return .None }
+        fail Error.Transport
+      }
+    }
+    if n == 0 { fail Error.Closed }
+  }
+  .None
+}
+
+/// The process is spawned as group leader. Register before sending initialize.
+pub fn Worker.pid(worker: Worker) -> u32 { worker.child.pid() }
+
+pub fn Worker.pgid(worker: Worker) -> u32 { worker.child.pid() }
+
+fn unique(value: std.json.Cursor) -> bool fails { std.json.Bad } {
+  let cursor = value
+  if value.kind()? is .Object {
+    let keys = Set.new<str>()
+    while cursor.next_field()? is .Some(field) {
+      if !keys.insert(field.key_str()?) || !unique(field.value)? { return false }
+    }
+  } else if value.kind()? is .Array {
+    while cursor.next_elem()? is .Some(elem) {
+      if !unique(elem)? { return false }
+    }
+  }
+  true
+}
+
+/// Consume the worker even when the peer never reads stdin or keeps flooding stdout.
+/// True means the matching prompt acknowledged cancellation within the grace period.
+pub fn Worker.interrupt(move worker: Worker, mut s: Session) -> bool needs { std.sys.Process, std.sys.Clock } fails { Error } {
+  defer worker.close()
+  let cancel = s.cancel()?
+  let start = std.sys.Clock.now()
+  let next = 0u64
+  while std.sys.Clock.now() - start < 250000000 {
+    let elapsed = std.sys.Clock.now() - start
+    if elapsed >= next && worker.output == "" {
+      worker.send(cancel)?
+      next = elapsed + 75000000
+    }
+    if worker.poll()? is .Some(frame) {
+      let step = s.receive(frame)?
+      if step.stop != "" { return step.stop == "cancelled" }
+      if step.send != "" && worker.output == "" { worker.send(step.send)? }
+    }
+  }
+  false
+}

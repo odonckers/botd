@@ -1,0 +1,48 @@
+namespace engine
+
+@derive(std.Json)
+struct Question {
+    id: str
+    prompt: str
+    options: Vec<Choice> = []
+    multi_select: bool = false
+    free_text: bool = false
+}
+
+@derive(std.Json, Eq)
+struct Response {
+    selected: Vec<str> = []
+    text: Option<str> = .None
+}
+
+fn Decision.accepts(d: Decision, answer: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let how = answer.field("kind")?.as_str()?
+    let details = std.json.Cursor.new(d.details)
+    if details.field("kind")?.as_str()? == "approval" {
+        return how == "choose" && d.options.contains(answer.field("option")?.as_str()?)
+    }
+    if how != "answers" { return false }
+    let questions = details.field("questions")?.decode<Vec<Question>>()?
+    let replies = answer.field("answers")?.decode<Map<str,Response>>()?
+    if questions.len() != replies.len() { return false }
+    for q in questions {
+        let .Some(reply) = replies.lookup(q.id) else { return false }
+        if !q.free_text && reply.text.is_some() { return false }
+        if !q.multi_select && reply.selected.len() > 1 { return false }
+        if reply.selected.is_empty() && reply.text.is_none() { return false }
+        for choice in reply.selected {
+            let known = false
+            for offered in q.options { if offered.id == choice { known = true } }
+            if !known { return false }
+        }
+    }
+    true
+}
+
+fn Decision.matches(d: Decision, answer: std.json.Cursor, encoded: str) -> bool fails { std.json.Bad } {
+    if d.answer == encoded { return true }
+    if d.answer.is_empty() || answer.field("kind")?.as_str()? != "answers" { return false }
+    let old = std.json.Cursor.new(d.answer)
+    if old.field("kind")?.as_str()? != "answers" { return false }
+    old.field("answers")?.decode<Map<str,Response>>()? == answer.field("answers")?.decode<Map<str,Response>>()?
+}

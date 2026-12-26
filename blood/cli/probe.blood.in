@@ -1,0 +1,7 @@
+namespace cli_probe
+
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, std.sys.Env } {
+    provide { botd_cli.Streams } {
+        botd_cli.run(std.os.args(), std.sys.Env.var("BOTD_CLI_SOCKET") ?? "")
+    }
+}

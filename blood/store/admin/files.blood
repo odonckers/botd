@@ -1,0 +1,62 @@
+namespace store_admin
+
+fn digest(fd: std.os.Fd) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let hash = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.new()
+    while std.sys.Fs.read_some(fd, mut chunk)? != 0 {
+        hash.update(chunk.view_of())
+        chunk.clear()
+    }
+    std.enc.hex_32(hash.finish())
+}
+
+fn verify(path: str, expected: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    if !(std.sys.Fs.stat_fd(fd)?.kind is .File) || digest(fd)? != expected {
+        fail Problem.Attachment
+    }
+}
+
+fn copy_attachment(source: str, dest: str, name: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let path = "$dest/$name"
+    if std.sys.Fs.exists(path)? {
+        verify(path, name)?
+        return
+    }
+    let input = std.sys.Fs.open("$source/$name", .ReadNonBlockNoFollow)?
+    defer { let _ = try std.sys.Fs.close(move input) }
+    if !(std.sys.Fs.stat_fd(input)?.kind is .File) { fail Problem.Attachment }
+    let tmp = "$dest/.tmp-$name"
+    let output = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600)?
+    defer { let _ = try std.sys.Fs.remove(tmp) }
+    defer { let _ = try std.sys.Fs.close(move output) }
+    let chunk = std.bytes.Bytes.new()
+    while std.sys.Fs.read_some(input, mut chunk)? != 0 {
+        std.sys.Fs.write_all(output, chunk.view_of())?
+        chunk.clear()
+    }
+    std.sys.Fs.sync(output, .Ordered)?
+    verify(tmp, name)?
+    // Link only after verification. Never replace an existing file.
+    std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(path))?
+}
+
+fn hash_name(name: str) -> bool {
+    if name.len() != 64 { return false }
+    let .Ok(bytes) = try std.enc.hex_decode_vec(name) else { return false }
+    std.enc.hex_str(bytes.view_of()) == name
+}
+
+fn attachments(source: str, dest: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if !std.sys.Fs.exists(dest)? { std.sys.Fs.create_dir_mode(dest, 0o700)? }
+    if !(std.sys.Fs.stat(dest)?.kind is .Dir) { fail Problem.Attachment }
+    if !std.sys.Fs.exists(source)? { return }
+    if !(std.sys.Fs.stat(source)?.kind is .Dir) { fail Problem.Attachment }
+    for entry in std.sys.Fs.list(source)? {
+        if !hash_name(entry.name) { continue }
+        if !(entry.kind is .File) { fail Problem.Attachment }
+        copy_attachment(source, dest, entry.name)?
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dest))?
+}

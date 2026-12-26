@@ -1,0 +1,36 @@
+namespace engine
+
+pub struct Ready {
+    turn: str
+    text: str
+    profile: str
+    root: str
+    trusted: bool
+    resume: str
+}
+
+// Only a newly committed start is dispatchable. At startup the daemon
+// recovers in-flight turns before starting any queued work.
+pub fn Engine.ready(state: Engine, thread: str) -> Option<Ready> fails { Invalid, std.json.Bad, std.Malformed } {
+    let id = std.Uuid.parse(thread)?.text()
+    for s in state.log.sessions {
+        if s.id != id { continue }
+        for t in state.log.turns {
+            if t.thread != s.stream || t.phase != "starting" || t.interrupt { continue }
+            if !s.task.is_empty() {
+                for task in state.log.tasks {
+                    if task.id == s.task && !task.open() { return .None }
+                }
+            }
+            for p in state.log.projects {
+                if p.id != s.project || p.removed { continue }
+                let text = std.json.Cursor.new(t.message).field("text")?.as_str()?
+                let resume = if s.bound_profile == t.profile { s.resume.clone() } else { "" }
+                return .Some(Ready { turn: t.id.clone(), text, profile: t.profile.clone(), root: p.root.clone(), trusted: p.trusted, resume })
+            }
+            fail Invalid { reason: "project_not_found" }
+        }
+        return .None
+    }
+    fail Invalid { reason: "unknown thread" }
+}

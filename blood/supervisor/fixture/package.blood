@@ -1,0 +1,6 @@
+Package {
+  name: "peer"
+  entry: "peer.main"
+  ffi: .Some { value: Ffi { symbols: [] } }
+  toolchain: "0.0.22"
+}

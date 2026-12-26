@@ -1,0 +1,128 @@
+namespace engine
+
+struct Project { id: str, title: str, root: str, created: i64, trusted: bool = false, removed: bool = false }
+struct Bot { id: str, name: str, description: str = "", standing: str = "", removed: bool = false }
+struct Session {
+    stream: str
+    id: str
+    project: str
+    created: i64
+    updated: i64
+    archived: bool = false
+    role: str = ""
+    bot: str = ""
+    task: str = ""
+    parent: str = ""
+    tools: str = "[\"web\",\"read\",\"edit\",\"shell\"]"
+    origin: str = "session"
+    extras: str = ""
+    native: str = ""
+    bound_profile: str = ""
+    resume: str = ""
+}
+
+struct Item { thread: str, turn: str, id: str, content: str, outcome: str = "null" }
+struct Inbox { text: str, task: str, hops: str, thread: str, id: str, fields: str, carrier: str = "", attempts: u64 = 0, dropped: bool = false }
+
+fn Log.project(mut log: Log, id: str, kind: str, e: std.json.Cursor) fails { Invalid, std.json.Bad } {
+    for p in mut log.projects {
+        if p.id != id { continue }
+        expect(!p.removed, "removed project")?
+        match kind {
+            "project_renamed" => { p.title = e.field("title")?.as_str()? },
+            "project_removed" => { p.removed = true },
+            "project_trusted" | "project_untrusted" => { p.trusted = kind == "project_trusted" },
+            _ => fail Invalid { reason: "invalid project transition" }
+        }
+        return
+    }
+    expect(kind == "project_created", "unknown project")?
+    log.projects.push(Project { id: id.clone(), title: e.field("title")?.as_str()?, root: e.field("root")?.as_str()?, created: log.at })
+}
+
+fn Log.bot_info(mut log: Log, id: str, kind: str, e: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    for b in mut log.bots {
+        if b.id != id { continue }
+        match kind {
+            "bot_registered" => { b.name = e.field("name")?.as_str()?; b.removed = false },
+            "bot_renamed" => { b.name = e.field("name")?.as_str()? },
+            "bot_revived" => { b.removed = false },
+            "bot_described" => { b.description = e.field("description")?.as_str()? },
+            "standing_thread_opened" => { b.standing = uuid(e, "thread")? },
+            "bot_removed" => { b.removed = true },
+            _ => {}
+        }
+        return
+    }
+    expect(kind == "bot_registered", "unknown bot")?
+    log.bots.push(Bot { id: id.clone(), name: e.field("name")?.as_str()? })
+}
+
+fn Log.track(mut log: Log, thread: str, kind: str, e: std.json.Cursor) fails { Invalid, std.json.Bad, std.Malformed } {
+    if kind == "thread_created" {
+        let s = Session { stream: thread.clone(), id: thread[7..thread.len()].clone(), project: uuid(e, "project")?, created: log.at, updated: log.at }
+        s.origin = e.str_or("origin", "session")?
+        s.extras = optional(e, "ask_before")?
+        s.extras.push(optional(e, "opened_by")?)
+        if e.get_field("tools")? is .Some(tools) { s.tools = raw(tools)? }
+        if e.get_field("role")? is .Some(role) {
+            s.role = optional(e, "role")?
+            s.bot = uuid(role, "bot")?
+            if role.field("type")?.as_str()? == "worker" {
+                s.task = uuid(role, "task")?
+                s.parent = uuid(role, "parent")?
+            }
+        }
+        log.sessions.push(s)
+        return
+    }
+    expect(log.routes.contains(thread), "unknown thread")?
+    for s in mut log.sessions {
+        if s.stream != thread { continue }
+        s.updated = log.at
+        if kind == "thread_archived" || kind == "thread_unarchived" { s.archived = kind == "thread_archived" }
+        if kind == "native_thread_bound" {
+            s.bound_profile = e.field("profile")?.as_str()?
+            s.resume = e.field("native")?.as_str()?
+            s.native = ",\"native\":{\"profile\":${raw(e.field("profile")?)?},\"native\":${raw(e.field("native")?)?}}"
+        }
+    }
+    if kind == "inbox_queued" {
+        let id = uuid(e, "item")?
+        for entry in log.inbox { expect(entry.thread != thread || entry.id != id, "duplicate inbox item")? }
+        let fields = "\"source\":${raw(e.field("source")?)?},\"text\":${raw(e.field("text")?)?}${optional(e, "hops")?}"
+        log.inbox.push(Inbox { thread: thread.clone(), id, fields, text: e.field("text")?.as_str()?, task: e.field("source")?.str_or("task", "")?, hops: optional(e, "hops")? })
+    }
+    if kind == "inbox_dropped" || (kind == "turn_queued" && e.get_field("carries")?.is_some()) {
+        let id = uuid(e, if kind == "turn_queued" { "carries" } else { "item" })?
+        for entry in mut log.inbox {
+            if entry.thread != thread || entry.id != id { continue }
+            if kind == "inbox_dropped" { entry.dropped = true; return }
+            entry.carrier = uuid(e, "turn")?
+            entry.attempts += 1
+        }
+    }
+    if kind == "item_recorded" || kind == "item_closed" || kind == "turn_queued" {
+        let turn = uuid(e, "turn")?
+        let id = uuid(e, "item")?
+        if kind == "item_closed" {
+            for item in mut log.items {
+                if item.thread != thread || item.turn != turn || item.id != id { continue }
+                expect(item.outcome == "null", "item closed twice")?
+                item.outcome = raw(e.field("outcome")?)?
+                return
+            }
+            fail Invalid { reason: "unknown item" }
+        }
+        let content = ""
+        let outcome = "null"
+        if kind == "turn_queued" {
+            content = "{\"user_message\":${raw(e.field("message")?)?}}"
+            outcome = r#"{"status":"completed"}"#
+        } else {
+            content = "{\"harness\":${raw(e.field("content")?)?}}"
+            if e.get_field("outcome")? is .Some(result) { outcome = raw(result)? }
+        }
+        log.items.push(Item { thread: thread.clone(), turn, id, content, outcome })
+    }
+}

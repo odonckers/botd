@@ -1,0 +1,121 @@
+namespace engine
+
+fn Project.summary(p: Project) -> str {
+    "{\"id\":\"${p.id}\",\"title\":${std.json.encode(p.title)},\"root\":${std.json.encode(p.root)},\"created_at\":${p.created}}"
+}
+
+fn Bot.summary(b: Bot) -> str {
+    let standing = field("standing_thread", b.standing)
+    "{\"id\":\"${b.id}\",\"name\":${std.json.encode(b.name)},\"description\":${std.json.encode(b.description)}$standing}"
+}
+
+fn Task.summary(t: Task, log: Log, proof: Evidence) -> str {
+    let bot = t.bot[4..t.bot.len()].clone()
+    let title = std.json.encode(proof.titles.get(t.id) ?? "")
+    let links: Vec<str> = []
+    let waiting: Vec<str> = []
+    let threads: Vec<str> = []
+    let pending = 0u64
+    for order in log.orders {
+        if order.task != t.id { continue }
+        let link = "{\"task\":\"${order.after}\",\"kind\":\"${order.kind}\"}"
+        links.push(link.clone())
+        if t.phase != "queued" && t.phase != "working" { continue }
+        for other in log.tasks {
+            if other.id == order.after && other.phase != "done" { waiting.push(link.clone()) }
+        }
+    }
+    for s in log.sessions {
+        if s.task != t.id { continue }
+        threads.push(s.id.clone())
+        for d in log.decisions {
+            if d.thread == s.stream && d.status == "pending" { pending += 1 }
+        }
+    }
+    let needs_user = pending > 0
+    let text = "{\"id\":\"${t.id}\",\"bot\":\"$bot\",\"title\":$title,\"phase\":\"${t.phase}\""
+    text.push(field("project", t.project))
+    text.push(field("parent", t.parent))
+    if t.open() { text.push(field("doing", t.doing)) }
+    text.push(",\"after\":${array(links)},\"waiting_on\":${array(waiting)},\"journal_len\":${t.journal}")
+    text.push(",\"threads\":${std.json.encode(threads)},\"open_decisions\":$pending,\"needs_user\":$needs_user")
+    text.push(",\"created_at\":${t.created},\"updated_at\":${t.updated}}")
+    text
+}
+
+pub fn Engine.snapshot(state: Engine, thread: str) -> str fails { Invalid, std.json.Bad, std.Malformed } {
+    if !thread.is_empty() {
+        let id = std.Uuid.parse(thread)?.text()
+        for s in state.log.sessions { if s.id == id { return s.snapshot(state.log)? } }
+        fail Invalid { reason: "unknown thread" }
+    }
+    let projects: Vec<str> = []
+    let threads: Vec<str> = []
+    let bots: Vec<str> = []
+    let tasks: Vec<str> = []
+    let decisions: Vec<str> = []
+    let agents: Vec<str> = []
+    for p in state.log.projects { if !p.removed { projects.push(p.summary()) } }
+    for b in state.log.bots { if !b.removed { bots.push(b.summary()) } }
+    for t in state.log.tasks { tasks.push(t.summary(state.log, state.proof)) }
+    for s in state.log.sessions { threads.push(s.summary(state.log)) }
+    for d in state.log.decisions {
+        if d.status != "pending" { continue }
+        for s in state.log.sessions {
+            if s.stream != d.thread { continue }
+            if d.request { decisions.push(d.summary(s)) } else { agents.push(d.summary(s)) }
+        }
+    }
+    let text = "{\"kind\":\"shell\",\"projects\":${array(projects)},\"threads\":${array(threads)}"
+    text.push(",\"decisions\":${array(decisions)},\"agent_decisions\":${array(agents)}")
+    text.push(",\"tasks\":${array(tasks)},\"bots\":${array(bots)}}")
+    text
+}
+
+pub fn Engine.event(state: Engine, row: str) -> str fails { Invalid, std.json.Bad, std.Malformed } {
+    validate(row)?
+    let envelope = std.json.Cursor.new(row)
+    expect(envelope.field("sequence")?.as_u64()? == state.log.sequence, "event cursor mismatch")?
+    let stream = stream_key(envelope.field("stream")?.as_str()?)?
+    let e = envelope.field("payload")?
+    let kind = e.field("type")?.as_str()?
+    let changes: Vec<str> = []
+    let task = ""
+    for s in state.log.sessions {
+        if s.stream != stream { continue }
+        task = s.task.clone()
+        changes.push("{\"kind\":\"thread_upserted\",\"thread\":${s.summary(state.log)}}")
+        if kind == "request_resolved" {
+            changes.push("{\"kind\":\"decision_closed\",\"request\":\"${uuid(e, "request")?}\"}")
+        } else if kind == "decision_answered" || kind == "decision_withdrawn" {
+            changes.push("{\"kind\":\"agent_decision_closed\",\"decision\":\"${uuid(e, "decision")?}\"}")
+        } else if kind == "request_opened" || kind == "decision_raised" {
+            let request = kind == "request_opened"
+            let id = uuid(e, if request { "request" } else { "decision" })?
+            let opened = if request { "decision_opened" } else { "agent_decision_opened" }
+            for d in state.log.decisions {
+                if d.thread == stream && d.request == request && d.id == id {
+                    changes.push("{\"kind\":\"$opened\",\"decision\":${d.summary(s)}}")
+                }
+            }
+        }
+    }
+    for p in state.log.projects {
+        if stream != "project:${p.id}" { continue }
+        if p.removed { changes.push("{\"kind\":\"project_removed\",\"project\":\"${p.id}\"}") }
+        else { changes.push("{\"kind\":\"project_upserted\",\"project\":${p.summary()}}") }
+    }
+    for b in state.log.bots {
+        if stream != "bot:${b.id}" { continue }
+        if b.removed { changes.push("{\"kind\":\"bot_removed\",\"bot\":\"${b.id}\"}") }
+        else if !kind.starts_with("task_") && kind != "worker_started" {
+            changes.push("{\"kind\":\"bot_upserted\",\"bot\":${b.summary()}}")
+        }
+    }
+    for t in state.log.tasks {
+        if t.bot == stream || t.id == task {
+            changes.push("{\"kind\":\"task_upserted\",\"task\":${t.summary(state.log, state.proof)}}")
+        }
+    }
+    "{\"kind\":\"shell\",\"changes\":${array(changes)}}"
+}

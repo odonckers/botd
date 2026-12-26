@@ -1,0 +1,78 @@
+namespace botd_store
+
+pub extern service Pg {
+    priv fn connect(info: std.ffi.CStr) -> u64 = "PQconnectdb";
+    priv fn status(db: u64) -> i32 = "PQstatus";
+    priv fn finish(db: u64) = "PQfinish";
+    priv fn exec(db: u64, sql: std.ffi.CStr, n: i32, types: u64, @ptr values: [u64], lengths: u64, formats: u64, binary: i32) -> u64 = "PQexecParams";
+    priv fn status_of(res: u64) -> i32 = "PQresultStatus";
+    priv fn clear(res: u64) = "PQclear";
+    priv fn count(res: u64) -> i32 = "PQntuples";
+    priv fn fields(res: u64) -> i32 = "PQnfields";
+    priv fn value(res: u64, row: i32, col: i32) -> std.ffi.CStr = "PQgetvalue";
+    priv fn diagnostic(res: u64, field: i32) -> Option<std.ffi.CStr> = "PQresultErrorField";
+    priv fn tag(res: u64) -> std.ffi.CStr = "PQcmdStatus";
+}
+
+pub linear struct Store { priv db: u64 }
+
+pub fn Store.close(move s: Store) needs { Pg } {
+    let Store { db } = move s
+    Pg.finish(db)
+}
+
+fn connect(info: str) -> Store needs { Pg } fails { Error } {
+    let db = provide { std.mem.Arena } { Pg.connect(cstring(info)?) }
+    if db == 0 { fail Error.Connect }
+    if Pg.status(db) != 0 {
+        Pg.finish(db)
+        fail Error.Connect
+    }
+    Store { db }
+}
+
+@derive(Copy)
+pub enum Error { Connect, Sql, Conflict, Invalid, Taken, WrongLog, Busy, Unknown }
+
+fn query(s: Store, sql: str, args: Vec<str>) -> Vec<Vec<str>> needs { Pg } fails { Error } {
+    // PQexecParams copies text arguments synchronously. Keep their NUL-
+    // terminated storage alive through the call and copy results before PQclear.
+    let res = provide { std.mem.Arena } {
+        let values: Vec<u64> = []
+        for a in args {
+            let c = cstring(a)?
+            values.push(c.as_ptr())
+        }
+        let n = values.len().to_i32()
+        values.push(0)
+        Pg.exec(s.db, cstring(sql)?, n, 0, values.view_of(), 0, 0, 0)
+    }
+    if res == 0 { fail Error.Sql }
+    defer { Pg.clear(res) }
+    let status = Pg.status_of(res)
+    if status != 1 && status != 2 {
+        // PG_DIAG_SQLSTATE ('C'). Never expose query arguments or server detail.
+        if Pg.diagnostic(res, 67) is .Some(value) {
+            let code = decode(value)?
+            if code == "55P03" || code == "40P01" || code == "40001" { fail Error.Busy }
+        }
+        fail Error.Sql
+    }
+    if sql == "COMMIT" && decode(Pg.tag(res))? != "COMMIT" { fail Error.Unknown }
+    let rows: Vec<Vec<str>> = []
+    for i in 0..Pg.count(res) {
+        let row: Vec<str> = []
+        for j in 0..Pg.fields(res) { row.push(decode(Pg.value(res, i, j))?) }
+        rows.push(move row)
+    }
+    rows
+}
+
+fn cstring(a: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    let .Ok(c) = try std.ffi.CStr.from_str(a) else { fail Error.Invalid }
+    c
+}
+fn decode(c: std.ffi.CStr) -> str fails { Error } {
+    let .Ok(a) = try c.to_str() else { fail Error.Invalid }
+    a
+}
