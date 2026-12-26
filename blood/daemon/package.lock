@@ -34,8 +34,8 @@ Lock {
       name: "botd_store"
       url: "https://github.com/odonckers/botd.git"
       version: "0.1.0"
-      commit: "ad57c23dc70b88ccdd6d53c46efc0a2f8a9efb4e"
-      hash: "blake3:dabbf342904c6af4c033746bf204d48fbd9626b86f2e7074399b8a0f35431a06"
+      commit: "a015c8f005d2f2d2fe20e5c79ce2e932e8151468"
+      hash: "blake3:c380efe45643720d1db7604eb5a725dac8a42acf5783bf850f930ebc68124b8b"
       path: "blood/store"
       allow_ffi: true
     }

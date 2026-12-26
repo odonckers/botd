@@ -86,10 +86,13 @@ fn command(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: Sta
     let request = batch(p, key.text(), state.origin)?
     // Receipt reads can block. Recheck at the last daemon-controlled point.
     revalidate(fd, c, state.ledger)?
-    let receipt = try { s.commit(state.log, request)? } catch {
+    let result = try {
+        s.commit_if(state.log, request) { (try revalidate(fd, c, state.ledger)).is_ok() }?
+    } catch {
         botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
         _ => { error_reply(mut c, id, "unavailable")?; return }
     }
+    let .Some(receipt) = result else { fail Invalid {} }
     if receipt.rejection.is_empty() && !receipt.duplicate && receipt.end_sequence > receipt.first_sequence {
         if receipt.first_sequence != state.high + 1 { fail Invalid {} }
         committed(mut state, s, receipt.end_sequence - 1)?
