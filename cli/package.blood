@@ -1,5 +1,5 @@
 Package {
     name: "botd_cli"
     ffi: .Some { value: Ffi { symbols: ["read", "write"] } }
-    deps: [Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "5b728f38171bedb7a7a38d5408e177248924e066", path: "blood" }, allow_ffi: true }]
+    deps: [Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "0594eb81d0e891e7d43e7141c386fec9b85a87f1" }, allow_ffi: true }]
 }

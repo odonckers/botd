@@ -28,11 +28,14 @@ jobs:
           mkdir blood-sdk
           tar -xzf "$archive" -C blood-sdk
           echo "$RUNNER_TEMP/blood-sdk" >> "$GITHUB_PATH"
-      - name: Install PostgreSQL 17 and libpq
+      - name: Install PostgreSQL and libpq
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-17 libpq-dev
-          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y postgresql libpq-dev
+          pg_bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n1)
+          echo "$pg_bin" >> "$GITHUB_PATH"
+      - name: Fetch and verify lockfile
+        run: blood pkg fetch && git diff --exit-code -- package.lock
       - name: Run Blood verification suite
         run: bash tests/verify.sh
 
@@ -55,5 +58,7 @@ jobs:
         run: |
           brew install postgresql@17
           echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
+      - name: Fetch and verify lockfile
+        run: blood pkg fetch && git diff --exit-code -- package.lock
       - name: Run Blood verification suite
         run: bash tests/verify.sh
