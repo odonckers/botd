@@ -1,0 +1,144 @@
+namespace botd_direct
+
+pub const MAX_READ_BYTES: u64 = 262144
+
+pub fn resolve_within(root: str, rel: str) -> Option<str> {
+    if root == "" || rel == "" { return .None }
+    if rel.starts_with("/") || rel.starts_with("\\") { return .None }
+    let bytes = std.bytes.of_str(rel)
+    for b in bytes {
+        if b == 0 { return .None }
+    }
+    let clean_parts: Vec<str> = []
+    for seg in rel.split("/") {
+        if seg == "" || seg == "." { continue }
+        if seg == ".." { return .None }
+        clean_parts.push(seg.clone())
+    }
+    if clean_parts.is_empty() {
+        if rel == "." { return .Some(trim_root_slash(root)) }
+        return .None
+    }
+    let out = trim_root_slash(root)
+    for seg in clean_parts {
+        if out == "/" {
+            out.push(seg)
+        } else {
+            out.push("/$seg")
+        }
+    }
+    .Some(out)
+}
+
+fn trim_root_slash(root: str) -> str {
+    let out = root.clone()
+    while out.len() > 1 && out.ends_with("/") {
+        out = out[0..out.len() - 1].clone()
+    }
+    out
+}
+
+pub fn default_tools() -> Vec<ToolDef> {
+    [
+        ToolDef {
+            name: "read_file",
+            description: "Read a UTF-8 file relative to the workspace root (max 256 KiB).",
+            input_schema_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative path inside the workspace\"}},\"required\":[\"path\"]}",
+        },
+        ToolDef {
+            name: "list_dir",
+            description: "List entries in a directory relative to the workspace root.",
+            input_schema_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative directory path inside the workspace (use '.' for root)\"}},\"required\":[\"path\"]}",
+        },
+        ToolDef {
+            name: "write_file",
+            description: "Write UTF-8 content to a file strictly inside the workspace root.",
+            input_schema_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative path inside the workspace\"},\"content\":{\"type\":\"string\",\"description\":\"File contents to write\"}},\"required\":[\"path\",\"content\"]}",
+        },
+    ]
+}
+
+fn extract_str_field(input_json: str, field: str) -> Option<str> {
+    let res: Option<Option<std.json.Cursor>> = try {
+        let root = std.json.Cursor.new(std.bytes.of_str(input_json))
+        root.opt_field(field)?
+    }
+    let .Some(.Some(cur)) = res else { return .None }
+    let s: Option<str> = try { cur.as_str()? }
+    s
+}
+
+fn tool_read_file(cwd: str, input_json: str) -> (str, bool) needs { std.sys.Fs } {
+    let .Some(rel) = extract_str_field(input_json, "path") else {
+        return ("Missing required string argument: path", true)
+    }
+    let .Some(full) = resolve_within(cwd, rel) else {
+        return ("Path rejected: must be a relative path inside the workspace", true)
+    }
+    let opened = try std.sys.Fs.open(full, .ReadNonBlockNoFollow)
+    let .Ok(fd) = opened else {
+        return ("Failed to open file: $rel", true)
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let read_res = try std.sys.Fs.read_regular_bounded_fd(fd, MAX_READ_BYTES)
+    let .Ok(data) = read_res else {
+        return ("Failed to read file (must be a regular file <= 256 KiB): $rel", true)
+    }
+    let text_res = try std.text.from_utf8_slice(data.view_of())
+    let .Ok(text) = text_res else {
+        return ("File is not valid UTF-8: $rel", true)
+    }
+    (text, false)
+}
+
+fn tool_list_dir(cwd: str, input_json: str) -> (str, bool) needs { std.sys.Fs } {
+    let rel = extract_str_field(input_json, "path") ?? "."
+    let .Some(full) = resolve_within(cwd, rel) else {
+        return ("Path rejected: must be a relative path inside the workspace", true)
+    }
+    let listed = try std.sys.Fs.list(full)
+    let .Ok(entries) = listed else {
+        return ("Failed to list directory: $rel", true)
+    }
+    let out = ""
+    for e in entries {
+        if out != "" { out.push("\n") }
+        out.push(e.name)
+    }
+    (out, false)
+}
+
+fn tool_write_file(cwd: str, input_json: str) -> (str, bool) needs { std.sys.Fs } {
+    let .Some(rel) = extract_str_field(input_json, "path") else {
+        return ("Missing required string argument: path", true)
+    }
+    let .Some(content) = extract_str_field(input_json, "content") else {
+        return ("Missing required string argument: content", true)
+    }
+    let .Some(full) = resolve_within(cwd, rel) else {
+        return ("Path rejected: must be a relative path inside the workspace", true)
+    }
+    let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(full), .ReadWriteCreateNoFollow, 0o644)
+    let .Ok(fd) = opened else {
+        return ("Failed to open file for writing: $rel", true)
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let tr = try std.sys.Fs.truncate(fd, 0)
+    if tr.is_err() {
+        return ("Failed to truncate file: $rel", true)
+    }
+    let wr = try std.sys.Fs.write_all(fd, std.bytes.of_str(content))
+    if wr.is_err() {
+        return ("Failed to write file: $rel", true)
+    }
+    ("Wrote ${content.len()} bytes to $rel", false)
+}
+
+pub fn run_tool(cwd: str, name: str, input_json: str) -> (str, bool) needs { std.sys.Fs } {
+    match name {
+        "read_file" => tool_read_file(cwd, input_json),
+        "list_dir" => tool_list_dir(cwd, input_json),
+        "write_file" => tool_write_file(cwd, input_json),
+        _ => ("Unknown tool: $name", true),
+    }
+}
