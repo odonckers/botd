@@ -52,6 +52,13 @@ const product = products[index];
 ---
 {product && (
   <botd-relay class="highlands" data-product={product.name}>
+    <svg class="bs-filters" aria-hidden="true" width="0" height="0">
+      <filter id="bs-stamp-ink" x="-10%" y="-50%" width="120%" height="200%">
+        <feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="3" seed="12" result="grain" />
+        <feDisplacementMap in="SourceGraphic" in2="grain" scale="2.5" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </svg>
+    <Scene hero name={product.name} title={product.label} alt={product.alt} />
     <header>
       <Logo home />
       <nav aria-label="Product">
@@ -70,9 +77,9 @@ const product = products[index];
             {product.action}<span aria-hidden="true">→</span>
           </button>
         </div>
+        <p class="try">{index === 0 ? "Click a station or beam in the scene." : "Click landmarks in the scene to interact."}</p>
       </div>
-      <Scene hero name={product.name} title={product.label} alt={product.alt} />
-      <div class="tip">HUDSON HIGHLANDS &nbsp; / &nbsp; <span>0{index + 1}</span></div>
+      <div class="tip">HUDSON HIGHLANDS &nbsp; / &nbsp; 0{index + 1} <span>BLOOD UI · WASM</span></div>
     </section>
     <footer>
       <span id="route">{index < 3 ? <><b>Mac</b><i></i>NAS<i></i>Linux</> : product.name}</span>
@@ -86,14 +93,20 @@ const product = products[index];
 
 <style>
 .highlands {
-  margin: 0;
-  background: #09090b;
-  color: #f5f2ee;
-  font:
-    16px "DM Mono",
-    monospace;
-  --hot: #ff415a;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 100svh;
+  width: 100%;
+  --gutter: max(5%, (100% - var(--bs-page)) / 2);
+  background: var(--blume-background);
+  color: var(--blume-foreground);
+  font: 1rem/var(--bs-lh) var(--blume-font-body);
+  border-bottom: 1px solid var(--bs-rule);
 }
+.bs-filters { position: absolute; pointer-events: none; }
 button {
   font: inherit;
   line-height: normal;
@@ -104,15 +117,8 @@ button {
   padding: 0;
 }
 button:focus-visible {
-  outline: 2px solid #ff8192;
+  outline: 2px solid var(--blume-accent);
   outline-offset: 6px;
-}
-.highlands {
-  margin: auto;
-  width: 100%;
-  --gutter: max(6%, (100% - 2000px) / 2);
-  position: relative;
-  isolation: isolate;
 }
 header,
 footer,
@@ -123,79 +129,135 @@ nav,
   justify-content: space-between;
 }
 header {
-  height: 84px;
-  position: absolute;
-  top: 0;
-  left: var(--gutter);
-  right: var(--gutter);
+  position: relative;
   z-index: 5;
+  flex: none;
+  min-height: 76px;
+  padding-inline: var(--gutter);
+  pointer-events: none;
+}
+header > :global(*) {
+  pointer-events: auto;
 }
 nav {
-  gap: 32px;
+  gap: 2.2ch;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  font-size: .875rem;
 }
 nav a {
+  position: relative;
   text-decoration: none;
-  font-size: 16px;
   padding: 7px 0;
-  border-bottom: 2px solid transparent;
-  color: #b3aaaf;
+  color: var(--bs-body);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
 }
-nav a[aria-current],
-nav a:hover {
-  color: #fff;
-  border-color: var(--hot);
+nav a::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.25);
+}
+nav a:is([aria-current], :hover) { color: var(--bs-ink); }
+nav a:hover::after { background: #ccc; }
+nav a[aria-current]::after {
+  height: 3px;
+  background: var(--bs-red);
+  filter: url(#bs-stamp-ink);
 }
 section {
-  min-height: max(620px, min(55vw, 1200px), calc(100svh - 85px));
+  flex: 1 1 auto;
+  min-height: 0;
   position: relative;
+  z-index: 3;
   display: flex;
   align-items: center;
-  padding: 100px var(--gutter) 60px;
+  padding: clamp(20px, 4vh, 48px) var(--gutter);
+  pointer-events: none;
 }
 .copy {
-  width: 40%;
-  margin-bottom: 3%;
+  position: relative;
+  z-index: 3;
+  pointer-events: none;
+  width: min(44%, 34rem);
 }
-p {
-  min-height: 5.1em;
-}
+.copy :is(a, button, .controls) { pointer-events: auto; }
 h1 {
-  font: 700 clamp(92px, 10vw, 165px)/0.93 "Barlow Condensed";
+  font: 700 clamp(76px, 9.5vw, 156px)/0.92 "Barlow Condensed";
   letter-spacing: -0.045em;
-  color: var(--hot);
-  margin: 0 0 24px;
+  color: var(--blume-accent);
+  margin: 0 0 20px;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.75);
 }
 h2 {
-  font: normal clamp(16px, 1.57vw, 27px)/1.6 "DM Mono";
-  margin: 0 0 18px;
+  font: normal clamp(16px, 1.55vw, 25px)/1.55 var(--blume-font-body);
+  margin: 0 0 16px;
   letter-spacing: -0.05em;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
 }
 h2 :global(mark) {
-  color: #09090b;
-  background: var(--hot);
+  position: relative;
+  isolation: isolate;
+  color: #090909;
+  background: transparent;
+  font-weight: 700;
   padding: 0px 6px 1px;
   white-space: nowrap;
-  clip-path: polygon(0 5%, 96% 0, 100% 5%, 99% 95%, 1% 100%);
+  text-shadow: none;
+}
+h2 :global(mark)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--bs-red);
+  filter: url(#bs-stamp-ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  h2 :global(mark)::before, nav a[aria-current]::after { filter: none; }
+}
+@media (forced-colors: active) {
+  h2 :global(mark), nav a[aria-current] { text-decoration: underline; }
 }
 p {
-  line-height: 1.7;
-  color: #c7bbc0;
+  line-height: var(--bs-lh);
+  color: var(--bs-ink);
   margin: 0;
-  max-width: min(24em, 100%);
-  font-size: clamp(15px, 1.22vw, 20px);
+  max-width: min(26em, 100%);
+  font-size: clamp(14px, 1.15vw, 19px);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
 }
 .controls {
-  margin-top: 36px;
+  width: fit-content;
+  margin-top: 24px;
   justify-content: flex-start;
 }
+.try {
+  margin-top: 14px;
+  color: var(--bs-body);
+  font-size: .8125rem;
+  max-width: 100%;
+}
+.try::before {
+  content: "";
+  display: inline-block;
+  border-block: .34em solid transparent;
+  border-left: .42em solid var(--bs-red);
+  margin-right: 1ch;
+}
+.highlands:not(:has(:global(highlands-scene[data-ready]))) :is(.try, .tip span) { display: none; }
 #run {
-  background: #f7eee7;
-  color: #130b0d;
+  background: var(--blume-foreground);
+  color: var(--blume-background);
+  border-radius: 3px;
   padding: 13px 20px;
   font-size: 15px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 #run:hover {
-  background: var(--hot);
+  background: var(--blume-accent);
+  color: #090909;
 }
 #run span {
   margin-left: 12px;
@@ -206,17 +268,20 @@ p {
   align-items: center;
   gap: 0.6em;
   min-height: 44px;
-  color: #ddd1d1;
+  color: var(--bs-body);
   font-size: 13px;
   padding: 10px 0;
 }
 footer {
-  border-top: 1px solid #33272c;
+  position: relative;
+  z-index: 5;
+  flex: none;
   margin: 0 var(--gutter);
-  height: 85px;
+  min-height: 74px;
   gap: 16px;
   font-size: 14px;
-  color: #bdaeb5;
+  color: var(--bs-body);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
 }
 #route {
   display: flex;
@@ -224,25 +289,35 @@ footer {
   align-items: center;
 }
 #status {
-  color: #ff6577;
+  color: var(--blume-accent);
 }
 .tip {
   letter-spacing: 0.08em;
   font-size: 11px;
-  color: #bdaeb5;
+  color: var(--bs-body);
+  pointer-events: none;
+  z-index: 4;
   position: absolute;
   right: var(--gutter);
-  bottom: 4%;
+  bottom: 16px;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+}
+.tip span {
+  margin-left: 1ch;
+  padding: .25em .6em;
+  background: rgba(12, 12, 12, 0.85);
+  border: 1px solid var(--bs-border);
+  border-radius: 3px;
 }
 i {
   height: 2px;
   width: 18px;
-  background: #8b2334;
+  background: var(--bs-red);
   display: inline-block;
 }
 footer b {
   font-weight: 400;
-  color: #f9f4ee;
+  color: var(--bs-ink);
 }
 #pause:hover {
   color: white;
@@ -251,60 +326,60 @@ footer b {
   footer { font-size: 12px; }
 }
 @media (max-width: 900px) {
-  header { height: 70px; }
+  header { min-height: 66px; }
   section {
-    --air: clamp(0px, (100svh - 64vw - 445px) / 6, 28px);
-    --heading: clamp(76px, 22vw, 98px);
-    --subhead: clamp(15px, 4.5vw, 23px);
-    --horizon: calc(106px + .93 * var(--heading) + 1.6 * var(--subhead) + 32vw + 2 * var(--air));
-    display: grid;
-    grid-template-rows: auto auto calc(64vw + 2 * var(--air)) auto auto;
-    align-content: start;
-    min-height: 0;
-    padding: calc(90px + var(--air)) var(--gutter) calc(18px + var(--air));
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 12px var(--gutter) 44px;
   }
-  .copy { display: contents; }
+  .copy {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    width: 100%;
+    justify-content: flex-start;
+  }
   h1 {
-    font-size: var(--heading);
-    margin-bottom: 10px;
+    font-size: clamp(64px, 18vw, 96px);
+    margin-bottom: 8px;
   }
   h2 {
-    font-size: var(--subhead);
-    margin-bottom: 6px;
+    font-size: clamp(15px, 4.2vw, 22px);
+    margin-bottom: auto;
   }
   p {
-    grid-row: 4;
-    font-size: clamp(14px, 2.2vw, 16px);
+    font-size: clamp(13.5px, 3.4vw, 16px);
     max-width: 36em;
-    min-height: 0;
   }
   .controls {
-    grid-row: 5;
-    margin-top: calc(16px + var(--air) / 2);
+    margin-top: 14px;
+  }
+  .try {
+    margin-top: 10px;
+    font-size: 12px;
   }
   footer {
-    height: 80px;
+    min-height: 70px;
     font-size: 12px;
   }
   .tip {
-    font-size: 10px;
-    top: calc(var(--horizon) + 26vw + var(--air) / 2);
-    bottom: auto;
-    text-shadow: 0 1px 3px black;
+    font-size: clamp(9px, 2.4vw, 10.5px);
+    bottom: 10px;
   }
-  #run { font-size: 14px; padding: 11px 13px; }
+  #run { font-size: 14px; padding: 11px 15px; }
   #route { gap: 10px; }
 }
 @media (max-width: 760px) {
-  header { height: 64px; }
+  header { min-height: 68px; }
   nav { display: grid; grid-template-columns: repeat(3, auto); gap: 0 16px; }
-  nav a { padding: 3px 0; font-size: 14px; }
+  nav a { padding: 4px 0; font-size: 13px; }
 
   footer {
     display: grid;
     grid-template-columns: 1fr auto;
     gap: 0 8px;
-    min-height: 90px;
+    min-height: 78px;
     height: auto;
     padding-block: .5rem;
   }
@@ -312,8 +387,6 @@ footer b {
   .guide, #pause { font-size: clamp(10.5px, 3vw, 12px); }
   #pause { justify-self: end; }
 }
-.highlands { display: block; }
-footer a { color:#ff6577; text-decoration:underline; text-underline-offset:.25em; }
 #pause::before {
   content:"";
   width: .65em;

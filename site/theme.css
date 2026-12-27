@@ -1,97 +1,3 @@
-/*
-  botd.sh on Blume. Blume reads this file last, so these tokens win.
-
-  Black, white and grays, with the ANSI colors for meaning: links, notes
-  and focus are blue, tips green, cautions yellow, danger red, and code is
-  colored as a terminal would color it. Each color has a bright value for
-  dark pages and a deep one for light pages, and every color and text
-  gray clears 4.5:1 on its own background. Fonts are Blume's defaults,
-  set in blume.config.ts.
-*/
-:root {
-  --botd-ink: #000;
-  --botd-gray-100: #ffffff;
-  --botd-gray-98: #fafafa;
-  --botd-gray-96: #f5f5f5;
-  --botd-gray-90: #e5e5e5;
-  --botd-gray-64: #a3a3a3;
-  --botd-gray-36: #5c5c5c;
-  --botd-gray-15: #262626;
-  --botd-gray-11: #1c1c1c;
-  --botd-gray-7: #121212;
-  --botd-gray-4: #0a0a0a;
-
-  /* The xterm 256-color values a dark terminal shows, and deeper ones for paper. */
-  --botd-ansi-red-bright: #ff5f5f;
-  --botd-ansi-green-bright: #5fd75f;
-  --botd-ansi-yellow-bright: #ffd75f;
-  --botd-ansi-blue-bright: #5fafff;
-  --botd-ansi-magenta-bright: #d787ff;
-  --botd-ansi-cyan-bright: #5fd7d7;
-  --botd-ansi-red-deep: #c41a16;
-  --botd-ansi-green-deep: #157030;
-  --botd-ansi-yellow-deep: #8a5a00;
-  --botd-ansi-blue-deep: #0b5cad;
-  --botd-ansi-magenta-deep: #8b2fb0;
-  --botd-ansi-cyan-deep: #0b6e78;
-
-  --blume-radius: 0.625rem;
-
-  /* Light pages. */
-  --botd-red: var(--botd-ansi-red-deep);
-  --botd-green: var(--botd-ansi-green-deep);
-  --botd-yellow: var(--botd-ansi-yellow-deep);
-  --botd-blue: var(--botd-ansi-blue-deep);
-  --blume-background: var(--botd-gray-100);
-  --blume-foreground: var(--botd-gray-4);
-  --blume-muted: var(--botd-gray-96);
-  --blume-muted-foreground: var(--botd-gray-36);
-  --blume-border: var(--botd-gray-90);
-  --blume-accent: var(--botd-blue);
-  --blume-accent-foreground: var(--botd-gray-100);
-  --blume-action: var(--botd-gray-4);
-  --blume-action-foreground: var(--botd-gray-100);
-  --blume-code-background: var(--botd-gray-98);
-}
-
-:root[data-theme='dark'] {
-  --botd-ink: #fff;
-  --botd-red: var(--botd-ansi-red-bright);
-  --botd-green: var(--botd-ansi-green-bright);
-  --botd-yellow: var(--botd-ansi-yellow-bright);
-  --botd-blue: var(--botd-ansi-blue-bright);
-  --blume-background: var(--botd-gray-4);
-  --blume-foreground: var(--botd-gray-96);
-  --blume-muted: var(--botd-gray-11);
-  --blume-muted-foreground: var(--botd-gray-64);
-  --blume-border: var(--botd-gray-15);
-  --blume-accent: var(--botd-blue);
-  --blume-accent-foreground: var(--botd-gray-4);
-  --blume-action: var(--botd-gray-96);
-  --blume-action-foreground: var(--botd-gray-4);
-  --blume-code-background: var(--botd-gray-7);
-}
-
-/* Callouts take their ANSI color: note blue, tip green, warning yellow, danger red. */
-:root,
-:root[data-theme='dark'] {
-  --color-blue-500: var(--botd-blue);
-  --color-green-500: var(--botd-green);
-  --color-amber-500: var(--botd-yellow);
-  --color-red-500: var(--botd-red);
-}
-
-html,
-body {
-  overflow-x: clip;
-}
-
-:where(a, button, input, select, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--botd-blue);
-  outline-offset: 2px;
-}
-
-/* Hudson Highlands uses the original display and terminal fonts. */
 @font-face {
   font-family: "DM Mono";
   src: url("/highlands/DMMono-Regular.ttf") format("truetype");
@@ -103,137 +9,156 @@ body {
   font-weight: 700;
   font-display: swap;
 }
-:root[data-theme='dark'] {
-  --blume-background: #09090b;
-  --blume-foreground: #f5f2ee;
-  --blume-muted-foreground: #bdaeb5;
-  --blume-border: #33272c;
-  --blume-accent: #ff6577;
-  --blume-font-mono: "DM Mono", monospace;
+
+:root, :root[data-theme="dark"] {
+  color-scheme: dark;
+  --bs-page: 1200px;
+  --bs-lh: 1.65;
+  --bs-ground: #0a0a0a;
+  --bs-panel: #131211;
+  --bs-window: #0c0c0c;
+  --bs-rule: #23211e;
+  --bs-border: #343230;
+  --bs-hover: #5a5650;
+  --bs-ink: #f2f2f2;
+  --bs-body: #e3e1dd;
+  --bs-secondary: #a2a2a2;
+  --bs-muted: #898989;
+  --bs-dim: #686868;
+  --bs-red: #dc1f3a;
+  --blume-background: #090909;
+  --blume-foreground: #efeee9;
+  --blume-muted: var(--bs-panel);
+  --blume-muted-foreground: var(--bs-secondary);
+  --blume-border: var(--bs-border);
+  --blume-accent: #ff4258;
+  --blume-accent-foreground: var(--blume-background);
+  --blume-action: var(--bs-ink);
+  --blume-action-foreground: var(--blume-background);
+  --blume-code-background: var(--bs-panel);
+  --blume-radius: 4px;
+  --blume-font-mono: var(--blume-font-mono-src, "JetBrains Mono"), monospace;
+  --blume-font-body: "DM Mono", var(--blume-font-mono);
   --blume-font-display: "Barlow Condensed", sans-serif;
+  --color-blue-500: #5fafff;
+  --color-green-500: #5fd75f;
+  --color-amber-500: #ffd75f;
+  --color-red-500: #ff5f5f;
 }
-/* Keep task names readable in the narrow drawer and at larger text sizes. */
+body {
+  font-family: var(--blume-font-body);
+  font-feature-settings: "calt" 1;
+  line-height: var(--bs-lh);
+}
+:where(a, button, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--blume-accent);
+  outline-offset: 3px;
+}
+[data-blume-header] {
+  background: var(--bs-ground);
+  border-bottom: 1px solid var(--bs-rule);
+}
+[data-blume-header] a[href]:not([aria-label]) {
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
 [data-blume-nav-tree] .truncate {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-
+[data-blume-nav-tree] a { border-radius: 3px; }
+[data-blume-nav-tree] a[aria-current="page"] {
+  background: var(--bs-panel);
+  box-shadow: inset 3px 0 var(--bs-red);
+  color: var(--blume-accent);
+}
 @media (max-width: 30rem) {
-  [data-blume-nav-drawer] {
-    padding-inline: min(1.25rem, 5vw);
-  }
+  [data-blume-nav-drawer] { padding-inline: min(1.25rem, 5vw); }
 }
 
-body:has(.highlands) [data-blume-header] {
-  display: none;
+article, article.prose {
+  color: var(--bs-body);
+  line-height: var(--bs-lh);
+  overflow-wrap: anywhere;
 }
-#blume-content:has(.highlands) {
-  padding: 0;
-  min-width: 0;
+article.prose :is(h1, h2), .botd-home h2 {
+  font-family: var(--blume-font-display);
+  font-weight: 700;
+  color: var(--bs-ink);
 }
+article.prose :is(pre, blockquote, table) {
+  background: var(--bs-panel);
+  border: 1px solid var(--bs-border);
+  border-radius: var(--blume-radius);
+}
+article.prose pre.astro-code { background: var(--bs-panel) !important; }
+article.prose table :is(th, td) { padding: .65rem .9rem; }
+article.prose th { color: var(--bs-ink); background: var(--bs-window); }
+article.prose blockquote {
+  border-left: 3px solid var(--color-amber-500);
+  padding: .75rem 1rem;
+  color: var(--blume-foreground);
+  quotes: none;
+}
+article blockquote, article blockquote :is(p, strong, em) { font-style: normal; }
+article blockquote p::before, article blockquote p::after { content: none; }
+:is(article, .botd-home) :is(p, li, td) a[href]:not([class]), .highlands footer a {
+  color: var(--blume-accent);
+  text-decoration: underline #555;
+  text-underline-offset: .22em;
+}
+:is(article, .botd-home) :is(p, li, td) a[href]:not([class]):hover, .highlands footer a:hover {
+  text-decoration-color: var(--bs-red);
+}
+
+body:has(.highlands) [data-blume-header] { display: none; }
+#blume-content:has(.highlands) { padding: 0; min-width: 0; }
 .botd-home {
-  width: min(88%, 1496px);
-  margin: 0 auto;
-  padding-block: 2rem;
-  font: 1rem/1.65 "DM Mono", monospace;
+  width: min(88%, var(--bs-page));
+  margin-inline: auto;
+  padding-bottom: 3rem;
+  font: clamp(.875rem, 1.25vw, 1rem)/var(--bs-lh) var(--blume-font-body);
+  color: var(--bs-body);
+  overflow-wrap: anywhere;
 }
 .botd-home p {
   margin: .75rem 0 0;
   max-width: 54ch;
   text-wrap: pretty;
 }
-.botd-home h2, article h1, article h2 {
-  font-family: "Barlow Condensed", sans-serif;
-  font-weight: 700;
-}
 .botd-home h2 {
   font-size: 2rem;
-  color: #f7eee7;
+  line-height: 1.15;
+  margin: 0;
+  padding: 0;
+  border: none;
 }
 .botd-home :is(.botd-paths, .botd-direction, .botd-more) {
-  padding-block: 2rem;
-  border-block-start: 1px solid var(--blume-border);
+  padding-block: clamp(1.5rem, 4vw, 3rem);
+  border-top: 1px solid var(--bs-rule);
 }
 .botd-home :is(.botd-paths, .botd-more) {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 3rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
 }
 .botd-home .botd-paths > div {
   display: flex;
   flex-direction: column;
+  padding: clamp(1rem, 2.5vw, 2rem);
+  background: var(--bs-panel);
+  border: 1px solid var(--bs-border);
+  border-radius: var(--blume-radius);
 }
-.botd-home .botd-paths p:last-child {
-  margin-block-start: auto;
-  padding-block-start: 1rem;
-}
-.botd-home h2 {
-  margin: 0;
-  padding: 0;
-  border: none;
-
-  letter-spacing: -.025em;
-}
-.botd-home .botd-direction p {
-  max-inline-size: 68ch;
-}
-.botd-home .botd-more {
-  font-size: .9375rem;
-}
-.botd-home .botd-more h2 {
-  font-size: 1.5rem;
-}
-.botd-home .botd-more ul {
-  margin: .75rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-.botd-home .botd-more li {
-  margin: .5rem 0 0;
-  padding: 0;
-}
-@media (min-width: 46.01rem) {
-  .botd-home .botd-more ul {
-    columns: 2;
-  }
-  .botd-home .botd-more li {
-    margin: 0 0 .5rem;
-    break-inside: avoid;
-  }
+.botd-home .botd-paths > div:is(:hover, :focus-within) { border-color: var(--bs-hover); }
+.botd-home .botd-paths p:last-child { margin-top: auto; padding-top: 1rem; }
+.botd-home .botd-direction p { max-width: 68ch; }
+.botd-home .botd-more h2 { font-size: 1.5rem; }
+.botd-home .botd-more ul { margin: .75rem 0 0; padding: 0; list-style: none; }
+.botd-home .botd-more li { margin: 0 0 .5rem; padding: 0; break-inside: avoid; }
+@media (min-width: 72rem) {
+  .botd-home .botd-more ul { columns: 2; }
 }
 @media (max-width: 46rem) {
-  .botd-home :is(.botd-paths, .botd-more) {
-    grid-template-columns: 1fr;
-    gap: 2rem;
-  }
-  .botd-home {
-    font-size: .875rem;
-  }
-}
-/* Quotes in these docs are notes (status, draft), so they read as a plain panel, not a quotation. */
-article blockquote {
-  font-style: normal;
-  quotes: none;
-  border: 1px solid color-mix(in srgb, var(--botd-yellow) 45%, transparent);
-  background: color-mix(in srgb, var(--botd-yellow) 8%, var(--blume-background));
-  border-radius: var(--blume-radius);
-  padding: 0.75rem 1rem;
-  color: var(--blume-foreground);
-}
-article blockquote :is(p, strong, em) {
-  font-style: normal;
-}
-article blockquote p::before,
-article blockquote p::after {
-  content: none;
-}
-
-/* Body links use the local accent. */
-article :is(p, li, td) a:not([class]) {
-  color: var(--blume-accent);
-  text-decoration-color: color-mix(in srgb, var(--blume-accent) 40%, transparent);
-  text-underline-offset: 0.2em;
-}
-article :is(p, li, td) a:not([class]):hover {
-  text-decoration-color: currentColor;
+  .botd-home :is(.botd-paths, .botd-more) { grid-template-columns: minmax(0, 1fr); }
 }

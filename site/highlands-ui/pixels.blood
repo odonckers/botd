@@ -1,0 +1,498 @@
+/// Deterministic PRNG and strip-clipped pixel-art primitives on a 480x270 logical grid
+/// (`PX = 1.0` pt -> 480x270 pt surface). Every strip helper clips to `[y0, y1)` and respects
+/// `MAX_STRIP_STROKES <= 244` so no `v.canvas_static` strip ever overflows `ui.canvas.CTX_STROKES` (256).
+namespace highlands
+
+pub const GRID_W: i32 = 480
+pub const GRID_H: i32 = 270
+pub const PX: f32 = 1.0
+pub const SURF_W: f32 = 480.0
+pub const SURF_H: f32 = 270.0
+
+pub const STATIC_STRIPS: u32 = 30u32
+pub const STATIC_STRIP_ROWS: i32 = 9
+pub const STATIC_STRIP_H: f32 = 9.0
+
+pub const DYN_STRIPS: u32 = 18u32
+pub const DYN_STRIP_ROWS: i32 = 15
+pub const DYN_STRIP_H: f32 = 15.0
+
+pub const MAX_STRIP_STROKES: u64 = 244u64
+pub const TAU: f32 = 6.2831853
+pub const PI: f32 = 3.1415927
+
+// Shared Blood / Hudson Highlands palette
+pub const COL_INK: u32 = 0x09080du32
+pub const COL_NIGHT: u32 = 0x08080eu32
+pub const COL_BLACK: u32 = 0x06060bu32
+pub const COL_DEEP: u32 = 0x170d18u32
+pub const COL_DARK: u32 = 0x160c15u32
+pub const COL_WINE: u32 = 0x3e1021u32
+pub const COL_CLAY: u32 = 0x801630u32
+pub const COL_CRIMSON: u32 = 0xab132eu32
+pub const COL_FIRE: u32 = 0xdc1f3au32
+pub const COL_RED: u32 = 0xff324cu32
+pub const COL_LIGHT: u32 = 0xff475eu32
+pub const COL_ROSE: u32 = 0xff6971u32
+pub const COL_WARM: u32 = 0xff947eu32
+pub const COL_PALE: u32 = 0xffac93u32
+pub const COL_SNOW: u32 = 0xffdad0u32
+pub const COL_IVORY: u32 = 0xfff3e8u32
+pub const COL_ECLIPSE_DARK: u32 = 0x1a0912u32
+pub const COL_SKY_MID: u32 = 0x490e20u32
+pub const COL_SKY_LOW: u32 = 0x95162fu32
+pub const COL_SKY_HORIZON: u32 = 0xff4350u32
+pub const COL_WATER_TOP: u32 = 0x791328u32
+pub const COL_WATER_BOT: u32 = 0x0b0911u32
+pub const COL_RIDGE_FAR: u32 = 0xb31e36u32
+pub const COL_RIDGE_MID: u32 = 0x821328u32
+pub const COL_RIDGE_NEAR: u32 = 0x480f22u32
+pub const COL_RIDGE_DARK: u32 = 0x270e1au32
+pub const COL_RIDGE_FORE: u32 = 0x140b15u32
+
+@derive(Copy, Eq)
+pub struct Rng {
+    state: u32
+}
+
+pub fn Rng.new(seed: u32) -> Rng {
+    Rng { state: seed }
+}
+
+pub fn Rng.next_u32(mut r: Rng) -> u32 {
+    r.state = r.state.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+    r.state
+}
+
+pub fn Rng.next_f32(mut r: Rng) -> f32 {
+    let v = r.next_u32() >> 8u32
+    v.to_f32() / 16777216.0
+}
+
+pub fn Rng.range(mut r: Rng, n: i32) -> i32 {
+    if n <= 1 { return 0 }
+    (r.next_u32() % n.to_u32()).to_i32()
+}
+
+pub fn rgb(hex: u32, alpha: f32) -> ui.Color {
+    ui.Color.from_rgb(hex, ui.clamp01(alpha))
+}
+
+pub fn mix_rgb(a: u32, b: u32, t: f32, alpha: f32) -> ui.Color {
+    ui.Color.mix_srgb(rgb(a, alpha), rgb(b, alpha), ui.clamp01(t))
+}
+
+pub fn clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn abs_i32(v: i32) -> i32 {
+    if v < 0 { 0 - v } else { v }
+}
+
+pub fn min_i32(a: i32, b: i32) -> i32 {
+    if a < b { a } else { b }
+}
+
+pub fn max_i32(a: i32, b: i32) -> i32 {
+    if a > b { a } else { b }
+}
+
+pub fn sin_f(x: f32) -> f32 { std.f32.sin(x) }
+pub fn cos_f(x: f32) -> f32 { std.f32.cos(x) }
+pub fn sqrt_f(x: f32) -> f32 { if x <= 0.0 { 0.0 } else { std.f32.sqrt(x) } }
+pub fn abs_f(x: f32) -> f32 { if x < 0.0 { 0.0 - x } else { x } }
+pub fn floor_i(x: f32) -> i32 { std.f32.floor(x).to_i32() }
+
+pub fn hash_u32(x: u32) -> u32 {
+    let h = x.wrapping_mul(0x27d4eb2du32)
+    h = h ^ (h >> 15u32)
+    h = h.wrapping_mul(0x85ebca6bu32)
+    h ^ (h >> 13u32)
+}
+
+pub fn strip_ok(c: ui.canvas.Ctx) -> bool {
+    c.len() < MAX_STRIP_STROKES
+}
+
+/// Emit a filled pixel rectangle clipped to horizontal strip `[y0, y1)` using a single stroke.
+pub fn rect(mut c: ui.canvas.Ctx, y0: i32, y1: i32, x: i32, y: i32, w: i32, h: i32, col: ui.Color) {
+    if w <= 0 || h <= 0 || !strip_ok(c) { return }
+    let x0 = max_i32(0, x)
+    let x1 = min_i32(GRID_W, x + w)
+    let ry0 = max_i32(y0, y)
+    let ry1 = min_i32(y1, y + h)
+    if x1 <= x0 || ry1 <= ry0 { return }
+    let sh = (ry1 - ry0).to_f32() * PX
+    let cy = ((ry0 - y0).to_f32() + (ry1 - ry0).to_f32() * 0.5) * PX
+    let p0 = ui.canvas.Pt.new(x0.to_f32() * PX, cy)
+    let p1 = ui.canvas.Pt.new(x1.to_f32() * PX, cy)
+    c.line(p0, p1, ui.canvas.StrokeStyle { width: sh, ink: col })
+}
+
+/// Single-row horizontal pixel span clipped to `[y0, y1)`.
+pub fn hline(mut c: ui.canvas.Ctx, y0: i32, y1: i32, x: i32, y: i32, w: i32, col: ui.Color) {
+    rect(mut c, y0, y1, x, y, w, 1, col)
+}
+
+/// Single-column vertical pixel span clipped to `[y0, y1)`.
+pub fn vline(mut c: ui.canvas.Ctx, y0: i32, y1: i32, x: i32, y: i32, h: i32, col: ui.Color) {
+    if h <= 0 || x < 0 || x >= GRID_W || !strip_ok(c) { return }
+    let ry0 = max_i32(y0, y)
+    let ry1 = min_i32(y1, y + h)
+    if ry1 <= ry0 { return }
+    let cx = (x.to_f32() + 0.5) * PX
+    let p0 = ui.canvas.Pt.new(cx, (ry0 - y0).to_f32() * PX)
+    let p1 = ui.canvas.Pt.new(cx, (ry1 - y0).to_f32() * PX)
+    c.line(p0, p1, ui.canvas.StrokeStyle { width: PX, ink: col })
+}
+
+/// Single pixel clipped to `[y0, y1)`.
+pub fn px(mut c: ui.canvas.Ctx, y0: i32, y1: i32, x: i32, y: i32, col: ui.Color) {
+    if y < y0 || y >= y1 || x < 0 || x >= GRID_W || !strip_ok(c) { return }
+    let cy = ((y - y0).to_f32() + 0.5) * PX
+    c.line(
+        ui.canvas.Pt.new(x.to_f32() * PX, cy),
+        ui.canvas.Pt.new((x + 1).to_f32() * PX, cy),
+        ui.canvas.StrokeStyle { width: PX, ink: col },
+    )
+}
+
+/// Crisp diagonal line in canvas point space for structural struts, cables, dish reflectors, and beams.
+pub fn line_px(mut c: ui.canvas.Ctx, y0: i32, y1: i32, ax: f32, ay: f32, bx: f32, by: f32, width_px: f32, col: ui.Color) {
+    if !strip_ok(c) { return }
+    let lo = if ay < by { ay } else { by }
+    let hi = if ay > by { ay } else { by }
+    let pad = width_px + 2.0
+    if hi + pad < y0.to_f32() || lo - pad > y1.to_f32() { return }
+    let p0 = ui.canvas.Pt.new(ax * PX, (ay - y0.to_f32()) * PX)
+    let p1 = ui.canvas.Pt.new(bx * PX, (by - y0.to_f32()) * PX)
+    c.line(p0, p1, ui.canvas.StrokeStyle { width: width_px * PX, ink: col })
+}
+
+/// Filled pixel disc clipped to `[y0, y1)`.
+pub fn disc(mut c: ui.canvas.Ctx, y0: i32, y1: i32, cx: i32, cy: i32, r: i32, col: ui.Color) {
+    if r <= 0 { return }
+    let ry0 = max_i32(y0, cy - r)
+    let ry1 = min_i32(y1, cy + r + 1)
+    let y = ry0
+    while y < ry1 && strip_ok(c) {
+        let dy = y - cy
+        let dx = floor_i(sqrt_f((r * r - dy * dy).to_f32()) + 0.5)
+        hline(mut c, y0, y1, cx - dx, y, dx * 2 + 1, col)
+        y = y + 1
+    }
+}
+
+/// Crisp full arc ring clipped to `[y0, y1)`.
+pub fn ring_arc(mut c: ui.canvas.Ctx, y0: i32, y1: i32, cx: f32, cy: f32, r: f32, width_px: f32, col: ui.Color) {
+    ring_arc_range(mut c, y0, y1, cx, cy, r, 0.0, TAU, width_px, col)
+}
+
+/// Crisp partial arc ring clipped to `[y0, y1)`.
+pub fn ring_arc_range(
+    mut c: ui.canvas.Ctx,
+    y0: i32,
+    y1: i32,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    a0: f32,
+    a1: f32,
+    width_px: f32,
+    col: ui.Color,
+) {
+    if r <= 0.0 || !strip_ok(c) { return }
+    if cy + r + width_px < y0.to_f32() || cy - r - width_px > y1.to_f32() { return }
+    c.arc(
+        ui.canvas.Pt.new(cx * PX, (cy - y0.to_f32()) * PX),
+        r * PX,
+        a0,
+        a1,
+        ui.canvas.StrokeStyle { width: width_px * PX, ink: col },
+    )
+}
+
+/// Soft radial pixel glow rendered as up to 3 translucent concentric pixel discs clipped to `[y0, y1)`.
+pub fn glow(mut c: ui.canvas.Ctx, y0: i32, y1: i32, cx: i32, cy: i32, r: i32, col_hex: u32, alpha: f32) {
+    if r <= 1 || !strip_ok(c) { return }
+    let ry0 = max_i32(y0, cy - r)
+    let ry1 = min_i32(y1, cy + r + 1)
+    if ry1 <= ry0 { return }
+    disc(mut c, y0, y1, cx, cy, r, rgb(col_hex, alpha * 0.11))
+    let mid = (r * 3) / 4
+    if mid >= 3 && mid < r {
+        disc(mut c, y0, y1, cx, cy, mid, rgb(col_hex, alpha * 0.15))
+    }
+    let inner = (r * 2) / 5
+    if inner >= 2 && inner < mid {
+        disc(mut c, y0, y1, cx, cy, inner, rgb(col_hex, alpha * 0.24))
+    }
+}
+
+/// Pixelated sky gradient across rows in `[y0, y1)` down to `horizon`.
+pub fn sky_gradient(mut c: ui.canvas.Ctx, y0: i32, y1: i32, horizon: i32) {
+    let y = y0
+    while y < y1 && strip_ok(c) {
+        if y < horizon {
+            let t = ui.clamp01(y.to_f32() / max_i32(1, horizon).to_f32())
+            let col = if t < 0.30 {
+                mix_rgb(COL_NIGHT, 0x190c17u32, t / 0.30, 1.0)
+            } else if t < 0.58 {
+                mix_rgb(0x190c17u32, COL_SKY_MID, (t - 0.30) / 0.28, 1.0)
+            } else if t < 0.82 {
+                mix_rgb(COL_SKY_MID, COL_CRIMSON, (t - 0.58) / 0.24, 1.0)
+            } else {
+                mix_rgb(COL_CRIMSON, COL_SKY_HORIZON, (t - 0.82) / 0.18, 1.0)
+            }
+            hline(mut c, y0, y1, 0, y, GRID_W, col)
+        }
+        y = y + 1
+    }
+}
+
+/// Subtle horizontal 1px dark/crimson atmospheric cloud bands in the sky clipped to `[y0, y1)`.
+pub fn clouds(mut c: ui.canvas.Ctx, y0: i32, y1: i32, max_y: i32, seed: u32, count: i32) {
+    let rng = Rng.new(seed)
+    let i = 0
+    while i < count && strip_ok(c) {
+        let cx = rng.range(GRID_W)
+        let cy = 12 + rng.range(max_i32(1, max_y - 16))
+        let w = 28 + rng.range(68)
+        let warm = rng.next_f32() > 0.58
+        if cy >= y0 - 2 && cy < y1 + 2 {
+            let col = if warm { rgb(COL_CRIMSON, 0.14) } else { rgb(COL_DEEP, 0.32) }
+            hline(mut c, y0, y1, cx - w / 2, cy, w, col)
+            if w > 42 {
+                hline(mut c, y0, y1, cx - w / 3, cy - 1, (w * 2) / 3, col)
+            }
+            if warm {
+                hline(mut c, y0, y1, cx - w / 4, cy + 1, w / 2, rgb(COL_ROSE, 0.08))
+            }
+        }
+        i = i + 1
+    }
+}
+
+/// Pixelated water gradient from `horizon` down to `GRID_H`.
+pub fn water_gradient(mut c: ui.canvas.Ctx, y0: i32, y1: i32, horizon: i32) {
+    let y = max_i32(y0, horizon)
+    while y < y1 && strip_ok(c) {
+        let span = max_i32(1, GRID_H - horizon).to_f32()
+        let t = ui.clamp01((y - horizon).to_f32() / span)
+        let col = mix_rgb(COL_WATER_TOP, COL_WATER_BOT, t, 1.0)
+        hline(mut c, y0, y1, 0, y, GRID_W, col)
+        y = y + 1
+    }
+}
+
+/// Horizontal 1px water dither streaks concentrated under `reflect_x`, clipped to `[y0, y1)`.
+pub fn water_shimmer_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32, horizon: i32, reflect_x: i32, seed: u32) {
+    if y1 <= horizon { return }
+    let ry = max_i32(y0, horizon)
+    let r_end = min_i32(y1, GRID_H)
+    let y = ry
+    while y < r_end && strip_ok(c) {
+        let dist = (y - horizon).to_f32()
+        let h = hash_u32(seed.wrapping_add(y.to_u32().wrapping_mul(73u32)))
+        let spread = 24 + floor_i(dist * 0.55)
+        let w = 10 + (h % max_i32(8, spread).to_u32()).to_i32()
+        let jitter = ((h >> 8u32) % 37u32).to_i32() - 18
+        let alpha = ui.clamp01(0.28 - dist * 0.0022)
+        if alpha > 0.04 {
+            let sx = reflect_x - w / 2 + jitter
+            hline(mut c, y0, y1, sx, y, w, rgb(COL_RED, alpha))
+            if y % 3 == 0 {
+                let sw = max_i32(4, w / 3)
+                hline(mut c, y0, y1, reflect_x - sw / 2 + jitter / 2, y, sw, rgb(COL_WARM, alpha * 0.85))
+            }
+        }
+        y = y + 1
+    }
+}
+
+/// Layered crimson eclipse with soft pixel glow, offset transit moon, rim arcs, and crescent dither.
+pub fn eclipse(mut c: ui.canvas.Ctx, y0: i32, y1: i32, cx: i32, cy: i32, r: i32) {
+    let glow_r = r + r / 2 + 16
+    if cy + glow_r < y0 || cy - glow_r >= y1 { return }
+    glow(mut c, y0, y1, cx, cy, glow_r, COL_FIRE, 0.58)
+    disc(mut c, y0, y1, cx, cy, r, rgb(COL_RED, 1.0))
+    let dark_r = (r * 9) / 10
+    let dx_off = r / 7
+    let dy_off = r / 7
+    disc(mut c, y0, y1, cx - dx_off, cy - dy_off, dark_r, rgb(COL_ECLIPSE_DARK, 1.0))
+    ring_arc(mut c, y0, y1, cx.to_f32(), cy.to_f32(), r.to_f32(), 1.1, rgb(COL_ROSE, 0.90))
+    ring_arc_range(mut c, y0, y1, cx.to_f32(), cy.to_f32(), (r + 5).to_f32(), -0.35, 1.75, 0.85, rgb(COL_RED, 0.52))
+    ring_arc_range(mut c, y0, y1, cx.to_f32(), cy.to_f32(), (r + 10).to_f32(), 0.05, 1.35, 0.65, rgb(COL_CRIMSON, 0.30))
+    // Deterministic pixel dither speckles along the lit lower-right crescent rim
+    let sy = max_i32(y0, cy - r)
+    let sy_end = min_i32(y1, cy + r + 1)
+    let y = sy
+    while y < sy_end && strip_ok(c) {
+        let dy = y - cy
+        let span = floor_i(sqrt_f((r * r - dy * dy).to_f32()))
+        let h = hash_u32(y.to_u32().wrapping_mul(2654435761u32).wrapping_add(cx.to_u32()))
+        if (h & 3u32) == 0u32 && span > 4 {
+            let ox = cx + span - 2 - ((h >> 4u32) % 4u32).to_i32()
+            px(mut c, y0, y1, ox, y, rgb(COL_WARM, 0.55))
+        }
+        if (h & 7u32) == 2u32 && dy > 0 && span > 6 {
+            let ix = cx + span + 2 + ((h >> 7u32) % 5u32).to_i32()
+            px(mut c, y0, y1, ix, y, rgb(COL_ROSE, 0.35))
+        }
+        y = y + 1
+    }
+}
+
+/// Static starfield clipped to `[y0, y1)` above `max_y`.
+pub fn starfield(mut c: ui.canvas.Ctx, y0: i32, y1: i32, max_y: i32, seed: u32, count: i32) {
+    let rng = Rng.new(seed)
+    let i = 0
+    while i < count && strip_ok(c) {
+        let sx = rng.range(GRID_W)
+        let sy = rng.range(max_i32(1, max_y))
+        let bright = rng.next_f32()
+        if sy >= y0 && sy < y1 {
+            let col = if bright > 0.90 {
+                rgb(COL_IVORY, 0.85)
+            } else if bright > 0.72 {
+                rgb(COL_PALE, 0.55)
+            } else if bright > 0.40 {
+                rgb(COL_SNOW, 0.28)
+            } else {
+                rgb(COL_SNOW, 0.14)
+            }
+            px(mut c, y0, y1, sx, sy, col)
+        }
+        i = i + 1
+    }
+}
+
+/// Crisp 1px-3px beacon core with strip-clipped concentric pixel halo.
+pub fn beacon(mut c: ui.canvas.Ctx, y0: i32, y1: i32, x: i32, y: i32, halo_r: i32, strength: f32) {
+    let a = ui.clamp01(strength)
+    if y + halo_r < y0 || y - halo_r >= y1 { return }
+    glow(mut c, y0, y1, x, y, halo_r, COL_FIRE, a * 0.9)
+    rect(mut c, y0, y1, x - 1, y - 1, 3, 3, rgb(COL_RED, 0.38 + 0.62 * a))
+    px(mut c, y0, y1, x, y, rgb(COL_IVORY, 0.60 + 0.40 * a))
+}
+
+/// Multi-tier stepped pixel conifer silhouette rooted at `(x, base_y)` of height `h`, clipped to `[y0, y1)`.
+pub fn pine(mut c: ui.canvas.Ctx, y0: i32, y1: i32, x: i32, base_y: i32, h: i32, col: ui.Color) {
+    if h <= 0 || base_y < y0 || base_y - h >= y1 || !strip_ok(c) { return }
+    let top_y = base_y - h
+    // Tapered central trunk
+    vline(mut c, y0, y1, x, top_y, h, col)
+    // 4-8 stepped horizontal branch tiers scaled by tree height
+    let tiers = clamp_i32(h / 5, 3, 8)
+    let tier_span = max_i32(1, (h - 2) / tiers)
+    let t = 0
+    while t < tiers && strip_ok(c) {
+        let ty = top_y + 2 + t * tier_span
+        let half_w = 1 + (t * (h / 10 + 1)) / max_i32(1, tiers - 1)
+        hline(mut c, y0, y1, x - half_w, ty, half_w * 2 + 1, col)
+        if tier_span >= 3 && half_w >= 2 {
+            hline(mut c, y0, y1, x - half_w + 1, ty + 1, max_i32(1, half_w * 2 - 1), col)
+        }
+        t = t + 1
+    }
+}
+
+/// Multi-octave Hudson mountain ridge height function tuned for 480px width.
+pub fn ridge_y(base: f32, amp: f32, x: i32, phase: f32) -> i32 {
+    let xf = x.to_f32()
+    let h = base
+        + amp * (0.50 * sin_f(xf * 0.022 + phase)
+            + 0.26 * sin_f(xf * 0.048 - phase * 1.65)
+            + 0.14 * cos_f(xf * 0.105 + phase * 0.9)
+            + 0.06 * sin_f(xf * 0.23 - phase * 2.1))
+    floor_i(h)
+}
+
+/// Paint a layered mountain ridge inside strip `[y0, y1)` using crisp single-pass row-scanned horizontal runs.
+pub fn draw_ridge(mut c: ui.canvas.Ctx, y0: i32, y1: i32, base: f32, amp: f32, phase: f32, col_hex: u32, rim_hex: u32, rim_alpha: f32) {
+    let fill_col = rgb(col_hex, 1.0)
+    let rim_col = rgb(rim_hex, rim_alpha)
+    let do_rim = rim_alpha > 0.0
+    let y = y0
+    while y < y1 && strip_ok(c) {
+        let in_run = false
+        let run_x = 0
+        let rim_in = false
+        let rim_x = 0
+        let x = 0
+        while x < GRID_W {
+            let ry = ridge_y(base, amp, x, phase)
+            if ry <= y {
+                if !in_run {
+                    in_run = true
+                    run_x = x
+                }
+            } else if in_run {
+                hline(mut c, y0, y1, run_x, y, x - run_x, fill_col)
+                in_run = false
+            }
+            if do_rim {
+                if ry == y {
+                    if !rim_in {
+                        rim_in = true
+                        rim_x = x
+                    }
+                } else if rim_in {
+                    hline(mut c, y0, y1, rim_x, y, x - rim_x, rim_col)
+                    rim_in = false
+                }
+            }
+            x = x + 1
+        }
+        if in_run {
+            hline(mut c, y0, y1, run_x, y, GRID_W - run_x, fill_col)
+        }
+        if do_rim && rim_in {
+            hline(mut c, y0, y1, rim_x, y, GRID_W - rim_x, rim_col)
+        }
+        y = y + 1
+    }
+}
+
+/// Corner reticle markers drawn around a hovered hotspot in the dynamic layer.
+pub fn hover_reticle(mut c: ui.canvas.Ctx, y0: i32, y1: i32, hx: i32, hy: i32, hw: i32, hh: i32) {
+    let x0 = max_i32(0, hx)
+    let x1 = min_i32(GRID_W - 1, hx + hw - 1)
+    let ty = max_i32(0, hy)
+    let by = min_i32(GRID_H - 1, hy + hh - 1)
+    let len = min_i32(14, min_i32(hw / 3, hh / 3))
+    let col = rgb(COL_WARM, 0.92)
+    // Top-left
+    hline(mut c, y0, y1, x0, ty, len, col)
+    hline(mut c, y0, y1, x0, ty + 1, len, col)
+    vline(mut c, y0, y1, x0, ty, len, col)
+    vline(mut c, y0, y1, x0 + 1, ty, len, col)
+    // Top-right
+    hline(mut c, y0, y1, x1 - len + 1, ty, len, col)
+    hline(mut c, y0, y1, x1 - len + 1, ty + 1, len, col)
+    vline(mut c, y0, y1, x1, ty, len, col)
+    vline(mut c, y0, y1, x1 - 1, ty, len, col)
+    // Bottom-left
+    hline(mut c, y0, y1, x0, by, len, col)
+    hline(mut c, y0, y1, x0, by - 1, len, col)
+    vline(mut c, y0, y1, x0, by - len + 1, len, col)
+    vline(mut c, y0, y1, x0 + 1, by - len + 1, len, col)
+    // Bottom-right
+    hline(mut c, y0, y1, x1 - len + 1, by, len, col)
+    hline(mut c, y0, y1, x1 - len + 1, by - 1, len, col)
+    vline(mut c, y0, y1, x1, by - len + 1, len, col)
+    vline(mut c, y0, y1, x1 - 1, by - len + 1, len, col)
+}
+
+/// Expanding click shockwave ring drawn in the dynamic layer.
+pub fn shockwave(mut c: ui.canvas.Ctx, y0: i32, y1: i32, cx: f32, cy: f32, age: u32) {
+    if age == 0u32 || age > 18u32 { return }
+    let t = age.to_f32() / 18.0
+    let r = 8.0 + t * 68.0
+    let a = (1.0 - t) * (1.0 - t)
+    ring_arc(mut c, y0, y1, cx, cy, r, 1.8, rgb(COL_WARM, a * 0.95))
+    if age < 11u32 {
+        ring_arc(mut c, y0, y1, cx, cy, r * 0.56, 1.1, rgb(COL_IVORY, a * 0.65))
+    }
+}
