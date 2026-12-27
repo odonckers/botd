@@ -1,0 +1,105 @@
+namespace botd_config
+
+pub struct RoutineConfig {
+    pub name: str = ""
+    pub bot: str = ""
+    pub prompt: str = ""
+    pub interval_seconds: u64 = 0
+    pub enabled: bool = true
+    pub project: str = ""
+}
+
+fn parse_routine_table(table: toml.Value) -> RoutineConfig fails { Invalid } {
+    let .Table(_) = table else { fail Invalid { reason: "routine entry must be a table" } }
+    let name = str_field(table, "name")?
+    if name.is_empty() {
+        fail Invalid { reason: "routine 'name' is required" }
+    }
+    let prompt = str_field(table, "prompt")?
+    if prompt.is_empty() {
+        fail Invalid { reason: "routine '$name' requires non-empty 'prompt'" }
+    }
+    let interval_seconds = match table.get("interval_seconds") {
+        .Some(.Int(v)) => {
+            if v <= 0 {
+                fail Invalid { reason: "routine '$name' interval_seconds must be > 0" }
+            }
+            v.to_u64()
+        },
+        .None => fail Invalid { reason: "routine '$name' requires 'interval_seconds'" },
+        .Some(_) => fail Invalid { reason: "routine '$name' interval_seconds must be an integer" },
+    }
+    let enabled = match table.get("enabled") {
+        .None => true,
+        .Some(.Bool(b)) => b,
+        .Some(_) => fail Invalid { reason: "routine '$name' enabled must be a boolean" },
+    }
+    RoutineConfig {
+        name,
+        bot: str_field(table, "bot")?,
+        prompt,
+        interval_seconds,
+        enabled,
+        project: str_field(table, "project")?,
+    }
+}
+
+pub fn parse_routines_value(doc: toml.Value) -> Vec<RoutineConfig> fails { Invalid } {
+    let out: Vec<RoutineConfig> = []
+    match doc.get("routines") {
+        .None => {},
+        .Some(.Array(items)) => {
+            for item in items {
+                out.push(parse_routine_table(item)?)
+            }
+        },
+        .Some(_) => fail Invalid { reason: "'routines' must be an array of tables" },
+    }
+    if doc.get_table("schedule") is .Some(sched) {
+        match sched.get("routines") {
+            .None => {},
+            .Some(.Array(items)) => {
+                for item in items {
+                    out.push(parse_routine_table(item)?)
+                }
+            },
+            .Some(_) => fail Invalid { reason: "schedule.routines must be an array of tables" },
+        }
+    }
+    out
+}
+
+pub fn routine_slot(interval_seconds: u64, now_ms: i64) -> i64 {
+    if interval_seconds == 0 || now_ms <= 0 { return 0 }
+    let interval_ms = interval_seconds.to_i64() * 1000
+    if interval_ms <= 0 { return 0 }
+    now_ms / interval_ms
+}
+
+pub fn routine_command_key(name: str, slot: i64) -> str {
+    let hi = fnv1a_64(0xcbf29ce484222325, "botd-routine:$name:$slot")
+    let lo = fnv1a_64(0x9e3779b97f4a7c15, "botd-slot:$slot:$name")
+    let h = hex_u64(hi)
+    let l = hex_u64(lo)
+    // Deterministic UUID v5-shaped key (version 5, variant 8).
+    "${h[0..8]}-${h[8..12]}-5${h[13..16]}-8${l[1..4]}-${l[4..16]}"
+}
+
+pub fn due_routines(routines: Vec<RoutineConfig>, last_run_ms: Map<str, i64>, now_ms: i64) -> Vec<RoutineConfig> {
+    let due: Vec<RoutineConfig> = []
+    for r in routines {
+        if !r.enabled || r.interval_seconds == 0 { continue }
+        let interval_ms = r.interval_seconds.to_i64() * 1000
+        if interval_ms <= 0 { continue }
+        let prev_opt: Option<i64> = try last_run_ms.get(r.name)
+        match prev_opt {
+            .None => due.push(r.clone()),
+            .Some(prev) => {
+                if now_ms - prev >= interval_ms {
+                    due.push(r.clone())
+                }
+            },
+        }
+    }
+    due
+}

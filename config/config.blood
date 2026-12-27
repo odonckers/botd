@@ -27,6 +27,7 @@ pub struct BotConfig {
 
 pub struct Config {
     pub server_name: str = ""
+    pub listen: str = ""
     pub database_url: str = ""
     pub default_profile: str = ""
     pub default_model: str = ""
@@ -35,6 +36,7 @@ pub struct Config {
     pub memory_socket: str = ""
     pub profiles: Vec<ProfileConfig> = []
     pub bots: Vec<BotConfig> = []
+    pub routines: Vec<RoutineConfig> = []
 }
 
 fn fnv1a_32(seed: u64, text: str) -> u64 {
@@ -113,7 +115,7 @@ fn is_valid_soul_path(path: str) -> bool {
 
 fn is_valid_table(key: str) -> bool {
     match key {
-        "server" | "store" | "threads" | "bots" | "memory" | "providers" | "profiles" | "hosts" | "notify" | "schedule" => true,
+        "server" | "store" | "threads" | "bots" | "memory" | "providers" | "profiles" | "hosts" | "notify" | "schedule" | "routines" => true,
         _ => false,
     }
 }
@@ -160,6 +162,7 @@ pub fn parse_config(toml_text: str) -> Config fails { Invalid } {
     let cfg = Config {}
     if doc.get_table("server") is .Some(server) {
         cfg.server_name = str_field(server, "name")?
+        cfg.listen = str_field(server, "listen")?
     }
     if doc.get_table("store") is .Some(store) {
         cfg.database_url = str_field(store, "database_url")?
@@ -199,6 +202,7 @@ pub fn parse_config(toml_text: str) -> Config fails { Invalid } {
             })
         }
     }
+    cfg.routines = parse_routines_value(doc)?
     cfg
 }
 

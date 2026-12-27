@@ -1,0 +1,278 @@
+namespace daemon
+
+struct PairingEntry {
+    code: str
+    label: str
+    role: str
+    used: bool = false
+    expires_at: i64 = 0
+}
+
+struct DeviceRecord {
+    name: str
+    label: str
+    member: str
+    role: str
+    token: str
+    paired_at: i64 = 0
+    last_seen: i64 = 0
+    revoked: bool = false
+}
+
+struct DeviceRegistry {
+    listen_addr: str = ""
+    fingerprint: str = "0000000000000000000000000000000000000000000000000000000000000000"
+    pending: Vec<PairingEntry> = []
+    devices: Vec<DeviceRecord> = []
+}
+
+fn hex_nibble_lower(n: u8) -> u8 {
+    let v = n & 0x0f
+    if v < 10 { 48 + v } else { 87 + v }
+}
+
+fn bytes_to_hex(data: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in data {
+        out.push_byte(hex_nibble_lower(b >> 4))
+        out.push_byte(hex_nibble_lower(b))
+    }
+    out.to_str() ?? ""
+}
+
+fn random_hex(byte_count: u64) -> str needs { std.sys.Random } {
+    let n = if byte_count > 32 { 32u64 } else { byte_count }
+    let filled: Option<Vec<u8>> = try std.sys.Random.bytes(n)
+    let .Some(buf) = filled else { return "" }
+    bytes_to_hex(buf[0..buf.len()])
+}
+
+fn constant_time_eq(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let diff = 0u8
+    let i = 0u64
+    while i < a.len() {
+        diff = diff | (a.byte(i) ^ b.byte(i))
+        i += 1
+    }
+    diff == 0
+}
+
+fn tidy_device_name(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let prev_dash = true
+    for i in 0..raw.len() {
+        if out.len() >= 64 { break }
+        let b = raw.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+            prev_dash = false
+        } else if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) {
+            out.push_byte(b)
+            prev_dash = false
+        } else if !prev_dash {
+            out.push_byte(45)
+            prev_dash = true
+        }
+    }
+    let s = out.to_str() ?? "device"
+    while s.ends_with("-") && s.len() > 0 {
+        s = s[0..s.len() - 1].clone()
+    }
+    if s.is_empty() || s == "local" { "device" } else { s }
+}
+
+fn DeviceRegistry.unique_name(reg: DeviceRegistry, base: str) -> str {
+    let candidate = tidy_device_name(base)
+    if !reg.has_device(candidate) { return candidate }
+    let idx = 2u64
+    while idx < 1000 {
+        let next = "$candidate-$idx"
+        if !reg.has_device(next) { return next }
+        idx += 1
+    }
+    "$candidate-999"
+}
+
+fn DeviceRegistry.has_device(reg: DeviceRegistry, name: str) -> bool {
+    for d in reg.devices {
+        if d.name == name { return true }
+    }
+    false
+}
+
+fn DeviceRegistry.is_revoked(reg: DeviceRegistry, name: str) -> bool {
+    if name.is_empty() { return false }
+    for d in reg.devices {
+        if d.name == name { return d.revoked }
+    }
+    true
+}
+
+fn DeviceRegistry.create_pairing_code(mut reg: DeviceRegistry, caller_role: str, label: str, role: str) -> Result<str, str>
+        needs { std.sys.Random, std.sys.Clock } {
+    if caller_role != "operator" { return .Err("forbidden") }
+    if reg.listen_addr.is_empty() { return .Err("not_listening") }
+    let target_role = if role.is_empty() { "operator" } else { role.clone() }
+    if target_role != "operator" && target_role != "observer" {
+        return .Err("malformed")
+    }
+    let raw_code = random_hex(8)
+    if raw_code.len() < 16 { return .Err("internal") }
+    let code = "${raw_code[0..4]}-${raw_code[4..8]}-${raw_code[8..12]}-${raw_code[12..16]}"
+    let now_ms = std.time.wall_ns() / 1000000
+    let expires_at = now_ms + 300000
+    let clean_label = if label.is_empty() { "device" } else { label.clone() }
+    reg.pending.push(PairingEntry {
+        code: code.clone(),
+        label: clean_label,
+        role: target_role.clone(),
+        used: false,
+        expires_at,
+    })
+    let notice = if target_role == "operator" {
+        "This code grants full operator access to this botd server."
+    } else {
+        "This code grants read-only observer access to this botd server."
+    }
+    let code_json = std.json.encode(code)
+    let fp_json = std.json.encode(reg.fingerprint)
+    let addr_json = std.json.encode(reg.listen_addr)
+    let notice_json = std.json.encode(notice)
+    .Ok("{\"kind\":\"pairing_code\",\"code\":$code_json,\"fingerprint\":$fp_json,\"addresses\":[$addr_json],\"role\":\"$target_role\",\"expires_at\":$expires_at,\"notice\":$notice_json}")
+}
+
+fn DeviceRegistry.authenticate_remote_hello(mut reg: DeviceRegistry, doc: std.json.Cursor, member: str)
+        -> Result<(str, str, str), str>
+        needs { std.sys.Random, std.sys.Clock } {
+    let token_val = try { doc.get_field("token")? } catch { _ => return .Err("malformed") }
+    let pair_val = try { doc.get_field("pair")? } catch { _ => return .Err("malformed") }
+
+    let has_token = match token_val {
+        .Some(v) => match try { v.kind()? } catch { _ => return .Err("malformed") } {
+            .Null => false,
+            .Str => true,
+            _ => return .Err("malformed"),
+        },
+        .None => false,
+    }
+    let has_pair = match pair_val {
+        .Some(v) => match try { v.kind()? } catch { _ => return .Err("malformed") } {
+            .Null => false,
+            .Object => true,
+            _ => return .Err("malformed"),
+        },
+        .None => false,
+    }
+
+    if has_token && has_pair { return .Err("unauthorized") }
+    if !has_token && !has_pair { return .Err("unauthorized") }
+
+    let now_ms = std.time.wall_ns() / 1000000
+
+    if has_token {
+        let .Some(tv) = token_val else { return .Err("unauthorized") }
+        let presented = try { tv.as_str()? } catch { _ => return .Err("malformed") }
+        for i in 0..reg.devices.len() {
+            if !reg.devices[i].revoked && constant_time_eq(reg.devices[i].token, presented) {
+                reg.devices[i].last_seen = now_ms
+                return .Ok((reg.devices[i].role.clone(), reg.devices[i].name.clone(), ""))
+            }
+        }
+        return .Err("unauthorized")
+    }
+
+    let .Some(pv) = pair_val else { return .Err("unauthorized") }
+    let proof = try { pv.field("proof")?.as_str()? } catch { _ => return .Err("malformed") }
+    let requested_name = match try { pv.get_field("name")? } catch { _ => return .Err("malformed") } {
+        .Some(nv) => match try { nv.kind()? } catch { _ => return .Err("malformed") } {
+            .Null => "",
+            .Str => try { nv.as_str()? } catch { _ => return .Err("malformed") },
+            _ => return .Err("malformed"),
+        },
+        .None => "",
+    }
+    if proof.is_empty() { return .Err("unauthorized") }
+
+    let matched_idx = -1i64
+    for i in 0..reg.pending.len() {
+        let entry = reg.pending[i]
+        if !entry.used && now_ms <= entry.expires_at && constant_time_eq(entry.code, proof) {
+            matched_idx = i.to_i64()
+            break
+        }
+    }
+    if matched_idx < 0 { return .Err("unauthorized") }
+    let idx = matched_idx.to_u64()
+    reg.pending[idx].used = true
+    let label = if !requested_name.is_empty() { requested_name } else { reg.pending[idx].label.clone() }
+    let device_name = reg.unique_name(label)
+    let role = reg.pending[idx].role.clone()
+    let rand_tok = random_hex(32)
+    if rand_tok.len() != 64 { return .Err("internal") }
+    let issued_token = "bdt_$rand_tok"
+    reg.devices.push(DeviceRecord {
+        name: device_name.clone(),
+        label: reg.pending[idx].label.clone(),
+        member: member.clone(),
+        role: role.clone(),
+        token: issued_token.clone(),
+        paired_at: now_ms,
+        last_seen: now_ms,
+        revoked: false,
+    })
+    .Ok((role, device_name, issued_token))
+}
+
+fn DeviceRegistry.list_devices_json(reg: DeviceRegistry, active_devices: Vec<str>) -> str {
+    let items = ""
+    let count = 0u64
+    for d in reg.devices {
+        if count > 0 { items.push(",") }
+        let conns = 0u64
+        for active in active_devices {
+            if active == d.name { conns += 1 }
+        }
+        let dev_j = std.json.encode(d.name)
+        let lbl_j = std.json.encode(d.label)
+        let mem_j = std.json.encode(d.member)
+        let last_field = if d.last_seen > 0 { ",\"last_seen\":${d.last_seen}" } else { "" }
+        let rev_str = if d.revoked { "true" } else { "false" }
+        items.push("{\"device\":$dev_j,\"label\":$lbl_j,\"member\":$mem_j,\"role\":\"${d.role}\",\"paired_at\":${d.paired_at}$last_field,\"connections\":$conns,\"revoked\":$rev_str}")
+        count += 1
+    }
+    "{\"kind\":\"devices\",\"devices\":[$items]}"
+}
+
+fn DeviceRegistry.revoke_device(mut reg: DeviceRegistry, caller_role: str, name: str) -> Result<bool, str> {
+    if caller_role != "operator" { return .Err("forbidden") }
+    for i in 0..reg.devices.len() {
+        if reg.devices[i].name == name {
+            reg.devices[i].revoked = true
+            return .Ok(true)
+        }
+    }
+    .Err("no_such_device")
+}
+
+fn parse_listen_addr(raw: str) -> Option<(str, u16)> {
+    let s = raw.trim()
+    if s.is_empty() { return .None }
+    let colon = -1i64
+    for i in 0..s.len() {
+        if s.byte(i) == 58 { colon = i.to_i64() }
+    }
+    if colon <= 0 { return .None }
+    let c = colon.to_u64()
+    if c + 1 >= s.len() { return .None }
+    let host = s[0..c].clone()
+    let port_str = s[c + 1..s.len()].clone()
+    let port_val = 0u64
+    for i in 0..port_str.len() {
+        let b = port_str.byte(i)
+        if b < 48 || b > 57 { return .None }
+        port_val = port_val * 10 + (b - 48).to_u64()
+        if port_val > 65535 { return .None }
+    }
+    .Some((host, port_val.to_u16()))
+}

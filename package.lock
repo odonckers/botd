@@ -4,8 +4,9 @@ Lock {
       name: "botlib"
       url: "https://github.com/odonckers/botlib.git"
       version: "0.1.0"
-      commit: "95c5d862dce69a574cac2fa0af15d4b3c79564cd"
-      hash: "blake3:492fe89519457ebe7f723e72a925a4e76e76fffe0d5a7b72f1843e32b2b0c2c0"
+      commit: "55adec88e2cef2535ef6c7c6c06c5e429217688f"
+      hash: "blake3:0b9aa2576ea094f59339d67133ece69a54cf6924873bfef18982f02d5e80a2c7"
+      caps: [.Process]
       allow_ffi: true
     }
     LockedDep {

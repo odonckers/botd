@@ -3,19 +3,20 @@ namespace daemon
 const CLIENT_TIMEOUT_NS: u64 = 30000000000
 
 fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
-        needs { std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg }
+        needs { std.sys.Random, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg }
         fails { Invalid, std.os.Errno, std.Malformed, std.json.Bad, botd_store.Error } {
     let fd = std.os.from_raw(c.raw)
     defer { let _ = std.os.into_raw(move fd) }
     let now = std.sys.Clock.now()
     if now - c.received >= CLIENT_TIMEOUT_NS { return false }
+    if c.is_remote && c.ready && state.devices.is_revoked(c.device_name) { return false }
     if !c.closing && std.os.term_poll(c.raw, std.os.POLLIN, 0) > 0 {
         receive(fd, mut c.input)?
         loop {
             let .Some(json) = take(mut c.input)? else { break }
             c.received = now
             state.ledger.check()?
-            if !authorized(fd) {
+            if !client_authorized(c, fd, state) {
                 c.output.clear()
                 reject(mut c, "forbidden")?
             } else {
@@ -30,7 +31,7 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
     if c.output.len() > 0 && std.os.term_poll(c.raw, std.os.POLLOUT, 0) > 0 {
         // A queued snapshot or partial write may outlive the peer's authority.
         state.ledger.check()?
-        if !c.closing && !authorized(fd) { return false }
+        if !c.closing && !client_authorized(c, fd, state) { return false }
         let written = std.os.send(fd, c.output.view_of())?
         if written == 0 { return false }
         c.output.consume(written)
@@ -39,8 +40,8 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
     !c.closing || c.output.len() > 0
 }
 
-fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State, config: Option<Lab>)
-        needs { std.sys.Process, std.sys.Random, Groups, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg } fails { Invalid, std.os.Errno } {
+fn listen(listener: std.os.Fd, tcp_raw: i32, mut store: botd_store.Store, mut state: State, config: Option<Lab>)
+        needs { std.sys.Net, std.sys.Process, std.sys.Random, Groups, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg } fails { Invalid, std.os.Errno } {
     let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else { fail Invalid {} }
     defer { let _ = try signals.close() }
     let clients: Vec<Client> = []
@@ -49,14 +50,14 @@ fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State, co
         let .Ok(signal) = try std.sys.Signals.try_recv(signals) else { fail Invalid {} }
         if signal.is_some() { return }
         let timeout: i32 = if clients.is_empty() { 100 } else { 10 }
-        pump(listener, mut clients, mut store, mut state, timeout)?
+        pump(listener, tcp_raw, mut clients, mut store, mut state, timeout)?
         flush_changes(mut clients, mut state)
         if config is .Some(profile) {
             let next: Option<Option<Job>> = try schedule(mut store, mut state, profile, .None)
             let .Some(candidate) = next else { fail Invalid {} }
             let .Some(job) = candidate else { continue }
             flush_changes(mut clients, mut state)
-            let shutdown = run_job(job, profile, listener, signals, mut clients, mut store, mut state)?
+            let shutdown = run_job(job, profile, listener, tcp_raw, signals, mut clients, mut store, mut state)?
             let ok: Option<()> = try recover_dispatch(mut store, mut state, config)
             if ok.is_none() { fail Invalid {} }
             flush_changes(mut clients, mut state)
@@ -68,15 +69,16 @@ fn listen(listener: std.os.Fd, mut store: botd_store.Store, mut state: State, co
 fn flush_changes(mut clients: Vec<Client>, mut state: State)
         needs { std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } {
     if !state.changes.is_empty() {
-        broadcast(mut clients, state.changes)
+        broadcast(mut clients, state.changes, state)
         state.changes.clear()
     }
 }
 
-fn pump(listener: std.os.Fd, mut clients: Vec<Client>, mut store: botd_store.Store, mut state: State, timeout: i32)
-        needs { std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg }
+fn pump(listener: std.os.Fd, tcp_raw: i32, mut clients: Vec<Client>, mut store: botd_store.Store, mut state: State, timeout: i32)
+        needs { std.sys.Net, std.sys.Random, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg }
         fails { Invalid, std.os.Errno } {
-    if std.os.term_poll(listener.borrow().raw_fd(), std.os.POLLIN, timeout) > 0 {
+    let unix_timeout = if tcp_raw >= 0 { 0 } else { timeout }
+    if std.os.term_poll(listener.borrow().raw_fd(), std.os.POLLIN, unix_timeout) > 0 {
         let fd = std.os.unix_accept(listener)?
         let raw = std.os.into_raw(move fd)
         if clients.len() >= 64 || (try std.os.fcntl_nonblocking(raw, true)).is_err() {
@@ -84,6 +86,26 @@ fn pump(listener: std.os.Fd, mut clients: Vec<Client>, mut store: botd_store.Sto
         } else {
             let now = std.sys.Clock.now()
             clients.push(Client { raw, received: now, sent: now })
+        }
+    }
+    if tcp_raw >= 0 {
+        let tcp_timeout = if timeout > 10 { 10 } else { timeout }
+        if std.os.term_poll(tcp_raw, std.os.POLLIN, tcp_timeout) > 0 {
+            let tcp_fd = std.os.from_raw(tcp_raw)
+            let conn_opt: Option<std.os.Fd> = try { Option.Some(std.sys.Net.accept(tcp_fd)?) } catch { _ => Option.None }
+            let _ = std.os.into_raw(move tcp_fd)
+            match move conn_opt {
+                .Some(conn) => {
+                    let raw = std.os.into_raw(move conn)
+                    if clients.len() >= 64 || (try std.os.fcntl_nonblocking(raw, true)).is_err() {
+                        std.os.close_quiet(std.os.from_raw(raw))
+                    } else {
+                        let now = std.sys.Clock.now()
+                        clients.push(Client { raw, is_remote: true, role: "", device_name: "", received: now, sent: now })
+                    }
+                },
+                .None => {},
+            }
         }
     }
     state.ledger.check()?

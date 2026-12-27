@@ -12,6 +12,7 @@ struct State {
     projection: engine.Engine
     config: botd_config.Config
     captures: Map<str, str> = Map.new<str, str>()
+    devices: DeviceRegistry = DeviceRegistry {}
 }
 
 fn restore(s: botd_store.Store, ledger: Ledger, config: botd_config.Config) -> State needs { botd_store.Pg, Host, std.sys.Env } fails { Invalid, botd_store.Error } {
@@ -55,18 +56,55 @@ fn reply(mut c: Client, id: u64, body: str) fails { Invalid } {
 }
 
 fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
-        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+        needs { std.sys.Random, std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     if !c.ready {
-        let code = handshake(json)
-        if code != "" { reject(mut c, code)?; return }
-        let head = s.head()?
-        if head.log_id != state.log || head.high_water != state.high { reject(mut c, "not_ready")?; return }
-        let high = state.high
-        let cursor = if high == 0 { "" } else { ",\"high_water\":$high" }
-        let log = state.log.clone()
-        frame(mut c.output, "{\"type\":\"hello\",\"protocol\":1,\"server\":\"${state.server}\",\"role\":\"operator\",\"heartbeat_ms\":10000,\"log_id\":\"$log\"$cursor}")?
-        c.ready = true
-        return
+        if !c.is_remote {
+            let code = handshake(json)
+            if code != "" { reject(mut c, code)?; return }
+            let head = s.head()?
+            if head.log_id != state.log || head.high_water != state.high { reject(mut c, "not_ready")?; return }
+            let high = state.high
+            let cursor = if high == 0 { "" } else { ",\"high_water\":$high" }
+            let log = state.log.clone()
+            c.role = "operator"
+            frame(mut c.output, "{\"type\":\"hello\",\"protocol\":1,\"server\":\"${state.server}\",\"role\":\"operator\",\"heartbeat_ms\":10000,\"log_id\":\"$log\"$cursor}")?
+            c.ready = true
+            return
+        }
+        let doc_ok = try {
+            validate(json)?
+            true
+        } catch { _ => false }
+        if !doc_ok { reject(mut c, "malformed")?; return }
+        let doc = std.json.Cursor.new(json)
+        let msg_type = try { doc.field("type")?.as_str()? } catch { _ => "" }
+        if msg_type != "hello" { reject(mut c, "hello_required")?; return }
+        let client_name = try { doc.field("client")?.as_str()? } catch { _ => "" }
+        if client_name.is_empty() { reject(mut c, "malformed")?; return }
+        let proto = try { doc.field("protocol")?.as_u64()? } catch { _ => 0u64 }
+        if proto != 1 { reject(mut c, "version_mismatch")?; return }
+        match state.devices.authenticate_remote_hello(doc, state.origin) {
+            .Err(code) => { reject(mut c, code)?; return },
+            .Ok((role, device_name, issued_token)) => {
+                let head = s.head()?
+                if head.log_id != state.log || head.high_water != state.high { reject(mut c, "not_ready")?; return }
+                let high = state.high
+                let cursor = if high == 0 { "" } else { ",\"high_water\":$high" }
+                let log = state.log.clone()
+                let paired_field = if issued_token.is_empty() {
+                    ""
+                } else {
+                    let dev_j = std.json.encode(device_name)
+                    let tok_j = std.json.encode(issued_token)
+                    ",\"paired\":{\"device\":$dev_j,\"token\":$tok_j,\"proof\":\"ok\"}"
+                }
+                c.role = role.clone()
+                c.device_name = device_name
+                frame(mut c.output, "{\"type\":\"hello\",\"protocol\":1,\"server\":\"${state.server}\",\"role\":\"$role\",\"heartbeat_ms\":10000,\"log_id\":\"$log\"$cursor$paired_field}")?
+                c.ready = true
+                return
+            },
+        }
     }
     validate(json)?
     let doc = std.json.Cursor.new(json)
@@ -170,14 +208,52 @@ fn handle_capture(mut c: Client, mut state: State, id: u64, body: std.json.Curso
     reply(mut c, id, "{\"kind\":\"capture_stored\",\"capture\":\"$capture_id\",\"bot\":\"${bot.id}\"}")?
 }
 
+fn opt_str_field(body: std.json.Cursor, key: str) -> str fails { Invalid, std.json.Bad, std.Malformed } {
+    match body.get_field(key)? {
+        .Some(v) => match v.kind()? {
+            .Null => "",
+            .Str => v.as_str()?,
+            _ => fail Invalid {},
+        },
+        .None => "",
+    }
+}
+
+fn handle_create_pairing_code(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Random, std.sys.Clock }
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    let label = opt_str_field(body, "label")?
+    let role = opt_str_field(body, "role")?
+    match state.devices.create_pairing_code(c.role, label, role) {
+        .Ok(resp) => reply(mut c, id, resp)?,
+        .Err(code) => error_reply(mut c, id, code)?,
+    }
+}
+
+fn handle_revoke_device(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    let name = body.field("device")?.as_str()?
+    match state.devices.revoke_device(c.role, name) {
+        .Ok(_) => {
+            let dev_j = std.json.encode(name)
+            reply(mut c, id, "{\"kind\":\"device_revoked\",\"device\":$dev_j,\"closed\":0}")?
+        },
+        .Err(code) => error_reply(mut c, id, code)?,
+    }
+}
+
 fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
-        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+        needs { std.sys.Random, std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     let method = body.field("method")?.as_str()?
     let head = s.head()?
     if head.log_id != state.log || head.high_water != state.high { error_reply(mut c, id, "unavailable")?; return }
     if method == "thread_command" || method == "item_output" || method == "inspect_turn" {
         let thread = std.Uuid.parse(body.field("thread")?.as_str()?)?.text()
         if state.restricted.contains(thread) { error_reply(mut c, id, "forbidden")?; return }
+    }
+    if c.role != "operator" && (method == "thread_command" || method == "project_command" || method == "bot_command" || method == "submit_task" || method == "capture") {
+        error_reply(mut c, id, "forbidden")?
+        return
     }
     match method {
         "read_task" => wire_tasks(mut c, mut s, mut state, id, body, method)?,
@@ -187,6 +263,9 @@ fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: Sta
         "describe_server" => reply(mut c, id, describe_server_body(state))?,
         "read_bot_settings" => handle_read_bot_settings(mut c, state, id, body)?,
         "capture" => handle_capture(mut c, mut state, id, body)?,
+        "create_pairing_code" => handle_create_pairing_code(mut c, mut state, id, body)?,
+        "list_devices" => reply(mut c, id, state.devices.list_devices_json([]))?,
+        "revoke_device" => handle_revoke_device(mut c, mut state, id, body)?,
         _ => error_reply(mut c, id, "unknown_method")?,
     }
 }
