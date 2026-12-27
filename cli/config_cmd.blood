@@ -36,15 +36,76 @@ pub fn cmd_paths(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio } {
 
 pub fn format_config_summary(cfg: botd_config.Config) -> str {
     let out = "config ok: ${cfg.bots.len()} bot(s), ${cfg.profiles.len()} profile(s)"
+    if !cfg.hosts.is_empty() {
+        out.push(", ${cfg.hosts.len()} host(s)")
+    }
     if !cfg.default_bot.is_empty() {
         out.push(", default bot: ${cfg.default_bot}")
     }
     out
 }
 
+pub fn policy_graph_from_config(cfg: botd_config.Config) -> auth.PolicyGraph {
+    let server = cfg.server_name.clone()
+    let hosts: Vec<auth.HostPolicy> = []
+    for h in cfg.hosts {
+        hosts.push(auth.HostPolicy {
+            name: h.name.clone(),
+            endpoint: h.endpoint.clone(),
+            role: h.role.clone(),
+            allow_outbound: h.allow_outbound,
+            allow_inbound: h.allow_inbound,
+            allowed_directions: h.allowed_directions.clone(),
+            allowed_bots: h.allowed_bots.clone(),
+        })
+    }
+    let bots: Vec<auth.BotPolicy> = []
+    for b in cfg.bots {
+        bots.push(auth.BotPolicy {
+            name: b.name.clone(),
+            id: b.id.clone(),
+            role: b.role.clone(),
+            host: if b.host.is_empty() { server.clone() } else { b.host.clone() },
+            reports_to: b.reports_to.clone(),
+            escalate_to: b.escalate_to.clone(),
+            talk_to: b.talk_to.clone(),
+            handoff_to: b.handoff_to.clone(),
+            delegate_to: b.delegate_to.clone(),
+            oversee: b.oversee.clone(),
+            cross_server_to: b.cross_server_to.clone(),
+            ask_before: b.ask_before.clone(),
+            max_hops: b.max_hops,
+            allowed_projects: b.allowed_projects.clone(),
+        })
+    }
+    auth.PolicyGraph {
+        local_host: server,
+        local_role: cfg.server_role.clone(),
+        default_action: cfg.policy.default_action.clone(),
+        max_handoff_hops: cfg.policy.max_handoff_hops,
+        audit_denials: cfg.policy.audit_denials,
+        hosts,
+        bots,
+    }
+}
+
+pub fn format_policy_json(cfg: botd_config.Config) -> str {
+    let g = policy_graph_from_config(cfg)
+    let server = std.json.encode(g.local_host)
+    let role = std.json.encode(g.local_role)
+    let default_action = std.json.encode(g.default_action)
+    let audit = if g.audit_denials { "true" } else { "false" }
+    "{\"server\":$server,\"role\":$role,\"policy\":{\"default_action\":$default_action,\"max_handoff_hops\":${g.max_handoff_hops},\"audit_denials\":$audit},\"hosts\":${g.peers_json()},\"bots\":${g.topology_json()}}"
+}
+
+pub fn format_policy_text(cfg: botd_config.Config) -> str {
+    let g = policy_graph_from_config(cfg)
+    g.format_topology_text()
+}
+
 pub fn cmd_config(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.os.Libc } {
-    if args.len() != 2 {
-        std.sys.Stdio.eprintln("botd: usage: botd config path | check")
+    if args.len() < 2 || args.len() > 3 {
+        std.sys.Stdio.eprintln("botd: usage: botd config path | check | policy [--json]")
         return 2
     }
     let p_opt: Option<botd_config.Paths> = try botd_config.paths()
@@ -54,10 +115,18 @@ pub fn cmd_config(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
     }
     match args[1] {
         "path" => {
+            if args.len() != 2 {
+                std.sys.Stdio.eprintln("botd: usage: botd config path | check | policy [--json]")
+                return 2
+            }
             let _ = try std.sys.Stdio.write_out("${p.config}/config.toml\n")
             0
         },
         "check" => {
+            if args.len() != 2 {
+                std.sys.Stdio.eprintln("botd: usage: botd config path | check | policy [--json]")
+                return 2
+            }
             match try botd_config.load(p, false) {
                 .Ok(cfg) => {
                     let _ = try std.sys.Stdio.write_out("${format_config_summary(cfg)}\n")
@@ -69,8 +138,30 @@ pub fn cmd_config(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
                 },
             }
         },
+        "policy" => {
+            let json = false
+            if args.len() == 3 {
+                if args[2] == "--json" {
+                    json = true
+                } else {
+                    std.sys.Stdio.eprintln("botd: usage: botd config policy [--json]")
+                    return 2
+                }
+            }
+            match try botd_config.load(p, false) {
+                .Ok(cfg) => {
+                    let out = if json { "${format_policy_json(cfg)}\n" } else { format_policy_text(cfg) }
+                    let _ = try std.sys.Stdio.write_out(out)
+                    0
+                },
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("botd: invalid config: ${e.reason}")
+                    1
+                },
+            }
+        },
         _ => {
-            std.sys.Stdio.eprintln("botd: usage: botd config path | check")
+            std.sys.Stdio.eprintln("botd: usage: botd config path | check | policy [--json]")
             2
         },
     }

@@ -1,4 +1,6 @@
 Package {
   name: "botd_mcp"
-  deps: []
+  deps: [
+    Dep { name: "auth", source: .Path { path: "../auth" }, allow_ffi: true }
+  ]
 }

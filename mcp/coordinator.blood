@@ -218,6 +218,7 @@ pub struct ThreadContext {
     pub bot_id: str,
     pub bot_name: str,
     pub role: ThreadRole,
+    pub host: str = "",
     pub depth: u64 = 0u64,
     pub task_id: str = "",
     pub parent_thread_id: str = "",
@@ -226,10 +227,14 @@ pub struct ThreadContext {
     pub permission_mode: str = "full_access",
     pub ask_before: Vec<str> = Vec.new(),
     pub talk_to: Vec<str> = Vec.new(),
+    pub handoff_to: Vec<str> = Vec.new(),
     pub delegate_to: Vec<str> = Vec.new(),
     pub reports_to: str = "",
     pub escalate: bool = false,
+    pub escalate_to: Vec<str> = Vec.new(),
     pub oversee: Vec<str> = Vec.new(),
+    pub cross_server_to: Vec<str> = Vec.new(),
+    pub allowed_projects: Vec<str> = Vec.new(),
     pub create_bots: str = "no",
 }
 
@@ -237,13 +242,19 @@ pub struct BotRecord {
     pub id: str,
     pub name: str,
     pub description: str = "",
+    pub role: str = "peer",
+    pub host: str = "",
     pub standing_thread_id: str = "",
     pub permission_mode: str = "full_access",
     pub reports_to: str = "",
+    pub escalate_to: Vec<str> = Vec.new(),
     pub talk_to: Vec<str> = Vec.new(),
+    pub handoff_to: Vec<str> = Vec.new(),
     pub delegate_to: Vec<str> = Vec.new(),
     pub escalate: bool = false,
     pub oversee: Vec<str> = Vec.new(),
+    pub cross_server_to: Vec<str> = Vec.new(),
+    pub allowed_projects: Vec<str> = Vec.new(),
     pub create_bots: str = "no",
     pub ask_before: Vec<str> = Vec.new(),
 }
@@ -339,6 +350,10 @@ pub fn unknown_tool_outcome(name: str) -> ToolOutcome {
 // ---------------------------------------------------------------------------
 
 pub struct Coordinator {
+    pub local_host: str = "local",
+    pub max_handoff_hops: u32 = 4,
+    pub hosts: Vec<auth.HostPolicy> = Vec.new(),
+    pub policy_audit: Vec<auth.PolicyAuditEntry> = Vec.new(),
     pub bots: Vec<BotRecord> = Vec.new(),
     pub tasks: Vec<TaskRecord> = Vec.new(),
     pub captures: Vec<CaptureRecord> = Vec.new(),
@@ -351,6 +366,79 @@ pub struct Coordinator {
 
 pub fn Coordinator.new() -> Coordinator {
     Coordinator {}
+}
+
+pub fn Coordinator.register_host(mut c: Coordinator, move host: auth.HostPolicy) {
+    c.hosts.push(move host)
+}
+
+pub fn Coordinator.build_policy_graph(c: Coordinator, ctx: ThreadContext) -> auth.PolicyGraph {
+    let local_host = if !ctx.host.is_empty() { ctx.host.clone() } else { c.local_host.clone() }
+    let ctx_hops = if ctx.max_hops > 4294967295u64 { 16u32 } else { ctx.max_hops.to_u32() }
+    let global_max = if c.max_handoff_hops > ctx_hops { c.max_handoff_hops } else { ctx_hops }
+    let bots: Vec<auth.BotPolicy> = []
+    for b in c.bots {
+        if b.id == ctx.bot_id {
+            let esc = ctx.escalate_to.clone()
+            if ctx.escalate && !ctx.reports_to.is_empty() && !vec_contains(esc, ctx.reports_to) {
+                esc.push(ctx.reports_to.clone())
+            }
+            bots.push(auth.BotPolicy {
+                name: ctx.bot_name.clone(),
+                id: ctx.bot_id.clone(),
+                role: b.role.clone(),
+                host: local_host.clone(),
+                reports_to: if ctx.escalate || !ctx.escalate_to.is_empty() { ctx.reports_to.clone() } else { "" },
+                escalate_to: esc,
+                talk_to: ctx.talk_to.clone(),
+                handoff_to: ctx.handoff_to.clone(),
+                delegate_to: ctx.delegate_to.clone(),
+                oversee: ctx.oversee.clone(),
+                cross_server_to: ctx.cross_server_to.clone(),
+                ask_before: ctx.ask_before.clone(),
+                max_hops: .Some(ctx_hops),
+                allowed_projects: ctx.allowed_projects.clone(),
+            })
+        } else {
+            let esc = b.escalate_to.clone()
+            if b.escalate && !b.reports_to.is_empty() && !vec_contains(esc, b.reports_to) {
+                esc.push(b.reports_to.clone())
+            }
+            bots.push(auth.BotPolicy {
+                name: b.name.clone(),
+                id: b.id.clone(),
+                role: b.role.clone(),
+                host: if b.host.is_empty() { local_host.clone() } else { b.host.clone() },
+                reports_to: if b.escalate || !b.escalate_to.is_empty() { b.reports_to.clone() } else { "" },
+                escalate_to: esc,
+                talk_to: b.talk_to.clone(),
+                handoff_to: b.handoff_to.clone(),
+                delegate_to: b.delegate_to.clone(),
+                oversee: b.oversee.clone(),
+                cross_server_to: b.cross_server_to.clone(),
+                ask_before: b.ask_before.clone(),
+                allowed_projects: b.allowed_projects.clone(),
+            })
+        }
+    }
+    auth.PolicyGraph {
+        local_host,
+        local_role: "workstation",
+        default_action: "deny",
+        max_handoff_hops: global_max,
+        audit_denials: true,
+        hosts: c.hosts.clone(),
+        bots,
+    }
+}
+
+fn Coordinator.eval_policy(mut c: Coordinator, ctx: ThreadContext, req: auth.PolicyRequest) -> auth.PolicyDecision {
+    let graph = c.build_policy_graph(ctx)
+    let (dec, audit_opt) = graph.evaluate_with_audit(req)
+    if audit_opt is .Some(entry) {
+        c.policy_audit.push(entry)
+    }
+    dec
 }
 
 pub fn Coordinator.next_id(mut c: Coordinator, prefix: str) -> str {
@@ -1431,6 +1519,7 @@ fn Coordinator.notify_task_order(mut c: Coordinator, done_id: str, outcome: str,
 // -----------------------------------------------------------------------
 
 fn Coordinator.tool_list_bots(c: Coordinator, ctx: ThreadContext) -> ToolOutcome {
+    let graph = c.build_policy_graph(ctx)
     let out = std.bytes.Bytes.new()
     let you_name = json_quote(ctx.bot_name)
     let you_mgr = json_str_or_null(ctx.reports_to)
@@ -1442,16 +1531,20 @@ fn Coordinator.tool_list_bots(c: Coordinator, ctx: ThreadContext) -> ToolOutcome
         }
         let may: Vec<str> = Vec.new()
         let can_talk = vec_contains(ctx.talk_to, b.name)
+        let can_handoff = vec_contains(ctx.handoff_to, b.name)
         let can_delegate = vec_contains(ctx.delegate_to, b.name)
-        let can_escalate = ctx.escalate && ctx.reports_to == b.name
-        let can_oversee = vec_contains(ctx.oversee, b.name)
+        let can_escalate = (ctx.escalate && ctx.reports_to == b.name) || vec_contains(ctx.escalate_to, b.name)
+        let can_oversee = vec_contains(ctx.oversee, b.name) || can_delegate
         if can_talk {
             may.push("message")
         } else if can_escalate || can_oversee {
             may.push("message_about_task")
         }
-        if can_delegate {
+        if can_handoff || can_delegate {
             may.push("hand_off")
+        }
+        if can_delegate {
+            may.push("delegate")
         }
         if can_escalate {
             may.push("escalate")
@@ -1466,6 +1559,26 @@ fn Coordinator.tool_list_bots(c: Coordinator, ctx: ThreadContext) -> ToolOutcome
             let bdesc = json_quote(b.description)
             let bmay = str_list_json(may)
             out.push_str("{\"name\":$bname,\"description\":$bdesc,\"may\":$bmay}")
+        }
+    }
+    for entry in ctx.cross_server_to {
+        if auth.parse_cross_server_target(entry) is .Some((remote_bot, remote_host)) {
+            let dec = graph.evaluate(auth.PolicyRequest {
+                actor_bot: ctx.bot_name.clone(),
+                actor_host: graph.local_host.clone(),
+                target_bot: remote_bot.clone(),
+                target_host: remote_host.clone(),
+                direction: .CrossServer,
+                action: .Message,
+                hops: 0,
+            })
+            if !dec.is_deny() {
+                if !first { out.push_str(",") }
+                first = false
+                let bname = json_quote(entry)
+                let hq = json_quote(remote_host)
+                out.push_str("{\"name\":$bname,\"host\":$hq,\"description\":\"remote bot\",\"may\":[\"message\",\"hand_off\",\"cross_server\"]}")
+            }
         }
     }
     out.push_str("]}")
@@ -1492,29 +1605,92 @@ fn Coordinator.tool_message_bot(mut c: Coordinator, ctx: ThreadContext, args: st
     if bot_name == ctx.bot_name {
         return err_outcome("cannot message c")
     }
-    let .Some(target) = c.find_bot_by_name(bot_name) else {
-        return err_outcome("unknown or unreachable bot '$bot_name'")
-    }
-    if target.standing_thread_id.is_empty() {
-        return err_outcome("bot '$bot_name' has no standing thread")
-    }
     let task_id = cursor_opt_str(args, "task") ?? ""
     let reply_to = cursor_opt_str(args, "reply_to") ?? ""
-
-    let in_talk = vec_contains(ctx.talk_to, bot_name)
-    let is_reply = !reply_to.is_empty() && c.received_message_from(ctx.thread_id, target.id, reply_to)
-    let is_handoff_task = !task_id.is_empty() && c.open_handoff_between(ctx.bot_id, target.id, task_id)
-    let has_msg_about_task = !task_id.is_empty() && ((ctx.escalate && ctx.reports_to == bot_name) || vec_contains(ctx.oversee, bot_name))
-    if !in_talk && !is_reply && !is_handoff_task && !has_msg_about_task {
-        return err_outcome("unknown or unreachable bot '$bot_name' (missing talk_to or valid task/reply relationship)")
-    }
     let next_hop = ctx.hop_count + 1u64
     if next_hop > ctx.max_hops {
         return err_code_outcome("max_hops", "message would exceed max_hops (${ctx.max_hops})")
     }
-    if vec_contains(ctx.ask_before, "message_bot") {
+
+    // Cross-server target "<bot>@<host>" enforced strictly via auth.PolicyGraph.
+    if auth.parse_cross_server_target(bot_name) is .Some((remote_bot, remote_host)) {
+        let local_host = if !ctx.host.is_empty() { ctx.host.clone() } else { c.local_host.clone() }
+        match c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            actor_host: local_host,
+            target_bot: remote_bot.clone(),
+            target_host: remote_host.clone(),
+            direction: .CrossServer,
+            action: .Message,
+            hops: ctx.hop_count.to_u32(),
+        }) {
+            .Allow { .. } => {},
+            .RequireApproval { .. } => {
+                return c.enqueue_approval(ctx, task_id, "message_bot", "Cross-server message to $bot_name: $text")
+            },
+            .Deny { code, reason, .. } => {
+                let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+                return err_code_outcome(err_code, reason)
+            },
+        }
+        let mid = c.next_id("msg")
+        let about = if task_id.is_empty() { "" } else { " about task $task_id" }
+        let framed = "Cross-server message from botd ${ctx.bot_name}$about (message $mid, step $next_hop of ${ctx.max_hops}):\n$text"
+        c.inbox.push(InboxMessage {
+            id: mid,
+            to_thread_id: "remote:$bot_name",
+            from_bot_id: ctx.bot_id.clone(),
+            from_bot_name: ctx.bot_name.clone(),
+            from_thread_id: ctx.thread_id.clone(),
+            task_id,
+            kind: "cross_server_message",
+            text: framed,
+            hop_count: next_hop,
+        })
+        let bq = json_quote(remote_bot)
+        let hq = json_quote(remote_host)
+        return ok_outcome("{\"queued\":true,\"bot\":$bq,\"host\":$hq,\"cross_server\":true}")
+    }
+
+    let .Some(target) = c.find_bot_by_name(bot_name) else {
+        let _ = c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            target_bot: bot_name.clone(),
+            direction: .Lateral,
+            action: .Message,
+            hops: ctx.hop_count.to_u32(),
+        })
+        return err_code_outcome("policy_denied", "unknown or unreachable bot '$bot_name'")
+    }
+    if target.standing_thread_id.is_empty() {
+        return err_outcome("bot '$bot_name' has no standing thread")
+    }
+
+    let is_reply = !reply_to.is_empty() && c.received_message_from(ctx.thread_id, target.id, reply_to)
+    let is_handoff_task = !task_id.is_empty() && c.open_handoff_between(ctx.bot_id, target.id, task_id)
+    let has_msg_about_task = !task_id.is_empty() && ((ctx.escalate && ctx.reports_to == bot_name) || vec_contains(ctx.escalate_to, bot_name) || vec_contains(ctx.oversee, bot_name) || vec_contains(ctx.delegate_to, bot_name))
+
+    if !is_reply && !is_handoff_task && !has_msg_about_task {
+        match c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            target_bot: bot_name.clone(),
+            direction: .Lateral,
+            action: .Message,
+            hops: ctx.hop_count.to_u32(),
+        }) {
+            .Allow { .. } => {},
+            .RequireApproval { .. } => {
+                return c.enqueue_approval(ctx, task_id, "message_bot", "Message bot $bot_name: $text")
+            },
+            .Deny { code, reason, .. } => {
+                let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+                return err_code_outcome(err_code, reason)
+            },
+        }
+    } else if vec_contains(ctx.ask_before, "message_bot") || vec_contains(ctx.ask_before, "message") {
         return c.enqueue_approval(ctx, task_id, "message_bot", "Message bot $bot_name: $text")
     }
+
     let mid = c.next_id("msg")
     let about = if task_id.is_empty() { "" } else { " about task $task_id" }
     let framed = "Message from botd ${ctx.bot_name}$about (message $mid, step $next_hop of ${ctx.max_hops}):\n$text"
@@ -1557,16 +1733,99 @@ fn Coordinator.tool_hand_off_task(mut c: Coordinator, ctx: ThreadContext, args: 
     if bot_name == ctx.bot_name {
         return err_outcome("cannot hand off a task to c")
     }
-    if !vec_contains(ctx.delegate_to, bot_name) {
-        return err_outcome("delegate_to does not include '$bot_name'")
+    let src_task_id = cursor_opt_str(args, "task") ?? ""
+    let next_hop = ctx.hop_count + 1u64
+    if next_hop > ctx.max_hops {
+        return err_code_outcome("max_hops", "hand-off would exceed max_hops (${ctx.max_hops})")
     }
+
+    // Cross-server handoff "<bot>@<host>" evaluated strictly via auth.PolicyGraph.
+    if auth.parse_cross_server_target(bot_name) is .Some((remote_bot, remote_host)) {
+        let local_host = if !ctx.host.is_empty() { ctx.host.clone() } else { c.local_host.clone() }
+        match c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            actor_host: local_host,
+            target_bot: remote_bot.clone(),
+            target_host: remote_host.clone(),
+            direction: .CrossServer,
+            action: .Handoff,
+            hops: ctx.hop_count.to_u32(),
+        }) {
+            .Allow { .. } => {},
+            .RequireApproval { .. } => {
+                return c.enqueue_approval(ctx, src_task_id, "hand_off_task", "Cross-server hand off task to $bot_name: $brief")
+            },
+            .Deny { code, reason, .. } => {
+                let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+                return err_code_outcome(err_code, reason)
+            },
+        }
+        let new_tid = c.next_id("task")
+        let mid = c.next_id("msg")
+        c.inbox.push(InboxMessage {
+            id: mid,
+            to_thread_id: "remote:$bot_name",
+            from_bot_id: ctx.bot_id.clone(),
+            from_bot_name: ctx.bot_name.clone(),
+            from_thread_id: ctx.thread_id.clone(),
+            task_id: new_tid.clone(),
+            kind: "cross_server_handoff",
+            text: "Cross-server handoff by botd ${ctx.bot_name} (step $next_hop of ${ctx.max_hops}).\n$title\n$brief",
+            hop_count: next_hop,
+        })
+        let tq = json_quote(new_tid)
+        let bq = json_quote(remote_bot)
+        let hq = json_quote(remote_host)
+        return ok_outcome("{\"task\":$tq,\"bot\":$bq,\"host\":$hq,\"cross_server\":true}")
+    }
+
+    // Local handoff allowed via Lateral (handoff_to) OR Downward (delegate_to).
+    let graph = c.build_policy_graph(ctx)
+    let lat_dec = graph.evaluate(auth.PolicyRequest {
+        actor_bot: ctx.bot_name.clone(),
+        target_bot: bot_name.clone(),
+        direction: .Lateral,
+        action: .Handoff,
+        hops: ctx.hop_count.to_u32(),
+    })
+    let down_dec = graph.evaluate(auth.PolicyRequest {
+        actor_bot: ctx.bot_name.clone(),
+        target_bot: bot_name.clone(),
+        direction: .Downward,
+        action: .Delegate,
+        hops: ctx.hop_count.to_u32(),
+    })
+    let chosen_dec = if !lat_dec.is_deny() {
+        lat_dec
+    } else if !down_dec.is_deny() {
+        down_dec
+    } else {
+        // Record audit entry via eval_policy.
+        c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            target_bot: bot_name.clone(),
+            direction: .Lateral,
+            action: .Handoff,
+            hops: ctx.hop_count.to_u32(),
+        })
+    }
+    match chosen_dec {
+        .Allow { .. } => {},
+        .RequireApproval { .. } => {
+            return c.enqueue_approval(ctx, src_task_id, "hand_off_task", "Hand off task to $bot_name: $brief")
+        },
+        .Deny { code, reason, .. } => {
+            let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+            return err_code_outcome(err_code, reason)
+        },
+    }
+
     let .Some(target) = c.find_bot_by_name(bot_name) else {
-        return err_outcome("unknown or unreachable bot '$bot_name'")
+        return err_code_outcome("policy_denied", "unknown or unreachable bot '$bot_name'")
     }
     if target.standing_thread_id.is_empty() {
         return err_outcome("bot '$bot_name' has no standing thread")
     }
-    let src_task_id = cursor_opt_str(args, "task") ?? ""
     let chain: Vec<str> = Vec.new()
     if !src_task_id.is_empty() {
         let .Some(s_idx) = c.find_task_index(src_task_id) else {
@@ -1591,13 +1850,6 @@ fn Coordinator.tool_hand_off_task(mut c: Coordinator, ctx: ThreadContext, args: 
         if t.owner_bot_id == ctx.bot_id && Coordinator.task_is_open(t.phase) && vec_contains(t.handoff_chain, target.id) {
             return err_code_outcome("handoff_loop", "cannot hand off task to bot '$bot_name': an open task of '${ctx.bot_name}' already came through that bot")
         }
-    }
-    let next_hop = ctx.hop_count + 1u64
-    if next_hop > ctx.max_hops {
-        return err_code_outcome("max_hops", "hand-off would exceed max_hops (${ctx.max_hops})")
-    }
-    if vec_contains(ctx.ask_before, "hand_off_task") {
-        return c.enqueue_approval(ctx, src_task_id, "hand_off_task", "Hand off task to $bot_name: $brief")
     }
     if !vec_contains(chain, ctx.bot_id) {
         chain.push(ctx.bot_id.clone())
@@ -1637,8 +1889,15 @@ fn Coordinator.tool_hand_off_task(mut c: Coordinator, ctx: ThreadContext, args: 
 // -----------------------------------------------------------------------
 
 fn Coordinator.tool_escalate(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
-    if !ctx.escalate {
-        return err_outcome("escalate is disabled for bot '${ctx.bot_name}'")
+    if !ctx.escalate && ctx.escalate_to.is_empty() {
+        let _ = c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            target_bot: ctx.reports_to.clone(),
+            direction: .Upward,
+            action: .Escalate,
+            hops: ctx.hop_count.to_u32(),
+        })
+        return err_code_outcome("policy_denied", "escalate is disabled for bot '${ctx.bot_name}'")
     }
     let .Some(text) = cursor_opt_str(args, "text") else {
         return err_outcome("missing required argument 'text' (string)")
@@ -1662,8 +1921,30 @@ fn Coordinator.tool_escalate(mut c: Coordinator, ctx: ThreadContext, args: std.j
             return err_outcome("task '$task_id' is not one of bot '${ctx.bot_name}' open tasks")
         }
     }
-    // Reports to person -> raises decision directly (not a bot-to-bot step).
-    if ctx.reports_to.is_empty() {
+    let explicit_to = cursor_opt_str(args, "to") ?? ""
+    let target_name = if !explicit_to.is_empty() {
+        explicit_to
+    } else if !ctx.reports_to.is_empty() {
+        ctx.reports_to.clone()
+    } else if !ctx.escalate_to.is_empty() {
+        ctx.escalate_to[0].clone()
+    } else {
+        ""
+    }
+    // Reports to person / operator -> raises decision directly (not a bot-to-bot step).
+    if target_name.is_empty() || target_name == "operator" {
+        if target_name == "operator" {
+            match c.eval_policy(ctx, auth.PolicyRequest {
+                actor_bot: ctx.bot_name.clone(),
+                target_bot: "operator",
+                direction: .Upward,
+                action: .Escalate,
+                hops: ctx.hop_count.to_u32(),
+            }) {
+                .Deny { code, reason, .. } => return err_code_outcome(code, reason),
+                _ => {},
+            }
+        }
         if c.count_open_decisions(ctx.thread_id) >= MAX_OPEN_DECISIONS {
             return err_outcome("thread already has the maximum of 16 open decisions")
         }
@@ -1680,18 +1961,34 @@ fn Coordinator.tool_escalate(mut c: Coordinator, ctx: ThreadContext, args: std.j
         let tq = json_str_or_null(task_id)
         return ok_outcome("{\"decision\":$dq,\"task\":$tq}")
     }
-    let .Some(mgr) = c.find_bot_by_name(ctx.reports_to) else {
-        return err_outcome("manager bot '${ctx.reports_to}' not found")
-    }
-    if mgr.standing_thread_id.is_empty() {
-        return err_outcome("manager bot '${ctx.reports_to}' has no standing thread")
-    }
     let next_hop = ctx.hop_count + 1u64
     if next_hop > ctx.max_hops {
         return err_code_outcome("max_hops", "escalation would exceed max_hops (${ctx.max_hops})")
     }
-    if vec_contains(ctx.ask_before, "message_bot") {
-        return c.enqueue_approval(ctx, task_id, "escalate", "Escalate ($kind) to ${ctx.reports_to}: $text")
+    match c.eval_policy(ctx, auth.PolicyRequest {
+        actor_bot: ctx.bot_name.clone(),
+        target_bot: target_name.clone(),
+        direction: .Upward,
+        action: .Escalate,
+        hops: ctx.hop_count.to_u32(),
+    }) {
+        .Allow { .. } => {},
+        .RequireApproval { .. } => {
+            return c.enqueue_approval(ctx, task_id, "escalate", "Escalate ($kind) to $target_name: $text")
+        },
+        .Deny { code, reason, .. } => {
+            let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+            return err_code_outcome(err_code, reason)
+        },
+    }
+    let .Some(mgr) = c.find_bot_by_name(target_name) else {
+        return err_code_outcome("policy_denied", "manager bot '$target_name' not found")
+    }
+    if mgr.standing_thread_id.is_empty() {
+        return err_outcome("manager bot '$target_name' has no standing thread")
+    }
+    if vec_contains(ctx.ask_before, "message_bot") || vec_contains(ctx.ask_before, "escalate") {
+        return c.enqueue_approval(ctx, task_id, "escalate", "Escalate ($kind) to $target_name: $text")
     }
     let mid = c.next_id("msg")
     let about = if task_id.is_empty() { "" } else { " about task $task_id" }
@@ -1707,7 +2004,7 @@ fn Coordinator.tool_escalate(mut c: Coordinator, ctx: ThreadContext, args: std.j
         text: framed,
         hop_count: next_hop,
     })
-    let toq = json_quote(ctx.reports_to)
+    let toq = json_quote(target_name)
     ok_outcome("{\"queued\":true,\"to\":$toq}")
 }
 

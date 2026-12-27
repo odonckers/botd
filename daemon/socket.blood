@@ -51,10 +51,20 @@ struct Client {
     subscriptions: Vec<Subscription> = []
 }
 
+fn remote_client_authorized(c: Client, cfg: botd_config.Config, devices: DeviceRegistry) -> bool {
+    if !c.is_remote { return false }
+    if !c.ready { return true }
+    if c.device_name.is_empty() { return false }
+    if c.role == "peer" {
+        let .Some(host) = cfg.find_host(c.device_name) else { return false }
+        return host.allow_inbound
+    }
+    !devices.is_revoked(c.device_name)
+}
+
 fn client_authorized(c: Client, fd: std.os.Fd, state: State) -> bool needs { std.os.Libc, auth.Darwin, std.sys.Fs, std.sys.Env } {
     if !c.is_remote { return authorized(fd) }
-    if !c.ready { return true }
-    !state.devices.is_revoked(c.device_name)
+    remote_client_authorized(c, state.config, state.devices)
 }
 
 fn receive(fd: std.os.Fd, mut data: std.bytes.Bytes) needs { std.os.Libc }

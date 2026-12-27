@@ -54,3 +54,140 @@ test "commit guard cancels previously authorized work on revocation" {
     c.closing = true
     assert((try live.require(c)).is_err())
 }
+
+test "describe_server includes host_role, peers without tokens, and bot_policies topology" {
+    let cfg = botd_config.parse_config(r#"
+[server]
+name = "workstation"
+role = "workstation"
+
+[policy]
+default_action = "deny"
+max_handoff_hops = 5
+audit_denials = true
+
+[hosts.nas]
+endpoint = "tcp://10.0.0.5:4141"
+role = "nas"
+token = "super-secret-token"
+allow_outbound = true
+allow_inbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["archivist"]
+"#)?
+    cfg.bots.push(botd_config.parse_bot("chief", r#"
+role = "supervisor"
+reports_to = "operator"
+escalate_to = ["operator"]
+talk_to = ["reviewer"]
+handoff_to = ["reviewer"]
+delegate_to = ["worker"]
+cross_server_to = ["archivist@nas"]
+"#)?)
+    cfg.bots.push(botd_config.parse_bot("reviewer", "role = \"peer\"\ntalk_to = [\"chief\"]\n")?)
+    cfg.bots.push(botd_config.parse_bot("worker", "role = \"worker\"\nreports_to = \"chief\"\n")?)
+    botd_config.validate_config(mut cfg)?
+
+    let policy = policy_graph_from_config(cfg, "workstation")
+    let body = describe_server_json("workstation", cfg, policy, 0)
+    validate(body)?
+    assert(body.contains("\"kind\":\"server\""))
+    assert(body.contains("\"name\":\"workstation\""))
+    assert(body.contains("\"host_role\":\"workstation\""))
+    assert(body.contains("\"peers\":["))
+    assert(body.contains("\"name\":\"nas\""))
+    assert(body.contains("\"bot_policies\":["))
+    assert(body.contains("\"cross_server_to\":[\"archivist@nas\"]"))
+    assert(body.contains("\"default_action\":\"deny\""))
+    // Never leak host bearer tokens in describe_server
+    assert(!body.contains("super-secret-token"))
+}
+
+test "enforce_policy records denials in audit log and replies with policy_denied frame" {
+    let cfg = botd_config.parse_config("[server]\nname = \"workstation\"\n")?
+    cfg.bots.push(botd_config.parse_bot("chief", "talk_to = [\"reviewer\"]\n")?)
+    cfg.bots.push(botd_config.parse_bot("reviewer", "")?)
+    let policy = policy_graph_from_config(cfg, "workstation")
+    let audit: Vec<auth.PolicyAuditEntry> = []
+    let c = Client { raw: -1, ready: true, received: 100, sent: 100 }
+
+    // Allowed lateral message
+    let ok = enforce_policy_with(mut c, policy, mut audit, 1, auth.PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "reviewer",
+        direction: .Lateral,
+        action: .Message,
+    })?
+    assert(ok)
+    assert(audit.is_empty())
+    assert(c.output.len() == 0)
+
+    // Denied downward delegate (chief has no delegate_to)
+    let denied = enforce_policy_with(mut c, policy, mut audit, 2, auth.PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "reviewer",
+        direction: .Downward,
+        action: .Delegate,
+    })?
+    assert(!denied)
+    assert(audit.len() == 1)
+    assert(audit[0].code == "policy_denied")
+    let frame_json = take(mut c.output)? ?? ""
+    assert(frame_json.contains("\"type\":\"error\""))
+    assert(frame_json.contains("\"id\":2"))
+    assert(frame_json.contains("\"code\":\"policy_denied\""))
+}
+
+test "remote TCP commit revalidation allows authenticated operator and inbound peer, rejects observer and revoked" {
+    let cfg = botd_config.parse_config(r#"
+[server]
+name = "workstation"
+
+[hosts.nas]
+endpoint = "tcp://10.0.0.5:4141"
+token = "peer-secret"
+allow_inbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["archivist"]
+
+[hosts.locked]
+endpoint = "tcp://10.0.0.6:4141"
+token = "locked-secret"
+allow_inbound = false
+"#)?
+    let devices = DeviceRegistry {
+        devices: [
+            DeviceRecord { name: "laptop-op", label: "laptop", member: "m", role: "operator", token: "bdt_1", revoked: false },
+            DeviceRecord { name: "tablet-obs", label: "tablet", member: "m", role: "observer", token: "bdt_2", revoked: false },
+            DeviceRecord { name: "old-op", label: "old", member: "m", role: "operator", token: "bdt_3", revoked: true },
+        ],
+    }
+
+    // Authenticated remote TCP operator passes
+    let op_client = Client { raw: -1, ready: true, is_remote: true, role: "operator", device_name: "laptop-op", received: 100, sent: 100 }
+    assert(remote_commit_authorized(op_client, cfg, devices))
+    let op_check = CommitCheck { operator: remote_commit_authorized(op_client, cfg, devices), ledger: true, poll: 0, now: 101 }
+    op_check.require(op_client)?
+
+    // Revoked remote TCP operator is rejected
+    let revoked_op = Client { raw: -1, ready: true, is_remote: true, role: "operator", device_name: "old-op", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(revoked_op, cfg, devices))
+
+    // Remote TCP observer is rejected for commits
+    let obs_client = Client { raw: -1, ready: true, is_remote: true, role: "observer", device_name: "tablet-obs", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(obs_client, cfg, devices))
+
+    // Unready or empty device_name remote client is rejected
+    let unready = Client { raw: -1, ready: false, is_remote: true, role: "operator", device_name: "laptop-op", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(unready, cfg, devices))
+    let empty_dev = Client { raw: -1, ready: true, is_remote: true, role: "operator", device_name: "", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(empty_dev, cfg, devices))
+
+    // Authorized peer daemon with allow_inbound = true passes; allow_inbound = false or unknown fails
+    let peer_ok = Client { raw: -1, ready: true, is_remote: true, role: "peer", device_name: "nas", received: 100, sent: 100 }
+    assert(remote_commit_authorized(peer_ok, cfg, devices))
+    let peer_locked = Client { raw: -1, ready: true, is_remote: true, role: "peer", device_name: "locked", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(peer_locked, cfg, devices))
+    let peer_unknown = Client { raw: -1, ready: true, is_remote: true, role: "peer", device_name: "rogue", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(peer_unknown, cfg, devices))
+}

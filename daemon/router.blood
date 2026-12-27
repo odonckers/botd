@@ -1,5 +1,7 @@
 namespace daemon
 
+const MAX_POLICY_AUDIT: u64 = 1000
+
 struct State {
     ledger: Ledger
     outputs: Map<str,i64>
@@ -13,6 +15,51 @@ struct State {
     config: botd_config.Config
     captures: Map<str, str> = Map.new<str, str>()
     devices: DeviceRegistry = DeviceRegistry {}
+    policy: auth.PolicyGraph = auth.PolicyGraph {}
+    policy_audit: Vec<auth.PolicyAuditEntry> = []
+}
+
+fn policy_graph_from_config(cfg: botd_config.Config, server: str) -> auth.PolicyGraph {
+    let hosts: Vec<auth.HostPolicy> = []
+    for h in cfg.hosts {
+        hosts.push(auth.HostPolicy {
+            name: h.name.clone(),
+            endpoint: h.endpoint.clone(),
+            role: h.role.clone(),
+            allow_outbound: h.allow_outbound,
+            allow_inbound: h.allow_inbound,
+            allowed_directions: h.allowed_directions.clone(),
+            allowed_bots: h.allowed_bots.clone(),
+        })
+    }
+    let bots: Vec<auth.BotPolicy> = []
+    for b in cfg.bots {
+        bots.push(auth.BotPolicy {
+            name: b.name.clone(),
+            id: b.id.clone(),
+            role: b.role.clone(),
+            host: if b.host.is_empty() { server.clone() } else { b.host.clone() },
+            reports_to: b.reports_to.clone(),
+            escalate_to: b.escalate_to.clone(),
+            talk_to: b.talk_to.clone(),
+            handoff_to: b.handoff_to.clone(),
+            delegate_to: b.delegate_to.clone(),
+            oversee: b.oversee.clone(),
+            cross_server_to: b.cross_server_to.clone(),
+            ask_before: b.ask_before.clone(),
+            max_hops: b.max_hops,
+            allowed_projects: b.allowed_projects.clone(),
+        })
+    }
+    auth.PolicyGraph {
+        local_host: server.clone(),
+        local_role: cfg.server_role.clone(),
+        default_action: cfg.policy.default_action.clone(),
+        max_handoff_hops: cfg.policy.max_handoff_hops,
+        audit_denials: cfg.policy.audit_denials,
+        hosts,
+        bots,
+    }
 }
 
 fn restore(s: botd_store.Store, ledger: Ledger, config: botd_config.Config) -> State needs { botd_store.Pg, Host, std.sys.Env } fails { Invalid, botd_store.Error } {
@@ -38,7 +85,8 @@ fn restore(s: botd_store.Store, ledger: Ledger, config: botd_config.Config) -> S
     if at != head.high_water { fail Invalid {} }
     let host = hostname()?
     let server = if !config.server_name.is_empty() { config.server_name.clone() } else { host.clone() }
-    State { ledger: ledger.clone(), outputs, restricted, server, origin: origin(host), log: head.log_id, high: at, projection, config: config.clone() }
+    let policy = policy_graph_from_config(config, server)
+    State { ledger: ledger.clone(), outputs, restricted, server, origin: origin(host), log: head.log_id, high: at, projection, config: config.clone(), policy }
 }
 
 fn reject(mut c: Client, code: str) fails { Invalid } {
@@ -51,8 +99,83 @@ fn error_reply(mut c: Client, id: u64, code: str) fails { Invalid } {
     frame(mut c.output, "{\"type\":\"error\",\"id\":$id,\"code\":\"$code\",\"message\":\"Request failed ($code).\"}")?
 }
 
+fn error_reply_msg(mut c: Client, id: u64, code: str, message: str) fails { Invalid } {
+    let msg_j = std.json.encode(message)
+    frame(mut c.output, "{\"type\":\"error\",\"id\":$id,\"code\":\"$code\",\"message\":$msg_j}")?
+}
+
 fn reply(mut c: Client, id: u64, body: str) fails { Invalid } {
     frame(mut c.output, "{\"type\":\"response\",\"id\":$id,\"body\":$body}")?
+}
+
+fn check_policy_with(policy: auth.PolicyGraph, mut audit: Vec<auth.PolicyAuditEntry>, req: auth.PolicyRequest) -> auth.PolicyDecision {
+    let (decision, audit_opt) = policy.evaluate_with_audit(req)
+    if audit_opt is .Some(entry) {
+        if audit.len() >= MAX_POLICY_AUDIT {
+            let _ = try audit.remove(0)
+        }
+        audit.push(entry)
+    }
+    decision
+}
+
+fn check_policy(mut state: State, req: auth.PolicyRequest) -> auth.PolicyDecision {
+    check_policy_with(state.policy, mut state.policy_audit, req)
+}
+
+fn enforce_policy_with(mut c: Client, policy: auth.PolicyGraph, mut audit: Vec<auth.PolicyAuditEntry>, id: u64, req: auth.PolicyRequest) -> bool fails { Invalid } {
+    match check_policy_with(policy, mut audit, req) {
+        .Allow { .. } => true,
+        .RequireApproval { reason, .. } => {
+            error_reply_msg(mut c, id, "approval_required", reason)?
+            false
+        },
+        .Deny { code, reason, .. } => {
+            error_reply_msg(mut c, id, code, reason)?
+            false
+        },
+    }
+}
+
+fn enforce_policy(mut c: Client, mut state: State, id: u64, req: auth.PolicyRequest) -> bool fails { Invalid } {
+    enforce_policy_with(mut c, state.policy, mut state.policy_audit, id, req)?
+}
+
+fn authenticate_peer_hello(cfg: botd_config.Config, doc: std.json.Cursor) -> Option<Result<(str, str, str), str>>
+        needs { std.sys.Env } {
+    let peer_val = try { doc.get_field("peer_host")? } catch { _ => return .Some(.Err("malformed")) }
+    let peer_host = match peer_val {
+        .None => return .None,
+        .Some(v) => match try { v.kind()? } catch { _ => return .Some(.Err("malformed")) } {
+            .Null => return .None,
+            .Str => try { v.as_str()? } catch { _ => return .Some(.Err("malformed")) },
+            _ => return .Some(.Err("malformed")),
+        },
+    }
+    if peer_host.is_empty() { return .Some(.Err("unauthorized")) }
+    let token_val = try { doc.get_field("token")? } catch { _ => return .Some(.Err("malformed")) }
+    let presented = match token_val {
+        .Some(tv) => try { tv.as_str()? } catch { _ => return .Some(.Err("malformed")) },
+        .None => return .Some(.Err("unauthorized")),
+    }
+    if presented.is_empty() { return .Some(.Err("unauthorized")) }
+    let .Some(host_cfg) = cfg.find_host(peer_host) else {
+        return .Some(.Err("unauthorized"))
+    }
+    if !host_cfg.allow_inbound {
+        return .Some(.Err("policy_denied"))
+    }
+    let expected = if !host_cfg.token.is_empty() {
+        host_cfg.token.clone()
+    } else if !host_cfg.token_env.is_empty() {
+        std.sys.Env.var_non_empty(host_cfg.token_env) ?? ""
+    } else {
+        ""
+    }
+    if expected.is_empty() || !constant_time_eq(expected, presented) {
+        return .Some(.Err("unauthorized"))
+    }
+    .Some(.Ok(("peer", peer_host, "")))
 }
 
 fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
@@ -83,7 +206,11 @@ fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State
         if client_name.is_empty() { reject(mut c, "malformed")?; return }
         let proto = try { doc.field("protocol")?.as_u64()? } catch { _ => 0u64 }
         if proto != 1 { reject(mut c, "version_mismatch")?; return }
-        match state.devices.authenticate_remote_hello(doc, state.origin) {
+        let auth_result = match authenticate_peer_hello(state.config, doc) {
+            .Some(res) => res,
+            .None => state.devices.authenticate_remote_hello(doc, state.origin),
+        }
+        match auth_result {
             .Err(code) => { reject(mut c, code)?; return },
             .Ok((role, device_name, issued_token)) => {
                 let head = s.head()?
@@ -136,30 +263,39 @@ fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State
     }
 }
 
-fn describe_server_body(state: State) -> str {
+fn describe_server_json(server: str, cfg: botd_config.Config, policy: auth.PolicyGraph, denial_count: u64) -> str {
     let profiles_json = ""
     let count = 0u64
-    for prof in state.config.profiles {
+    for prof in cfg.profiles {
         if count > 0 { profiles_json.push(",") }
         let enforcement = if prof.harness == "acp" { "client_boundary" } else { "native" }
         let name = std.json.encode(prof.name)
         profiles_json.push("{\"profile\":$name,\"capabilities\":{\"permission_modes\":[\"approval_required\",\"auto_accept_edits\",\"auto\",\"full_access\"],\"enforcement\":\"$enforcement\",\"threads_per_session\":\"one\",\"steering\":\"none\",\"features\":[]}}")
         count += 1
     }
-    let model = std.json.encode(state.config.default_model)
-    let mode = if state.config.default_permission_mode.is_empty() { "approval_required" } else { state.config.default_permission_mode.clone() }
-    let profile_field = if state.config.default_profile.is_empty() {
+    let model = std.json.encode(cfg.default_model)
+    let mode = if cfg.default_permission_mode.is_empty() { "approval_required" } else { cfg.default_permission_mode.clone() }
+    let profile_field = if cfg.default_profile.is_empty() {
         ""
     } else {
-        ",\"profile\":${std.json.encode(state.config.default_profile)}"
+        ",\"profile\":${std.json.encode(cfg.default_profile)}"
     }
-    let default_bot_field = if state.config.default_bot.is_empty() {
+    let default_bot_field = if cfg.default_bot.is_empty() {
         ""
     } else {
-        ",\"default_bot\":${std.json.encode(state.config.default_bot)}"
+        ",\"default_bot\":${std.json.encode(cfg.default_bot)}"
     }
-    let server_name = std.json.encode(state.server)
-    "{\"kind\":\"server\",\"name\":$server_name,\"profiles\":[$profiles_json],\"defaults\":{\"model\":{\"model\":$model},\"permission_mode\":\"$mode\"$profile_field},\"asks\":\"\"$default_bot_field}"
+    let server_name = std.json.encode(server)
+    let host_role = std.json.encode(cfg.server_role)
+    let peers = policy.peers_json()
+    let bot_policies = policy.topology_json()
+    let default_action = std.json.encode(policy.default_action)
+    let audit_str = if policy.audit_denials { "true" } else { "false" }
+    "{\"kind\":\"server\",\"name\":$server_name,\"host_role\":$host_role,\"profiles\":[$profiles_json],\"defaults\":{\"model\":{\"model\":$model},\"permission_mode\":\"$mode\"$profile_field},\"asks\":\"\"$default_bot_field,\"peers\":$peers,\"bot_policies\":$bot_policies,\"policy\":{\"default_action\":$default_action,\"max_handoff_hops\":${policy.max_handoff_hops},\"audit_denials\":$audit_str,\"denial_count\":$denial_count}}"
+}
+
+fn describe_server_body(state: State) -> str {
+    describe_server_json(state.server, state.config, state.policy, state.policy_audit.len())
 }
 
 fn handle_read_bot_settings(mut c: Client, state: State, id: u64, body: std.json.Cursor)
@@ -242,6 +378,32 @@ fn handle_revoke_device(mut c: Client, mut state: State, id: u64, body: std.json
     }
 }
 
+fn enforce_submit_task_policy(mut c: Client, mut state: State, id: u64, body: std.json.Cursor) -> bool
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    let project = opt_str_field(body, "project")?
+    if project.is_empty() { return true }
+    let requested_bot = opt_str_field(body, "bot")?
+    let bot_opt: Option<botd_config.BotConfig> = if !requested_bot.is_empty() {
+        state.config.find_bot(requested_bot)
+    } else if !state.config.default_bot.is_empty() {
+        state.config.find_bot(state.config.default_bot)
+    } else {
+        .None
+    }
+    let .Some(bot) = bot_opt else { return true }
+    if bot.allowed_projects.is_empty() { return true }
+    enforce_policy(mut c, mut state, id, auth.PolicyRequest {
+        actor_bot: bot.name.clone(),
+        actor_host: state.server.clone(),
+        target_bot: bot.name.clone(),
+        target_host: state.server.clone(),
+        direction: .Lateral,
+        action: .JoinProject,
+        hops: 0,
+        project: .Some(project),
+    })?
+}
+
 fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
         needs { std.sys.Random, std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     let method = body.field("method")?.as_str()?
@@ -255,6 +417,9 @@ fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: Sta
         error_reply(mut c, id, "forbidden")?
         return
     }
+    if method == "submit_task" {
+        if !enforce_submit_task_policy(mut c, mut state, id, body)? { return }
+    }
     match method {
         "read_task" => wire_tasks(mut c, mut s, mut state, id, body, method)?,
         "subscribe" | "subscribe_management" | "unsubscribe" => subscribe(mut c, s, state, id, body, method)?,
@@ -266,6 +431,7 @@ fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: Sta
         "create_pairing_code" => handle_create_pairing_code(mut c, mut state, id, body)?,
         "list_devices" => reply(mut c, id, state.devices.list_devices_json([]))?,
         "revoke_device" => handle_revoke_device(mut c, mut state, id, body)?,
+        "read_policy_audit" => reply(mut c, id, "{\"kind\":\"policy_audit\",\"denials\":${auth.audit_entries_json(state.policy_audit)}}")?,
         _ => error_reply(mut c, id, "unknown_method")?,
     }
 }

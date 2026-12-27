@@ -11,6 +11,47 @@ pub struct ProfileConfig {
     pub base_url: str = ""
 }
 
+pub struct PolicyConfig {
+    pub default_action: str = "deny"
+    pub max_handoff_hops: u32 = 4
+    pub audit_denials: bool = true
+}
+
+pub struct HostConfig {
+    pub name: str = ""
+    pub endpoint: str = ""
+    pub role: str = ""
+    pub token: str = ""
+    pub token_env: str = ""
+    pub pin_sha256: str = ""
+    pub allow_outbound: bool = false
+    pub allow_inbound: bool = false
+    pub allowed_directions: Vec<str> = []
+    pub allowed_bots: Vec<str> = []
+    pub routes: Vec<str> = []
+}
+
+pub struct MemoryConfig {
+    pub configured: bool = false
+    pub socket: str = ""
+    pub endpoint: str = ""
+    pub token: str = ""
+    pub token_env: str = ""
+    pub auto_prime: bool = false
+    pub timeout_ms: u32 = 500
+    pub standing_budget: u32 = 1500
+    pub cued_budget: u32 = 1500
+}
+
+pub struct BotMemoryConfig {
+    pub configured: bool = false
+    pub mind: str = ""
+    pub endpoint: str = ""
+    pub token: str = ""
+    pub token_env: str = ""
+    pub auto_prime: Option<bool> = .None
+}
+
 pub struct BotConfig {
     pub name: str = ""
     pub id: str = ""
@@ -23,10 +64,24 @@ pub struct BotConfig {
     pub soul_text: str = ""
     pub soul_refused: bool = false
     pub revision: str = ""
+    pub role: str = "peer"
+    pub host: str = ""
+    pub reports_to: str = ""
+    pub escalate_to: Vec<str> = []
+    pub talk_to: Vec<str> = []
+    pub handoff_to: Vec<str> = []
+    pub delegate_to: Vec<str> = []
+    pub oversee: Vec<str> = []
+    pub cross_server_to: Vec<str> = []
+    pub ask_before: Vec<str> = []
+    pub max_hops: Option<u32> = .None
+    pub allowed_projects: Vec<str> = []
+    pub memory: BotMemoryConfig = BotMemoryConfig {}
 }
 
 pub struct Config {
     pub server_name: str = ""
+    pub server_role: str = "workstation"
     pub listen: str = ""
     pub database_url: str = ""
     pub default_profile: str = ""
@@ -34,6 +89,9 @@ pub struct Config {
     pub default_permission_mode: str = ""
     pub default_bot: str = ""
     pub memory_socket: str = ""
+    pub policy: PolicyConfig = PolicyConfig {}
+    pub hosts: Vec<HostConfig> = []
+    pub memory: MemoryConfig = MemoryConfig {}
     pub profiles: Vec<ProfileConfig> = []
     pub bots: Vec<BotConfig> = []
     pub routines: Vec<RoutineConfig> = []
@@ -115,9 +173,79 @@ fn is_valid_soul_path(path: str) -> bool {
 
 fn is_valid_table(key: str) -> bool {
     match key {
-        "server" | "store" | "threads" | "bots" | "memory" | "providers" | "profiles" | "hosts" | "notify" | "schedule" | "routines" => true,
+        "server" | "store" | "threads" | "bots" | "memory" | "providers" | "profiles" | "hosts" | "notify" | "schedule" | "routines" | "policy" => true,
         _ => false,
     }
+}
+
+fn is_valid_server_role(role: str) -> bool {
+    match role {
+        "workstation" | "nas" | "cloud" | "company" => true,
+        _ => false,
+    }
+}
+
+fn is_valid_bot_role(role: str) -> bool {
+    match role {
+        "operator" | "supervisor" | "lead" | "peer" | "worker" => true,
+        _ => false,
+    }
+}
+
+fn is_valid_direction(dir: str) -> bool {
+    match dir {
+        "upward" | "lateral" | "downward" | "cross_server" => true,
+        _ => false,
+    }
+}
+
+fn is_valid_host_alias(alias: str) -> bool {
+    if alias.is_empty() || alias.len() > 64 { return false }
+    if alias.starts_with("-") || alias.ends_with("-") { return false }
+    for i in 0..alias.len() {
+        let b = alias.byte(i)
+        let lower = b >= 97 && b <= 122
+        let digit = b >= 48 && b <= 57
+        let ok_sym = b == 45 || b == 95 || b == 46
+        if !lower && !digit && !ok_sym { return false }
+    }
+    true
+}
+
+fn parse_cross_server_entry(raw: str) -> Option<(str, str)> {
+    let at_idx = -1i64
+    let count = 0u64
+    for i in 0..raw.len() {
+        if raw.byte(i) == 64 {
+            at_idx = i.to_i64()
+            count += 1
+        }
+    }
+    if count != 1 || at_idx <= 0 { return .None }
+    let idx = at_idx.to_u64()
+    if idx + 1 >= raw.len() { return .None }
+    let bot = raw[0..idx].clone()
+    let host = raw[idx + 1..raw.len()].clone()
+    if bot.is_empty() || host.is_empty() { return .None }
+    .Some((bot, host))
+}
+
+fn vec_contains_str(xs: Vec<str>, needle: str) -> bool {
+    for x in xs {
+        if x == needle { return true }
+    }
+    false
+}
+
+fn merge_unique(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in a {
+        if !vec_contains_str(out, x) { out.push(x.clone()) }
+    }
+    for x in b {
+        if !vec_contains_str(out, x) { out.push(x.clone()) }
+    }
+    out
 }
 
 fn parse_permission_mode(mode: str) -> str fails { Invalid } {
@@ -136,6 +264,52 @@ fn str_field(table: toml.Value, key: str) -> str fails { Invalid } {
     }
 }
 
+fn bool_field_or(table: toml.Value, key: str, default_val: bool) -> bool fails { Invalid } {
+    match table.get(key) {
+        .None => default_val,
+        .Some(.Bool(b)) => b,
+        .Some(_) => fail Invalid { reason: "field '$key' must be a boolean" },
+    }
+}
+
+fn opt_bool_field(table: toml.Value, key: str) -> Option<bool> fails { Invalid } {
+    match table.get(key) {
+        .None => .None,
+        .Some(.Bool(b)) => .Some(b),
+        .Some(_) => fail Invalid { reason: "field '$key' must be a boolean" },
+    }
+}
+
+fn opt_u32_field(table: toml.Value, key: str) -> Option<u32> fails { Invalid } {
+    match table.get(key) {
+        .None => .None,
+        .Some(.Int(v)) => {
+            if v < 0 || v > 4294967295 {
+                fail Invalid { reason: "field '$key' is out of range: $v" }
+            }
+            .Some(v.to_u32())
+        },
+        .Some(_) => fail Invalid { reason: "field '$key' must be an integer" },
+    }
+}
+
+fn str_list_field(table: toml.Value, key: str) -> Vec<str> fails { Invalid } {
+    let out: Vec<str> = []
+    match table.get(key) {
+        .None => out,
+        .Some(.Array(items)) => {
+            for item in items {
+                match item {
+                    .Str(s) => out.push(s.clone()),
+                    _ => fail Invalid { reason: "field '$key' must be an array of strings" },
+                }
+            }
+            out
+        },
+        .Some(_) => fail Invalid { reason: "field '$key' must be an array of strings" },
+    }
+}
+
 fn split_model(raw: str) -> (str, str) {
     let idx = 0u64
     while idx < raw.len() {
@@ -147,6 +321,106 @@ fn split_model(raw: str) -> (str, str) {
         idx += 1
     }
     ("", raw.clone())
+}
+
+fn parse_policy_section(policy_tbl: toml.Value) -> PolicyConfig fails { Invalid } {
+    let .Table(_) = policy_tbl else { fail Invalid { reason: "[policy] must be a table" } }
+    let raw_action = str_field(policy_tbl, "default_action")?
+    let default_action = if raw_action.is_empty() { "deny" } else { raw_action }
+    if default_action != "deny" {
+        fail Invalid { reason: "invalid [policy].default_action '$default_action': only 'deny' is permitted (deny-by-default is required)" }
+    }
+    let max_handoff_hops = match opt_u32_field(policy_tbl, "max_handoff_hops")? {
+        .None => 4u32,
+        .Some(v) => {
+            if v < 1 || v > 16 {
+                fail Invalid { reason: "invalid [policy].max_handoff_hops ($v): must be in 1..=16" }
+            }
+            v
+        },
+    }
+    let audit_denials = bool_field_or(policy_tbl, "audit_denials", true)?
+    PolicyConfig { default_action, max_handoff_hops, audit_denials }
+}
+
+fn parse_hosts_section(hosts_tbl: toml.Value) -> Vec<HostConfig> fails { Invalid } {
+    let .Table(items) = hosts_tbl else { fail Invalid { reason: "[hosts] must be a table" } }
+    let out: Vec<HostConfig> = []
+    for item in items {
+        let alias = item.key
+        if !is_valid_host_alias(alias) {
+            fail Invalid { reason: "invalid host alias '[hosts.$alias]': use lowercase letters, digits, '-', '_', or '.'" }
+        }
+        let .Table(_) = item.value else { fail Invalid { reason: "[hosts.$alias] must be a table" } }
+        let role = str_field(item.value, "role")?
+        if !role.is_empty() && !is_valid_server_role(role) {
+            fail Invalid { reason: "invalid [hosts.$alias].role '$role': expected workstation, nas, cloud, or company" }
+        }
+        let dirs = str_list_field(item.value, "allowed_directions")?
+        for d in dirs {
+            if !is_valid_direction(d) {
+                fail Invalid { reason: "invalid direction '$d' in [hosts.$alias].allowed_directions: expected upward, lateral, downward, or cross_server" }
+            }
+        }
+        let allowed_bots = str_list_field(item.value, "allowed_bots")?
+        for b in allowed_bots {
+            if b != "*" && !is_valid_bot_name(b) {
+                fail Invalid { reason: "invalid bot name '$b' in [hosts.$alias].allowed_bots" }
+            }
+        }
+        out.push(HostConfig {
+            name: alias.clone(),
+            endpoint: str_field(item.value, "endpoint")?,
+            role,
+            token: str_field(item.value, "token")?,
+            token_env: str_field(item.value, "token_env")?,
+            pin_sha256: str_field(item.value, "pin_sha256")?,
+            allow_outbound: bool_field_or(item.value, "allow_outbound", false)?,
+            allow_inbound: bool_field_or(item.value, "allow_inbound", false)?,
+            allowed_directions: dirs,
+            allowed_bots,
+            routes: str_list_field(item.value, "routes")?,
+        })
+    }
+    out
+}
+
+fn parse_memory_section(mem_tbl: toml.Value) -> MemoryConfig fails { Invalid } {
+    let .Table(_) = mem_tbl else { fail Invalid { reason: "[memory] must be a table" } }
+    let timeout_ms = match opt_u32_field(mem_tbl, "timeout_ms")? {
+        .None => 500u32,
+        .Some(v) => {
+            if v < 50 || v > 10000 {
+                fail Invalid { reason: "invalid [memory].timeout_ms ($v): must be in 50..=10000" }
+            }
+            v
+        },
+    }
+    let standing_budget = match opt_u32_field(mem_tbl, "standing_budget")? {
+        .None => 1500u32,
+        .Some(v) => {
+            if v == 0 { fail Invalid { reason: "invalid [memory].standing_budget (0): must be > 0" } }
+            v
+        },
+    }
+    let cued_budget = match opt_u32_field(mem_tbl, "cued_budget")? {
+        .None => 1500u32,
+        .Some(v) => {
+            if v == 0 { fail Invalid { reason: "invalid [memory].cued_budget (0): must be > 0" } }
+            v
+        },
+    }
+    MemoryConfig {
+        configured: true,
+        socket: str_field(mem_tbl, "socket")?,
+        endpoint: str_field(mem_tbl, "endpoint")?,
+        token: str_field(mem_tbl, "token")?,
+        token_env: str_field(mem_tbl, "token_env")?,
+        auto_prime: bool_field_or(mem_tbl, "auto_prime", true)?,
+        timeout_ms,
+        standing_budget,
+        cued_budget,
+    }
 }
 
 pub fn parse_config(toml_text: str) -> Config fails { Invalid } {
@@ -162,7 +436,20 @@ pub fn parse_config(toml_text: str) -> Config fails { Invalid } {
     let cfg = Config {}
     if doc.get_table("server") is .Some(server) {
         cfg.server_name = str_field(server, "name")?
+        let raw_role = str_field(server, "role")?
+        if !raw_role.is_empty() {
+            if !is_valid_server_role(raw_role) {
+                fail Invalid { reason: "invalid [server].role '$raw_role': expected workstation, nas, cloud, or company" }
+            }
+            cfg.server_role = raw_role
+        }
         cfg.listen = str_field(server, "listen")?
+    }
+    if doc.get_table("policy") is .Some(policy_tbl) {
+        cfg.policy = parse_policy_section(policy_tbl)?
+    }
+    if doc.get_table("hosts") is .Some(hosts_tbl) {
+        cfg.hosts = parse_hosts_section(hosts_tbl)?
     }
     if doc.get_table("store") is .Some(store) {
         cfg.database_url = str_field(store, "database_url")?
@@ -176,7 +463,8 @@ pub fn parse_config(toml_text: str) -> Config fails { Invalid } {
         cfg.default_bot = str_field(bots, "default")?
     }
     if doc.get_table("memory") is .Some(memory) {
-        cfg.memory_socket = str_field(memory, "socket")?
+        cfg.memory = parse_memory_section(memory)?
+        cfg.memory_socket = cfg.memory.socket.clone()
     }
     if doc.get_table("profiles") is .Some(profiles) {
         let .Table(items) = profiles else { fail Invalid { reason: "profiles must be a table" } }
@@ -204,6 +492,14 @@ pub fn parse_config(toml_text: str) -> Config fails { Invalid } {
     }
     cfg.routines = parse_routines_value(doc)?
     cfg
+}
+
+fn bot_list_field(doc: toml.Value, policy_opt: Option<toml.Value>, key: str) -> Vec<str> fails { Invalid } {
+    let top = str_list_field(doc, key)?
+    match policy_opt {
+        .Some(pol) => merge_unique(top, str_list_field(pol, key)?),
+        .None => top,
+    }
 }
 
 pub fn parse_bot(name: str, toml_text: str) -> BotConfig fails { Invalid } {
@@ -241,6 +537,88 @@ pub fn parse_bot(name: str, toml_text: str) -> BotConfig fails { Invalid } {
         },
         .Some(_) => fail Invalid { reason: "soul must be a string" },
     }
+
+    let raw_role = str_field(doc, "role")?
+    let role = if raw_role.is_empty() { "peer" } else { raw_role }
+    if !is_valid_bot_role(role) {
+        fail Invalid { reason: "bot '$name' has invalid role '$role': expected operator, supervisor, lead, peer, or worker" }
+    }
+    let host = str_field(doc, "host")?
+    if !host.is_empty() && !is_valid_host_alias(host) {
+        fail Invalid { reason: "bot '$name' has invalid host '$host'" }
+    }
+
+    let policy_opt: Option<toml.Value> = match doc.get("policy") {
+        .None => .None,
+        .Some(v) => {
+            let .Table(_) = v else { fail Invalid { reason: "bot '$name' [policy] must be a table" } }
+            .Some(v)
+        },
+    }
+
+    let top_reports = str_field(doc, "reports_to")?
+    let reports_to = if !top_reports.is_empty() {
+        top_reports
+    } else if policy_opt is .Some(pol) {
+        str_field(pol, "reports_to")?
+    } else {
+        ""
+    }
+
+    let escalate_to = bot_list_field(doc, policy_opt, "escalate_to")?
+    let talk_to = bot_list_field(doc, policy_opt, "talk_to")?
+    let handoff_to = bot_list_field(doc, policy_opt, "handoff_to")?
+    let delegate_to = bot_list_field(doc, policy_opt, "delegate_to")?
+    let oversee = bot_list_field(doc, policy_opt, "oversee")?
+    let cross_server_to = bot_list_field(doc, policy_opt, "cross_server_to")?
+    let ask_before = bot_list_field(doc, policy_opt, "ask_before")?
+    let allowed_projects = bot_list_field(doc, policy_opt, "allowed_projects")?
+
+    for entry in cross_server_to {
+        let .Some((remote_bot, remote_host)) = parse_cross_server_entry(entry) else {
+            fail Invalid { reason: "bot '$name' has malformed cross_server_to entry '$entry': expected '<bot>@<host>'" }
+        }
+        if !is_valid_bot_name(remote_bot) {
+            fail Invalid { reason: "bot '$name' cross_server_to '$entry' has invalid remote bot name '$remote_bot'" }
+        }
+        if !is_valid_host_alias(remote_host) {
+            fail Invalid { reason: "bot '$name' cross_server_to '$entry' has invalid remote host '$remote_host'" }
+        }
+    }
+
+    let top_hops: Option<u32> = opt_u32_field(doc, "max_hops")?
+    let pol_hops: Option<u32> = if policy_opt is .Some(pol) { opt_u32_field(pol, "max_hops")? } else { .None }
+    let max_hops: Option<u32> = match pol_hops {
+        .Some(v) => .Some(v),
+        .None => top_hops,
+    }
+    if top_hops is .Some(tv) {
+        if tv < 1 || tv > 16 {
+            fail Invalid { reason: "bot '$name' max_hops ($tv) must be in 1..=16" }
+        }
+    }
+    if pol_hops is .Some(pv) {
+        if pv < 1 || pv > 16 {
+            fail Invalid { reason: "bot '$name' [policy].max_hops ($pv) must be in 1..=16" }
+        }
+    }
+
+    let bot_memory = match doc.get("memory") {
+        .None => BotMemoryConfig {},
+        .Some(mem_val) => {
+            let .Table(_) = mem_val else { fail Invalid { reason: "bot '$name' [memory] must be a table" } }
+            let raw_mind = str_field(mem_val, "mind")?
+            BotMemoryConfig {
+                configured: true,
+                mind: if raw_mind.is_empty() { name.clone() } else { raw_mind },
+                endpoint: str_field(mem_val, "endpoint")?,
+                token: str_field(mem_val, "token")?,
+                token_env: str_field(mem_val, "token_env")?,
+                auto_prime: opt_bool_field(mem_val, "auto_prime")?,
+            }
+        },
+    }
+
     BotConfig {
         name: name.clone(),
         id,
@@ -253,6 +631,62 @@ pub fn parse_bot(name: str, toml_text: str) -> BotConfig fails { Invalid } {
         soul_text: "",
         soul_refused: false,
         revision: revision_for(toml_text),
+        role,
+        host,
+        reports_to,
+        escalate_to,
+        talk_to,
+        handoff_to,
+        delegate_to,
+        oversee,
+        cross_server_to,
+        ask_before,
+        max_hops,
+        allowed_projects,
+        memory: bot_memory,
+    }
+}
+
+pub fn validate_config(mut cfg: Config) fails { Invalid } {
+    if cfg.policy.default_action != "deny" {
+        fail Invalid { reason: "invalid [policy].default_action '${cfg.policy.default_action}': only 'deny' is permitted" }
+    }
+    if cfg.policy.max_handoff_hops < 1 || cfg.policy.max_handoff_hops > 16 {
+        fail Invalid { reason: "invalid [policy].max_handoff_hops (${cfg.policy.max_handoff_hops}): must be in 1..=16" }
+    }
+    for i in 0..cfg.bots.len() {
+        if cfg.bots[i].host.is_empty() && !cfg.server_name.is_empty() {
+            cfg.bots[i].host = cfg.server_name.clone()
+        }
+        if cfg.bots[i].memory.configured && cfg.bots[i].memory.mind.is_empty() {
+            cfg.bots[i].memory.mind = cfg.bots[i].name.clone()
+        }
+        let bname = cfg.bots[i].name.clone()
+        if cfg.bots[i].max_hops is .Some(mh) {
+            if mh < 1 || mh > 16 {
+                fail Invalid { reason: "bot '$bname' max_hops ($mh) must be in 1..=16" }
+            }
+            if mh > cfg.policy.max_handoff_hops {
+                fail Invalid { reason: "bot '$bname' max_hops ($mh) exceeds [policy].max_handoff_hops (${cfg.policy.max_handoff_hops})" }
+            }
+        }
+        for entry in cfg.bots[i].cross_server_to {
+            let .Some((remote_bot, remote_host)) = parse_cross_server_entry(entry) else {
+                fail Invalid { reason: "bot '$bname' has malformed cross_server_to entry '$entry': expected '<bot>@<host>'" }
+            }
+            let .Some(host_cfg) = cfg.find_host(remote_host) else {
+                fail Invalid { reason: "bot '$bname' cross_server_to '$entry' references unknown host '$remote_host': add [hosts.$remote_host] with allow_outbound = true and allowed_directions = [\"cross_server\"]" }
+            }
+            if !host_cfg.allow_outbound {
+                fail Invalid { reason: "bot '$bname' cross_server_to '$entry' targets host '$remote_host' which has allow_outbound = false: set [hosts.$remote_host].allow_outbound = true" }
+            }
+            if !vec_contains_str(host_cfg.allowed_directions, "cross_server") {
+                fail Invalid { reason: "bot '$bname' cross_server_to '$entry' targets host '$remote_host' without 'cross_server' in [hosts.$remote_host].allowed_directions" }
+            }
+            if !vec_contains_str(host_cfg.allowed_bots, remote_bot) && !vec_contains_str(host_cfg.allowed_bots, "*") {
+                fail Invalid { reason: "bot '$bname' cross_server_to '$entry' targets bot '$remote_bot' not permitted in [hosts.$remote_host].allowed_bots" }
+            }
+        }
     }
 }
 
@@ -350,12 +784,20 @@ pub fn load(p: Paths, bootstrap: bool) -> Config needs { std.sys.Fs, std.os.Libc
             }
         }
     }
+    validate_config(mut cfg)?
     cfg
 }
 
 pub fn Config.find_bot(cfg: Config, target: str) -> Option<BotConfig> {
     for bot in cfg.bots {
         if bot.id == target || bot.name == target { return .Some(bot.clone()) }
+    }
+    .None
+}
+
+pub fn Config.find_host(cfg: Config, alias: str) -> Option<HostConfig> {
+    for h in cfg.hosts {
+        if h.name == alias { return .Some(h.clone()) }
     }
     .None
 }

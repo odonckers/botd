@@ -1,0 +1,752 @@
+namespace auth
+
+@derive(Copy, Eq)
+pub enum Direction {
+    Upward
+    Lateral
+    Downward
+    CrossServer
+}
+
+pub fn Direction.as_str(d: Direction) -> str {
+    match d {
+        .Upward => "upward",
+        .Lateral => "lateral",
+        .Downward => "downward",
+        .CrossServer => "cross_server",
+    }
+}
+
+pub fn parse_direction(s: str) -> Option<Direction> {
+    match s {
+        "upward" => .Some(.Upward),
+        "lateral" => .Some(.Lateral),
+        "downward" => .Some(.Downward),
+        "cross_server" => .Some(.CrossServer),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum PolicyAction {
+    Message
+    Consult
+    Escalate
+    RequestApproval
+    Delegate
+    Handoff
+    Oversee
+    JoinSession
+    JoinProject
+    ToolCall
+}
+
+pub fn PolicyAction.as_str(a: PolicyAction) -> str {
+    match a {
+        .Message => "message",
+        .Consult => "consult",
+        .Escalate => "escalate",
+        .RequestApproval => "request_approval",
+        .Delegate => "delegate",
+        .Handoff => "handoff",
+        .Oversee => "oversee",
+        .JoinSession => "join_session",
+        .JoinProject => "join_project",
+        .ToolCall => "tool_call",
+    }
+}
+
+pub struct PolicyRequest {
+    pub actor_bot: str
+    pub actor_host: str = ""
+    pub target_bot: str = ""
+    pub target_host: str = ""
+    pub direction: Direction
+    pub action: PolicyAction
+    pub hops: u32 = 0
+    pub project: Option<str> = .None
+}
+
+pub enum PolicyDecision {
+    Allow { direction: Direction, reason: str }
+    RequireApproval { direction: Direction, reason: str }
+    Deny { code: str, direction: Direction, reason: str }
+}
+
+pub fn PolicyDecision.is_allow(d: PolicyDecision) -> bool {
+    d is .Allow { .. }
+}
+
+pub fn PolicyDecision.is_require_approval(d: PolicyDecision) -> bool {
+    d is .RequireApproval { .. }
+}
+
+pub fn PolicyDecision.is_deny(d: PolicyDecision) -> bool {
+    d is .Deny { .. }
+}
+
+pub struct PolicyAuditEntry {
+    pub actor_bot: str
+    pub actor_host: str
+    pub target_bot: str
+    pub target_host: str
+    pub direction: Direction
+    pub action: PolicyAction
+    pub code: str
+    pub reason: str
+}
+
+pub struct HostPolicy {
+    pub name: str
+    pub endpoint: str = ""
+    pub role: str = ""
+    pub allow_outbound: bool = false
+    pub allow_inbound: bool = false
+    pub allowed_directions: Vec<str> = []
+    pub allowed_bots: Vec<str> = []
+}
+
+pub struct BotPolicy {
+    pub name: str
+    pub id: str = ""
+    pub role: str = "peer"
+    pub host: str = ""
+    pub reports_to: str = ""
+    pub escalate_to: Vec<str> = []
+    pub talk_to: Vec<str> = []
+    pub handoff_to: Vec<str> = []
+    pub delegate_to: Vec<str> = []
+    pub oversee: Vec<str> = []
+    pub cross_server_to: Vec<str> = []
+    pub ask_before: Vec<str> = []
+    pub max_hops: Option<u32> = .None
+    pub allowed_projects: Vec<str> = []
+}
+
+pub struct PolicyGraph {
+    pub local_host: str = ""
+    pub local_role: str = "workstation"
+    pub default_action: str = "deny"
+    pub max_handoff_hops: u32 = 4
+    pub audit_denials: bool = true
+    pub hosts: Vec<HostPolicy> = []
+    pub bots: Vec<BotPolicy> = []
+}
+
+fn policy_vec_contains(xs: Vec<str>, needle: str) -> bool {
+    for item in xs {
+        if item == needle { return true }
+    }
+    false
+}
+
+fn host_allows_bot(host: HostPolicy, bot_name: str) -> bool {
+    if bot_name.is_empty() { return false }
+    policy_vec_contains(host.allowed_bots, bot_name) || policy_vec_contains(host.allowed_bots, "*")
+}
+
+fn ask_before_matches(ask_before: Vec<str>, action: PolicyAction) -> bool {
+    let canonical = action.as_str()
+    for item in ask_before {
+        if item == canonical { return true }
+        match action {
+            .Message => if item == "message_bot" { return true },
+            .Handoff => if item == "hand_off_task" { return true },
+            .Delegate => if item == "hand_off_task" || item == "start_worker" { return true },
+            _ => {},
+        }
+    }
+    false
+}
+
+pub fn parse_cross_server_target(raw: str) -> Option<(str, str)> {
+    let at_idx = -1i64
+    let count = 0u64
+    for i in 0..raw.len() {
+        if raw.byte(i) == 64 {
+            at_idx = i.to_i64()
+            count += 1
+        }
+    }
+    if count != 1 || at_idx <= 0 { return .None }
+    let idx = at_idx.to_u64()
+    if idx + 1 >= raw.len() { return .None }
+    let bot = raw[0..idx].clone()
+    let host = raw[idx + 1..raw.len()].clone()
+    if bot.is_empty() || host.is_empty() { return .None }
+    .Some((bot, host))
+}
+
+pub fn PolicyGraph.find_bot(graph: PolicyGraph, name: str) -> Option<BotPolicy> {
+    for b in graph.bots {
+        if b.name == name || (!b.id.is_empty() && b.id == name) {
+            return .Some(b.clone())
+        }
+    }
+    .None
+}
+
+pub fn PolicyGraph.find_host(graph: PolicyGraph, name: str) -> Option<HostPolicy> {
+    for h in graph.hosts {
+        if h.name == name {
+            return .Some(h.clone())
+        }
+    }
+    .None
+}
+
+pub fn PolicyGraph.effective_max_hops(graph: PolicyGraph, actor: BotPolicy) -> u32 {
+    let global_max = graph.max_handoff_hops
+    match actor.max_hops {
+        .Some(m) => if m < global_max { m } else { global_max },
+        .None => global_max,
+    }
+}
+
+fn finalize_allow(actor: BotPolicy, dir: Direction, action: PolicyAction, reason: str) -> PolicyDecision {
+    if ask_before_matches(actor.ask_before, action) {
+        return .RequireApproval {
+            direction: dir,
+            reason: "action '${action.as_str()}' requires operator approval for bot '${actor.name}'",
+        }
+    }
+    .Allow { direction: dir, reason: reason.clone() }
+}
+
+pub fn PolicyGraph.evaluate(graph: PolicyGraph, req: PolicyRequest) -> PolicyDecision {
+    // Deny-by-default invariant: any default_action other than "deny" fails closed.
+    if graph.default_action != "deny" {
+        return .Deny {
+            code: "policy_denied",
+            direction: req.direction,
+            reason: "policy default_action must be 'deny' (found '${graph.default_action}')",
+        }
+    }
+
+    let actor_host = if req.actor_host.is_empty() { graph.local_host.clone() } else { req.actor_host.clone() }
+    let target_host = if req.target_host.is_empty() { graph.local_host.clone() } else { req.target_host.clone() }
+    let is_cross_server = actor_host != target_host
+
+    // Inbound cross-server traffic arriving from a remote host onto local_host.
+    if is_cross_server && actor_host != graph.local_host {
+        if target_host != graph.local_host {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "cross_server relay between remote hosts '$actor_host' and '$target_host' is denied",
+            }
+        }
+        if graph.max_handoff_hops == 0 || req.hops >= graph.max_handoff_hops {
+            return .Deny {
+                code: "hop_limit_exceeded",
+                direction: .CrossServer,
+                reason: "hop count ${req.hops} reached max_handoff_hops (${graph.max_handoff_hops})",
+            }
+        }
+        let .Some(sender_host) = graph.find_host(actor_host) else {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "inbound sender host '$actor_host' is not configured in [hosts]",
+            }
+        }
+        if !sender_host.allow_inbound {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "inbound traffic from host '$actor_host' is denied (allow_inbound = false)",
+            }
+        }
+        if !policy_vec_contains(sender_host.allowed_directions, "cross_server") {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "host '$actor_host' does not allow direction 'cross_server'",
+            }
+        }
+        if !(req.direction is .CrossServer) && !policy_vec_contains(sender_host.allowed_directions, req.direction.as_str()) {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "host '$actor_host' does not allow direction '${req.direction.as_str()}'",
+            }
+        }
+        if !host_allows_bot(sender_host, req.actor_bot) {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "remote bot '${req.actor_bot}' from host '$actor_host' is not in [hosts.$actor_host].allowed_bots",
+            }
+        }
+        let .Some(target) = graph.find_bot(req.target_bot) else {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "target bot '${req.target_bot}' does not exist on host '${graph.local_host}'",
+            }
+        }
+        if req.project is .Some(proj) {
+            if !proj.is_empty() && !target.allowed_projects.is_empty() && !policy_vec_contains(target.allowed_projects, proj) {
+                return .Deny {
+                    code: "policy_denied",
+                    direction: .CrossServer,
+                    reason: "project '$proj' is not in allowed_projects for target bot '${target.name}'",
+                }
+            }
+        }
+        return .Allow {
+            direction: .CrossServer,
+            reason: "inbound cross_server permitted from '${req.actor_bot}@$actor_host' to '${target.name}'",
+        }
+    }
+
+    // Local or outbound request: actor must be a known local bot.
+    let .Some(actor) = graph.find_bot(req.actor_bot) else {
+        return .Deny {
+            code: "policy_denied",
+            direction: req.direction,
+            reason: "unknown actor bot '${req.actor_bot}'",
+        }
+    }
+
+    let eff_max = graph.effective_max_hops(actor)
+    if eff_max == 0 || req.hops >= eff_max {
+        return .Deny {
+            code: "hop_limit_exceeded",
+            direction: req.direction,
+            reason: "hop count ${req.hops} reached max_hops ($eff_max) for bot '${actor.name}'",
+        }
+    }
+
+    // Project allowlist guard when a project is specified.
+    if req.project is .Some(proj) {
+        if !proj.is_empty() && !actor.allowed_projects.is_empty() && !policy_vec_contains(actor.allowed_projects, proj) {
+            return .Deny {
+                code: "policy_denied",
+                direction: req.direction,
+                reason: "project '$proj' is not in allowed_projects for bot '${actor.name}'",
+            }
+        }
+    }
+
+    // Outbound cross-server check (whenever target host differs or CrossServer direction requested).
+    if is_cross_server || (req.direction is .CrossServer) {
+        if !is_cross_server || target_host.is_empty() {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "cross_server action requires a remote target_host distinct from '$actor_host'",
+            }
+        }
+        if req.target_bot.is_empty() {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "cross_server action requires a non-empty target_bot",
+            }
+        }
+        let target_addr = "${req.target_bot}@$target_host"
+        if !policy_vec_contains(actor.cross_server_to, target_addr) {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "bot '${actor.name}' cross_server_to does not permit '$target_addr'",
+            }
+        }
+        let .Some(remote_host) = graph.find_host(target_host) else {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "target host '$target_host' is not configured in [hosts]",
+            }
+        }
+        if !remote_host.allow_outbound {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "outbound traffic to host '$target_host' is denied (allow_outbound = false)",
+            }
+        }
+        if !policy_vec_contains(remote_host.allowed_directions, "cross_server") {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "host '$target_host' does not allow direction 'cross_server'",
+            }
+        }
+        if !(req.direction is .CrossServer) && !policy_vec_contains(remote_host.allowed_directions, req.direction.as_str()) {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "host '$target_host' does not allow direction '${req.direction.as_str()}'",
+            }
+        }
+        if !host_allows_bot(remote_host, req.target_bot) {
+            return .Deny {
+                code: "policy_denied",
+                direction: .CrossServer,
+                reason: "remote bot '${req.target_bot}' is not permitted in [hosts.$target_host].allowed_bots",
+            }
+        }
+        return finalize_allow(actor, .CrossServer, req.action, "outbound cross_server permitted from '${actor.name}' to '$target_addr'")
+    }
+
+    // Local directional rules (same host).
+    match req.direction {
+        .Upward => {
+            match req.action {
+                .Escalate | .RequestApproval => {
+                    if req.target_bot.is_empty() {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Upward,
+                            reason: "upward action requires a target_bot",
+                        }
+                    }
+                    let allowed_target = req.target_bot == actor.reports_to || policy_vec_contains(actor.escalate_to, req.target_bot)
+                    if !allowed_target {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Upward,
+                            reason: "bot '${actor.name}' is not permitted to escalate upward to '${req.target_bot}'",
+                        }
+                    }
+                    if req.target_bot != "operator" && graph.find_bot(req.target_bot).is_none() {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Upward,
+                            reason: "unknown upward target bot '${req.target_bot}'",
+                        }
+                    }
+                    finalize_allow(actor, .Upward, req.action, "upward '${req.action.as_str()}' permitted from '${actor.name}' to '${req.target_bot}'")
+                },
+                _ => .Deny {
+                    code: "policy_denied",
+                    direction: .Upward,
+                    reason: "action '${req.action.as_str()}' is not allowed in upward direction",
+                },
+            }
+        },
+        .Lateral => {
+            match req.action {
+                .Message | .Consult => {
+                    if req.target_bot.is_empty() || req.target_bot == actor.name {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "lateral '${req.action.as_str()}' requires a distinct target_bot",
+                        }
+                    }
+                    if !policy_vec_contains(actor.talk_to, req.target_bot) {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "bot '${actor.name}' talk_to does not permit '${req.target_bot}'",
+                        }
+                    }
+                    if graph.find_bot(req.target_bot).is_none() {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "unknown target bot '${req.target_bot}'",
+                        }
+                    }
+                    finalize_allow(actor, .Lateral, req.action, "lateral '${req.action.as_str()}' permitted from '${actor.name}' to '${req.target_bot}'")
+                },
+                .Handoff => {
+                    if req.target_bot.is_empty() || req.target_bot == actor.name {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "lateral handoff requires a distinct target_bot",
+                        }
+                    }
+                    if !policy_vec_contains(actor.handoff_to, req.target_bot) {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "bot '${actor.name}' handoff_to does not permit '${req.target_bot}'",
+                        }
+                    }
+                    if graph.find_bot(req.target_bot).is_none() {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "unknown target bot '${req.target_bot}'",
+                        }
+                    }
+                    finalize_allow(actor, .Lateral, req.action, "lateral handoff permitted from '${actor.name}' to '${req.target_bot}'")
+                },
+                .JoinSession => {
+                    if req.target_bot.is_empty() {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "join_session requires target_bot",
+                        }
+                    }
+                    let permitted = req.target_bot == actor.name ||
+                        policy_vec_contains(actor.talk_to, req.target_bot) ||
+                        policy_vec_contains(actor.handoff_to, req.target_bot)
+                    if !permitted || graph.find_bot(req.target_bot).is_none() {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "bot '${actor.name}' is not permitted to join session with '${req.target_bot}'",
+                        }
+                    }
+                    finalize_allow(actor, .Lateral, req.action, "lateral join_session permitted for '${actor.name}' with '${req.target_bot}'")
+                },
+                .JoinProject => {
+                    let .Some(proj) = req.project else {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "join_project requires a project name",
+                        }
+                    }
+                    if proj.is_empty() || !policy_vec_contains(actor.allowed_projects, proj) {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Lateral,
+                            reason: "project '$proj' is not in allowed_projects for bot '${actor.name}'",
+                        }
+                    }
+                    finalize_allow(actor, .Lateral, req.action, "project '$proj' permitted for bot '${actor.name}'")
+                },
+                .ToolCall => {
+                    if !req.target_bot.is_empty() && req.target_bot != actor.name {
+                        if !policy_vec_contains(actor.talk_to, req.target_bot) || graph.find_bot(req.target_bot).is_none() {
+                            return .Deny {
+                                code: "policy_denied",
+                                direction: .Lateral,
+                                reason: "bot '${actor.name}' is not permitted to invoke tool_call targeting '${req.target_bot}'",
+                            }
+                        }
+                    }
+                    finalize_allow(actor, .Lateral, req.action, "tool_call permitted for bot '${actor.name}'")
+                },
+                _ => .Deny {
+                    code: "policy_denied",
+                    direction: .Lateral,
+                    reason: "action '${req.action.as_str()}' is not allowed in lateral direction",
+                },
+            }
+        },
+        .Downward => {
+            match req.action {
+                .Delegate => {
+                    if req.target_bot.is_empty() || req.target_bot == actor.name {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Downward,
+                            reason: "downward delegate requires a distinct target_bot",
+                        }
+                    }
+                    if !policy_vec_contains(actor.delegate_to, req.target_bot) {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Downward,
+                            reason: "bot '${actor.name}' delegate_to does not permit '${req.target_bot}'",
+                        }
+                    }
+                    if graph.find_bot(req.target_bot).is_none() {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Downward,
+                            reason: "unknown target bot '${req.target_bot}'",
+                        }
+                    }
+                    finalize_allow(actor, .Downward, req.action, "downward delegate permitted from '${actor.name}' to '${req.target_bot}'")
+                },
+                .Oversee => {
+                    if req.target_bot.is_empty() || req.target_bot == actor.name {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Downward,
+                            reason: "downward oversee requires a distinct target_bot",
+                        }
+                    }
+                    let permitted = policy_vec_contains(actor.oversee, req.target_bot) || policy_vec_contains(actor.delegate_to, req.target_bot)
+                    if !permitted {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Downward,
+                            reason: "bot '${actor.name}' oversee/delegate_to does not permit '${req.target_bot}'",
+                        }
+                    }
+                    if graph.find_bot(req.target_bot).is_none() {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Downward,
+                            reason: "unknown target bot '${req.target_bot}'",
+                        }
+                    }
+                    finalize_allow(actor, .Downward, req.action, "downward oversee permitted from '${actor.name}' to '${req.target_bot}'")
+                },
+                .JoinSession => {
+                    if req.target_bot.is_empty() || req.target_bot == actor.name {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Downward,
+                            reason: "downward join_session requires a distinct target_bot",
+                        }
+                    }
+                    let permitted = policy_vec_contains(actor.oversee, req.target_bot) || policy_vec_contains(actor.delegate_to, req.target_bot)
+                    if !permitted || graph.find_bot(req.target_bot).is_none() {
+                        return .Deny {
+                            code: "policy_denied",
+                            direction: .Downward,
+                            reason: "bot '${actor.name}' is not permitted to join session of '${req.target_bot}'",
+                        }
+                    }
+                    finalize_allow(actor, .Downward, req.action, "downward join_session permitted from '${actor.name}' to '${req.target_bot}'")
+                },
+                _ => .Deny {
+                    code: "policy_denied",
+                    direction: .Downward,
+                    reason: "action '${req.action.as_str()}' is not allowed in downward direction",
+                },
+            }
+        },
+        .CrossServer => .Deny {
+            code: "policy_denied",
+            direction: .CrossServer,
+            reason: "cross_server action denied by default",
+        },
+    }
+}
+
+pub fn PolicyGraph.evaluate_with_audit(graph: PolicyGraph, req: PolicyRequest) -> (PolicyDecision, Option<PolicyAuditEntry>) {
+    let decision = graph.evaluate(req.clone())
+    match decision {
+        .Deny { code, direction, reason } => {
+            if graph.audit_denials {
+                let actor_host = if req.actor_host.is_empty() { graph.local_host.clone() } else { req.actor_host.clone() }
+                let target_host = if req.target_host.is_empty() { graph.local_host.clone() } else { req.target_host.clone() }
+                let entry = PolicyAuditEntry {
+                    actor_bot: req.actor_bot.clone(),
+                    actor_host,
+                    target_bot: req.target_bot.clone(),
+                    target_host,
+                    direction,
+                    action: req.action,
+                    code: code.clone(),
+                    reason: reason.clone(),
+                }
+                (.Deny { code, direction, reason }, .Some(entry))
+            } else {
+                (.Deny { code, direction, reason }, .None)
+            }
+        },
+        other => (other, .None),
+    }
+}
+
+fn json_str_array(items: Vec<str>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(std.json.encode(items[i]))
+    }
+    out.push("]")
+    out
+}
+
+pub fn PolicyAuditEntry.to_json(entry: PolicyAuditEntry) -> str {
+    let ab = std.json.encode(entry.actor_bot)
+    let ah = std.json.encode(entry.actor_host)
+    let tb = std.json.encode(entry.target_bot)
+    let th = std.json.encode(entry.target_host)
+    let dir = std.json.encode(entry.direction.as_str())
+    let act = std.json.encode(entry.action.as_str())
+    let code = std.json.encode(entry.code)
+    let reason = std.json.encode(entry.reason)
+    "{\"actor_bot\":$ab,\"actor_host\":$ah,\"target_bot\":$tb,\"target_host\":$th,\"direction\":$dir,\"action\":$act,\"code\":$code,\"reason\":$reason}"
+}
+
+pub fn audit_entries_json(entries: Vec<PolicyAuditEntry>) -> str {
+    let out = "["
+    for i in 0..entries.len() {
+        if i > 0 { out.push(",") }
+        out.push(entries[i].to_json())
+    }
+    out.push("]")
+    out
+}
+
+pub fn PolicyGraph.peers_json(graph: PolicyGraph) -> str {
+    let out = "["
+    for i in 0..graph.hosts.len() {
+        if i > 0 { out.push(",") }
+        let h = graph.hosts[i]
+        let name = std.json.encode(h.name)
+        let endpoint = std.json.encode(h.endpoint)
+        let role = std.json.encode(h.role)
+        let ob = if h.allow_outbound { "true" } else { "false" }
+        let ib = if h.allow_inbound { "true" } else { "false" }
+        let dirs = json_str_array(h.allowed_directions)
+        let bots = json_str_array(h.allowed_bots)
+        out.push("{\"name\":$name,\"endpoint\":$endpoint,\"role\":$role,\"allow_outbound\":$ob,\"allow_inbound\":$ib,\"allowed_directions\":$dirs,\"allowed_bots\":$bots}")
+    }
+    out.push("]")
+    out
+}
+
+pub fn PolicyGraph.topology_json(graph: PolicyGraph) -> str {
+    let out = "["
+    for i in 0..graph.bots.len() {
+        if i > 0 { out.push(",") }
+        let b = graph.bots[i]
+        let name = std.json.encode(b.name)
+        let id = std.json.encode(b.id)
+        let role = std.json.encode(b.role)
+        let host = std.json.encode(if b.host.is_empty() { graph.local_host.clone() } else { b.host.clone() })
+        let reports_to = std.json.encode(b.reports_to)
+        let eff_hops = graph.effective_max_hops(b)
+        out.push("{\"name\":$name,\"id\":$id,\"role\":$role,\"host\":$host,\"reports_to\":$reports_to,\"escalate_to\":${json_str_array(b.escalate_to)},\"talk_to\":${json_str_array(b.talk_to)},\"handoff_to\":${json_str_array(b.handoff_to)},\"delegate_to\":${json_str_array(b.delegate_to)},\"oversee\":${json_str_array(b.oversee)},\"cross_server_to\":${json_str_array(b.cross_server_to)},\"ask_before\":${json_str_array(b.ask_before)},\"max_hops\":$eff_hops,\"allowed_projects\":${json_str_array(b.allowed_projects)}}")
+    }
+    out.push("]")
+    out
+}
+
+fn join_csv(items: Vec<str>) -> str {
+    if items.is_empty() { return "-" }
+    let out = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(", ") }
+        out.push(items[i])
+    }
+    out
+}
+
+pub fn PolicyGraph.format_topology_text(graph: PolicyGraph) -> str {
+    let host_label = if graph.local_host.is_empty() { "(local)" } else { graph.local_host.clone() }
+    let out = "server  $host_label (role=${graph.local_role})\n"
+    out.push("policy  default_action=${graph.default_action}, max_handoff_hops=${graph.max_handoff_hops}, audit_denials=${graph.audit_denials}\n")
+    out.push("hosts   ${graph.hosts.len()}\n")
+    for h in graph.hosts {
+        let ep = if h.endpoint.is_empty() { "-" } else { h.endpoint.clone() }
+        let role = if h.role.is_empty() { "-" } else { h.role.clone() }
+        out.push("  ${h.name} (role=$role, endpoint=$ep)\n")
+        out.push("    outbound=${h.allow_outbound} inbound=${h.allow_inbound} directions=[${join_csv(h.allowed_directions)}] bots=[${join_csv(h.allowed_bots)}]\n")
+    }
+    out.push("bots    ${graph.bots.len()}\n")
+    for b in graph.bots {
+        let bhost = if b.host.is_empty() { host_label.clone() } else { b.host.clone() }
+        let rep = if b.reports_to.is_empty() { "-" } else { b.reports_to.clone() }
+        let eff_hops = graph.effective_max_hops(b)
+        out.push("  ${b.name} (role=${b.role}, host=$bhost, reports_to=$rep, max_hops=$eff_hops)\n")
+        out.push("    upward:       escalate_to=[${join_csv(b.escalate_to)}]\n")
+        out.push("    lateral:      talk_to=[${join_csv(b.talk_to)}] handoff_to=[${join_csv(b.handoff_to)}]\n")
+        out.push("    downward:     delegate_to=[${join_csv(b.delegate_to)}] oversee=[${join_csv(b.oversee)}]\n")
+        out.push("    cross_server: cross_server_to=[${join_csv(b.cross_server_to)}]\n")
+        if !b.ask_before.is_empty() {
+            out.push("    ask_before:   [${join_csv(b.ask_before)}]\n")
+        }
+        if !b.allowed_projects.is_empty() {
+            out.push("    projects:     [${join_csv(b.allowed_projects)}]\n")
+        }
+    }
+    out
+}
