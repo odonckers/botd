@@ -1,0 +1,7 @@
+Package {
+  name: "mcp_probe"
+  entry: "mcp_probe.main"
+  deps: [
+    Dep { name: "botd_mcp", source: .Path { path: ".." }, caps: [.Net] }
+  ]
+}

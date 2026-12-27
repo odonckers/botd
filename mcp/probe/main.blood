@@ -1,0 +1,122 @@
+namespace mcp_probe
+
+fn emit(line: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out("$line\n")
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Stdio } {
+    let c = botd_mcp.Coordinator.new()
+
+    let chief_bid = c.next_id("bot")
+    let builder_bid = c.next_id("bot")
+    let chief_tid = c.next_id("thr")
+    let builder_tid = c.next_id("thr")
+    let task_id = c.next_id("task")
+    let cap_id = c.next_id("cap")
+    let worker_tid = c.next_id("thr")
+
+    let chief_talk: Vec<str> = Vec.new()
+    chief_talk.push("builder")
+    let chief_del: Vec<str> = Vec.new()
+    chief_del.push("builder")
+    let chief_oversee: Vec<str> = Vec.new()
+    chief_oversee.push("builder")
+
+    c.register_bot(botd_mcp.BotRecord {
+        id: chief_bid.clone(),
+        name: "chief",
+        description: "Lead coordinator",
+        standing_thread_id: chief_tid.clone(),
+        permission_mode: "full_access",
+        talk_to: chief_talk.clone(),
+        delegate_to: chief_del.clone(),
+        oversee: chief_oversee.clone(),
+        create_bots: "yes",
+    })
+    c.register_bot(botd_mcp.BotRecord {
+        id: builder_bid.clone(),
+        name: "builder",
+        description: "Executes handed-off tasks",
+        standing_thread_id: builder_tid.clone(),
+        permission_mode: "full_access",
+        reports_to: "chief",
+        escalate: true,
+    })
+
+    c.register_thread(botd_mcp.ThreadContext {
+        thread_id: chief_tid.clone(),
+        bot_id: chief_bid.clone(),
+        bot_name: "chief",
+        role: .Standing,
+        depth: 0u64,
+        hop_count: 0u64,
+        max_hops: 8u64,
+        permission_mode: "full_access",
+        talk_to: chief_talk,
+        delegate_to: chief_del,
+        oversee: chief_oversee,
+        create_bots: "yes",
+    })
+    let builder_talk: Vec<str> = Vec.new()
+    builder_talk.push("chief")
+    c.register_thread(botd_mcp.ThreadContext {
+        thread_id: builder_tid.clone(),
+        bot_id: builder_bid.clone(),
+        bot_name: "builder",
+        role: .Standing,
+        depth: 0u64,
+        hop_count: 0u64,
+        max_hops: 8u64,
+        permission_mode: "full_access",
+        reports_to: "chief",
+        escalate: true,
+        talk_to: builder_talk,
+    })
+
+    c.add_task(botd_mcp.TaskRecord {
+        id: task_id.clone(),
+        owner_bot_id: chief_bid.clone(),
+        owner_bot_name: "chief",
+        title: "Phase 3A Root Task",
+        brief: "Coordinate subtasks and handoffs",
+        phase: "working",
+        worker_count: 1u64,
+    })
+    c.add_capture(botd_mcp.CaptureRecord {
+        id: cap_id.clone(),
+        bot_id: chief_bid.clone(),
+        text: "Unfiled thought from operator",
+        title: "Unfiled thought",
+    })
+
+    c.register_thread(botd_mcp.ThreadContext {
+        thread_id: worker_tid.clone(),
+        bot_id: chief_bid,
+        bot_name: "chief",
+        role: .Worker,
+        depth: 1u64,
+        task_id: task_id.clone(),
+        parent_thread_id: chief_tid.clone(),
+        hop_count: 0u64,
+        max_hops: 8u64,
+        permission_mode: "full_access",
+    })
+
+    let tok_chief = c.mint_token(chief_tid, "probe-token-chief")
+    let tok_worker = c.mint_token(worker_tid.clone(), "probe-token-worker")
+    let tok_builder = c.mint_token(builder_tid, "probe-token-builder")
+
+    let bound = botd_mcp.bind_loopback("127.0.0.1", 0u16)
+    let (listener, port) = match bound {
+        .Ok((fd, p)) => (move fd, p),
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("mcp-probe: $msg")
+            return 1u8
+        }
+    }
+
+    emit("{\"port\":$port,\"tokens\":{\"chief\":\"$tok_chief\",\"worker\":\"$tok_worker\",\"builder\":\"$tok_builder\"},\"ids\":{\"task\":\"$task_id\",\"capture\":\"$cap_id\",\"worker\":\"$worker_tid\"}}")
+    botd_mcp.serve_forever(listener, mut c)
+    std.sys.Net.close_quiet(move listener)
+    0u8
+}

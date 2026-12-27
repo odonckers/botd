@@ -1,5 +1,5 @@
 Workspace {
-  members: ["acp", "auth", "cli", "config", "daemon", "daemon/qualification", "direct", "direct/probe", "engine", "harness", "harness/probe", "memory", "replay", "store", "supervisor"],
+  members: ["acp", "auth", "cli", "config", "daemon", "daemon/qualification", "direct", "direct/probe", "engine", "harness", "harness/probe", "mcp", "mcp/probe", "memory", "replay", "store", "supervisor"],
   toolchain: "0.0.22"
   grants: [
     Grant { via: ["http", "schedule"], caps: [.Clock] }
