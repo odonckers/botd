@@ -1,0 +1,163 @@
+namespace botd_config
+
+test "XDG paths resolution and fallbacks" {
+    let p = paths_from("/home/alice", "", "", "", "")?
+    assert(p.config == "/home/alice/.config/botd")
+    assert(p.data == "/home/alice/.local/share/botd")
+    assert(p.state == "/home/alice/.local/state/botd")
+    assert(p.runtime == "/home/alice/.local/state/botd/run")
+
+    let custom = paths_from("/home/alice", "/etc/x", "/var/d", "/var/s", "/run/u")?
+    assert(custom.config == "/etc/x/botd")
+    assert(custom.data == "/var/d/botd")
+    assert(custom.state == "/var/s/botd")
+    assert(custom.runtime == "/run/u/botd")
+
+    let rel = paths_from("/home/alice", "rel", "rel", "rel", "rel")?
+    assert(rel.config == "/home/alice/.config/botd")
+    assert(rel.data == "/home/alice/.local/share/botd")
+    assert(rel.state == "/home/alice/.local/state/botd")
+    assert(rel.runtime == "/home/alice/.local/state/botd/run")
+
+    assert((try paths_from("relative-home", "", "", "", "")).is_err())
+}
+
+test "parse_config extracts valid sections and profiles" {
+    let src = r#"
+[server]
+name = "home-server"
+
+[store]
+database_url = "postgresql:///botd"
+
+[threads]
+profile = "claude"
+model = "claude-sonnet-4"
+permission_mode = "auto_accept_edits"
+
+[bots]
+default = "chief"
+
+[memory]
+socket = "/run/user/1000/memd.sock"
+
+[profiles.claude]
+harness = "claude"
+model = "claude-sonnet-4"
+base_url = "https://api.example.test"
+
+[profiles.claude.options]
+effort = "high"
+"#
+    let cfg = parse_config(src)?
+    assert(cfg.server_name == "home-server")
+    assert(cfg.database_url == "postgresql:///botd")
+    assert(cfg.default_profile == "claude")
+    assert(cfg.default_model == "claude-sonnet-4")
+    assert(cfg.default_permission_mode == "auto_accept_edits")
+    assert(cfg.default_bot == "chief")
+    assert(cfg.memory_socket == "/run/user/1000/memd.sock")
+    assert(cfg.profiles.len() == 1)
+    assert(cfg.profiles[0].name == "claude")
+    assert(cfg.profiles[0].harness == "claude")
+    assert(cfg.profiles[0].model == "claude-sonnet-4")
+    assert(cfg.profiles[0].base_url == "https://api.example.test")
+    assert(cfg.profiles[0].options.get("effort")? == "high")
+}
+
+test "parse_config rejects unknown top-level table" {
+    let bad = r#"
+[unknown_section]
+foo = "bar"
+"#
+    assert((try parse_config(bad)).is_err())
+}
+
+test "parse_config allows all documented top-level tables" {
+    let src = r#"
+[server]
+[store]
+[threads]
+[bots]
+[memory]
+[providers]
+[profiles]
+[hosts]
+[notify]
+[schedule]
+"#
+    let _ = parse_config(src)?
+}
+
+test "parse_bot validates names, splits model, handles soul" {
+    let bot = parse_bot("chief", r#"
+description = "Coordinator"
+instructions = "Be helpful"
+model = "openai/gpt-5"
+permission_mode = "approval_required"
+"#)?
+    assert(bot.name == "chief")
+    assert(bot.profile == "openai")
+    assert(bot.model == "gpt-5")
+    assert(bot.permission_mode == "approval_required")
+    assert(bot.soul_path == "bots/chief.soul.md")
+    assert(!bot.id.is_empty())
+    assert(!bot.revision.is_empty())
+    assert(bot.revision == parse_bot("chief", r#"
+description = "Coordinator"
+instructions = "Be helpful"
+model = "openai/gpt-5"
+permission_mode = "approval_required"
+"#)?.revision)
+
+    let disabled = parse_bot("scout-1", r#"soul = """#)?
+    assert(disabled.soul_path == "")
+
+    let custom = parse_bot("scout-1", r#"soul = "souls/scout.md""#)?
+    assert(custom.soul_path == "souls/scout.md")
+
+    assert((try parse_bot("BadName", "")).is_err())
+    assert((try parse_bot("-bad", "")).is_err())
+    assert((try parse_bot("bad-", "")).is_err())
+    assert((try parse_bot("bad_name", "")).is_err())
+    assert((try parse_bot("chief", r#"soul = "/etc/passwd""#)).is_err())
+    assert((try parse_bot("chief", r#"soul = "../secret.md""#)).is_err())
+    assert((try parse_bot("chief", r#"soul = "bots/../../secret.md""#)).is_err())
+}
+
+test "apply_soul_text enforces 16000 char limit without truncation" {
+    let small = parse_bot("small", "")?
+    apply_soul_text(mut small, "hello soul")
+    assert(small.soul_text == "hello soul")
+    assert(!small.soul_refused)
+
+    let exact = std.bytes.Bytes.new()
+    let i = 0u64
+    while i < 16000 { exact.push_byte(97); i += 1 }
+    let ok = parse_bot("exact", "")?
+    apply_soul_text(mut ok, exact.to_str() ?? "")
+    assert(!ok.soul_refused)
+    assert(ok.soul_text.len() == 16000)
+
+    exact.push_byte(97)
+    let refused = parse_bot("big", "")?
+    apply_soul_text(mut refused, exact.to_str() ?? "")
+    assert(refused.soul_refused)
+    assert(refused.soul_text == "")
+
+    let disabled = parse_bot("off", r#"soul = """#)?
+    apply_soul_text(mut disabled, "ignored")
+    assert(!disabled.soul_refused)
+    assert(disabled.soul_text == "")
+}
+
+test "starter chief template parses cleanly" {
+    let bot = parse_bot("chief", STARTER_CHIEF_TOML)?
+    assert(bot.name == "chief")
+    assert(bot.soul_path == "bots/chief.soul.md")
+    apply_soul_text(mut bot, STARTER_CHIEF_SOUL)
+    assert(!bot.soul_refused)
+    assert(bot.soul_text.contains("Chief"))
+    assert(!bot.id.is_empty())
+    assert(bot.id == bot_id_for_name("chief"))
+}
