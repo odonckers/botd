@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end stdio pipe tests for botd_harness (opencode, codex, claude)."""
+"""End-to-end stdio pipe tests for botd_harness (opencode, codex, claude, vibe)."""
 import json
 import os
 import stat
@@ -103,6 +103,11 @@ for raw in sys.stdin:
     elif method == "initialized":
         continue
     elif method == "thread/start":
+        params = msg.get("params", {})
+        mcp_cfg = params.get("config", {}).get("mcp_servers", {}).get("botd", {})
+        assert mcp_cfg.get("url"), f"missing codex mcp_servers.botd.url: {params}"
+        assert mcp_cfg.get("bearer_token_env_var") == "BOTD_TOOL_TOKEN", f"missing bearer_token_env_var: {params}"
+        assert secret not in json.dumps(params), "raw secret leaked in codex thread/start params"
         send({"jsonrpc": "2.0", "id": rid, "result": {"thread": {"id": "cx-thr-1"}}})
     elif method == "turn/start":
         send({"jsonrpc": "2.0", "id": rid, "result": {"turn": {"id": "cx-turn-1"}}})
@@ -147,6 +152,7 @@ secret = os.environ.get("BOTD_TOOL_TOKEN", "")
 assert os.environ.get("BOTD_AGENT") == "1", "missing BOTD_AGENT=1"
 assert secret, "missing BOTD_TOOL_TOKEN"
 assert "-p" in sys.argv[1:] and "--output-format" in sys.argv[1:], f"bad claude args: {sys.argv}"
+assert "--include-partial-messages" in sys.argv[1:], f"missing partial messages flag: {sys.argv}"
 assert all(secret not in a for a in sys.argv), "secret leaked in argv"
 assert any("BOTD_TOOL_TOKEN" in a for a in sys.argv), f"missing mcp token env ref in argv: {sys.argv}"
 
@@ -182,6 +188,122 @@ for raw in sys.stdin:
         break
 '''
 
+FAKE_VIBE = r'''#!/usr/bin/env python3
+import json, os, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+secret = os.environ.get("BOTD_TOOL_TOKEN", "")
+assert os.environ.get("BOTD_AGENT") == "1", "missing BOTD_AGENT=1"
+assert secret, "missing BOTD_TOOL_TOKEN"
+assert all(secret not in a for a in sys.argv), "secret leaked in argv"
+
+session_id = "vb-ses-1"
+resumed = False
+selected_model = ""
+prompt_id = None
+
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    method = msg.get("method")
+    rid = msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "loadSession": True,
+                "sessionCapabilities": {"resume": {}},
+                "mcpCapabilities": {"http": True}
+            }
+        }})
+    elif method == "session/new":
+        params = msg.get("params", {})
+        servers = params.get("mcpServers", [])
+        assert len(servers) == 1 and servers[0]["name"] == "botd", f"missing mcpServers: {params}"
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "sessionId": session_id,
+            "configOptions": [{"id": "model", "category": "model", "currentValue": "default"}]
+        }})
+    elif method == "session/resume":
+        params = msg.get("params", {})
+        session_id = params.get("sessionId", "vb-resumed")
+        resumed = True
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "sessionId": session_id,
+            "configOptions": [{"id": "model", "category": "model", "currentValue": "default"}]
+        }})
+    elif method == "session/set_config_option":
+        params = msg.get("params", {})
+        if params.get("configId") == "model":
+            selected_model = params.get("value", "")
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/prompt":
+        prompt_id = rid
+        text = msg["params"]["prompt"][0]["text"]
+        if resumed:
+            assert selected_model == "devstral-2", f"expected model devstral-2, got {selected_model!r}"
+            assert "Vibe system prompt" in text, f"missing system prompt in resumed prompt: {text!r}"
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session_id,
+                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "resumed "}}
+            }})
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session_id,
+                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ok"}}
+            }})
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session_id,
+                "update": {"sessionUpdate": "usage_update", "inputTokens": 7, "outputTokens": 9}
+            }})
+            send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn"}})
+            break
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": session_id,
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hello "}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": session_id,
+            "update": {"sessionUpdate": "tool_call", "toolCallId": "vb-tc-1", "kind": "execute", "title": "echo ok", "status": "pending", "rawInput": {"command": "echo ok"}}
+        }})
+        send({"jsonrpc": "2.0", "id": 910, "method": "session/request_permission", "params": {
+            "sessionId": session_id,
+            "toolCall": {"title": "echo ok", "kind": "execute"},
+            "options": [
+                {"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "reject_once", "name": "Deny", "kind": "reject_once"}
+            ]
+        }})
+    elif rid == 910 and "result" in msg:
+        outcome = msg["result"]["outcome"]
+        if outcome["outcome"] == "selected":
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session_id,
+                "update": {"sessionUpdate": "tool_call_update", "toolCallId": "vb-tc-1", "status": "completed",
+                           "content": [{"type": "content", "content": {"type": "text", "text": "approved-output"}}]}
+            }})
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session_id,
+                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "world"}}
+            }})
+            send({"jsonrpc": "2.0", "id": prompt_id, "result": {
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 14, "outputTokens": 28}
+            }})
+        else:
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session_id,
+                "update": {"sessionUpdate": "tool_call_update", "toolCallId": "vb-tc-1", "status": "failed",
+                           "content": [{"type": "content", "content": {"type": "text", "text": "denied"}}]}
+            }})
+            send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn"}})
+        break
+    elif method == "session/cancel":
+        send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "cancelled"}})
+        break
+'''
+
 
 def write_exec(path, content):
     with open(path, "w") as f:
@@ -189,10 +311,12 @@ def write_exec(path, content):
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
 
 
-def run_probe(probe_bin, kind, peer_path, cwd, mode):
+def run_probe(probe_bin, kind, peer_path, cwd, mode, extra_env=None):
     env = dict(os.environ)
     env["BOTD_PROBE_MCP_URL"] = MCP_URL
     env["BOTD_PROBE_MCP_TOKEN"] = SECRET
+    if extra_env:
+        env.update(extra_env)
     proc = subprocess.run(
         [probe_bin, kind, peer_path, cwd, "say hi", mode],
         env=env,
@@ -206,9 +330,9 @@ def run_probe(probe_bin, kind, peer_path, cwd, mode):
 
 
 def main():
-    probe_bin = os.environ.get("HARNESS_PROBE_BIN")
+    probe_bin = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("HARNESS_PROBE_BIN")
     if not probe_bin:
-        print("HARNESS_PROBE_BIN is required", file=sys.stderr)
+        print("Usage: test_harnesses.py <harness-probe-bin> (or set HARNESS_PROBE_BIN)", file=sys.stderr)
         sys.exit(2)
 
     with tempfile.TemporaryDirectory(prefix="botd-harness-test-") as td:
@@ -216,10 +340,12 @@ def main():
             "opencode": os.path.join(td, "fake_opencode.py"),
             "codex": os.path.join(td, "fake_codex.py"),
             "claude": os.path.join(td, "fake_claude.py"),
+            "vibe": os.path.join(td, "fake_vibe.py"),
         }
         write_exec(peers["opencode"], FAKE_OPENCODE)
         write_exec(peers["codex"], FAKE_CODEX)
         write_exec(peers["claude"], FAKE_CLAUDE)
+        write_exec(peers["vibe"], FAKE_VIBE)
 
         passed = 0
         for kind, peer in peers.items():
@@ -249,7 +375,39 @@ def main():
             assert evs[-1]["type"] == "turn_complete", f"{kind} cancel bad final: {evs[-1]}"
             passed += 1
 
-        print(f"test_harnesses.py: {passed}/{passed} passed (opencode, codex, claude x approve/deny/cancel)")
+        # 4. Vibe session resume + model config + system prompt + BOTD_VIBE_BIN override
+        evs = run_probe(
+            probe_bin,
+            "mistral-vibe",
+            "vibe-acp",
+            td,
+            "--approve",
+            extra_env={
+                "BOTD_VIBE_BIN": peers["vibe"],
+                "BOTD_PROBE_RESUME": "vb-resumed-99",
+                "BOTD_PROBE_MODEL": "devstral-2",
+                "BOTD_PROBE_SYSTEM_PROMPT": "Vibe system prompt",
+            },
+        )
+        bound = [e for e in evs if e["type"] == "session_bound"]
+        assert len(bound) == 1 and bound[0]["session_id"] == "vb-resumed-99", f"vibe resume bad session_bound: {evs}"
+        usage = [e for e in evs if e["type"] == "usage"]
+        assert len(usage) == 1 and usage[0]["input_tokens"] == 7 and usage[0]["output_tokens"] == 9, f"vibe resume bad usage: {evs}"
+        assert evs[-1]["type"] == "turn_complete" and evs[-1]["final_text"] == "resumed ok", f"vibe resume bad final: {evs}"
+        passed += 1
+
+        # 5. Direct harness rejected with actionable error
+        proc = subprocess.run(
+            [probe_bin, "direct", peers["vibe"], td, "say hi", "--approve"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert proc.returncode == 2, f"expected rc=2 for direct, got {proc.returncode}"
+        assert "unsupported" in proc.stderr and "vibe" in proc.stderr, f"unexpected stderr: {proc.stderr}"
+        passed += 1
+
+        print(f"test_harnesses.py: {passed}/{passed} passed (opencode, codex, claude, vibe x approve/deny/cancel + vibe resume/env + direct rejected)")
 
 
 if __name__ == "__main__":

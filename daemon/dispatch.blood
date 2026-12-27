@@ -209,3 +209,414 @@ fn run_job(first: Job, config: Lab, listener: std.os.Fd, tcp_raw: i32, signals: 
     state.ledger.revoke(job.thread, job.ready.turn)?
     shutdown ?? false
 }
+
+// External harness dispatch via botd_harness.Driver (opencode, codex, claude, vibe).
+fn harness_scoped_uuid(thread: str, turn: str, native: str, is_item: bool) -> str fails { std.Malformed } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u64_be(if is_item { 0x747974332d697465 } else { 0x747974332d726571 })
+    bytes.push_u64_be(if is_item { 0x6d00000000000001 } else { 0x7565737400000001 })
+    let t = std.Uuid.parse(thread)?
+    let u = std.Uuid.parse(turn)?
+    bytes.push_u64_be(t.hi)
+    bytes.push_u64_be(t.lo)
+    bytes.push_u64_be(u.hi)
+    bytes.push_u64_be(u.lo)
+    bytes.push_str(native)
+    let hash = std.crypto.sha1(bytes.view_of())
+    let hi = (std.bytes.load_u64_be(hash, 0) & 0xffffffffffff0fff) | 0x5000
+    let lo = (std.bytes.load_u64_be(hash, 8) & 0x3fffffffffffffff) | 0x8000000000000000
+    std.Uuid { hi, lo }.text()
+}
+
+struct HarnessToolEntry {
+    item_id: str
+    is_command: bool
+    closed: bool = false
+}
+
+struct HarnessPendingPermission {
+    native_id: str
+    allow_options: Vec<str> = []
+    deny_options: Vec<str> = []
+}
+
+struct HarnessTranslator {
+    thread: str
+    turn: str
+    profile: str
+    started: bool = false
+    msg_run: u64 = 0
+    text_buf: str = ""
+    emitted_text: bool = false
+    tools: Map<str, HarnessToolEntry> = Map.new<str, HarnessToolEntry>()
+    tool_order: Vec<str> = []
+    pending_perms: Map<str, HarnessPendingPermission> = Map.new<str, HarnessPendingPermission>()
+}
+
+fn HarnessTranslator.ensure_running(mut tr: HarnessTranslator, mut rows: Vec<str>) {
+    if !tr.started {
+        tr.started = true
+        rows.push("{\"type\":\"turn_running\",\"turn\":\"${tr.turn}\"}")
+    }
+}
+
+fn HarnessTranslator.flush_text(mut tr: HarnessTranslator, mut rows: Vec<str>) fails { std.Malformed } {
+    if tr.text_buf.is_empty() { return }
+    tr.ensure_running(mut rows)
+    let item = harness_scoped_uuid(tr.thread, tr.turn, "message:${tr.msg_run}", true)?
+    tr.msg_run += 1
+    let text_q = std.json.encode(tr.text_buf)
+    rows.push("{\"type\":\"item_recorded\",\"turn\":\"${tr.turn}\",\"item\":\"$item\",\"content\":{\"kind\":\"assistant_message\",\"text\":$text_q},\"outcome\":{\"status\":\"completed\"}}")
+    tr.text_buf = ""
+    tr.emitted_text = true
+}
+
+fn HarnessTranslator.close_open_tools(mut tr: HarnessTranslator, mut rows: Vec<str>) {
+    for key in tr.tool_order {
+        if tr.tools.lookup(key) is .Some(entry) {
+            if !entry.closed {
+                let updated = HarnessToolEntry { item_id: entry.item_id.clone(), is_command: entry.is_command, closed: true }
+                tr.tools.insert(key.clone(), updated)
+                rows.push("{\"type\":\"item_closed\",\"turn\":\"${tr.turn}\",\"item\":\"${entry.item_id}\",\"outcome\":{\"status\":\"interrupted\"}}")
+            }
+        }
+    }
+}
+
+fn harness_permission_is_deny(opt_id: str, opt_kind: str) -> bool {
+    opt_kind.contains("reject") || opt_kind.contains("deny") ||
+        opt_id == "deny" || opt_id == "decline" || opt_id == "reject" ||
+        opt_id == "reject_once" || opt_id == "reject_always"
+}
+
+fn HarnessTranslator.translate(mut tr: HarnessTranslator, ev: botd_harness.Event) -> (Vec<str>, bool) fails { std.Malformed } {
+    let rows: Vec<str> = []
+    match ev {
+        .SessionBound { session_id } => {
+            if !session_id.is_empty() {
+                rows.push("{\"type\":\"native_thread_bound\",\"profile\":${std.json.encode(tr.profile)},\"native\":${std.json.encode(session_id)}}")
+            }
+            tr.ensure_running(mut rows)
+            (rows, false)
+        }
+        .TextDelta { text } => {
+            if !text.is_empty() {
+                tr.ensure_running(mut rows)
+                tr.text_buf.push(text)
+            }
+            (rows, false)
+        }
+        .ToolCall { id, name, kind, title, status: _, input } => {
+            tr.flush_text(mut rows)?
+            tr.ensure_running(mut rows)
+            let key = if !id.is_empty() { id.clone() } else { "tool:${tr.tool_order.len()}" }
+            if !tr.tools.contains(key) {
+                let item = harness_scoped_uuid(tr.thread, tr.turn, "tool:$key", true)?
+                let is_command = kind == "execute" || kind == "command" || kind == "commandExecution"
+                let content = if is_command {
+                    let cmd_str = if !title.is_empty() { title.clone() } else if !input.is_empty() { input.clone() } else { name.clone() }
+                    "{\"kind\":\"command\",\"command\":${std.json.encode(cmd_str)}}"
+                } else {
+                    let nm = std.json.encode(if !name.is_empty() { name.clone() } else { kind.clone() })
+                    let inp_json = if botd_harness.valid_json_object(input) {
+                        input.clone()
+                    } else if input.is_empty() {
+                        "{}"
+                    } else {
+                        std.json.encode(input)
+                    }
+                    "{\"kind\":\"tool\",\"name\":$nm,\"input\":$inp_json}"
+                }
+                tr.tools.insert(key.clone(), HarnessToolEntry { item_id: item.clone(), is_command, closed: false })
+                tr.tool_order.push(key)
+                rows.push("{\"type\":\"item_recorded\",\"turn\":\"${tr.turn}\",\"item\":\"$item\",\"content\":$content}")
+            }
+            (rows, false)
+        }
+        .ToolResult { id, output, is_error } => {
+            tr.flush_text(mut rows)?
+            tr.ensure_running(mut rows)
+            if tr.tools.lookup(id) is .Some(entry) {
+                if !entry.closed {
+                    let status = if is_error { "failed" } else { "completed" }
+                    let outcome = if entry.is_command {
+                        "{\"status\":\"$status\",\"result\":{\"kind\":\"command\",\"output\":${std.json.encode(output)}}}"
+                    } else {
+                        let err_s = if is_error { "true" } else { "false" }
+                        "{\"status\":\"$status\",\"result\":{\"kind\":\"tool\",\"output\":${std.json.encode(output)},\"is_error\":$err_s}}"
+                    }
+                    let updated = HarnessToolEntry { item_id: entry.item_id.clone(), is_command: entry.is_command, closed: true }
+                    tr.tools.insert(id.clone(), updated)
+                    rows.push("{\"type\":\"item_closed\",\"turn\":\"${tr.turn}\",\"item\":\"${entry.item_id}\",\"outcome\":$outcome}")
+                }
+            }
+            (rows, false)
+        }
+        .PermissionRequest { id, tool, title, options } => {
+            tr.flush_text(mut rows)?
+            tr.ensure_running(mut rows)
+            let req_uuid = harness_scoped_uuid(tr.thread, tr.turn, "req:$id", false)?
+            let action = match tool {
+                "execute" | "command" => "command",
+                "read" => "file_read",
+                "edit" | "delete" | "move" | "file_change" => "file_change",
+                _ => "tool",
+            }
+            let summary = std.json.encode(if !title.is_empty() { title.clone() } else { tool.clone() })
+            let opts_json = ""
+            let seen = Set.new<str>()
+            let allow_opts: Vec<str> = []
+            let deny_opts: Vec<str> = []
+            for opt in options {
+                if opt.id.is_empty() || !seen.insert(opt.id.clone()) { continue }
+                if opts_json != "" { opts_json.push(",") }
+                let oid = std.json.encode(opt.id)
+                let label = std.json.encode(if !opt.label.is_empty() { opt.label.clone() } else { opt.id.clone() })
+                let desc = std.json.encode(opt.kind)
+                opts_json.push("{\"id\":$oid,\"label\":$label,\"description\":$desc}")
+                if harness_permission_is_deny(opt.id, opt.kind) {
+                    deny_opts.push(opt.id.clone())
+                } else {
+                    allow_opts.push(opt.id.clone())
+                }
+            }
+            if opts_json == "" {
+                opts_json = r#"{"id":"allow","label":"Allow","description":"allow_once"},{"id":"deny","label":"Deny","description":"reject_once"}"#
+                allow_opts.push("allow")
+                deny_opts.push("deny")
+            }
+            tr.pending_perms.insert(req_uuid.clone(), HarnessPendingPermission {
+                native_id: id.clone(),
+                allow_options: allow_opts,
+                deny_options: deny_opts,
+            })
+            let details = "{\"kind\":\"approval\",\"action\":\"$action\",\"summary\":$summary,\"options\":[$opts_json]}"
+            rows.push("{\"type\":\"request_opened\",\"turn\":\"${tr.turn}\",\"request\":\"$req_uuid\",\"details\":$details}")
+            (rows, false)
+        }
+        .Usage { input_tokens, output_tokens } => {
+            tr.ensure_running(mut rows)
+            let usage = "{\"input_tokens\":$input_tokens,\"output_tokens\":$output_tokens,\"cache_read_tokens\":0,\"cache_write_tokens\":0}"
+            rows.push("{\"type\":\"usage_recorded\",\"turn\":\"${tr.turn}\",\"usage\":$usage}")
+            (rows, false)
+        }
+        .TurnComplete { stop_reason, final_text } => {
+            if tr.text_buf.is_empty() && !tr.emitted_text && !final_text.is_empty() {
+                tr.text_buf = final_text.clone()
+            }
+            tr.flush_text(mut rows)?
+            tr.close_open_tools(mut rows)
+            tr.ensure_running(mut rows)
+            let outcome = if stop_reason == "cancelled" { r#"{"kind":"interrupted"}"# } else { r#"{"kind":"completed"}"# }
+            rows.push("{\"type\":\"turn_finishing\",\"turn\":\"${tr.turn}\",\"outcome\":$outcome}")
+            rows.push("{\"type\":\"turn_settled\",\"turn\":\"${tr.turn}\",\"checkpoint\":{\"kind\":\"not_captured\"}}")
+            (rows, true)
+        }
+        .TurnFailed { code, message } => {
+            tr.flush_text(mut rows)?
+            tr.close_open_tools(mut rows)
+            let msg = if !message.is_empty() {
+                message.clone()
+            } else if !code.is_empty() {
+                code.clone()
+            } else {
+                "harness turn failed"
+            }
+            rows.push("{\"type\":\"turn_finishing\",\"turn\":\"${tr.turn}\",\"outcome\":{\"kind\":\"failed\",\"message\":${std.json.encode(msg)}}}")
+            rows.push("{\"type\":\"turn_settled\",\"turn\":\"${tr.turn}\",\"checkpoint\":{\"kind\":\"not_captured\"}}")
+            (rows, true)
+        }
+    }
+}
+
+fn HarnessTranslator.resolve_permission(mut tr: HarnessTranslator, request_uuid: str, chosen_option: str) -> Option<(str, str, bool)> {
+    let .Some(perm) = tr.pending_perms.lookup(request_uuid) else { return .None }
+    let allow = if perm.allow_options.contains(chosen_option) {
+        true
+    } else if perm.deny_options.contains(chosen_option) {
+        false
+    } else {
+        !harness_permission_is_deny(chosen_option, "")
+    }
+    let native_id = perm.native_id.clone()
+    tr.pending_perms.remove(request_uuid)
+    .Some((native_id, chosen_option.clone(), allow))
+}
+
+struct HarnessJob {
+    thread: str
+    project: str
+    ready: engine.Ready
+    resolved: ResolvedHarness
+    start: str
+    key: str
+}
+
+fn schedule_harness(mut store: botd_store.Store, mut state: State) -> Option<HarnessJob>
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid } {
+    for thread in state.projection.runnable() {
+        if state.restricted.contains(thread) { continue }
+        let p = state.projection.start(thread)?
+        if p.rows.len() != 1 || !p.rejection.is_empty() { continue }
+        let row = p.rows[0].clone()
+        let turn = std.json.Cursor.new(row).field("turn")?.as_str()?
+        let snapshot = state.projection.snapshot(thread)?
+        let .Ok((project, resolved)) = resolve_snapshot_harness(state.config, snapshot) else { continue }
+        let preview = state.projection.clone()
+        let envelope = "{\"log_id\":\"${state.log}\",\"sequence\":${state.high + 1},\"stream\":\"${p.stream}\",\"version\":${p.expected + 1},\"schema_version\":4,\"payload\":$row}"
+        preview.apply([envelope])?
+        let .Some(candidate) = preview.ready(thread)? else { continue }
+        if !candidate.trusted { continue }
+        persist(mut store, mut state, p, p.command_id)?
+        let .Some(ready) = state.projection.ready(thread)? else { fail Invalid {} }
+        if !ready.trusted || ready.turn != turn { fail Invalid {} }
+        let key = claim(mut store, state, thread, row)?
+        return .Some(HarnessJob { thread: thread.clone(), project, ready, resolved, start: row, key })
+    }
+    .None
+}
+
+fn apply_harness_rows(mut store: botd_store.Store, mut state: State, thread: str, rows: Vec<str>)
+        needs { botd_store.Pg, std.sys.Clock, std.sys.Random }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid, std.os.Errno } {
+    for row in rows {
+        let plan = state.projection.fact(thread, row)?
+        if plan.rows.is_empty() { continue }
+        persist(mut store, mut state, plan, std.Uuid.v4()?.text())?
+    }
+}
+
+fn harness_controls(
+    mut store: botd_store.Store,
+    mut state: State,
+    mut driver: botd_harness.Driver,
+    mut tr: HarnessTranslator,
+    job: HarnessJob
+) needs { botd_store.Pg, std.sys.Clock }
+  fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid } {
+    let thread = job.thread.clone()
+    let changes = state.changes.clone()
+    for change in changes {
+        if change.stream != "thread:$thread" { continue }
+        let event = std.json.Cursor.new(change.record).field("event")?
+        let kind = event.field("type")?.as_str()?
+        if kind == "interrupt_requested" {
+            if event.field("turn")?.as_str()? != job.ready.turn { continue }
+            let row = std.text.from_utf8_slice(event.raw()?)?
+            let key = claim(mut store, state, thread, row)?
+            let _ = try driver.cancel()
+            consume(mut store, mut state, thread, key)?
+        } else if kind == "request_resolved" {
+            if event.field("turn")?.as_str()? != job.ready.turn { continue }
+            let resolution = event.field("resolution")?
+            if resolution.field("kind")?.as_str()? != "answered" { continue }
+            let req_id = event.field("request")?.as_str()?
+            let answer = resolution.field("answer")?
+            if answer.field("kind")?.as_str()? != "choose" { continue }
+            let chosen = answer.field("option")?.as_str()?
+            if tr.resolve_permission(req_id, chosen) is .Some((native_id, option_id, allow)) {
+                let row = std.text.from_utf8_slice(event.raw()?)?
+                let key = claim(mut store, state, thread, row)?
+                let _ = try driver.answer_permission(native_id, option_id, allow)
+                consume(mut store, mut state, thread, key)?
+            }
+        }
+    }
+}
+
+fn drive_harness(
+    mut driver: botd_harness.Driver,
+    mut tr: HarnessTranslator,
+    job: HarnessJob,
+    listener: std.os.Fd,
+    tcp_raw: i32,
+    signals: std.sys.SignalWatcher,
+    mut clients: Vec<Client>,
+    mut store: botd_store.Store,
+    mut state: State
+) -> (bool, bool)
+        needs { std.sys.Net, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random }
+        fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid, botd_harness.Error, std.os.Errno, std.sys.IoError } {
+    let start_ns = std.sys.Clock.now()
+    while std.sys.Clock.now() - start_ns < 1800000000000 {
+        if std.sys.Signals.try_recv(signals)?.is_some() { return (true, false) }
+        pump(listener, tcp_raw, mut clients, mut store, mut state, 5)?
+        harness_controls(mut store, mut state, mut driver, mut tr, job)?
+        flush_changes(mut clients, mut state)
+        let events = driver.poll()?
+        for ev in events {
+            let (rows, finished) = tr.translate(ev)?
+            apply_harness_rows(mut store, mut state, job.thread, rows)?
+            flush_changes(mut clients, mut state)
+            if finished { return (false, true) }
+        }
+    }
+    let (rows, _) = tr.translate(.TurnFailed { code: "timeout", message: "harness turn timed out" })?
+    apply_harness_rows(mut store, mut state, job.thread, rows)?
+    flush_changes(mut clients, mut state)
+    (false, true)
+}
+
+fn run_harness_job(
+    job: HarnessJob,
+    listener: std.os.Fd,
+    tcp_raw: i32,
+    signals: std.sys.SignalWatcher,
+    mut clients: Vec<Client>,
+    mut store: botd_store.Store,
+    mut state: State
+) -> bool
+        needs { std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random } {
+    let command = harness_command_with_env(job.resolved.kind, job.resolved.command)
+    let spec = build_launch_spec(job.resolved, job.ready, command)
+    let tr = HarnessTranslator {
+        thread: job.thread.clone(),
+        turn: job.ready.turn.clone(),
+        profile: job.ready.profile.clone(),
+    }
+    let shutdown = false
+    let settled = false
+    match try botd_harness.Driver.start(spec) {
+        .Ok(driver) => {
+            let res: Option<(bool, bool)> = try drive_harness(mut driver, mut tr, job, listener, tcp_raw, signals, mut clients, mut store, mut state)
+            driver.close()
+            match res {
+                .Some((stop_daemon, is_settled)) => {
+                    shutdown = stop_daemon
+                    settled = is_settled
+                }
+                .None => {}
+            }
+        }
+        .Err(_) => {
+            let _: Option<()> = try {
+                let (rows, _) = tr.translate(.TurnFailed { code: "launch", message: "failed to launch harness '${job.resolved.kind.as_str()}'" })?
+                apply_harness_rows(mut store, mut state, job.thread, rows)?
+                settled = true
+            }
+        }
+    }
+    if !settled {
+        let _: Option<()> = try settle(mut store, mut state, job.thread)
+    }
+    let _: Option<()> = try consume(mut store, mut state, job.thread, job.key)
+    flush_changes(mut clients, mut state)
+    shutdown
+}
+
+fn dispatch_harness_turn(
+    listener: std.os.Fd,
+    tcp_raw: i32,
+    signals: std.sys.SignalWatcher,
+    mut clients: Vec<Client>,
+    mut store: botd_store.Store,
+    mut state: State
+) -> bool
+        needs { std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random } {
+    let next: Option<Option<HarnessJob>> = try schedule_harness(mut store, mut state)
+    let .Some(candidate) = next else { return false }
+    let .Some(job) = candidate else { return false }
+    flush_changes(mut clients, mut state)
+    run_harness_job(job, listener, tcp_raw, signals, mut clients, mut store, mut state)
+}
