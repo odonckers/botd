@@ -294,6 +294,17 @@ pub fn Engine.resolve_project_id(state: Engine, selector: str) -> str {
     ""
 }
 
+pub fn Engine.resolve_project_title_for_path(state: Engine, path: str) -> Option<str> {
+    if path.is_empty() { return .None }
+    for p in state.log.projects {
+        if !p.removed && p.root == path {
+            if !p.title.is_empty() { return .Some(p.title.clone()) }
+            return .Some(p.root.clone())
+        }
+    }
+    .None
+}
+
 pub fn Engine.plan_reconcile_bot(state: Engine, id: str, name: str, description: str, profile: str) -> Plan fails { Invalid, std.Malformed } {
     let prof = if profile.is_empty() { "local" } else { profile.clone() }
     for b in state.log.bots {

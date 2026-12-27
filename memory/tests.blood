@@ -129,3 +129,36 @@ test "apply_turn_prime_outcome preserves true item_count and fails open on degra
   assert open_client(MemoryConfig { socket: "", agent: "chief" }).is_err()
   assert open_client(MemoryConfig { socket: "/tmp/m.sock", agent: "BAD AGENT" }).is_err()
 }
+
+test "unset token_env fails closed with auth_denied instead of falling back to unscoped Unix access" {
+  let raw = MemoryConfig {
+    socket: "/tmp/m.sock",
+    agent: "chief",
+    token_env: "BOTD_TEST_DEFINITELY_UNSET_MEM_TOKEN_987654",
+  }
+  let resolved = raw.resolve_env_value(.None)
+  assert resolved.token == ""
+  assert resolved.token_env_missing
+
+  // open_client (used by remember_durable / recall_facts / prime_turn) fails closed with actionable error
+  match open_client(resolved) {
+    .Err(msg) => assert msg.contains("BOTD_TEST_DEFINITELY_UNSET_MEM_TOKEN_987654") && msg.contains("unset"),
+    .Ok(_) => assert false,
+  }
+
+  // preflight_prime_turn degrades cleanly with auth_denied and preserves soul_text
+  let .Some(primed) = preflight_prime_turn(resolved, "You are Chief.") else { assert false }
+  assert primed.degraded
+  assert primed.degraded_code == "auth_denied"
+  assert primed.warning.contains("BOTD_TEST_DEFINITELY_UNSET_MEM_TOKEN_987654") && primed.warning.contains("unset")
+  assert primed.prompt == "You are Chief."
+  assert primed.item_count == 0
+
+  // When env var IS set to a valid 64-hex token, resolve_env_value clears token_env_missing and allows client
+  let valid_tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  let ok_cfg = raw.resolve_env_value(.Some(valid_tok.clone()))
+  assert !ok_cfg.token_env_missing
+  assert ok_cfg.token == valid_tok
+  assert preflight_prime_turn(ok_cfg, "You are Chief.").is_none()
+  assert open_client(ok_cfg).is_ok()
+}

@@ -16,7 +16,7 @@ struct PeerSendReview {
     review_id: str
     parent: str
     command: str
-    client_raw: i32
+    conn_id: u64
     from_bot: str = ""
     to_bot: str = ""
     to_host: str = ""
@@ -29,8 +29,17 @@ struct PeerSendReview {
 struct PeerTaskReview {
     review_id: str
     task: str
-    client_raw: i32
+    conn_id: u64
     used: bool = false
+}
+
+struct RevokedPeerLink {
+    enrollment: str
+    sender_name: str
+    sender_issuer: str
+    receiver_name: str
+    receiver_issuer: str
+    revision: u64 = 0
 }
 
 struct PeerDecisionRecord {
@@ -123,6 +132,70 @@ fn peer_connect_fd(ep: PeerEndpoint) -> Result<std.os.Fd, (str, str)> needs { st
     }
 }
 
+fn parse_hops_u32(body: std.json.Cursor, default_val: u64) -> Option<u32> fails { std.json.Bad } {
+    let v = body.u64_or("hops", default_val)?
+    if v > 65535 { return .None }
+    .Some(v.to_u32())
+}
+
+fn prune_peer_reviews(mut send_reviews: Vec<PeerSendReview>, mut task_reviews: Vec<PeerTaskReview>, disconnected_conn_id: u64) {
+    let kept_send: Vec<PeerSendReview> = []
+    for r in send_reviews {
+        if !r.used && r.conn_id != disconnected_conn_id {
+            kept_send.push(r.clone())
+        }
+    }
+    send_reviews = kept_send
+    let kept_task: Vec<PeerTaskReview> = []
+    for r in task_reviews {
+        if !r.used && r.conn_id != disconnected_conn_id {
+            kept_task.push(r.clone())
+        }
+    }
+    task_reviews = kept_task
+}
+
+fn resolve_reviewed_send_fields(rev: PeerSendReview, body: std.json.Cursor) -> Result<(str, str, str, str, str, str), str>
+        fails { std.json.Bad, std.Malformed } {
+    let from_bot = opt_str_field(body, "from_bot")?
+    if from_bot.is_empty() {
+        from_bot = rev.from_bot.clone()
+    } else if from_bot != rev.from_bot {
+        return .Err("malformed")
+    }
+    let to_bot = opt_str_field(body, "to_bot")?
+    if to_bot.is_empty() {
+        to_bot = rev.to_bot.clone()
+    } else if to_bot != rev.to_bot {
+        return .Err("malformed")
+    }
+    let to_host = opt_str_field(body, "to_host")?
+    if to_host.is_empty() {
+        to_host = rev.to_host.clone()
+    } else if to_host != rev.to_host {
+        return .Err("malformed")
+    }
+    let direction = opt_str_field(body, "direction")?
+    if direction.is_empty() {
+        direction = rev.direction.clone()
+    } else if direction != rev.direction {
+        return .Err("malformed")
+    }
+    let prompt = opt_str_field(body, "prompt")?
+    if prompt.is_empty() {
+        prompt = rev.prompt.clone()
+    } else if prompt != rev.prompt {
+        return .Err("malformed")
+    }
+    let title = opt_str_field(body, "title")?
+    if title.is_empty() {
+        title = rev.title.clone()
+    } else if title != rev.title {
+        return .Err("malformed")
+    }
+    .Ok((from_bot, to_bot, to_host, direction, prompt, title))
+}
+
 fn parse_wire_error(reply_json: str) -> Option<(str, str)> {
     try {
         let doc = std.json.Cursor.new(reply_json)
@@ -158,8 +231,9 @@ fn peer_send_handoff(
     }
     defer std.os.close_quiet(move fd)
 
+    let recv_buf = std.bytes.Bytes.new()
     let hello_json = "{\"type\":\"hello\",\"protocol\":1,\"client\":\"botd-peer\",\"peer_host\":${std.json.encode(local_host)},\"token\":${std.json.encode(token)}}"
-    let hello_opt: Option<str> = try exchange(fd, hello_json)
+    let hello_opt: Option<str> = try exchange_on_buf(fd, mut recv_buf, hello_json, true)
     let .Some(hello_reply) = hello_opt else {
         return .Err(("unavailable", "peer hello exchange failed with host '${host_cfg.name}'"))
     }
@@ -178,7 +252,7 @@ fn peer_send_handoff(
     let proj_f = if project.is_empty() { "" } else { ",\"project\":${std.json.encode(project)}" }
     let title_f = if title.is_empty() { "" } else { ",\"title\":${std.json.encode(title)}" }
     let req_json = "{\"type\":\"request\",\"id\":1,\"body\":{\"method\":\"receive_peer_task\",\"command_id\":${std.json.encode(command_id)},\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(local_host)},\"to_bot\":${std.json.encode(to_bot)},\"prompt\":${std.json.encode(prompt)},\"hops\":$hops$title_f$parent_f$proj_f}}"
-    let resp_opt: Option<str> = try exchange(fd, req_json)
+    let resp_opt: Option<str> = try exchange_on_buf(fd, mut recv_buf, req_json, true)
     let .Some(resp_reply) = resp_opt else {
         return .Err(("unavailable", "peer handoff request failed with host '${host_cfg.name}'"))
     }
@@ -194,11 +268,14 @@ fn peer_send_handoff(
         if body.field("kind")?.as_str()? != "peer_task_received" {
             return .Err(("unavailable", "unexpected response kind from peer host '${host_cfg.name}'"))
         }
+        let .Some(ack_hops) = parse_hops_u32(body, (hops + 1).to_u64())? else {
+            return .Err(("unavailable", "peer host '${host_cfg.name}' returned out-of-range hops value"))
+        }
         .Some(PeerTaskAck {
             task: body.field("task")?.as_str()?,
             bot: body.field("bot")?.as_str()?,
             status: body.str_or("status", "queued")?,
-            hops: body.u64_or("hops", (hops + 1).to_u64())?.to_u32(),
+            hops: ack_hops,
         })
     } catch { _ => .None }
     match parsed {
@@ -408,7 +485,7 @@ fn load_peer_receipts(mut state: State) needs { std.sys.Fs } {
                 to_bot: item.str_or("to_bot", "")?,
                 to_host: item.str_or("to_host", "")?,
                 direction: item.str_or("direction", "cross_server")?,
-                hops: item.u64_or("hops", 1)?.to_u32(),
+                hops: parse_hops_u32(item, 1)? ?? 1u32,
                 status: item.str_or("status", "queued")?,
             })
         }
@@ -485,6 +562,70 @@ fn load_captures(mut state: State) needs { std.sys.Fs } {
             state.captures.insert(cid, body)
         }
     }
+}
+
+fn revoked_peers_to_json(records: Vec<RevokedPeerLink>) -> str {
+    let items = ""
+    for i in 0..records.len() {
+        if i > 0 { items.push(",") }
+        let r = records[i]
+        items.push("{\"enrollment\":${std.json.encode(r.enrollment)},\"sender_name\":${std.json.encode(r.sender_name)},\"sender_issuer\":${std.json.encode(r.sender_issuer)},\"receiver_name\":${std.json.encode(r.receiver_name)},\"receiver_issuer\":${std.json.encode(r.receiver_issuer)},\"revision\":${r.revision}}")
+    }
+    "{\"version\":1,\"revoked\":[$items]}"
+}
+
+fn parse_revoked_peers_json(text: str) -> Vec<RevokedPeerLink> fails { std.json.Bad, std.Malformed } {
+    let doc = std.json.Cursor.new(text)
+    let .Some(list) = doc.get_field("revoked")? else { return [] }
+    let items = list
+    let loaded: Vec<RevokedPeerLink> = []
+    loop {
+        let .Some(item) = items.next_elem()? else { break }
+        let enrollment = item.field("enrollment")?.as_str()?
+        if enrollment.is_empty() { continue }
+        loaded.push(RevokedPeerLink {
+            enrollment,
+            sender_name: item.str_or("sender_name", "")?,
+            sender_issuer: item.str_or("sender_issuer", "")?,
+            receiver_name: item.str_or("receiver_name", "")?,
+            receiver_issuer: item.str_or("receiver_issuer", "")?,
+            revision: item.u64_or("revision", 0)?,
+        })
+    }
+    loaded
+}
+
+fn apply_revoked_peer_links(mut cfg: botd_config.Config, server: str, records: Vec<RevokedPeerLink>) -> auth.PolicyGraph {
+    for rec in records {
+        for i in 0..cfg.hosts.len() {
+            let hname = cfg.hosts[i].name.clone()
+            if hname == rec.sender_issuer || hname == rec.sender_name || hname == rec.receiver_issuer || hname == rec.receiver_name {
+                cfg.hosts[i].allow_inbound = false
+                cfg.hosts[i].allow_outbound = false
+            }
+        }
+    }
+    policy_graph_from_config(cfg, server)
+}
+
+fn save_revoked_peer_links(state: State) needs { std.os.Libc, std.sys.Fs } {
+    if state.state_dir.is_empty() { return }
+    write_private_file("${state.state_dir}/revoked_peers.json", revoked_peers_to_json(state.revoked_peer_records))
+}
+
+fn load_revoked_peer_links(mut state: State) needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return }
+    let path = "${state.state_dir}/revoked_peers.json"
+    if (try std.sys.Fs.exists(path)) != .Ok(true) { return }
+    let text_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = text_opt else { return }
+    let parsed_opt: Option<Vec<RevokedPeerLink>> = try parse_revoked_peers_json(text)
+    let .Some(loaded) = parsed_opt else { return }
+    state.revoked_peer_records = loaded.clone()
+    for rec in loaded {
+        let _ = state.revoked_peer_links.insert(rec.enrollment.clone())
+    }
+    state.policy = apply_revoked_peer_links(mut state.config, state.server, state.revoked_peer_records)
 }
 
 fn find_peer_receipt(state: State, issuer: str, remote_command: str) -> Option<PeerReceiptRecord> {
@@ -566,9 +707,23 @@ fn execute_handoff_core(
         direction: dir,
         action,
         hops,
-        project: proj_opt,
+        project: proj_opt.clone(),
     })? {
         return .None
+    }
+    if is_cross_server && !(action is .Handoff) {
+        if !enforce_policy(mut c, mut state, id, auth.PolicyRequest {
+            actor_bot: from_bot.clone(),
+            actor_host: state.server.clone(),
+            target_bot: target_bot.clone(),
+            target_host: target_host.clone(),
+            direction: dir,
+            action: auth.PolicyAction.Handoff,
+            hops,
+            project: proj_opt,
+        })? {
+            return .None
+        }
     }
 
     if !is_cross_server {
@@ -750,7 +905,10 @@ fn handle_handoff_task(mut c: Client, mut s: botd_store.Store, mut state: State,
     let title = opt_str_field(body, "title")?
     let parent_task = opt_str_field(body, "parent_task")?
     let project = opt_str_field(body, "project")?
-    let hops = body.u64_or("hops", 0)?.to_u32()
+    let .Some(hops) = parse_hops_u32(body, 0)? else {
+        error_reply(mut c, id, "malformed")?
+        return
+    }
 
     let .Some((task_id, local_tid, bot_id, target_bot, target_host, final_hops)) = execute_handoff_core(
         mut c, mut s, mut state, id, key.text(), from_bot, raw_to_bot, raw_to_host,
@@ -789,7 +947,10 @@ fn handle_receive_peer_task(mut c: Client, mut s: botd_store.Store, mut state: S
     let title = opt_str_field(body, "title")?
     let parent_task = opt_str_field(body, "parent_task")?
     let project = opt_str_field(body, "project")?
-    let hops = body.u64_or("hops", 0)?.to_u32()
+    let .Some(hops) = parse_hops_u32(body, 0)? else {
+        error_reply(mut c, id, "malformed")?
+        return
+    }
 
     let proj_opt: Option<str> = if project.is_empty() { .None } else { .Some(project.clone()) }
     if !enforce_policy(mut c, mut state, id, auth.PolicyRequest {
@@ -899,7 +1060,7 @@ fn handle_review_peer_send(mut c: Client, mut state: State, id: u64, body: std.j
         review_id: review_id.clone(),
         parent: parent.clone(),
         command: cmd.clone(),
-        client_raw: c.raw,
+        conn_id: c.conn_id,
         from_bot: from_bot.clone(),
         to_bot: to_bot.clone(),
         to_host: to_host.clone(),
@@ -924,7 +1085,7 @@ fn handle_send_peer_task(mut c: Client, mut s: botd_store.Store, mut state: Stat
     let idx = -1i64
     for i in 0..state.peer_send_reviews.len() {
         let r = state.peer_send_reviews[i]
-        if !r.used && r.review_id == review && r.parent == parent && r.command == cmd && r.client_raw == c.raw {
+        if !r.used && r.review_id == review && r.parent == parent && r.command == cmd && r.conn_id == c.conn_id {
             idx = i.to_i64()
             break
         }
@@ -934,23 +1095,21 @@ fn handle_send_peer_task(mut c: Client, mut s: botd_store.Store, mut state: Stat
         return
     }
     let r_idx = idx.to_u64()
-    state.peer_send_reviews[r_idx].used = true
     let rev = state.peer_send_reviews[r_idx].clone()
 
-    let from_bot = opt_str_field(body, "from_bot")?
-    if from_bot.is_empty() { from_bot = rev.from_bot }
-    let to_bot = opt_str_field(body, "to_bot")?
-    if to_bot.is_empty() { to_bot = rev.to_bot }
-    let to_host = opt_str_field(body, "to_host")?
-    if to_host.is_empty() { to_host = rev.to_host }
-    let direction = opt_str_field(body, "direction")?
-    if direction.is_empty() { direction = rev.direction }
-    let prompt = opt_str_field(body, "prompt")?
-    if prompt.is_empty() { prompt = rev.prompt }
-    let title = opt_str_field(body, "title")?
-    if title.is_empty() { title = rev.title }
+    let (from_bot, to_bot, to_host, direction, prompt, title) = match resolve_reviewed_send_fields(rev, body)? {
+        .Ok(fields) => fields,
+        .Err(code) => {
+            error_reply_msg(mut c, id, code, "send_peer_task fields must match reviewed peer_send_review")?
+            return
+        },
+    }
     let project = opt_str_field(body, "project")?
-    let hops = body.u64_or("hops", 0)?.to_u32()
+    let .Some(hops) = parse_hops_u32(body, 0)? else {
+        error_reply(mut c, id, "malformed")?
+        return
+    }
+    state.peer_send_reviews[r_idx].used = true
 
     let .Some((task_id, _, _, _, _, _)) = execute_handoff_core(
         mut c, mut s, mut state, id, cmd, from_bot, to_bot, to_host,
@@ -973,7 +1132,7 @@ fn handle_review_peer_task(mut c: Client, mut state: State, id: u64, body: std.j
     state.peer_task_reviews.push(PeerTaskReview {
         review_id: review_id.clone(),
         task: task_id.clone(),
-        client_raw: c.raw,
+        conn_id: c.conn_id,
         used: false,
     })
     let from_bot = if meta.from_bot.is_empty() { meta.bot_name.clone() } else { meta.from_bot.clone() }
@@ -995,7 +1154,7 @@ fn handle_decide_peer_task(mut c: Client, mut state: State, id: u64, body: std.j
     let idx = -1i64
     for i in 0..state.peer_task_reviews.len() {
         let r = state.peer_task_reviews[i]
-        if !r.used && r.review_id == review && r.task == task_id && r.client_raw == c.raw {
+        if !r.used && r.review_id == review && r.task == task_id && r.conn_id == c.conn_id {
             idx = i.to_i64()
             break
         }
@@ -1058,6 +1217,7 @@ fn validate_key32(arr: std.json.Cursor) -> bool {
 }
 
 fn handle_revoke_peer_link(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.os.Libc, std.sys.Fs }
         fails { Invalid, std.Malformed, std.json.Bad } {
     if c.role != "operator" { error_reply(mut c, id, "forbidden")?; return }
     let receiver_name = body.field("receiver_name")?.as_str()?
@@ -1075,14 +1235,28 @@ fn handle_revoke_peer_link(mut c: Client, mut state: State, id: u64, body: std.j
         return
     }
     let _ = state.revoked_peer_links.insert(enrollment.clone())
-    // Immediately revoke matching host entry in live config & policy graph so future traffic is denied.
-    for i in 0..state.config.hosts.len() {
-        let hname = state.config.hosts[i].name.clone()
-        if hname == sender_issuer || hname == sender_name || hname == receiver_issuer || hname == receiver_name {
-            state.config.hosts[i].allow_inbound = false
-            state.config.hosts[i].allow_outbound = false
+    let rec = RevokedPeerLink {
+        enrollment: enrollment.clone(),
+        sender_name: sender_name.clone(),
+        sender_issuer: sender_issuer.clone(),
+        receiver_name: receiver_name.clone(),
+        receiver_issuer: receiver_issuer.clone(),
+        revision,
+    }
+    let updated = false
+    for i in 0..state.revoked_peer_records.len() {
+        if state.revoked_peer_records[i].enrollment == enrollment {
+            state.revoked_peer_records[i] = rec.clone()
+            updated = true
+            break
         }
     }
-    state.policy = policy_graph_from_config(state.config, state.server)
+    if !updated {
+        state.revoked_peer_records.push(rec)
+    }
+    // Immediately revoke matching host entry in live config & policy graph so future traffic is denied,
+    // and persist to revoked_peers.json (0o600) so revocations survive restarts.
+    state.policy = apply_revoked_peer_links(mut state.config, state.server, state.revoked_peer_records)
+    save_revoked_peer_links(state)
     reply(mut c, id, "{\"kind\":\"peer_link_revoked\",\"enrollment\":${std.json.encode(enrollment)},\"revision\":$revision}")?
 }

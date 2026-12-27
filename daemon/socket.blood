@@ -39,6 +39,7 @@ fn peer_pid(fd: std.os.Fd) -> i32 needs { std.os.Libc } fails { Invalid, std.os.
 
 struct Client {
     raw: i32
+    conn_id: u64 = 0
     input: std.bytes.Bytes = std.bytes.Bytes.new()
     output: std.bytes.Bytes = std.bytes.Bytes.new()
     ready: bool = false

@@ -126,13 +126,7 @@ fn random_hex(byte_count: u64) -> str needs { std.sys.Random } {
 
 fn constant_time_eq(a: str, b: str) -> bool {
     if a.len() != b.len() { return false }
-    let diff = 0u8
-    let i = 0u64
-    while i < a.len() {
-        diff = diff | (a.byte(i) ^ b.byte(i))
-        i += 1
-    }
-    diff == 0
+    std.crypto.ct_eq(std.bytes.of_str(a), std.bytes.of_str(b))
 }
 
 fn tidy_device_name(raw: str) -> str {

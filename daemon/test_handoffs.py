@@ -461,9 +461,45 @@ cross_server_to = ["chief@workstation"]
                                  from_bot="chief", to_bot="archivist", to_host="nas",
                                  prompt="Peer send via review flow", title="Reviewed send")
                 assert rev_send["kind"] == "peer_send_review" and rev_send["review"], rev_send
+                # Attempting to override reviewed fields must fail with malformed
+                tampered = ca.err(191, "send_peer_task", parent=lat["task"], command=ps_cmd,
+                                  review=rev_send["review"], to_bot="rogue-bot")
+                assert tampered["code"] == "malformed", tampered
+                tampered_prompt = ca.err(192, "send_peer_task", parent=lat["task"], command=ps_cmd,
+                                         review=rev_send["review"], prompt="Hijacked prompt")
+                assert tampered_prompt["code"] == "malformed", tampered_prompt
                 sent_peer = ca.ok(20, "send_peer_task", parent=lat["task"], command=ps_cmd, review=rev_send["review"])
                 assert sent_peer["kind"] == "peer_sent" and sent_peer["task"], sent_peer
                 peer_tid2 = sent_peer["task"]
+
+                # Hops overflow (2^32) must be rejected as malformed (never wrap to 0)
+                bad_hops = ca.err(201, "handoff_task", command_id=uid(), from_bot="chief",
+                                  to_bot="reviewer", direction="lateral", prompt="Overflow hops",
+                                  hops=4294967296)
+                assert bad_hops["code"] == "malformed", bad_hops
+
+                # Local Unix hello with "peer_host": null must succeed as operator
+                null_peer_c = WireClient.unix(sock_a)
+                try:
+                    nh = null_peer_c.hello("null-peer-client", peer_host=None)
+                    assert nh["type"] == "hello" and nh["role"] == "operator", nh
+                finally:
+                    null_peer_c.close()
+
+                # Peer role over TCP must be strictly allowlisted to receive_peer_task
+                peer_probe = WireClient.tcp("127.0.0.1", port_b)
+                try:
+                    ph_peer = peer_probe.hello("peer-probe", peer_host="workstation", token=shared_token)
+                    assert ph_peer["type"] == "hello" and ph_peer["role"] == "peer", ph_peer
+                    for bad_m in ("describe_server", "read_policy_audit", "list_contacts", "list_devices"):
+                        ef = peer_probe.err(300, bad_m)
+                        assert ef["code"] == "forbidden", (bad_m, ef)
+                    ef_sub = peer_probe.err(301, "subscribe", subscription=99, target={"kind": "shell"})
+                    assert ef_sub["code"] == "forbidden", ef_sub
+                    ef_rt = peer_probe.err(302, "read_task", task=peer_tid2)
+                    assert ef_rt["code"] == "forbidden", ef_rt
+                finally:
+                    peer_probe.close()
 
                 rev_task = cb.ok(21, "review_peer_task", task=peer_tid2)
                 assert rev_task["kind"] == "peer_task_review" and rev_task["from"] == ["chief@workstation"], rev_task
@@ -502,6 +538,9 @@ cross_server_to = ["chief@workstation"]
                     enrollment="enroll-ws-nas", revision=1,
                 )
                 assert rev_link == {"kind": "peer_link_revoked", "enrollment": "enroll-ws-nas", "revision": 1}, rev_link
+                revoked_file = state_b / "revoked_peers.json"
+                assert revoked_file.is_file(), f"missing {revoked_file}"
+                assert stat.S_IMODE(revoked_file.stat().st_mode) == 0o600, oct(revoked_file.stat().st_mode)
                 deny_after_revoke = ca.err(29, "handoff_task", command_id=uid(), from_bot="chief", to_bot="archivist@nas",
                                            prompt="Must fail after revoke_peer_link")
                 assert deny_after_revoke["code"] == "policy_denied", deny_after_revoke
@@ -572,9 +611,34 @@ cross_server_to = ["chief@workstation"]
                 assert devices_file.is_file(), f"missing {devices_file}"
                 assert stat.S_IMODE(devices_file.stat().st_mode) == 0o600, oct(devices_file.stat().st_mode)
 
+                # Observer role over TCP must be denied on operator-only admin/notifier methods
+                obs_code = ca.ok(33, "create_pairing_code", label="tablet-observer", role="observer")["code"]
+                obs_tcp = WireClient.tcp("127.0.0.1", port_a)
+                try:
+                    oh = obs_tcp.hello("obs-tcp", pair={"proof": obs_code, "name": "my-tablet"})
+                    assert oh["type"] == "hello" and oh["role"] == "observer", oh
+                    for op_only in ("register_notifier", "unregister_notifier", "read_policy_audit", "list_devices"):
+                        ef = obs_tcp.err(340, op_only)
+                        assert ef["code"] == "forbidden", (op_only, ef)
+                finally:
+                    obs_tcp.close()
+
             finally:
                 for c in (ca, cb, sub_a, sub_b):
                     c.close()
+
+            # Restart Daemon B and prove revoked peer link persists across daemon restart!
+            stop_daemon(proc_b)
+            proc_b = start_daemon(bin_path, env_b, sock_b)
+            ca_recheck = WireClient.unix(sock_a)
+            try:
+                ca_recheck.hello("op-a-recheck")
+                deny_after_restart = ca_recheck.err(39, "handoff_task", command_id=uid(), from_bot="chief",
+                                                    to_bot="archivist@nas",
+                                                    prompt="Must still fail after Daemon B restart")
+                assert deny_after_restart["code"] == "policy_denied", deny_after_restart
+            finally:
+                ca_recheck.close()
 
             # Restart Daemon A and prove persisted device token STILL works!
             stop_daemon(proc_a)

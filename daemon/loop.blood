@@ -89,7 +89,9 @@ fn pump(listener: std.os.Fd, tcp_raw: i32, mut clients: Vec<Client>, mut store: 
             std.os.close_quiet(std.os.from_raw(raw))
         } else {
             let now = std.sys.Clock.now()
-            clients.push(Client { raw, received: now, sent: now })
+            let conn_id = state.next_conn_id
+            state.next_conn_id += 1
+            clients.push(Client { raw, conn_id, received: now, sent: now })
         }
     }
     if tcp_raw >= 0 {
@@ -105,7 +107,9 @@ fn pump(listener: std.os.Fd, tcp_raw: i32, mut clients: Vec<Client>, mut store: 
                         std.os.close_quiet(std.os.from_raw(raw))
                     } else {
                         let now = std.sys.Clock.now()
-                        clients.push(Client { raw, is_remote: true, role: "", device_name: "", received: now, sent: now })
+                        let conn_id = state.next_conn_id
+                        state.next_conn_id += 1
+                        clients.push(Client { raw, conn_id, is_remote: true, role: "", device_name: "", received: now, sent: now })
                     }
                 },
                 .None => {},
@@ -118,6 +122,7 @@ fn pump(listener: std.os.Fd, tcp_raw: i32, mut clients: Vec<Client>, mut store: 
         let live: Option<bool> = try tick(mut clients[i], mut store, mut state)
         if live == .Some(true) { i += 1; continue }
         let .Ok(dead) = try clients.swap_remove(i) else { fail Invalid {} }
+        prune_peer_reviews(mut state.peer_send_reviews, mut state.peer_task_reviews, dead.conn_id)
         std.os.close_quiet(std.os.from_raw(dead.raw))
     }
 }

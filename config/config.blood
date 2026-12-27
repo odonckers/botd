@@ -200,6 +200,32 @@ fn is_valid_direction(dir: str) -> bool {
     }
 }
 
+fn is_valid_ask_before_action(action: str) -> bool {
+    match action {
+        "message"
+        | "consult"
+        | "escalate"
+        | "request_approval"
+        | "delegate"
+        | "handoff"
+        | "cross_server_handoff"
+        | "oversee"
+        | "join_session"
+        | "join_project"
+        | "tool_call"
+        | "start_worker"
+        | "start_session"
+        | "read_session"
+        | "message_session"
+        | "stop_session"
+        | "message_bot"
+        | "hand_off_task"
+        | "create_bot"
+        | "configure" => true,
+        _ => false,
+    }
+}
+
 fn is_valid_host_alias(alias: str) -> bool {
     if alias.is_empty() || alias.len() > 64 { return false }
     if alias.starts_with("-") || alias.ends_with("-") { return false }
@@ -572,7 +598,17 @@ pub fn parse_bot(name: str, toml_text: str) -> BotConfig fails { Invalid } {
     let delegate_to = bot_list_field(doc, policy_opt, "delegate_to")?
     let oversee = bot_list_field(doc, policy_opt, "oversee")?
     let cross_server_to = bot_list_field(doc, policy_opt, "cross_server_to")?
-    let ask_before = bot_list_field(doc, policy_opt, "ask_before")?
+    let raw_ask_before = bot_list_field(doc, policy_opt, "ask_before")?
+    let ask_before: Vec<str> = []
+    for entry in raw_ask_before {
+        let trimmed = entry.trim()
+        if !is_valid_ask_before_action(trimmed) {
+            fail Invalid { reason: "bot '$name' has unknown ask_before action '$entry': expected a canonical policy or tool action (e.g. handoff, cross_server_handoff, delegate, escalate, message, tool_call, start_worker, hand_off_task, message_bot, create_bot)" }
+        }
+        if !vec_contains_str(ask_before, trimmed) {
+            ask_before.push(trimmed)
+        }
+    }
     let allowed_projects = bot_list_field(doc, policy_opt, "allowed_projects")?
 
     for entry in cross_server_to {

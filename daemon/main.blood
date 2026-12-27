@@ -78,6 +78,7 @@ fn serve(p: botd_config.Paths) needs { std.sys.Net, Groups, std.sys.Random, std.
     load_peer_receipts(mut state)
     load_peer_decisions(mut state)
     load_captures(mut state)
+    load_revoked_peer_links(mut state)
     let bots_synced: Option<()> = try reconcile_config_bots(mut store, mut state)
     if bots_synced.is_none() { fail Invalid {} }
     let config = lab()?

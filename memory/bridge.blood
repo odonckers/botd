@@ -6,6 +6,7 @@ pub struct MemoryConfig {
   pub agent: str = ""
   pub token: str = ""
   pub token_env: str = ""
+  pub token_env_missing: bool = false
   pub timeout_ms: u32 = 500
   pub standing_budget: u32 = 1500
   pub cued_budget: u32 = 1500
@@ -115,16 +116,46 @@ pub fn compose_prompt(soul_text: str, items: Vec<str>) -> str {
   "$soul\n\n$mem_block"
 }
 
-pub fn MemoryConfig.resolve_env(cfg: MemoryConfig) -> MemoryConfig needs { std.sys.Env } {
-  if !cfg.token.is_empty() || cfg.token_env.is_empty() {
-    return cfg.clone()
-  }
+pub fn MemoryConfig.resolve_env_value(cfg: MemoryConfig, env_val: Option<str>) -> MemoryConfig {
   let out = cfg.clone()
-  out.token = std.sys.Env.var_non_empty(cfg.token_env) ?? ""
+  if !out.token.is_empty() || out.token_env.is_empty() {
+    out.token_env_missing = false
+    return out
+  }
+  match env_val {
+    .Some(tok) if !tok.is_empty() => {
+      out.token = tok.clone()
+      out.token_env_missing = false
+    },
+    _ => {
+      out.token = ""
+      out.token_env_missing = true
+    },
+  }
   out
 }
 
+pub fn MemoryConfig.resolve_env(cfg: MemoryConfig) -> MemoryConfig needs { std.sys.Env } {
+  if !cfg.token.is_empty() || cfg.token_env.is_empty() {
+    let out = cfg.clone()
+    out.token_env_missing = false
+    return out
+  }
+  cfg.resolve_env_value(std.sys.Env.var_non_empty(cfg.token_env))
+}
+
+fn missing_token_env_warning(cfg: MemoryConfig) -> Option<str> {
+  if !cfg.token.is_empty() { return .None }
+  if cfg.token_env_missing || !cfg.token_env.is_empty() {
+    return .Some("memory token_env '${cfg.token_env}' is unset")
+  }
+  .None
+}
+
 fn open_client(cfg: MemoryConfig) -> Result<memlib.Client, str> {
+  if missing_token_env_warning(cfg) is .Some(warn) {
+    return .Err(warn)
+  }
   let ep = cfg.effective_endpoint()
   if ep.is_empty() {
     return .Err("memory endpoint or socket is empty")
@@ -200,6 +231,17 @@ pub fn apply_turn_prime_outcome(soul_text: str, outcome: memlib.TurnPrimeOutcome
   }
 }
 
+pub fn preflight_prime_turn(cfg: MemoryConfig, soul_text: str) -> Option<PrimedContext> {
+  if missing_token_env_warning(cfg) is .Some(warn) {
+    return .Some(apply_turn_prime_outcome(soul_text, .Degraded {
+      code: "auth_denied",
+      warning: warn,
+      elapsed_ms: 0,
+    }))
+  }
+  .None
+}
+
 pub fn prime_turn(
   cfg: MemoryConfig,
   soul_text: str,
@@ -208,6 +250,9 @@ pub fn prime_turn(
   audience_id: Option<str>,
   standing_hash: Option<str>,
 ) -> PrimedContext needs { std.os.Libc } {
+  if preflight_prime_turn(cfg, soul_text) is .Some(degraded) {
+    return degraded
+  }
   let c = match open_client(cfg) {
     .Ok(client) => client,
     .Err(msg) => return apply_turn_prime_outcome(soul_text, .Degraded {

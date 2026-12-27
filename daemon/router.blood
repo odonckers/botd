@@ -26,6 +26,8 @@ struct State {
     peer_decisions: Vec<PeerDecisionRecord> = []
     peer_receipts: Vec<PeerReceiptRecord> = []
     revoked_peer_links: Set<str> = Set.new<str>()
+    revoked_peer_records: Vec<RevokedPeerLink> = []
+    next_conn_id: u64 = 1
 }
 
 fn policy_graph_from_config(cfg: botd_config.Config, server: str) -> auth.PolicyGraph {
@@ -234,9 +236,6 @@ fn authenticate_peer_hello_pure(cfg: botd_config.Config, doc: std.json.Cursor, e
     let .Some(host_cfg) = cfg.find_host(peer_host) else {
         return .Some(.Err("unauthenticated"))
     }
-    if !host_cfg.allow_inbound {
-        return .Some(.Err("policy_denied"))
-    }
     let expected = if !host_cfg.token.is_empty() {
         host_cfg.token.clone()
     } else {
@@ -244,6 +243,9 @@ fn authenticate_peer_hello_pure(cfg: botd_config.Config, doc: std.json.Cursor, e
     }
     if expected.is_empty() || !constant_time_eq(expected, presented) {
         return .Some(.Err("unauthenticated"))
+    }
+    if !host_cfg.allow_inbound {
+        return .Some(.Err("policy_denied"))
     }
     .Some(.Ok(("peer", peer_host, "")))
 }
@@ -263,16 +265,24 @@ fn authenticate_peer_hello(cfg: botd_config.Config, doc: std.json.Cursor) -> Opt
     authenticate_peer_hello_pure(cfg, doc, env_token)
 }
 
+fn is_unix_peer_hello(json: str) -> bool {
+    try {
+        validate(json)?
+        let d = std.json.Cursor.new(json)
+        if d.field("type")?.as_str()? != "hello" { return false }
+        match d.get_field("peer_host")? {
+            .Some(v) => !(v.kind()? is .Null),
+            .None => false,
+        }
+    } catch { _ => false }
+}
+
 fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
         needs { std.sys.Random, std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     if !c.ready {
         if !c.is_remote {
             // Check if a peer daemon is authenticating over a Unix socket endpoint.
-            let unix_peer_hello = try {
-                validate(json)?
-                let d = std.json.Cursor.new(json)
-                d.field("type")?.as_str()? == "hello" && d.get_field("peer_host")?.is_some()
-            } catch { _ => false }
+            let unix_peer_hello = is_unix_peer_hello(json)
             if unix_peer_hello {
                 let doc = std.json.Cursor.new(json)
                 let client_name = try { doc.field("client")?.as_str()? } catch { _ => "" }
@@ -596,12 +606,11 @@ fn handle_capture(mut c: Client, mut state: State, id: u64, body: std.json.Curso
     reply(mut c, id, "{\"kind\":\"capture_stored\",\"capture\":\"$capture_id\",\"bot\":\"${bot.id}\"}")?
 }
 
-fn opt_str_field(body: std.json.Cursor, key: str) -> str fails { Invalid, std.json.Bad, std.Malformed } {
+fn opt_str_field(body: std.json.Cursor, key: str) -> str fails { std.json.Bad, std.Malformed } {
     match body.get_field(key)? {
         .Some(v) => match v.kind()? {
             .Null => "",
-            .Str => v.as_str()?,
-            _ => fail Invalid {},
+            _ => v.as_str()?,
         },
         .None => "",
     }
@@ -634,6 +643,7 @@ fn handle_revoke_device(mut c: Client, mut state: State, id: u64, body: std.json
 
 fn handle_register_notifier(mut c: Client, id: u64, body: std.json.Cursor)
         fails { Invalid, std.Malformed, std.json.Bad } {
+    if c.role != "operator" { error_reply(mut c, id, "forbidden")?; return }
     let events: Vec<str> = []
     match body.get_field("events")? {
         .Some(list) => {
@@ -659,25 +669,127 @@ fn handle_resolve_contact(mut c: Client, state: State, id: u64, body: std.json.C
     }
 }
 
-fn enforce_submit_task_policy(mut c: Client, mut state: State, id: u64, body: std.json.Cursor) -> bool
-        fails { Invalid, std.Malformed, std.json.Bad } {
-    let project = opt_str_field(body, "project")?
-    if project.is_empty() { return true }
-    let requested_bot = opt_str_field(body, "bot")?
+fn role_allows_method(role: str, method: str) -> bool {
+    if role == "peer" {
+        return method == "receive_peer_task"
+    }
+    if role != "operator" {
+        match method {
+            "thread_command"
+            | "project_command"
+            | "bot_command"
+            | "submit_task"
+            | "capture"
+            | "save_bot_settings"
+            | "handoff_task"
+            | "receive_peer_task"
+            | "review_peer_send"
+            | "send_peer_task"
+            | "review_peer_task"
+            | "decide_peer_task"
+            | "read_peer_decision"
+            | "revoke_peer_link"
+            | "register_notifier"
+            | "unregister_notifier"
+            | "create_pairing_code"
+            | "list_devices"
+            | "revoke_device"
+            | "read_policy_audit" => return false,
+            _ => {},
+        }
+    }
+    true
+}
+
+fn enforce_method_role(mut c: Client, id: u64, method: str) -> bool fails { Invalid } {
+    if !role_allows_method(c.role, method) {
+        error_reply(mut c, id, "forbidden")?
+        return false
+    }
+    true
+}
+
+fn parse_submit_project(body: std.json.Cursor, projection: engine.Engine) -> Result<Option<(str, str)>, str> {
+    let field_opt = try { body.get_field("project")? } catch { _ => return .Err("malformed") }
+    let .Some(v) = field_opt else { return .Ok(.None) }
+    let kind = try { v.kind()? } catch { _ => return .Err("malformed") }
+    match kind {
+        .Null => .Ok(.None),
+        .Str => {
+            let s = try { v.as_str()? } catch { _ => return .Err("malformed") }
+            if s.is_empty() { .Ok(.None) } else { .Ok(.Some((s, ""))) }
+        },
+        .Object => {
+            let sel_kind = try { v.field("kind")?.as_str()? } catch { _ => return .Err("malformed") }
+            if sel_kind == "name" {
+                let name = try { v.field("name")?.as_str()? } catch { _ => return .Err("malformed") }
+                if name.is_empty() { return .Err("malformed") }
+                return .Ok(.Some((name, "")))
+            }
+            if sel_kind == "path" {
+                let path = try { v.field("path")?.as_str()? } catch { _ => return .Err("malformed") }
+                if path.is_empty() { return .Err("malformed") }
+                match projection.resolve_project_title_for_path(path) {
+                    .Some(title) => return .Ok(.Some((title, path))),
+                    .None => return .Ok(.Some((path, ""))),
+                }
+            }
+            .Err("malformed")
+        },
+        _ => .Err("malformed"),
+    }
+}
+
+fn str_list_contains(xs: Vec<str>, needle: str) -> bool {
+    for item in xs {
+        if item == needle { return true }
+    }
+    false
+}
+
+fn enforce_submit_task_policy_with(
+    mut c: Client,
+    cfg: botd_config.Config,
+    server: str,
+    projection: engine.Engine,
+    policy: auth.PolicyGraph,
+    mut audit: Vec<auth.PolicyAuditEntry>,
+    id: u64,
+    body: std.json.Cursor,
+) -> bool fails { Invalid } {
+    let proj_pair = match parse_submit_project(body, projection) {
+        .Ok(opt) => opt,
+        .Err(code) => {
+            error_reply(mut c, id, code)?
+            return false
+        },
+    }
+    let .Some((primary_proj, alt_proj)) = proj_pair else { return true }
+    let requested_bot = try { opt_str_field(body, "bot")? } catch {
+        _ => {
+            error_reply(mut c, id, "malformed")?
+            return false
+        }
+    }
     let bot_opt: Option<botd_config.BotConfig> = if !requested_bot.is_empty() {
-        state.config.find_bot(requested_bot)
-    } else if !state.config.default_bot.is_empty() {
-        state.config.find_bot(state.config.default_bot)
+        cfg.find_bot(requested_bot)
+    } else if !cfg.default_bot.is_empty() {
+        cfg.find_bot(cfg.default_bot)
     } else {
         .None
     }
     let .Some(bot) = bot_opt else { return true }
     if bot.allowed_projects.is_empty() { return true }
-    enforce_policy(mut c, mut state, id, auth.PolicyRequest {
+    let project = if !alt_proj.is_empty() && !str_list_contains(bot.allowed_projects, primary_proj) && str_list_contains(bot.allowed_projects, alt_proj) {
+        alt_proj
+    } else {
+        primary_proj
+    }
+    enforce_policy_with(mut c, policy, mut audit, id, auth.PolicyRequest {
         actor_bot: bot.name.clone(),
-        actor_host: state.server.clone(),
+        actor_host: server.clone(),
         target_bot: bot.name.clone(),
-        target_host: state.server.clone(),
+        target_host: server.clone(),
         direction: .Lateral,
         action: .JoinProject,
         hops: 0,
@@ -685,19 +797,22 @@ fn enforce_submit_task_policy(mut c: Client, mut state: State, id: u64, body: st
     })?
 }
 
+fn enforce_submit_task_policy(mut c: Client, mut state: State, id: u64, body: std.json.Cursor) -> bool
+        fails { Invalid } {
+    enforce_submit_task_policy_with(mut c, state.config, state.server, state.projection, state.policy, mut state.policy_audit, id, body)?
+}
+
 fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
         needs { std.sys.Random, std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     let method = body.field("method")?.as_str()?
+    if c.role == "peer" && !enforce_method_role(mut c, id, method)? { return }
     let head = s.head()?
     if head.log_id != state.log || head.high_water != state.high { error_reply(mut c, id, "unavailable")?; return }
     if method == "thread_command" || method == "item_output" || method == "inspect_turn" {
         let thread = std.Uuid.parse(body.field("thread")?.as_str()?)?.text()
         if state.restricted.contains(thread) { error_reply(mut c, id, "forbidden")?; return }
     }
-    if c.role != "operator" && (method == "thread_command" || method == "project_command" || method == "bot_command" || method == "submit_task" || method == "capture") {
-        error_reply(mut c, id, "forbidden")?
-        return
-    }
+    if !enforce_method_role(mut c, id, method)? { return }
     if method == "submit_task" {
         if !enforce_submit_task_policy(mut c, mut state, id, body)? { return }
     }

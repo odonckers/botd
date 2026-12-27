@@ -483,3 +483,17 @@ allowed_bots = ["*"]
         .Ok(_) => assert(false),
     }
 }
+
+test "parse_bot validates ask_before entries and rejects unknown or misspelled actions" {
+    let ok = parse_bot("chief", "ask_before = [\" handoff \", \"cross_server_handoff\", \"start_worker\", \"tool_call\"]\n")?
+    assert(ok.ask_before.len() == 4)
+    assert(ok.ask_before[0] == "handoff")
+    assert(ok.ask_before[1] == "cross_server_handoff")
+
+    match try parse_bot("chief", "ask_before = [\"hand_off\"]\n") {
+        .Err(e) => assert(e.reason.contains("chief") && e.reason.contains("hand_off") && e.reason.contains("ask_before")),
+        .Ok(_) => assert(false),
+    }
+    assert((try parse_bot("chief", "[policy]\nask_before = [\"bogus_action\"]\n")).is_err())
+    assert((try parse_bot("chief", "ask_before = [\"\"]\n")).is_err())
+}
