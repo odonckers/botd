@@ -43,9 +43,18 @@ struct Client {
     output: std.bytes.Bytes = std.bytes.Bytes.new()
     ready: bool = false
     closing: bool = false
+    is_remote: bool = false
+    role: str = "operator"
+    device_name: str = ""
     received: u64
     sent: u64
     subscriptions: Vec<Subscription> = []
+}
+
+fn client_authorized(c: Client, fd: std.os.Fd, state: State) -> bool needs { std.os.Libc, auth.Darwin, std.sys.Fs, std.sys.Env } {
+    if !c.is_remote { return authorized(fd) }
+    if !c.ready { return true }
+    !state.devices.is_revoked(c.device_name)
 }
 
 fn receive(fd: std.os.Fd, mut data: std.bytes.Bytes) needs { std.os.Libc }

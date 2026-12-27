@@ -161,3 +161,78 @@ test "starter chief template parses cleanly" {
     assert(!bot.id.is_empty())
     assert(bot.id == bot_id_for_name("chief"))
 }
+
+test "parse_config parses server listen and routines" {
+    let src = r#"
+[server]
+name = "nas"
+listen = "127.0.0.1:7443"
+
+[[routines]]
+name = "morning-brief"
+bot = "chief"
+prompt = "Summarize overnight work"
+interval_seconds = 3600
+enabled = true
+project = "home"
+
+[[routines]]
+name = "disabled-job"
+bot = "chief"
+prompt = "Should not run"
+interval_seconds = 60
+enabled = false
+"#
+    let cfg = parse_config(src)?
+    assert(cfg.server_name == "nas")
+    assert(cfg.listen == "127.0.0.1:7443")
+    assert(cfg.routines.len() == 2)
+    assert(cfg.routines[0].name == "morning-brief")
+    assert(cfg.routines[0].bot == "chief")
+    assert(cfg.routines[0].prompt == "Summarize overnight work")
+    assert(cfg.routines[0].interval_seconds == 3600)
+    assert(cfg.routines[0].enabled)
+    assert(cfg.routines[0].project == "home")
+    assert(cfg.routines[1].name == "disabled-job")
+    assert(!cfg.routines[1].enabled)
+}
+
+test "due_routines skips disabled and respects intervals" {
+    let r1 = RoutineConfig { name: "hourly", bot: "chief", prompt: "tick", interval_seconds: 3600, enabled: true }
+    let r2 = RoutineConfig { name: "minute", bot: "chief", prompt: "ping", interval_seconds: 60, enabled: true }
+    let r3 = RoutineConfig { name: "off", bot: "chief", prompt: "skip", interval_seconds: 10, enabled: false }
+    let list: Vec<RoutineConfig> = [r1, r2, r3]
+
+    let last = Map.new<str, i64>()
+    let first = due_routines(list, last, 1000000)
+    assert(first.len() == 2)
+    assert(first[0].name == "hourly")
+    assert(first[1].name == "minute")
+
+    last.insert("hourly", 1000000)
+    last.insert("minute", 1000000)
+    let none_due = due_routines(list, last, 1030000)
+    assert(none_due.is_empty())
+
+    let min_due = due_routines(list, last, 1060000)
+    assert(min_due.len() == 1)
+    assert(min_due[0].name == "minute")
+}
+
+test "routine_command_key is deterministic per name and slot" {
+    let s1 = routine_slot(60, 120000)
+    let s2 = routine_slot(60, 179999)
+    let s3 = routine_slot(60, 180000)
+    assert(s1 == 2)
+    assert(s2 == 2)
+    assert(s3 == 3)
+
+    let k1 = routine_command_key("digest", s1)
+    let k2 = routine_command_key("digest", s2)
+    let k3 = routine_command_key("digest", s3)
+    let k4 = routine_command_key("other", s1)
+    assert(k1 == k2)
+    assert(k1 != k3)
+    assert(k1 != k4)
+    assert(k1.len() == 36)
+}

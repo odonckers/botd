@@ -29,11 +29,11 @@ fn deliver(mut out: std.bytes.Bytes, mut sub: Subscription, update: Change) fail
     sub.last = update.sequence
 }
 
-fn broadcast(mut clients: Vec<Client>, changes: Vec<Change>) needs { std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } {
+fn broadcast(mut clients: Vec<Client>, changes: Vec<Change>, state: State) needs { std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } {
     for i in 0..clients.len() {
         if clients[i].closing || clients[i].subscriptions.is_empty() { continue }
         let fd = std.os.from_raw(clients[i].raw)
-        let ok = authorized(fd)
+        let ok = client_authorized(clients[i], fd, state)
         let _ = std.os.into_raw(move fd)
         if !ok || (try publish(mut clients[i], changes)).is_err() {
             clients[i].output.clear()

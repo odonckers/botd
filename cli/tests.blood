@@ -131,3 +131,34 @@ test "parse memory subcommand args" {
     assert p.text == "--literal"
     assert parse_memory_prime_args(["memory", "prime", "--unknown", "x"]).is_none()
 }
+
+test "parse and render service unit args" {
+    let r_mac: Option<ServiceArgs> = parse_service_args(["service", "render", "--platform", "macos", "--binary", "/opt/bin/botd"])
+    let .Some(rm) = r_mac else { assert false }
+    assert rm.action == "render"
+    assert rm.platform == "macos"
+    assert rm.binary == "/opt/bin/botd"
+
+    let plist = render_service_unit("macos", "/opt/bin/botd") ?? ""
+    assert plist.contains("<string>com.odonckers.botd</string>")
+    assert plist.contains("<string>/opt/bin/botd</string>")
+    assert plist.contains("<string>serve</string>")
+
+    let unit = render_service_unit("linux", "/usr/local/bin/botd") ?? ""
+    assert unit.contains("[Unit]")
+    assert unit.contains("ExecStart=/usr/local/bin/botd serve")
+    assert unit.contains("[Install]")
+
+    let (_, mac_path) = service_unit_path("macos", "/home/alice", "") ?? ("", "")
+    assert mac_path == "/home/alice/Library/LaunchAgents/com.odonckers.botd.plist"
+
+    let (_, lin_path) = service_unit_path("linux", "/home/alice", "/etc/xdg") ?? ("", "")
+    assert lin_path == "/etc/xdg/systemd/user/botd.service"
+
+    let (_, lin_fallback) = service_unit_path("linux", "/home/alice", "") ?? ("", "")
+    assert lin_fallback == "/home/alice/.config/systemd/user/botd.service"
+
+    assert parse_service_args(["service", "render", "--platform", "plan9"]).is_none()
+    assert parse_service_args(["service", "uninstall", "--binary", "/x"]).is_none()
+    assert parse_service_args(["service", "bogus"]).is_none()
+}

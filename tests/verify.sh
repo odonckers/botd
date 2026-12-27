@@ -61,4 +61,7 @@ echo "==> daemon/test_config.py"
 echo "==> daemon/test_cli.py"
 (cd daemon && umask 077 && BOTD_BIN="$work/botd" python3 -B test_cli.py "$repo_root/store/initialize.sql")
 
+echo "==> daemon/test_phase4.py"
+(cd daemon && umask 077 && BOTD_BIN="$work/botd" python3 -B test_phase4.py "$repo_root/store/initialize.sql")
+
 echo "==> all botd verification checks passed"

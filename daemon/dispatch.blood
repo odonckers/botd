@@ -136,9 +136,9 @@ fn validate_lab(config: Lab) needs { std.sys.Env, std.os.Libc } fails { Invalid 
         current.followup != config.followup { fail Invalid {} }
 }
 
-fn drive(mut live: supervisor.Live, mut job: Job, config: Lab, listener: std.os.Fd, signals: std.sys.SignalWatcher,
+fn drive(mut live: supervisor.Live, mut job: Job, config: Lab, listener: std.os.Fd, tcp_raw: i32, signals: std.sys.SignalWatcher,
         mut clients: Vec<Client>, mut store: botd_store.Store, mut state: State) -> bool
-        needs { std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random }
+        needs { std.sys.Net, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random }
         fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid, acp.Error, std.os.Errno, std.sys.IoError } {
     validate_lab(config)?
     let record = state.ledger.verify(job, live.pid(), "")?
@@ -146,7 +146,7 @@ fn drive(mut live: supervisor.Live, mut job: Job, config: Lab, listener: std.os.
     live.begin()?
     while true {
         if std.sys.Signals.try_recv(signals)?.is_some() { return true }
-        pump(listener, mut clients, mut store, mut state, 5)?
+        pump(listener, tcp_raw, mut clients, mut store, mut state, 5)?
         controls(mut store, mut state, mut live, job, config, record)?
         flush_changes(mut clients, mut state)
         let update = live.poll()?
@@ -194,9 +194,9 @@ fn launch(job: Job, state: State, config: Lab) -> supervisor.Live needs { std.sy
     supervisor.open(job.thread, job.ready, job.start, job.profile)?
 }
 
-fn run_job(first: Job, config: Lab, listener: std.os.Fd, signals: std.sys.SignalWatcher,
+fn run_job(first: Job, config: Lab, listener: std.os.Fd, tcp_raw: i32, signals: std.sys.SignalWatcher,
         mut clients: Vec<Client>, mut store: botd_store.Store, mut state: State) -> bool
-        needs { std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random, Groups }
+        needs { std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random, Groups }
         fails { Invalid } {
     let job = first.clone()
     let .Ok(live) = try launch(job, state, config) else { return false }
@@ -204,7 +204,7 @@ fn run_job(first: Job, config: Lab, listener: std.os.Fd, signals: std.sys.Signal
         live.close()
         fail Invalid {}
     }
-    let shutdown: Option<bool> = try drive(mut live, mut job, config, listener, signals, mut clients, mut store, mut state)
+    let shutdown: Option<bool> = try drive(mut live, mut job, config, listener, tcp_raw, signals, mut clients, mut store, mut state)
     live.close()
     state.ledger.revoke(job.thread, job.ready.turn)?
     shutdown ?? false

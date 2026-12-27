@@ -3,7 +3,7 @@ Package {
   entry: "probe.main"
   ffi: .Some { value: Ffi { symbols: [] } }
   deps: [
-    Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "95c5d862dce69a574cac2fa0af15d4b3c79564cd" }, allow_ffi: true },
+    Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "55adec88e2cef2535ef6c7c6c06c5e429217688f" }, caps: [.Process], allow_ffi: true },
     Dep { name: "botd_store", source: .Path { path: "../../store" }, allow_ffi: true }
   ]
 }

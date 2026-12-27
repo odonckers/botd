@@ -17,7 +17,27 @@ fn private_dir(path: str) needs { std.os.Libc } fails { Invalid, std.os.Errno } 
         std.sys.stat_mode(st) & 0o170022 != 0o040000 { fail Invalid {} }
 }
 
-fn serve(p: botd_config.Paths) needs { Groups, std.sys.Random, std.sys.Process, std.sys.Signals, Host, std.sys.Clock, std.sys.Fs, auth.Darwin, std.os.Libc, std.sys.Env, botd_store.Pg }
+fn bind_tcp_listener(raw_addr: str) -> (std.os.Fd, str)
+        needs { std.sys.Net }
+        fails { Invalid } {
+    let .Some((host, port)) = parse_listen_addr(raw_addr) else { fail Invalid {} }
+    if host != "127.0.0.1" && host != "localhost" { fail Invalid {} }
+    let addr = std.sys.SocketAddr.localhost(port)
+    let opts = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 64 }
+    let fd_res: Result<std.os.Fd, ()> = try { Result.Ok(std.sys.Net.listen(addr, opts)?) } catch { _ => Result.Err(()) }
+    let .Ok(fd) = fd_res else { fail Invalid {} }
+    let port_res: Result<u16, ()> = try { Result.Ok(std.sys.Net.local_port(fd)?) } catch { _ => Result.Err(()) }
+    let bound_port = match port_res {
+        .Ok(p) => p,
+        .Err(_) => {
+            std.sys.Net.close_quiet(move fd)
+            fail Invalid {}
+        },
+    }
+    (move fd, "$host:$bound_port")
+}
+
+fn serve(p: botd_config.Paths) needs { std.sys.Net, Groups, std.sys.Random, std.sys.Process, std.sys.Signals, Host, std.sys.Clock, std.sys.Fs, auth.Darwin, std.os.Libc, std.sys.Env, botd_store.Pg }
         fails { Invalid, std.os.Errno, botd_store.Error } {
     private_dir(p.data)?
     private_dir(p.runtime)?
@@ -57,13 +77,25 @@ fn serve(p: botd_config.Paths) needs { Groups, std.sys.Random, std.sys.Process, 
     defer std.os.close_quiet(move listener)
     let inode = std.sys.stat_ino(std.os.lstat(path)?)
     defer cleanup(path, inode)
-    listen(listener, mut store, mut state, config)?
+    let listen_spec = match std.sys.Env.var_non_empty("BOTD_LISTEN_ADDR") {
+        .Some(v) => v,
+        .None => state.config.listen.clone(),
+    }
+    if !listen_spec.is_empty() {
+        let (tcp_fd, bound_addr) = bind_tcp_listener(listen_spec)?
+        let tcp_raw = std.os.into_raw(move tcp_fd)
+        defer std.os.close_quiet(std.os.from_raw(tcp_raw))
+        state.devices.listen_addr = bound_addr
+        listen(listener, tcp_raw, mut store, mut state, config)?
+    } else {
+        listen(listener, -1, mut store, mut state, config)?
+    }
 }
 
-pub fn main() -> u8 needs { std.sys.Random, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc } {
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Random, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc } {
     let args = std.os.args()
     if args.is_empty() || args[0] == "--help" {
-        let _ = try std.sys.Stdio.write_out("Usage: botd <command> [args]\n\nCommands:\n  serve                                  Start the botd daemon\n  status                                 Check daemon status\n  paths [--json]                         Show XDG and socket paths\n  config path | check                    Show config path or validate config\n  memory status | remember | recall | prime\n  bots [--json]                          List registered bots\n  tasks [--json]                         List tasks\n  task show <id> [--json]                Show task details\n  task cancel <bot-id> <task-id>         Cancel a task\n  run [--bot <b>] [--project <p>] [--title <t>] [--json] <prompt...>\n  capture [--bot <b>] [--project <p>] [--json] <text...>\n  ask <thread-id> <message...>           Send a message to a thread\n  decide <thread-id> <id> [--agent] [--text] <choice-or-text...>\n  new --project <id> [--profile <p>] [--model <m>] [--title <t>]\n  sessions [--json] [--archived] [--asks] | --inspect <id-prefix>\n  bridge                                 Bridge stdio to the local socket\n")
+        let _ = try std.sys.Stdio.write_out("Usage: botd <command> [args]\n\nCommands:\n  serve                                  Start the botd daemon\n  status                                 Check daemon status\n  paths [--json]                         Show XDG and socket paths\n  config path | check                    Show config path or validate config\n  memory status | remember | recall | prime\n  service render|install|uninstall [--platform macos|linux] [--binary <path>]\n  bots [--json]                          List registered bots\n  tasks [--json]                         List tasks\n  task show <id> [--json]                Show task details\n  task cancel <bot-id> <task-id>         Cancel a task\n  run [--bot <b>] [--project <p>] [--title <t>] [--json] <prompt...>\n  capture [--bot <b>] [--project <p>] [--json] <text...>\n  ask <thread-id> <message...>           Send a message to a thread\n  decide <thread-id> <id> [--agent] [--text] <choice-or-text...>\n  new --project <id> [--profile <p>] [--model <m>] [--title <t>]\n  sessions [--json] [--archived] [--asks] | --inspect <id-prefix>\n  bridge                                 Bridge stdio to the local socket\n")
         return 0
     }
     provide { Groups, botd_cli.Streams, Host, auth.Darwin, botd_store.Pg } {

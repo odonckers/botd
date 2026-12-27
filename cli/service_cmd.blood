@@ -1,0 +1,148 @@
+namespace botd_cli
+
+struct ServiceArgs {
+    action: str = ""
+    platform: str = ""
+    binary: str = ""
+}
+
+fn default_service_platform() -> str {
+    if std.os.target() is .MacOs { "macos" } else { "linux" }
+}
+
+fn parse_service_args(args: Vec<str>) -> Option<ServiceArgs> {
+    if args.len() < 2 { return .None }
+    let action = args[1].clone()
+    if action != "render" && action != "install" && action != "uninstall" {
+        return .None
+    }
+    let out = ServiceArgs { action: action.clone(), platform: "", binary: "" }
+    let i = 2u64
+    while i < args.len() {
+        match args[i] {
+            "--platform" => {
+                if i + 1 >= args.len() { return .None }
+                let plat = args[i + 1].clone()
+                if plat != "macos" && plat != "linux" { return .None }
+                out.platform = plat
+                i += 2
+            },
+            "--binary" => {
+                if i + 1 >= args.len() { return .None }
+                if action == "uninstall" { return .None }
+                out.binary = args[i + 1].clone()
+                i += 2
+            },
+            _ => return .None,
+        }
+    }
+    if out.platform.is_empty() {
+        out.platform = default_service_platform()
+    }
+    if out.binary.is_empty() {
+        out.binary = "botd"
+    }
+    .Some(out)
+}
+
+fn xml_escape(text: str) -> str {
+    let out = ""
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push("&amp;"),
+            '<' => out.push("&lt;"),
+            '>' => out.push("&gt;"),
+            '"' => out.push("&quot;"),
+            _ => out.push_char(ch),
+        }
+    }
+    out
+}
+
+pub fn render_launchd_plist(binary: str) -> str {
+    let bin = xml_escape(binary)
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>com.odonckers.botd</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>$bin</string>\n    <string>serve</string>\n  </array>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n</dict>\n</plist>\n"
+}
+
+pub fn render_systemd_unit(binary: str) -> str {
+    "[Unit]\nDescription=botd background daemon\nAfter=network.target\n\n[Service]\nType=simple\nExecStart=$binary serve\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+}
+
+pub fn render_service_unit(platform: str, binary: str) -> Option<str> {
+    match platform {
+        "macos" => .Some(render_launchd_plist(binary)),
+        "linux" => .Some(render_systemd_unit(binary)),
+        _ => .None,
+    }
+}
+
+pub fn service_unit_path(platform: str, home: str, xdg_config_home: str) -> Option<(str, str)> {
+    if home.is_empty() { return .None }
+    match platform {
+        "macos" => {
+            let dir = "$home/Library/LaunchAgents"
+            .Some((dir.clone(), "$dir/com.odonckers.botd.plist"))
+        },
+        "linux" => {
+            let cfg_root = if !xdg_config_home.is_empty() && xdg_config_home.starts_with("/") {
+                xdg_config_home.clone()
+            } else {
+                "$home/.config"
+            }
+            let dir = "$cfg_root/systemd/user"
+            .Some((dir.clone(), "$dir/botd.service"))
+        },
+        _ => .None,
+    }
+}
+
+fn write_unit_file(dir: str, path: str, content: str) -> bool needs { std.os.Libc } {
+    if (try std.os.mkdir_all(dir)).is_err() { return false }
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC
+    match try std.os.open(path, flags, 0o600) {
+        .Ok(fd) => {
+            let ok = (try std.os.write_all(fd, std.bytes.of_str(content))).is_ok()
+            std.os.close_quiet(move fd)
+            ok
+        },
+        .Err(_) => false,
+    }
+}
+
+fn cmd_service(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let .Some(parsed) = parse_service_args(args) else {
+        std.sys.Stdio.eprintln("botd: usage: botd service render|install|uninstall [--platform macos|linux] [--binary <path>]")
+        return 2
+    }
+    if parsed.action == "render" {
+        let .Some(unit) = render_service_unit(parsed.platform, parsed.binary) else {
+            std.sys.Stdio.eprintln("botd: unsupported platform '${parsed.platform}'")
+            return 2
+        }
+        let _ = try std.sys.Stdio.write_out(unit)
+        return 0
+    }
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let xdg_cfg = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? ""
+    let .Some((dir, path)) = service_unit_path(parsed.platform, home, xdg_cfg) else {
+        std.sys.Stdio.eprintln("botd: could not resolve user service path (HOME unset or unsupported platform)")
+        return 1
+    }
+    if parsed.action == "install" {
+        let .Some(unit) = render_service_unit(parsed.platform, parsed.binary) else {
+            std.sys.Stdio.eprintln("botd: unsupported platform '${parsed.platform}'")
+            return 2
+        }
+        if !write_unit_file(dir, path, unit) {
+            std.sys.Stdio.eprintln("botd: failed to write service unit at $path")
+            return 1
+        }
+        let _ = try std.sys.Stdio.write_out("$path\n")
+        return 0
+    }
+    if (try std.sys.Fs.exists(path)) == .Ok(true) {
+        std.os.unlink_quiet(path)
+    }
+    let _ = try std.sys.Stdio.write_out("removed $path\n")
+    0
+}
