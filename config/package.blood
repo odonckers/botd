@@ -1,0 +1,6 @@
+Package {
+  name: "botd_config"
+  deps: [
+    Dep { name: "toml", source: .Blood }
+  ]
+}

@@ -1,0 +1,293 @@
+namespace botd_cli
+
+pub struct RunArgs {
+    pub bot: str = "",
+    pub project: str = "",
+    pub title: str = "",
+    pub prompt: str = "",
+    pub json: bool = false,
+}
+
+pub struct CaptureArgs {
+    pub bot: str = "",
+    pub project: str = "",
+    pub text: str = "",
+    pub json: bool = false,
+}
+
+pub fn parse_run_args(args: Vec<str>) -> RunArgs fails { Invalid } {
+    let out = RunArgs {}
+    let words: Vec<str> = []
+    let i = 1u64
+    let rest = false
+    while i < args.len() {
+        let arg = args[i]
+        if rest {
+            words.push(arg.clone())
+            i += 1
+            continue
+        }
+        if arg == "--" {
+            rest = true
+            i += 1
+        } else if arg == "--json" {
+            out.json = true
+            i += 1
+        } else if arg == "--bot" {
+            if i + 1 >= args.len() { fail Invalid {} }
+            out.bot = args[i + 1].clone()
+            i += 2
+        } else if arg == "--project" {
+            if i + 1 >= args.len() { fail Invalid {} }
+            out.project = args[i + 1].clone()
+            i += 2
+        } else if arg == "--title" {
+            if i + 1 >= args.len() { fail Invalid {} }
+            out.title = args[i + 1].clone()
+            i += 2
+        } else if arg.starts_with("-") {
+            fail Invalid {}
+        } else {
+            words.push(arg.clone())
+            i += 1
+        }
+    }
+    out.prompt = join_words(words, 0)
+    if out.prompt.is_empty() { fail Invalid {} }
+    out
+}
+
+pub fn parse_capture_args(args: Vec<str>) -> CaptureArgs fails { Invalid } {
+    let out = CaptureArgs {}
+    let words: Vec<str> = []
+    let i = 1u64
+    let rest = false
+    while i < args.len() {
+        let arg = args[i]
+        if rest {
+            words.push(arg.clone())
+            i += 1
+            continue
+        }
+        if arg == "--" {
+            rest = true
+            i += 1
+        } else if arg == "--json" {
+            out.json = true
+            i += 1
+        } else if arg == "--bot" {
+            if i + 1 >= args.len() { fail Invalid {} }
+            out.bot = args[i + 1].clone()
+            i += 2
+        } else if arg == "--project" {
+            if i + 1 >= args.len() { fail Invalid {} }
+            out.project = args[i + 1].clone()
+            i += 2
+        } else if arg.starts_with("-") {
+            fail Invalid {}
+        } else {
+            words.push(arg.clone())
+            i += 1
+        }
+    }
+    out.text = join_words(words, 0)
+    if out.text.is_empty() { fail Invalid {} }
+    out
+}
+
+pub fn format_tasks(tasks: std.json.Value) -> str {
+    if !tasks.is_array() || tasks.len() == 0 {
+        return "no tasks"
+    }
+    let out = ""
+    for i in 0..tasks.len() {
+        let row = tasks.at(i) ?? .Null
+        let id = botlib.text(row, "id")
+        let phase = plain(botlib.text(row, "phase"))
+        let title = plain(botlib.text(row, "title"))
+        let doing = plain(botlib.text(row, "doing"))
+        let needs_user = botlib.field(row, "needs_user").as_bool() ?? false
+        let flag = if needs_user { "  [needs user]" } else { "" }
+        if i > 0 { out.push("\n") }
+        out.push("$id  $phase  $title$flag")
+        if !doing.is_empty() { out.push("  ($doing)") }
+    }
+    out
+}
+
+pub fn format_task_detail(detail: std.json.Value) -> str {
+    let summary = botlib.field(detail, "summary")
+    let id = botlib.text(summary, "id")
+    let bot = botlib.text(summary, "bot")
+    let phase = plain(botlib.text(summary, "phase"))
+    let title = plain(botlib.text(summary, "title"))
+    let doing = plain(botlib.text(summary, "doing"))
+    let brief = botlib.text(detail, "brief")
+    let out = "id     $id\nbot    $bot\nphase  $phase\ntitle  $title"
+    if !doing.is_empty() { out.push("\ndoing  $doing") }
+    if !brief.is_empty() { out.push("\nbrief  $brief") }
+    let outcome = botlib.field(detail, "outcome")
+    if outcome.is_object() {
+        let result = plain(botlib.text(outcome, "result"))
+        out.push("\nresult $result")
+    }
+    out
+}
+
+pub fn cmd_tasks(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock } {
+    let json = false
+    for i in 1..args.len() {
+        if args[i] == "--json" {
+            json = true
+        } else {
+            std.sys.Stdio.eprintln("botd: invalid tasks arguments")
+            return 2
+        }
+    }
+    let .Some(link) = open_operator(socket) else { return 1 }
+    defer botlib.local.Link.close(move link)
+    try {
+        let shell = fetch_management(mut link)?
+        let tasks = botlib.field(shell, "tasks")
+        if json {
+            let encoded = if tasks.is_array() { std.json.encode(tasks) } else { "[]" }
+            std.sys.Stdio.write_out("$encoded\n")?
+        } else {
+            let text = format_tasks(tasks)
+            if text == "no tasks" {
+                std.sys.Stdio.eprintln("no tasks")
+            } else {
+                std.sys.Stdio.write_out("$text\n")?
+            }
+        }
+        0
+    } catch {
+        _ => { std.sys.Stdio.eprintln("botd: task inventory unavailable"); 1 },
+    }
+}
+
+pub fn cmd_task(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln("botd: usage: botd task show <id> [--json] | cancel <bot-id> <task-id>")
+        return 2
+    }
+    match args[1] {
+        "show" => {
+            if args.len() < 3 || args.len() > 4 {
+                std.sys.Stdio.eprintln("botd: usage: botd task show <id> [--json]")
+                return 2
+            }
+            let json = false
+            if args.len() == 4 {
+                if args[3] == "--json" {
+                    json = true
+                } else {
+                    std.sys.Stdio.eprintln("botd: usage: botd task show <id> [--json]")
+                    return 2
+                }
+            }
+            let .Some(link) = open_operator(socket) else { return 1 }
+            defer botlib.local.Link.close(move link)
+            try {
+                let reply = send_request(mut link, botlib.read_task(2, args[2]), 2)?
+                if is_error_frame(reply) { print_wire_error(reply); return 1 }
+                let detail = botlib.field(botlib.field(reply, "body"), "task")
+                if json {
+                    std.sys.Stdio.write_out("${std.json.encode(detail)}\n")?
+                } else {
+                    std.sys.Stdio.write_out("${format_task_detail(detail)}\n")?
+                }
+                0
+            } catch {
+                _ => { std.sys.Stdio.eprintln("botd: failed to read task"); 1 },
+            }
+        },
+        "cancel" => {
+            if args.len() != 4 {
+                std.sys.Stdio.eprintln("botd: usage: botd task cancel <bot-id> <task-id>")
+                return 2
+            }
+            let .Some(link) = open_operator(socket) else { return 1 }
+            defer botlib.local.Link.close(move link)
+            try {
+                let cmd_id = fresh_uuid()?
+                let reply = send_request(mut link, botlib.cancel_task(2, args[2], cmd_id, args[3]), 2)?
+                if is_error_frame(reply) { print_wire_error(reply); return 1 }
+                let result = botlib.text(botlib.field(reply, "body"), "result")
+                if result == "rejected" {
+                    std.sys.Stdio.eprintln("botd: task cancel rejected")
+                    return 1
+                }
+                std.sys.Stdio.write_out("$result\n")?
+                0
+            } catch {
+                _ => { std.sys.Stdio.eprintln("botd: failed to cancel task"); 1 },
+            }
+        },
+        _ => {
+            std.sys.Stdio.eprintln("botd: usage: botd task show <id> [--json] | cancel <bot-id> <task-id>")
+            2
+        },
+    }
+}
+
+pub fn cmd_run(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    let parsed_opt: Option<RunArgs> = try parse_run_args(args)
+    let .Some(parsed) = parsed_opt else {
+        std.sys.Stdio.eprintln("botd: usage: botd run [--bot <name>] [--project <name-or-path>] [--title <t>] [--json] <prompt...>")
+        return 2
+    }
+    let .Some(link) = open_operator(socket) else { return 1 }
+    defer botlib.local.Link.close(move link)
+    try {
+        let cmd_id = fresh_uuid()?
+        let spec = botlib.TaskSpec {
+            prompt: parsed.prompt,
+            bot: parsed.bot,
+            project: parsed.project,
+            title: parsed.title,
+        }
+        let reply = send_request(mut link, botlib.submit_task(2, cmd_id, spec), 2)?
+        if is_error_frame(reply) { print_wire_error(reply); return 1 }
+        let body = botlib.field(reply, "body")
+        let task_id = botlib.text(body, "task")
+        if parsed.json {
+            std.sys.Stdio.write_out("${std.json.encode(body)}\n")?
+        } else {
+            std.sys.Stdio.write_out("$task_id\n")?
+        }
+        0
+    } catch {
+        _ => { std.sys.Stdio.eprintln("botd: failed to submit task"); 1 },
+    }
+}
+
+pub fn cmd_capture(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    let parsed_opt: Option<CaptureArgs> = try parse_capture_args(args)
+    let .Some(parsed) = parsed_opt else {
+        std.sys.Stdio.eprintln("botd: usage: botd capture [--bot <name>] [--project <name-or-path>] [--json] <text...>")
+        return 2
+    }
+    let .Some(link) = open_operator(socket) else { return 1 }
+    defer botlib.local.Link.close(move link)
+    try {
+        let cmd_id = fresh_uuid()?
+        let spec = botlib.CaptureSpec {
+            text: parsed.text,
+            bot: parsed.bot,
+            project: parsed.project,
+        }
+        let reply = send_request(mut link, botlib.capture(2, cmd_id, spec), 2)?
+        if is_error_frame(reply) { print_wire_error(reply); return 1 }
+        let body = botlib.field(reply, "body")
+        let capture_id = botlib.text(body, "capture")
+        if parsed.json {
+            std.sys.Stdio.write_out("${std.json.encode(body)}\n")?
+        } else {
+            std.sys.Stdio.write_out("$capture_id\n")?
+        }
+        0
+    } catch {
+        _ => { std.sys.Stdio.eprintln("botd: failed to store capture"); 1 },
+    }
+}

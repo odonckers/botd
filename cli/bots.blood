@@ -1,0 +1,53 @@
+namespace botd_cli
+
+pub fn format_bots(bots: std.json.Value) -> str {
+    if !bots.is_array() || bots.len() == 0 {
+        return "no bots"
+    }
+    let out = ""
+    for i in 0..bots.len() {
+        let row = bots.at(i) ?? .Null
+        let name = plain(botlib.text(row, "name"))
+        let id = botlib.text(row, "id")
+        let standing = botlib.text(row, "standing_thread")
+        if i > 0 { out.push("\n") }
+        if standing.is_empty() {
+            out.push("$name  $id")
+        } else {
+            out.push("$name  $id  $standing")
+        }
+    }
+    out
+}
+
+pub fn cmd_bots(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock } {
+    let json = false
+    for i in 1..args.len() {
+        if args[i] == "--json" {
+            json = true
+        } else {
+            std.sys.Stdio.eprintln("botd: invalid bots arguments")
+            return 2
+        }
+    }
+    let .Some(link) = open_operator(socket) else { return 1 }
+    defer botlib.local.Link.close(move link)
+    try {
+        let shell = fetch_management(mut link)?
+        let bots = botlib.field(shell, "bots")
+        if json {
+            let encoded = if bots.is_array() { std.json.encode(bots) } else { "[]" }
+            std.sys.Stdio.write_out("$encoded\n")?
+        } else {
+            let text = format_bots(bots)
+            if text == "no bots" {
+                std.sys.Stdio.eprintln("no bots")
+            } else {
+                std.sys.Stdio.write_out("$text\n")?
+            }
+        }
+        0
+    } catch {
+        _ => { std.sys.Stdio.eprintln("botd: bot inventory unavailable"); 1 },
+    }
+}

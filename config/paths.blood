@@ -1,0 +1,38 @@
+namespace botd_config
+
+pub struct Invalid {
+    pub reason: str = ""
+}
+
+pub struct Paths {
+    pub config: str
+    pub data: str
+    pub state: str
+    pub runtime: str
+}
+
+fn root(key: str, fallback: str) -> str needs { std.sys.Env } {
+    let path = std.sys.Env.var(key) ?? ""
+    if path.starts_with("/") { "$path/botd" } else { fallback.clone() }
+}
+
+pub fn paths_from(home: str, xdg_config: str, xdg_data: str, xdg_state: str, xdg_runtime: str) -> Paths fails { Invalid } {
+    if !home.starts_with("/") { fail Invalid { reason: "HOME must be absolute" } }
+    let config = if xdg_config.starts_with("/") { "$xdg_config/botd" } else { "$home/.config/botd" }
+    let data = if xdg_data.starts_with("/") { "$xdg_data/botd" } else { "$home/.local/share/botd" }
+    let state = if xdg_state.starts_with("/") { "$xdg_state/botd" } else { "$home/.local/state/botd" }
+    let runtime = if xdg_runtime.starts_with("/") { "$xdg_runtime/botd" } else { "$state/run" }
+    Paths { config, data, state, runtime }
+}
+
+pub fn paths() -> Paths needs { std.sys.Env } fails { Invalid } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") { fail Invalid { reason: "HOME must be absolute" } }
+    let state = root("XDG_STATE_HOME", "$home/.local/state/botd")
+    Paths {
+        config: root("XDG_CONFIG_HOME", "$home/.config/botd"),
+        data: root("XDG_DATA_HOME", "$home/.local/share/botd"),
+        state: state.clone(),
+        runtime: root("XDG_RUNTIME_DIR", "$state/run"),
+    }
+}

@@ -10,9 +10,11 @@ struct State {
     log: str
     high: i64
     projection: engine.Engine
+    config: botd_config.Config
+    captures: Map<str, str> = Map.new<str, str>()
 }
 
-fn restore(s: botd_store.Store, ledger: Ledger) -> State needs { botd_store.Pg, Host, std.sys.Env } fails { Invalid, botd_store.Error } {
+fn restore(s: botd_store.Store, ledger: Ledger, config: botd_config.Config) -> State needs { botd_store.Pg, Host, std.sys.Env } fails { Invalid, botd_store.Error } {
     let head = s.head()?
     let empty: Option<engine.Engine> = try engine.restore([])
     let .Some(projection) = empty else { fail Invalid {} }
@@ -33,8 +35,9 @@ fn restore(s: botd_store.Store, ledger: Ledger) -> State needs { botd_store.Pg, 
         at += rows.len().to_i64()
     }
     if at != head.high_water { fail Invalid {} }
-    let server = hostname()?
-    State { ledger: ledger.clone(), outputs, restricted, server: server.clone(), origin: origin(server), log: head.log_id, high: at, projection }
+    let host = hostname()?
+    let server = if !config.server_name.is_empty() { config.server_name.clone() } else { host.clone() }
+    State { ledger: ledger.clone(), outputs, restricted, server, origin: origin(host), log: head.log_id, high: at, projection, config: config.clone() }
 }
 
 fn reject(mut c: Client, code: str) fails { Invalid } {
@@ -95,6 +98,78 @@ fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State
     }
 }
 
+fn describe_server_body(state: State) -> str {
+    let profiles_json = ""
+    let count = 0u64
+    for prof in state.config.profiles {
+        if count > 0 { profiles_json.push(",") }
+        let enforcement = if prof.harness == "acp" { "client_boundary" } else { "native" }
+        let name = std.json.encode(prof.name)
+        profiles_json.push("{\"profile\":$name,\"capabilities\":{\"permission_modes\":[\"approval_required\",\"auto_accept_edits\",\"auto\",\"full_access\"],\"enforcement\":\"$enforcement\",\"threads_per_session\":\"one\",\"steering\":\"none\",\"features\":[]}}")
+        count += 1
+    }
+    let model = std.json.encode(state.config.default_model)
+    let mode = if state.config.default_permission_mode.is_empty() { "approval_required" } else { state.config.default_permission_mode.clone() }
+    let profile_field = if state.config.default_profile.is_empty() {
+        ""
+    } else {
+        ",\"profile\":${std.json.encode(state.config.default_profile)}"
+    }
+    let default_bot_field = if state.config.default_bot.is_empty() {
+        ""
+    } else {
+        ",\"default_bot\":${std.json.encode(state.config.default_bot)}"
+    }
+    let server_name = std.json.encode(state.server)
+    "{\"kind\":\"server\",\"name\":$server_name,\"profiles\":[$profiles_json],\"defaults\":{\"model\":{\"model\":$model},\"permission_mode\":\"$mode\"$profile_field},\"asks\":\"\"$default_bot_field}"
+}
+
+fn handle_read_bot_settings(mut c: Client, state: State, id: u64, body: std.json.Cursor)
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    let bot_id = std.Uuid.parse(body.field("bot")?.as_str()?)?.text()
+    let .Some(bot) = state.config.find_bot(bot_id) else {
+        error_reply(mut c, id, "no_such_bot")?
+        return
+    }
+    let bid = std.json.encode(bot.id)
+    let rev = std.json.encode(bot.revision)
+    let desc = if bot.description.is_empty() { "null" } else { std.json.encode(bot.description) }
+    reply(mut c, id, "{\"kind\":\"bot_settings\",\"settings\":{\"bot\":$bid,\"revision\":$rev,\"description\":$desc}}")?
+}
+
+fn handle_capture(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    let key = std.Uuid.parse(body.field("command_id")?.as_str()?)?
+    if key.version() == 5 { error_reply(mut c, id, "reserved_command_id")?; return }
+    let text = body.field("text")?.as_str()?
+    if text.is_empty() { error_reply(mut c, id, "malformed")?; return }
+    let requested_bot = match body.get_field("bot")? {
+        .Some(v) => match v.kind()? {
+            .Null => "",
+            .Str => v.as_str()?,
+            _ => { error_reply(mut c, id, "malformed")?; return },
+        },
+        .None => "",
+    }
+    let bot_opt: Option<botd_config.BotConfig> = if !requested_bot.is_empty() {
+        state.config.find_bot(requested_bot)
+    } else if !state.config.default_bot.is_empty() {
+        state.config.find_bot(state.config.default_bot)
+    } else if !state.config.bots.is_empty() {
+        .Some(state.config.bots[0].clone())
+    } else {
+        .None
+    }
+    let .Some(bot) = bot_opt else {
+        error_reply(mut c, id, if requested_bot.is_empty() { "no_default_bot" } else { "no_such_bot" })?
+        return
+    }
+    let cmd_id = key.text()
+    let capture_id = botd_config.bot_id_for_name("capture:$cmd_id")
+    state.captures.insert(capture_id.clone(), text.clone())
+    reply(mut c, id, "{\"kind\":\"capture_stored\",\"capture\":\"$capture_id\",\"bot\":\"${bot.id}\"}")?
+}
+
 fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
         needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     let method = body.field("method")?.as_str()?
@@ -109,7 +184,9 @@ fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: Sta
         "subscribe" | "subscribe_management" | "unsubscribe" => subscribe(mut c, s, state, id, body, method)?,
         "thread_command" | "project_command" | "bot_command" | "submit_task" => command(fd, mut c, mut s, mut state, id, body)?,
         "inspect_turn" | "item_output" => read_thread(mut c, s, state, id, body, method)?,
-        "describe_server" => reply(mut c, id, "{\"kind\":\"server\",\"name\":\"${state.server}\",\"profiles\":[],\"defaults\":{\"model\":{\"model\":\"\"},\"permission_mode\":\"approval_required\"},\"asks\":\"\"}")?,
+        "describe_server" => reply(mut c, id, describe_server_body(state))?,
+        "read_bot_settings" => handle_read_bot_settings(mut c, state, id, body)?,
+        "capture" => handle_capture(mut c, mut state, id, body)?,
         _ => error_reply(mut c, id, "unknown_method")?,
     }
 }

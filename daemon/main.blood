@@ -10,24 +10,6 @@ fn Ledger.check(ledger: Ledger) needs { std.os.Libc } fails { Invalid, std.os.Er
         std.sys.stat_uid(current) != std.sys.stat_uid(ledger.held) { fail Invalid {} }
 }
 
-struct Paths { data: str, state: str, runtime: str }
-
-fn root(key: str, fallback: str) -> str needs { std.sys.Env } {
-    let path = std.sys.Env.var(key) ?? ""
-    if path.starts_with("/") { "$path/botd" } else { fallback.clone() }
-}
-
-fn paths() -> Paths needs { std.sys.Env } fails { Invalid } {
-    let home = std.sys.Env.var("HOME") ?? ""
-    if !home.starts_with("/") { fail Invalid {} }
-    let state = root("XDG_STATE_HOME", "$home/.local/state/botd")
-    Paths {
-        data: root("XDG_DATA_HOME", "$home/.local/share/botd"),
-        state: state.clone(),
-        runtime: root("XDG_RUNTIME_DIR", "$state/run")
-    }
-}
-
 fn private_dir(path: str) needs { std.os.Libc } fails { Invalid, std.os.Errno } {
     std.os.mkdir_all(path)?
     let st = std.os.lstat(path)?
@@ -35,7 +17,7 @@ fn private_dir(path: str) needs { std.os.Libc } fails { Invalid, std.os.Errno } 
         std.sys.stat_mode(st) & 0o170022 != 0o040000 { fail Invalid {} }
 }
 
-fn serve(p: Paths) needs { Groups, std.sys.Random, std.sys.Process, std.sys.Signals, Host, std.sys.Clock, std.sys.Fs, auth.Darwin, std.os.Libc, std.sys.Env, botd_store.Pg }
+fn serve(p: botd_config.Paths) needs { Groups, std.sys.Random, std.sys.Process, std.sys.Signals, Host, std.sys.Clock, std.sys.Fs, auth.Darwin, std.os.Libc, std.sys.Env, botd_store.Pg }
         fails { Invalid, std.os.Errno, botd_store.Error } {
     private_dir(p.data)?
     private_dir(p.runtime)?
@@ -55,10 +37,17 @@ fn serve(p: Paths) needs { Groups, std.sys.Random, std.sys.Process, std.sys.Sign
         std.os.current_euid() != .Some(std.sys.stat_uid(held)) { fail Invalid {} }
     let ownership = Ledger { dir: ledger, held }
     ownership.check()?
-    let .Some(info) = std.sys.Env.var_non_empty("BOTD_DATABASE_URL") else { fail Invalid {} }
+    let cfg = try { botd_config.load(p, true)? } catch { _ => fail Invalid {} }
+    let info = match std.sys.Env.var_non_empty("BOTD_DATABASE_URL") {
+        .Some(url) => url,
+        .None => {
+            if cfg.database_url.is_empty() { fail Invalid {} }
+            cfg.database_url.clone()
+        },
+    }
     let store = botd_store.open(info)?
     defer store.close()
-    let state = restore(store, ownership)?
+    let state = restore(store, ownership, cfg)?
     let config = lab()?
     let reconciled: Option<()> = try reconcile(mut store, mut state, config)
     if reconciled.is_none() { fail Invalid {} }
@@ -74,12 +63,12 @@ fn serve(p: Paths) needs { Groups, std.sys.Random, std.sys.Process, std.sys.Sign
 pub fn main() -> u8 needs { std.sys.Random, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc } {
     let args = std.os.args()
     if args.is_empty() || args[0] == "--help" {
-        let _ = try std.sys.Stdio.write_out("Usage: botd serve | status | bridge | sessions\n")
+        let _ = try std.sys.Stdio.write_out("Usage: botd <command> [args]\n\nCommands:\n  serve                                  Start the botd daemon\n  status                                 Check daemon status\n  paths [--json]                         Show XDG and socket paths\n  config path | check                    Show config path or validate config\n  bots [--json]                          List registered bots\n  tasks [--json]                         List tasks\n  task show <id> [--json]                Show task details\n  task cancel <bot-id> <task-id>         Cancel a task\n  run [--bot <b>] [--project <p>] [--title <t>] [--json] <prompt...>\n  capture [--bot <b>] [--project <p>] [--json] <text...>\n  ask <thread-id> <message...>           Send a message to a thread\n  decide <thread-id> <id> [--agent] [--text] <choice-or-text...>\n  new --project <id> [--profile <p>] [--model <m>] [--title <t>]\n  sessions [--json] [--archived] [--asks] | --inspect <id-prefix>\n  bridge                                 Bridge stdio to the local socket\n")
         return 0
     }
     provide { Groups, botd_cli.Streams, Host, auth.Darwin, botd_store.Pg } {
         try {
-            let p = paths()?
+            let p = try { botd_config.paths()? } catch { _ => fail Invalid {} }
             if args[0] != "serve" && args[0] != "status" { return botd_cli.run(args, "${p.runtime}/server.sock") }
             if args.len() != 1 { fail Invalid {} }
             match args[0] {

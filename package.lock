@@ -4,8 +4,8 @@ Lock {
       name: "botlib"
       url: "https://github.com/odonckers/botlib.git"
       version: "0.1.0"
-      commit: "0594eb81d0e891e7d43e7141c386fec9b85a87f1"
-      hash: "blake3:c2922c68de19ee2928c8da8d3dafe9b91bb654650b4b46aad5429c06213d5b4d"
+      commit: "95c5d862dce69a574cac2fa0af15d4b3c79564cd"
+      hash: "blake3:492fe89519457ebe7f723e72a925a4e76e76fffe0d5a7b72f1843e32b2b0c2c0"
       allow_ffi: true
     }
     LockedDep {
@@ -16,6 +16,15 @@ Lock {
       hash: "blake3:41faed9846a56b3432b6a37df61155ab8fa727c49d27699b82b34dc741f6e5f6"
       path: "blood"
       allow_ffi: true
+    }
+    LockedDep {
+      name: "toml"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:8544f6e7adf1b4ea304352f605ac062907ce7dd3cbe77fc09ad2acaf732c179c"
+      path: "pkg/toml"
     }
   ]
 }

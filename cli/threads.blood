@@ -1,0 +1,173 @@
+namespace botd_cli
+
+pub struct DecideArgs {
+    pub thread: str = "",
+    pub id: str = "",
+    pub agent: bool = false,
+    pub text: bool = false,
+    pub answer: str = "",
+}
+
+pub struct NewArgs {
+    pub project: str = "",
+    pub profile: str = "",
+    pub model: str = "",
+    pub title: str = "",
+}
+
+pub fn parse_decide_args(args: Vec<str>) -> DecideArgs fails { Invalid } {
+    if args.len() < 4 { fail Invalid {} }
+    let out = DecideArgs {
+        thread: args[1].clone(),
+        id: args[2].clone(),
+    }
+    let words: Vec<str> = []
+    let i = 3u64
+    let rest = false
+    while i < args.len() {
+        let arg = args[i]
+        if rest {
+            words.push(arg.clone())
+            i += 1
+            continue
+        }
+        if arg == "--" {
+            rest = true
+            i += 1
+        } else if arg == "--agent" {
+            out.agent = true
+            i += 1
+        } else if arg == "--text" {
+            out.text = true
+            i += 1
+        } else if arg.starts_with("-") {
+            fail Invalid {}
+        } else {
+            words.push(arg.clone())
+            i += 1
+        }
+    }
+    out.answer = join_words(words, 0)
+    if out.thread.is_empty() || out.id.is_empty() || out.answer.is_empty() { fail Invalid {} }
+    out
+}
+
+pub fn parse_new_args(args: Vec<str>) -> NewArgs fails { Invalid } {
+    let out = NewArgs {}
+    let i = 1u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--project" {
+            if i + 1 >= args.len() { fail Invalid {} }
+            out.project = args[i + 1].clone()
+            i += 2
+        } else if arg == "--profile" {
+            if i + 1 >= args.len() { fail Invalid {} }
+            out.profile = args[i + 1].clone()
+            i += 2
+        } else if arg == "--model" {
+            if i + 1 >= args.len() { fail Invalid {} }
+            out.model = args[i + 1].clone()
+            i += 2
+        } else if arg == "--title" {
+            if i + 1 >= args.len() { fail Invalid {} }
+            out.title = args[i + 1].clone()
+            i += 2
+        } else {
+            fail Invalid {}
+        }
+    }
+    if out.project.is_empty() { fail Invalid {} }
+    out
+}
+
+pub fn cmd_ask(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    if args.len() < 3 {
+        std.sys.Stdio.eprintln("botd: usage: botd ask <thread-id> <message...>")
+        return 2
+    }
+    let thread = args[1]
+    let message = join_words(args, 2)
+    if thread.is_empty() || message.is_empty() {
+        std.sys.Stdio.eprintln("botd: usage: botd ask <thread-id> <message...>")
+        return 2
+    }
+    let .Some(link) = open_operator(socket) else { return 1 }
+    defer botlib.local.Link.close(move link)
+    try {
+        let cmd_id = fresh_uuid()?
+        let turn_id = fresh_uuid()?
+        let item_id = fresh_uuid()?
+        let reply = send_request(mut link, botlib.send_message(2, thread, cmd_id, turn_id, item_id, message), 2)?
+        if is_error_frame(reply) { print_wire_error(reply); return 1 }
+        let result = botlib.text(botlib.field(reply, "body"), "result")
+        if result == "rejected" {
+            std.sys.Stdio.eprintln("botd: message rejected")
+            return 1
+        }
+        std.sys.Stdio.write_out("$result\n")?
+        0
+    } catch {
+        _ => { std.sys.Stdio.eprintln("botd: failed to send message"); 1 },
+    }
+}
+
+pub fn cmd_decide(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    let parsed_opt: Option<DecideArgs> = try parse_decide_args(args)
+    let .Some(parsed) = parsed_opt else {
+        std.sys.Stdio.eprintln("botd: usage: botd decide <thread-id> <id> [--agent] [--text] <choice-or-text...>")
+        return 2
+    }
+    let .Some(link) = open_operator(socket) else { return 1 }
+    defer botlib.local.Link.close(move link)
+    try {
+        let cmd_id = fresh_uuid()?
+        let req = if parsed.text {
+            botlib.answer_text(2, parsed.thread, cmd_id, botlib.TextAnswer { id: parsed.id, text: parsed.answer })
+        } else {
+            botlib.answer(2, parsed.thread, cmd_id, parsed.id, parsed.answer, parsed.agent)
+        }
+        let reply = send_request(mut link, req, 2)?
+        if is_error_frame(reply) { print_wire_error(reply); return 1 }
+        let result = botlib.text(botlib.field(reply, "body"), "result")
+        if result == "rejected" {
+            std.sys.Stdio.eprintln("botd: decision rejected")
+            return 1
+        }
+        std.sys.Stdio.write_out("$result\n")?
+        0
+    } catch {
+        _ => { std.sys.Stdio.eprintln("botd: failed to answer decision"); 1 },
+    }
+}
+
+pub fn cmd_new(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    let parsed_opt: Option<NewArgs> = try parse_new_args(args)
+    let .Some(parsed) = parsed_opt else {
+        std.sys.Stdio.eprintln("botd: usage: botd new --project <id> [--profile <p>] [--model <m>] [--title <t>]")
+        return 2
+    }
+    let .Some(link) = open_operator(socket) else { return 1 }
+    defer botlib.local.Link.close(move link)
+    try {
+        let thread_id = fresh_uuid()?
+        let cmd_id = fresh_uuid()?
+        let spec = botlib.client.Session {
+            project: parsed.project,
+            profile: parsed.profile,
+            model: parsed.model,
+            title: parsed.title,
+        }
+        let reply = send_request(mut link, botlib.create_session(2, thread_id, cmd_id, spec), 2)?
+        if is_error_frame(reply) { print_wire_error(reply); return 1 }
+        let result = botlib.text(botlib.field(reply, "body"), "result")
+        if result == "rejected" {
+            std.sys.Stdio.eprintln("botd: session create rejected")
+            return 1
+        }
+        std.sys.Stdio.write_out("$thread_id\n")?
+        0
+    } catch {
+        _ => { std.sys.Stdio.eprintln("botd: failed to create session"); 1 },
+    }
+}

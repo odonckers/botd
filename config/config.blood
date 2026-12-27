@@ -1,0 +1,357 @@
+namespace botd_config
+
+pub const MAX_SOUL_CHARS: u64 = 16000
+pub const MAX_CONFIG_BYTES: u64 = 1048576
+
+pub struct ProfileConfig {
+    pub name: str = ""
+    pub harness: str = ""
+    pub model: str = ""
+    pub options: Map<str, str> = Map.new<str, str>()
+    pub base_url: str = ""
+}
+
+pub struct BotConfig {
+    pub name: str = ""
+    pub id: str = ""
+    pub description: str = ""
+    pub instructions: str = ""
+    pub profile: str = ""
+    pub model: str = ""
+    pub permission_mode: str = ""
+    pub soul_path: str = ""
+    pub soul_text: str = ""
+    pub soul_refused: bool = false
+    pub revision: str = ""
+}
+
+pub struct Config {
+    pub server_name: str = ""
+    pub database_url: str = ""
+    pub default_profile: str = ""
+    pub default_model: str = ""
+    pub default_permission_mode: str = ""
+    pub default_bot: str = ""
+    pub memory_socket: str = ""
+    pub profiles: Vec<ProfileConfig> = []
+    pub bots: Vec<BotConfig> = []
+}
+
+fn fnv1a_32(seed: u64, text: str) -> u64 {
+    let h = seed & 0xffffffff
+    for i in 0..text.len() {
+        h = (h ^ text.byte(i).to_u64()) & 0xffffffff
+        h = (h * 0x01000193) & 0xffffffff
+    }
+    h
+}
+
+fn fnv1a_64(seed: u64, text: str) -> u64 {
+    let lo = fnv1a_32(seed, text)
+    let hi = fnv1a_32((seed >> 32) ^ 0x9e3779b9, text)
+    (hi << 32) | lo
+}
+
+fn hex_nibble(n: u64) -> u8 {
+    let v = n & 0x0f
+    if v < 10 { (48 + v).to_u8() } else { (87 + v).to_u8() }
+}
+
+fn hex_u64(v: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let i = 0u64
+    while i < 16 {
+        let shift = (15 - i) * 4
+        out.push_byte(hex_nibble(v >> shift))
+        i += 1
+    }
+    out.to_str() ?? "0000000000000000"
+}
+
+pub fn revision_for(text: str) -> str {
+    let hash = fnv1a_64(0xcbf29ce484222325, text)
+    "${text.len()}-${hex_u64(hash)}"
+}
+
+pub fn bot_id_for_name(name: str) -> str {
+    let hi = fnv1a_64(0xcbf29ce484222325, "botd-bot:$name")
+    let lo = fnv1a_64(0x9e3779b97f4a7c15, "botd-id:$name")
+    let h = hex_u64(hi)
+    let l = hex_u64(lo)
+    // Deterministic UUID v5-shaped string (version 5, variant 8).
+    "${h[0..8]}-${h[8..12]}-5${h[13..16]}-8${l[1..4]}-${l[4..16]}"
+}
+
+fn char_count(text: str) -> u64 {
+    let count = 0u64
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if (b & 0xc0) != 0x80 { count += 1 }
+    }
+    count
+}
+
+fn is_valid_bot_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 { return false }
+    if name.starts_with("-") || name.ends_with("-") { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let lower = b >= 97 && b <= 122
+        let digit = b >= 48 && b <= 57
+        if !lower && !digit && b != 45 { return false }
+    }
+    true
+}
+
+fn is_valid_soul_path(path: str) -> bool {
+    if path.starts_with("/") { return false }
+    for part in path.split("/") {
+        if part == ".." { return false }
+    }
+    true
+}
+
+fn is_valid_table(key: str) -> bool {
+    match key {
+        "server" | "store" | "threads" | "bots" | "memory" | "providers" | "profiles" | "hosts" | "notify" | "schedule" => true,
+        _ => false,
+    }
+}
+
+fn parse_permission_mode(mode: str) -> str fails { Invalid } {
+    match mode {
+        "" => "",
+        "approval_required" | "auto_accept_edits" | "auto" | "full_access" => mode.clone(),
+        _ => fail Invalid { reason: "unknown permission_mode: $mode" },
+    }
+}
+
+fn str_field(table: toml.Value, key: str) -> str fails { Invalid } {
+    match table.get(key) {
+        .None => "",
+        .Some(.Str(s)) => s.clone(),
+        .Some(_) => fail Invalid { reason: "field '$key' must be a string" },
+    }
+}
+
+fn split_model(raw: str) -> (str, str) {
+    let idx = 0u64
+    while idx < raw.len() {
+        if raw.byte(idx) == 47 {
+            let prof = raw[0..idx].clone()
+            let mdl = raw[idx + 1..raw.len()].clone()
+            return (prof, mdl)
+        }
+        idx += 1
+    }
+    ("", raw.clone())
+}
+
+pub fn parse_config(toml_text: str) -> Config fails { Invalid } {
+    let doc = try { toml.parse_with(toml_text, .V1_0)? } catch {
+        _ => fail Invalid { reason: "invalid config.toml" }
+    }
+    let .Table(entries) = doc else { fail Invalid { reason: "config.toml root must be a table" } }
+    for entry in entries {
+        if !is_valid_table(entry.key) {
+            fail Invalid { reason: "unknown top-level table: ${entry.key}" }
+        }
+    }
+    let cfg = Config {}
+    if doc.get_table("server") is .Some(server) {
+        cfg.server_name = str_field(server, "name")?
+    }
+    if doc.get_table("store") is .Some(store) {
+        cfg.database_url = str_field(store, "database_url")?
+    }
+    if doc.get_table("threads") is .Some(threads) {
+        cfg.default_profile = str_field(threads, "profile")?
+        cfg.default_model = str_field(threads, "model")?
+        cfg.default_permission_mode = parse_permission_mode(str_field(threads, "permission_mode")?)?
+    }
+    if doc.get_table("bots") is .Some(bots) {
+        cfg.default_bot = str_field(bots, "default")?
+    }
+    if doc.get_table("memory") is .Some(memory) {
+        cfg.memory_socket = str_field(memory, "socket")?
+    }
+    if doc.get_table("profiles") is .Some(profiles) {
+        let .Table(items) = profiles else { fail Invalid { reason: "profiles must be a table" } }
+        for item in items {
+            let p_name = item.key
+            let .Table(_) = item.value else { fail Invalid { reason: "profile '$p_name' must be a table" } }
+            let options = Map.new<str, str>()
+            if item.value.get_table("options") is .Some(opts) {
+                let .Table(kvs) = opts else { fail Invalid { reason: "profile '$p_name' options must be a table" } }
+                for kv in kvs {
+                    match kv.value {
+                        .Str(v) => { options.insert(kv.key.clone(), v.clone()) },
+                        _ => fail Invalid { reason: "profile '$p_name' option '${kv.key}' must be a string" },
+                    }
+                }
+            }
+            cfg.profiles.push(ProfileConfig {
+                name: p_name.clone(),
+                harness: str_field(item.value, "harness")?,
+                model: str_field(item.value, "model")?,
+                options,
+                base_url: str_field(item.value, "base_url")?,
+            })
+        }
+    }
+    cfg
+}
+
+pub fn parse_bot(name: str, toml_text: str) -> BotConfig fails { Invalid } {
+    if !is_valid_bot_name(name) {
+        fail Invalid { reason: "invalid bot name: $name" }
+    }
+    let doc = try { toml.parse_with(toml_text, .V1_0)? } catch {
+        _ => fail Invalid { reason: "invalid bot config for $name" }
+    }
+    let .Table(_) = doc else { fail Invalid { reason: "bot config root must be a table" } }
+    let raw_id = str_field(doc, "id")?
+    let id = if raw_id.is_empty() {
+        bot_id_for_name(name)
+    } else {
+        let parsed: Option<std.Uuid> = try std.Uuid.parse(raw_id)
+        let .Some(u) = parsed else { fail Invalid { reason: "invalid bot uuid: $raw_id" } }
+        u.text()
+    }
+    let raw_model = str_field(doc, "model")?
+    let (split_prof, split_mdl) = split_model(raw_model)
+    let explicit_profile = str_field(doc, "profile")?
+    let profile = if !explicit_profile.is_empty() { explicit_profile } else { split_prof }
+    let model = if !split_mdl.is_empty() { split_mdl } else { raw_model }
+    let permission_mode = parse_permission_mode(str_field(doc, "permission_mode")?)?
+    let soul_path = match doc.get("soul") {
+        .None => "bots/$name.soul.md",
+        .Some(.Str(s)) => {
+            if s.is_empty() {
+                ""
+            } else if !is_valid_soul_path(s) {
+                fail Invalid { reason: "invalid soul path: $s" }
+            } else {
+                s.clone()
+            }
+        },
+        .Some(_) => fail Invalid { reason: "soul must be a string" },
+    }
+    BotConfig {
+        name: name.clone(),
+        id,
+        description: str_field(doc, "description")?,
+        instructions: str_field(doc, "instructions")?,
+        profile,
+        model,
+        permission_mode,
+        soul_path,
+        soul_text: "",
+        soul_refused: false,
+        revision: revision_for(toml_text),
+    }
+}
+
+pub fn apply_soul_text(mut bot: BotConfig, body: str) {
+    if bot.soul_path.is_empty() {
+        bot.soul_text = ""
+        bot.soul_refused = false
+        return
+    }
+    if char_count(body) > MAX_SOUL_CHARS {
+        bot.soul_text = ""
+        bot.soul_refused = true
+        return
+    }
+    bot.soul_text = body.clone()
+    bot.soul_refused = false
+}
+
+pub fn load_soul(config_dir: str, mut bot: BotConfig) needs { std.sys.Fs } {
+    if bot.soul_path.is_empty() {
+        bot.soul_text = ""
+        bot.soul_refused = false
+        return
+    }
+    let full = "$config_dir/${bot.soul_path}"
+    let text: Option<str> = try std.sys.Fs.read_text(full)
+    let .Some(body) = text else {
+        bot.soul_text = ""
+        bot.soul_refused = false
+        return
+    }
+    apply_soul_text(mut bot, body)
+}
+
+const STARTER_CHIEF_TOML: str = r#"description = "Default coordinator bot."
+instructions = "Coordinate tasks clearly and ask before irreversible actions."
+soul = "bots/chief.soul.md"
+"#
+
+const STARTER_CHIEF_SOUL: str = r#"# Chief
+
+You are Chief, the default coordinator bot for this botd instance.
+Be concise, honest, and careful with user data.
+"#
+
+fn write_new_file(path: str, text: str) needs { std.os.Libc } {
+    match try std.os.open(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o600) {
+        .Ok(f) => {
+            let _ = try std.os.write_all(f, std.bytes.of_str(text))
+            std.os.close_quiet(move f)
+        },
+        .Err(_) => {}
+    }
+}
+
+pub fn bootstrap_default_bot(config_dir: str) needs { std.sys.Fs, std.os.Libc } {
+    let bots_dir = "$config_dir/bots"
+    if (try std.sys.Fs.exists(bots_dir)) == .Ok(true) { return }
+    if (try std.os.mkdir_all(config_dir)).is_err() { return }
+    if (try std.sys.Fs.create_dir_mode(bots_dir, 0o700)).is_err() { return }
+    write_new_file("$bots_dir/chief.toml", STARTER_CHIEF_TOML)
+    write_new_file("$bots_dir/chief.soul.md", STARTER_CHIEF_SOUL)
+}
+
+pub fn load(p: Paths, bootstrap: bool) -> Config needs { std.sys.Fs, std.os.Libc } fails { Invalid } {
+    let cfg_path = "${p.config}/config.toml"
+    let cfg = if (try std.sys.Fs.exists(cfg_path)) == .Ok(true) {
+        let text: Option<str> = try std.sys.Fs.read_text(cfg_path)
+        let .Some(body) = text else { fail Invalid { reason: "could not read config.toml" } }
+        parse_config(body)?
+    } else {
+        Config {}
+    }
+    if bootstrap {
+        bootstrap_default_bot(p.config)
+    }
+    let bots_dir = "${p.config}/bots"
+    if (try std.sys.Fs.exists(bots_dir)) == .Ok(true) {
+        let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(bots_dir)
+        if listed is .Some(entries) {
+            let names: Vec<str> = []
+            for entry in entries {
+                if entry.name.ends_with(".toml") && entry.name.len() > 5 {
+                    names.push(entry.name[0..entry.name.len() - 5].clone())
+                }
+            }
+            names.sort()
+            for name in names {
+                let path = "$bots_dir/$name.toml"
+                let raw: Option<str> = try std.sys.Fs.read_text(path)
+                let .Some(body) = raw else { continue }
+                let bot = parse_bot(name, body)?
+                load_soul(p.config, mut bot)
+                cfg.bots.push(bot)
+            }
+        }
+    }
+    cfg
+}
+
+pub fn Config.find_bot(cfg: Config, target: str) -> Option<BotConfig> {
+    for bot in cfg.bots {
+        if bot.id == target || bot.name == target { return .Some(bot.clone()) }
+    }
+    .None
+}
