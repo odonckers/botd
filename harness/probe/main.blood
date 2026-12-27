@@ -15,16 +15,27 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys
     let cwd = args[2]
     let prompt = args[3]
     let mode = if args.len() >= 5 { args[4] } else { "--approve" }
-    let .Some(kind) = botd_harness.parse_kind(kind_s) else {
-        std.sys.Stdio.eprintln("unknown harness kind: $kind_s")
-        return 2
+    let kind = match botd_harness.parse_kind(kind_s) {
+        .Ok(k) => k,
+        .Err(msg) => {
+            std.sys.Stdio.eprintln(msg)
+            return 2
+        }
     }
     let mcp_url = std.sys.Env.var_non_empty("BOTD_PROBE_MCP_URL") ?? ""
     let mcp_token = std.sys.Env.var_non_empty("BOTD_PROBE_MCP_TOKEN") ?? ""
+    let model = std.sys.Env.var_non_empty("BOTD_PROBE_MODEL") ?? ""
+    let resume_session = std.sys.Env.var_non_empty("BOTD_PROBE_RESUME") ?? ""
+    let system_prompt = std.sys.Env.var_non_empty("BOTD_PROBE_SYSTEM_PROMPT") ?? ""
+    let permission_mode = std.sys.Env.var_non_empty("BOTD_PROBE_PERMISSION_MODE") ?? "approval_required"
     let spec = botd_harness.LaunchSpec {
         kind,
         command: command.clone(),
         cwd: cwd.clone(),
+        model,
+        permission_mode,
+        resume_session,
+        system_prompt,
         prompt: prompt.clone(),
         mcp_url,
         mcp_token,

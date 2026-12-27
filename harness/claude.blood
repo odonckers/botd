@@ -35,6 +35,7 @@ pub fn claude_args(spec: LaunchSpec) -> Vec<str> {
         "--output-format", "stream-json",
         "--input-format", "stream-json",
         "--verbose",
+        "--include-partial-messages",
     ]
     if spec.model != "" {
         args.push("--model")
@@ -197,7 +198,8 @@ pub fn claude_parse_line(line: str, saw_stream_text: bool, final_text: str) -> (
             step.events.push(.TurnFailed { code, message })
         } else {
             let out_text = if text != "" { text } else { new_final.clone() }
-            step.events.push(.TurnComplete { stop_reason: "end_turn", final_text: out_text })
+            let stop_reason = if subtype == "interrupted" || subtype == "cancelled" { "cancelled" } else { "end_turn" }
+            step.events.push(.TurnComplete { stop_reason, final_text: out_text })
         }
     }
     (step, new_session, new_saw, new_final)

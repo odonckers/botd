@@ -58,3 +58,145 @@ test "Darwin registration checks the effective owner, leader and start time" {
     assert darwin_start(record.view_of(), 43, 501) == ""
     assert darwin_start(record.view_of()[0..128], 42, 501) == ""
 }
+
+test "profile-to-harness resolution swaps opencode, codex, claude, and vibe purely via config" {
+    let cfg = botd_config.parse_config(r#"
+[threads]
+profile = "worker"
+model = "default-model"
+permission_mode = "approval_required"
+
+[profiles.oc]
+harness = "opencode"
+model = "anthropic/claude-sonnet-4"
+
+[profiles.cx]
+harness = "codex"
+model = "gpt-5"
+
+[profiles.cl]
+harness = "claude-code"
+model = "claude-sonnet-4"
+
+[profiles.vb]
+harness = "mistral-vibe"
+model = "devstral-2"
+
+[profiles.vb.options]
+command = "/usr/local/bin/vibe-acp"
+
+[profiles.bad]
+harness = "direct"
+"#)?
+    let bot = botd_config.parse_bot("chief", r#"
+description = "Coordinator"
+instructions = "Be concise."
+profile = "vb"
+permission_mode = "auto_accept_edits"
+"#)?
+    botd_config.apply_soul_text(mut bot, "You are Chief.")
+    cfg.bots.push(bot.clone())
+
+    // Swapping profile resolves cleanly to each external harness with zero protocol changes.
+    let .Ok(r_oc) = resolve_harness_profile(cfg, "oc", "", "", "") else { assert(false); return }
+    assert(r_oc.kind is .Opencode && r_oc.command == "opencode" && r_oc.model == "anthropic/claude-sonnet-4")
+
+    let .Ok(r_cx) = resolve_harness_profile(cfg, "cx", "", "", "") else { assert(false); return }
+    assert(r_cx.kind is .Codex && r_cx.command == "codex" && r_cx.model == "gpt-5")
+
+    let .Ok(r_cl) = resolve_harness_profile(cfg, "cl", "", "", "") else { assert(false); return }
+    assert(r_cl.kind is .Claude && r_cl.command == "claude" && r_cl.model == "claude-sonnet-4")
+
+    let .Ok(r_vb) = resolve_harness_profile(cfg, "vb", "", "", bot.id) else { assert(false); return }
+    assert(r_vb.kind is .Vibe && r_vb.command == "/usr/local/bin/vibe-acp" && r_vb.model == "devstral-2")
+    assert(r_vb.permission_mode == "auto_accept_edits")
+    assert(r_vb.system_prompt.contains("You are Chief.") && r_vb.system_prompt.contains("Be concise."))
+
+    // Direct harness names also resolve without explicit [profiles.<name>] table.
+    let .Ok(r_direct_vibe) = resolve_harness_profile(cfg, "vibe", "devstral-small", "auto", "") else { assert(false); return }
+    assert(r_direct_vibe.kind is .Vibe && r_direct_vibe.command == "vibe-acp" && r_direct_vibe.model == "devstral-small")
+
+    // Decoupled in-process direct harness fails with actionable error.
+    let bad_res = resolve_harness_profile(cfg, "bad", "", "", "")
+    assert(bad_res is .Err(_))
+    if bad_res is .Err(msg) {
+        assert(msg.contains("unsupported") && msg.contains("vibe"))
+    }
+
+    // Build LaunchSpec cleanly from resolved Vibe harness + engine.Ready.
+    let ready = engine.Ready {
+        turn: "00000000-0000-4000-8000-000000000010",
+        text: "Run tests",
+        profile: "vb",
+        root: "/work/repo",
+        trusted: true,
+        resume: "vb-ses-42",
+    }
+    let spec = build_launch_spec(r_vb, ready, r_vb.command)
+    assert(spec.kind is .Vibe && spec.command == "/usr/local/bin/vibe-acp")
+    assert(spec.cwd == "/work/repo" && spec.resume_session == "vb-ses-42")
+    assert(spec.prompt == "Run tests" && spec.system_prompt.contains("You are Chief."))
+}
+
+test "HarnessTranslator emits valid engine facts for all harness events" {
+    let proj = "00000000-0000-4000-8000-000000000001"
+    let thread = "00000000-0000-4000-8000-000000000002"
+    let turn = "00000000-0000-4000-8000-000000000003"
+    let user_item = "00000000-0000-4000-8000-000000000004"
+
+    let rows: Vec<str> = [
+        "{\"log_id\":\"l\",\"sequence\":1,\"stream\":\"project:$proj\",\"version\":1,\"schema_version\":4,\"payload\":{\"type\":\"project_created\",\"title\":\"Repo\",\"root\":\"/work\"}}",
+        "{\"log_id\":\"l\",\"sequence\":2,\"stream\":\"project:$proj\",\"version\":2,\"schema_version\":4,\"payload\":{\"type\":\"project_trusted\"}}",
+        "{\"log_id\":\"l\",\"sequence\":3,\"stream\":\"thread:$thread\",\"version\":1,\"schema_version\":4,\"payload\":{\"type\":\"thread_created\",\"project\":\"$proj\",\"title\":\"T\",\"profile\":\"vibe\",\"model\":{\"model\":\"devstral-2\"},\"permission_mode\":\"approval_required\"}}",
+        "{\"log_id\":\"l\",\"sequence\":4,\"stream\":\"thread:$thread\",\"version\":2,\"schema_version\":4,\"payload\":{\"type\":\"turn_queued\",\"turn\":\"$turn\",\"item\":\"$user_item\",\"message\":{\"text\":\"hi\"}}}",
+        "{\"log_id\":\"l\",\"sequence\":5,\"stream\":\"thread:$thread\",\"version\":3,\"schema_version\":4,\"payload\":{\"type\":\"turn_starting\",\"turn\":\"$turn\",\"profile\":\"vibe\",\"model\":{\"model\":\"devstral-2\"},\"permission_mode\":\"approval_required\"}}",
+    ]
+    let eng = engine.restore(rows)?
+    let seq = 5u64
+    let ver = 3i64
+
+    let tr = HarnessTranslator { thread: thread.clone(), turn: turn.clone(), profile: "vibe" }
+    let evs: Vec<botd_harness.Event> = [
+        .SessionBound { session_id: "vb-ses-1" },
+        .TextDelta { text: "hello " },
+        .ToolCall { id: "tc-1", name: "Bash", kind: "execute", title: "echo ok", status: "pending", input: "{\"command\":\"echo ok\"}" },
+        .PermissionRequest {
+            id: "perm-1",
+            tool: "execute",
+            title: "echo ok",
+            options: [
+                botd_harness.PermissionOption { id: "allow_once", label: "Allow", kind: "allow_once" },
+                botd_harness.PermissionOption { id: "reject_once", label: "Deny", kind: "reject_once" },
+            ],
+        },
+        .ToolResult { id: "tc-1", output: "ok", is_error: false },
+        .TextDelta { text: "world" },
+        .Usage { input_tokens: 10, output_tokens: 20 },
+        .TurnComplete { stop_reason: "end_turn", final_text: "hello world" },
+    ]
+    let saw_finished = false
+    for ev in evs {
+        let (facts, finished) = tr.translate(ev)?
+        if finished { saw_finished = true }
+        for fact in facts {
+            let plan = eng.fact(thread, fact)?
+            assert(plan.rejection.is_empty())
+            for r in plan.rows {
+                seq += 1
+                ver += 1
+                eng.apply(["{\"log_id\":\"l\",\"sequence\":$seq,\"stream\":\"thread:$thread\",\"version\":$ver,\"schema_version\":4,\"payload\":$r}"])?
+                // Resolve permission request right after it opens so turn_settled succeeds.
+                let cur = std.json.Cursor.new(r)
+                if cur.field("type")?.as_str()? == "request_opened" {
+                    let req_id = cur.field("request")?.as_str()?
+                    let resolved = tr.resolve_permission(req_id, "allow_once")
+                    assert(resolved is .Some((nid, oid, allow)) && nid == "perm-1" && oid == "allow_once" && allow)
+                    seq += 1
+                    ver += 1
+                    eng.apply(["{\"log_id\":\"l\",\"sequence\":$seq,\"stream\":\"thread:$thread\",\"version\":$ver,\"schema_version\":4,\"payload\":{\"type\":\"request_resolved\",\"turn\":\"$turn\",\"request\":\"$req_id\",\"resolution\":{\"kind\":\"answered\",\"answer\":{\"kind\":\"choose\",\"option\":\"allow_once\"}}}}"])?
+                }
+            }
+        }
+    }
+    assert(saw_finished)
+}

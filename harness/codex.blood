@@ -12,6 +12,10 @@ pub struct CodexState {
     priv model: str = ""
     priv resume_session: str = ""
     priv permission_mode: str = "approval_required"
+    priv system_prompt: str = ""
+    priv mcp_url: str = ""
+    priv mcp_token: str = ""
+    priv mcp_token_env: str = "BOTD_TOOL_TOKEN"
     priv prompt: str = ""
     priv final_text: str = ""
     priv pending: Map<str, str> = Map.new<str, str>()
@@ -47,6 +51,20 @@ pub fn codex_initialized_frame() -> str {
 }
 
 pub fn codex_thread_frame(id: u64, cwd: str, model: str, resume_session: str, permission_mode: str) -> str {
+    codex_thread_frame_full(id, cwd, model, resume_session, permission_mode, "", "", "", "BOTD_TOOL_TOKEN")
+}
+
+pub fn codex_thread_frame_full(
+    id: u64,
+    cwd: str,
+    model: str,
+    resume_session: str,
+    permission_mode: str,
+    system_prompt: str,
+    mcp_url: str,
+    mcp_token: str,
+    mcp_token_env: str
+) -> str {
     let method = if resume_session != "" { "thread/resume" } else { "thread/start" }
     let cwd_q = json_q(cwd)
     let policy = match permission_mode {
@@ -60,6 +78,19 @@ pub fn codex_thread_frame(id: u64, cwd: str, model: str, resume_session: str, pe
     }
     if model != "" {
         parts.push(",\"model\":${json_q(model)}")
+    }
+    if system_prompt != "" {
+        parts.push(",\"developerInstructions\":${json_q(system_prompt)}")
+    }
+    if mcp_url != "" {
+        let url_q = json_q(mcp_url)
+        let env_name = if mcp_token_env == "" { "BOTD_TOOL_TOKEN" } else { mcp_token_env.clone() }
+        let token_part = if mcp_token != "" {
+            ",\"bearer_token_env_var\":${json_q(env_name)}"
+        } else {
+            ""
+        }
+        parts.push(",\"config\":{\"mcp_servers\":{\"botd\":{\"url\":$url_q$token_part}}}")
     }
     codex_rpc(id, method, "{$parts}")
 }
@@ -138,6 +169,10 @@ pub fn CodexState.from_spec(spec: LaunchSpec) -> CodexState {
         model: spec.model.clone(),
         resume_session: spec.resume_session.clone(),
         permission_mode: spec.permission_mode.clone(),
+        system_prompt: spec.system_prompt.clone(),
+        mcp_url: spec.mcp_url.clone(),
+        mcp_token: spec.mcp_token.clone(),
+        mcp_token_env: token_env_name(spec),
         prompt: spec.prompt.clone(),
     }
 }
@@ -223,7 +258,17 @@ pub fn CodexState.handle_line(mut s: CodexState, line: str) -> CodexStep fails {
         .Init => {
             step.send.push(codex_initialized_frame())
             s.seq += 1
-            step.send.push(codex_thread_frame(s.seq, s.cwd, s.model, s.resume_session, s.permission_mode))
+            step.send.push(codex_thread_frame_full(
+                s.seq,
+                s.cwd,
+                s.model,
+                s.resume_session,
+                s.permission_mode,
+                s.system_prompt,
+                s.mcp_url,
+                s.mcp_token,
+                s.mcp_token_env
+            ))
             s.phase = .Opening
         }
         .Opening => {

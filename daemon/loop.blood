@@ -62,6 +62,9 @@ fn listen(listener: std.os.Fd, tcp_raw: i32, mut store: botd_store.Store, mut st
             if ok.is_none() { fail Invalid {} }
             flush_changes(mut clients, mut state)
             if shutdown { return }
+        } else {
+            let shutdown = dispatch_harness_turn(listener, tcp_raw, signals, mut clients, mut store, mut state)
+            if shutdown { return }
         }
     }
 }

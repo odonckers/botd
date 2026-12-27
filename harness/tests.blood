@@ -1,18 +1,31 @@
 namespace botd_harness
 
-test "parse_kind and Kind.as_str round-trip" {
-    assert(parse_kind("opencode") is .Some(.Opencode))
-    assert(parse_kind("acp") is .Some(.Opencode))
-    assert(parse_kind("codex") is .Some(.Codex))
-    assert(parse_kind("claude") is .Some(.Claude))
-    assert(parse_kind("claude-code") is .Some(.Claude))
-    assert(parse_kind("direct") is .Some(.Direct))
-    assert(parse_kind("unknown") is .None)
+test "parse_kind, kind_name, and Kind.as_str round-trip" {
+    assert(parse_kind("opencode") is .Ok(.Opencode))
+    assert(parse_kind("acp") is .Ok(.Opencode))
+    assert(parse_kind("codex") is .Ok(.Codex))
+    assert(parse_kind("claude") is .Ok(.Claude))
+    assert(parse_kind("claude-code") is .Ok(.Claude))
+    assert(parse_kind("vibe") is .Ok(.Vibe))
+    assert(parse_kind("mistral-vibe") is .Ok(.Vibe))
+
+    let direct_res = parse_kind("direct")
+    assert(direct_res is .Err(_))
+    if direct_res is .Err(msg) {
+        assert(msg.contains("unsupported"))
+        assert(msg.contains("opencode"))
+        assert(msg.contains("codex"))
+        assert(msg.contains("claude"))
+        assert(msg.contains("vibe"))
+    }
+    assert(parse_kind("unknown") is .Err(_))
 
     assert(Kind.Opencode.as_str() == "opencode")
     assert(Kind.Codex.as_str() == "codex")
     assert(Kind.Claude.as_str() == "claude")
-    assert(Kind.Direct.as_str() == "direct")
+    assert(Kind.Vibe.as_str() == "vibe")
+    assert(kind_name(Kind.Vibe) == "vibe")
+    assert(kind_name(Kind.Opencode) == "opencode")
 }
 
 test "build_env injects BOTD_AGENT and secret mcp_token without duplicates" {
@@ -79,14 +92,40 @@ test "argv construction never leaks mcp_token for any harness" {
     let cl_args = claude_args(base_claude)
     assert(cl_args[0] == "-p")
     let saw_mcp = false
+    let saw_partial = false
+    let saw_resume = false
+    let saw_sys = false
     for a in cl_args {
         assert(!a.contains(secret))
         if a.contains("MY_MCP_TOKEN") { saw_mcp = true }
+        if a == "--include-partial-messages" { saw_partial = true }
+        if a == "--resume" { saw_resume = true }
+        if a == "--append-system-prompt" { saw_sys = true }
     }
-    assert(saw_mcp)
+    assert(saw_mcp && saw_partial && saw_resume && saw_sys)
+
+    let base_vibe = LaunchSpec {
+        kind: .Vibe,
+        command: "vibe-acp",
+        cwd: "/work",
+        mcp_url: "http://127.0.0.1:8080/mcp",
+        mcp_token: secret.clone(),
+    }
+    let vb_args = vibe_args(base_vibe)
+    assert(vb_args.is_empty())
+    let vb_override = LaunchSpec {
+        kind: .Vibe,
+        command: "python3",
+        extra_args: ["fake_vibe.py"],
+        cwd: "/work",
+        mcp_token: secret.clone(),
+    }
+    let vb_ov_args = vibe_args(vb_override)
+    assert(vb_ov_args.len() == 1 && vb_ov_args[0] == "fake_vibe.py")
+    for a in vb_ov_args { assert(!a.contains(secret)) }
 }
 
-test "opencode frames and update parsing" {
+test "opencode frames, update parsing, system_prompt, and permission_mode" {
     let init = opencode_initialize_frame(1)
     assert(valid_json_object(init))
     assert(init.contains("\"protocolVersion\":1"))
@@ -120,9 +159,30 @@ test "opencode frames and update parsing" {
     let r_evs = opencode_parse_update(res_cur)?
     assert(r_evs.len() == 1)
     assert(r_evs[0] is .ToolResult { id, output, is_error } && id == "t1" && output == "ok" && !is_error)
+
+    // Verify system_prompt forwarding and permission_mode config option negotiation.
+    let spec = LaunchSpec {
+        kind: .Opencode,
+        command: "opencode",
+        cwd: "/work",
+        model: "anthropic/claude-sonnet-4",
+        permission_mode: "auto_accept_edits",
+        system_prompt: "You are Chief.",
+        prompt: "Check repo",
+    }
+    let st = OpencodeState.from_spec(spec)
+    let _ = st.initial_frame()
+    let s1 = st.handle_line(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}"#)?
+    assert(s1.send.len() == 1 && s1.send[0].contains("\"method\":\"session/new\""))
+    let s2 = st.handle_line(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"oc-2","configOptions":[{"id":"model","category":"model","currentValue":"old"},{"id":"mode","category":"mode","currentValue":"default"}]}}"#)?
+    assert(s2.send.len() == 1 && s2.send[0].contains("\"configId\":\"model\"") && s2.send[0].contains("anthropic/claude-sonnet-4"))
+    let s3 = st.handle_line(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#)?
+    assert(s3.send.len() == 1 && s3.send[0].contains("\"configId\":\"mode\"") && s3.send[0].contains("auto_edits"))
+    let s4 = st.handle_line(r#"{"jsonrpc":"2.0","id":4,"result":{}}"#)?
+    assert(s4.send.len() == 1 && s4.send[0].contains("You are Chief.") && s4.send[0].contains("Check repo"))
 }
 
-test "codex frames and item parsing" {
+test "codex frames, item parsing, system_prompt, and mcp config" {
     let init = codex_initialize_frame(1)
     assert(valid_json_object(init))
     assert(codex_initialized_frame().contains("\"method\":\"initialized\""))
@@ -134,6 +194,15 @@ test "codex frames and item parsing" {
     let resume_f = codex_thread_frame(2, "/work", "", "thr-1", "full_access")
     assert(resume_f.contains("\"method\":\"thread/resume\""))
     assert(resume_f.contains("\"approvalPolicy\":\"never\""))
+
+    let full_f = codex_thread_frame_full(
+        2, "/work", "gpt-5", "", "approval_required",
+        "Follow repo rules", "http://127.0.0.1:8080/mcp", "raw-secret-never-inline", "BOTD_TOOL_TOKEN"
+    )
+    assert(valid_json_object(full_f))
+    assert(full_f.contains("\"developerInstructions\":\"Follow repo rules\""))
+    assert(full_f.contains("\"mcp_servers\":{\"botd\":{\"url\":\"http://127.0.0.1:8080/mcp\",\"bearer_token_env_var\":\"BOTD_TOOL_TOKEN\"}}"))
+    assert(!full_f.contains("raw-secret-never-inline"))
 
     assert(codex_approval_response("3", true).contains("\"decision\":\"accept\""))
     assert(codex_approval_response("3", false).contains("\"decision\":\"decline\""))
@@ -182,4 +251,94 @@ test "claude stream-json parsing and control frames" {
 
     let (s7, _, _, _) = claude_parse_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"oops"}"#, saw2, fin2)?
     assert(s7.events.len() == 1 && s7.events[0] is .TurnFailed { code, message } && code == "error_during_execution" && message == "oops")
+
+    let (s8, _, _, _) = claude_parse_line(r#"{"type":"result","subtype":"interrupted","result":"partial"}"#, saw2, fin2)?
+    assert(s8.events.len() == 1 && s8.events[0] is .TurnComplete { stop_reason, final_text } && stop_reason == "cancelled" && final_text == "partial")
+}
+
+test "vibe ACP frames, update parsing, and state machine" {
+    let init = vibe_initialize_frame(1)
+    assert(valid_json_object(init))
+    assert(init.contains("\"protocolVersion\":1"))
+
+    let open_f = vibe_open_session_frame(2, "session/new", "/work", "", "http://127.0.0.1:8080/mcp", "vtok")
+    assert(valid_json_object(open_f))
+    assert(open_f.contains("Bearer vtok"))
+
+    let resume_f = vibe_open_session_frame(2, "session/resume", "/work", "vb-ses-7", "", "")
+    assert(valid_json_object(resume_f))
+    assert(resume_f.contains("\"sessionId\":\"vb-ses-7\""))
+
+    let cfg_f = vibe_set_config_option_frame(3, "vb-ses-7", "model", "devstral-2")
+    assert(valid_json_object(cfg_f))
+    assert(cfg_f.contains("\"method\":\"session/set_config_option\""))
+    assert(cfg_f.contains("\"value\":\"devstral-2\""))
+
+    let prompt_plain = vibe_prompt_frame(4, "vb-ses-7", "", "hello")
+    assert(valid_json_object(prompt_plain))
+    assert(prompt_plain.contains("\"text\":\"hello\""))
+
+    let prompt_sys = vibe_prompt_frame(4, "vb-ses-7", "Be concise.", "hello")
+    assert(valid_json_object(prompt_sys))
+    assert(prompt_sys.contains("Be concise.") && prompt_sys.contains("hello"))
+
+    assert(vibe_permission_response("55", "allow_once", true).contains("\"optionId\":\"allow_once\""))
+    assert(vibe_permission_response("55", "allow_once", false).contains("\"outcome\":\"cancelled\""))
+    assert(vibe_cancel_frame("vb-ses-7").contains("\"method\":\"session/cancel\""))
+
+    let d_cur = std.json.Cursor.new(r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"bonjour "}}"#)
+    let d_evs = vibe_parse_update(d_cur)?
+    assert(d_evs.len() == 1 && d_evs[0] is .TextDelta { text } && text == "bonjour ")
+
+    let tc_cur = std.json.Cursor.new(r#"{"sessionUpdate":"tool_call","toolCallId":"vt-1","kind":"execute","title":"ls","status":"pending","rawInput":{"command":"ls"}}"#)
+    let tc_evs = vibe_parse_update(tc_cur)?
+    assert(tc_evs.len() == 1 && tc_evs[0] is .ToolCall { id, .. } && id == "vt-1")
+
+    let tr_cur = std.json.Cursor.new(r#"{"sessionUpdate":"tool_call_update","toolCallId":"vt-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}"#)
+    let tr_evs = vibe_parse_update(tr_cur)?
+    assert(tr_evs.len() == 1 && tr_evs[0] is .ToolResult { id, output, is_error } && id == "vt-1" && output == "done" && !is_error)
+
+    let u_cur = std.json.Cursor.new(r#"{"sessionUpdate":"usage_update","inputTokens":15,"outputTokens":25}"#)
+    let u_evs = vibe_parse_update(u_cur)?
+    assert(u_evs.len() == 1 && u_evs[0] is .Usage { input_tokens, output_tokens } && input_tokens == 15 && output_tokens == 25)
+
+    // Walk VibeState through init -> session/load resume -> model config -> prompt -> delta -> permission -> cancel -> error.
+    let spec = LaunchSpec {
+        kind: .Vibe,
+        command: "vibe-acp",
+        cwd: "/work",
+        model: "devstral-small",
+        resume_session: "vb-old-1",
+        system_prompt: "Vibe system",
+        prompt: "Run checks",
+        mcp_url: "http://127.0.0.1:8080/mcp",
+        mcp_token: "secret-vibe",
+    }
+    let st = VibeState.from_spec(spec)
+    let init_line = st.initial_frame()
+    assert(init_line.contains("\"method\":\"initialize\""))
+
+    let step1 = st.handle_line(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}"#)?
+    assert(step1.send.len() == 1 && step1.send[0].contains("\"method\":\"session/load\"") && step1.send[0].contains("\"sessionId\":\"vb-old-1\""))
+
+    let step2 = st.handle_line(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"vb-old-1","configOptions":[{"id":"model","category":"model","currentValue":"default"}]}}"#)?
+    assert(step2.events.len() == 1 && step2.events[0] is .SessionBound { session_id } && session_id == "vb-old-1")
+    assert(step2.send.len() == 1 && step2.send[0].contains("\"method\":\"session/set_config_option\"") && step2.send[0].contains("devstral-small"))
+
+    let step3 = st.handle_line(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#)?
+    assert(step3.send.len() == 1 && step3.send[0].contains("\"method\":\"session/prompt\"") && step3.send[0].contains("Vibe system"))
+
+    let step4 = st.handle_line(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"vb-old-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"all green"}}}}"#)?
+    assert(step4.events.len() == 1 && step4.events[0] is .TextDelta { text } && text == "all green")
+
+    let step5 = st.handle_line(r#"{"jsonrpc":"2.0","id":701,"method":"session/request_permission","params":{"sessionId":"vb-old-1","toolCall":{"title":"cargo test","kind":"execute"},"options":[{"optionId":"allow_once","name":"Allow","kind":"allow_once"}]}}"#)?
+    assert(step5.events.len() == 1 && step5.events[0] is .PermissionRequest { id, tool, .. } && id == "701" && tool == "execute")
+    let ans = st.answer_permission_frame("701", "allow_once", true)?
+    assert(ans.contains("\"id\":701") && ans.contains("\"optionId\":\"allow_once\""))
+
+    let cancel_f = st.cancel_frame()?
+    assert(cancel_f.contains("\"method\":\"session/cancel\"") && cancel_f.contains("vb-old-1"))
+
+    let step6 = st.handle_line(r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32000,"message":"vibe failed"}}"#)?
+    assert(step6.events.len() == 1 && step6.events[0] is .TurnFailed { code, message } && code == "-32000" && message == "vibe failed")
 }
