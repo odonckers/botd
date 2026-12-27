@@ -32,18 +32,40 @@ fn relay(mut link: botlib.local.Link) -> u8 needs { std.os.Libc, Streams } {
 }
 
 /// Dispatch a subcommand on the caller's selected local socket.
-pub fn run(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, Streams } {
-    if !args.is_empty() && args[0] == "sessions" { return sessions(args, socket) }
-    if args.len() == 1 && args[0] == "bridge" {
-        let .Some(link) = botlib.local.open(socket) else {
-            std.sys.Stdio.eprintln("botd: no botd server at $socket")
-            return 1
-        }
-        defer botlib.local.Link.close(move link)
-        let code = relay(mut link)
-        if code != 0 { std.sys.Stdio.eprintln("botd: the bridge broke") }
-        return code
+pub fn run(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, Streams } {
+    if args.is_empty() {
+        std.sys.Stdio.eprintln("botd: invalid command or arguments")
+        return 2
     }
-    std.sys.Stdio.eprintln("botd: invalid command or arguments")
-    2
+    match args[0] {
+        "sessions" => sessions(args, socket),
+        "bridge" => {
+            if args.len() != 1 {
+                std.sys.Stdio.eprintln("botd: invalid command or arguments")
+                return 2
+            }
+            let .Some(link) = botlib.local.open(socket) else {
+                std.sys.Stdio.eprintln("botd: no botd server at $socket")
+                return 1
+            }
+            defer botlib.local.Link.close(move link)
+            let code = relay(mut link)
+            if code != 0 { std.sys.Stdio.eprintln("botd: the bridge broke") }
+            code
+        },
+        "paths" => cmd_paths(args),
+        "config" => cmd_config(args),
+        "bots" => cmd_bots(args, socket),
+        "tasks" => cmd_tasks(args, socket),
+        "task" => cmd_task(args, socket),
+        "run" => cmd_run(args, socket),
+        "capture" => cmd_capture(args, socket),
+        "ask" => cmd_ask(args, socket),
+        "decide" => cmd_decide(args, socket),
+        "new" => cmd_new(args, socket),
+        _ => {
+            std.sys.Stdio.eprintln("botd: invalid command or arguments")
+            2
+        },
+    }
 }

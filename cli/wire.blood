@@ -1,0 +1,51 @@
+namespace botd_cli
+
+pub fn join_words(parts: Vec<str>, start: u64) -> str {
+    let out = ""
+    let i = start
+    while i < parts.len() {
+        if i > start { out.push(" ") }
+        out.push(parts[i])
+        i += 1
+    }
+    out
+}
+
+pub fn fresh_uuid() -> str needs { std.sys.Random } fails { Invalid } {
+    let parsed: Option<std.Uuid> = try std.Uuid.v4()
+    let .Some(u) = parsed else { fail Invalid {} }
+    u.text()
+}
+
+pub fn open_operator(socket: str) -> Option<botlib.local.Link> needs { std.os.Libc, std.sys.Stdio } {
+    let .Some(link) = botlib.local.open(socket) else {
+        std.sys.Stdio.eprintln("botd: no botd server at $socket")
+        return .None
+    }
+    let ok: Option<std.json.Value> = try exchange(mut link, botlib.hello(), 0)
+    if ok.is_none() {
+        botlib.local.Link.close(move link)
+        std.sys.Stdio.eprintln("botd: handshake failed at $socket")
+        return .None
+    }
+    .Some(link)
+}
+
+pub fn fetch_management(mut link: botlib.local.Link) -> std.json.Value
+        needs { std.os.Libc } fails { Invalid } {
+    exchange(mut link, botlib.management(1, 1), 1)?
+}
+
+pub fn send_request(mut link: botlib.local.Link, frame: std.bytes.Bytes, id: u64) -> std.json.Value
+        needs { std.os.Libc } fails { Invalid } {
+    exchange(mut link, frame, id)?
+}
+
+pub fn is_error_frame(reply: std.json.Value) -> bool {
+    botlib.text(reply, "type") == "error"
+}
+
+pub fn print_wire_error(reply: std.json.Value) needs { std.sys.Stdio } {
+    let code = reason(botlib.text(reply, "code"))
+    std.sys.Stdio.eprintln("botd: error: $code")
+}

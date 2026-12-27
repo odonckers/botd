@@ -4,7 +4,7 @@ Package {
   ffi: .Some { value: Ffi { symbols: ["gethostname", "kill"] } }
   deps: [
     Dep { name: "supervisor", source: .Path { path: "../supervisor" }, caps: [.Process, .Clock] },
-    Dep { name: "botd_cli", source: .Path { path: "../cli" }, allow_ffi: true, caps: [.Stdio, .Clock] },
+    Dep { name: "botd_cli", source: .Path { path: "../cli" }, allow_ffi: true, caps: [.Stdio, .Clock, .Fs, .Env, .Random] },
     Dep { name: "acp", source: .Path { path: "../acp" }, caps: [.Process, .Clock] },
     Dep { name: "botd_store", source: .Path { path: "../store" }, allow_ffi: true },
     Dep { name: "auth", source: .Path { path: "../auth" }, caps: [.Fs, .Env], allow_ffi: true },

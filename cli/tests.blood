@@ -1,0 +1,103 @@
+namespace botd_cli
+
+test "join words" {
+    assert join_words(["run", "hello", "world"], 1) == "hello world"
+    assert join_words(["only"], 0) == "only"
+    assert join_words(["a", "b"], 2) == ""
+}
+
+fn parse_json(text: str) -> std.json.Value {
+    let parsed: Option<std.json.Value> = try std.json.decode(text)
+    parsed ?? .Null
+}
+
+test "format paths text and json" {
+    let p = botd_config.Paths {
+        config: "/c/botd",
+        data: "/d/botd",
+        state: "/s/botd",
+        runtime: "/r/botd",
+    }
+    let sock = "/r/botd/server.sock"
+    let json = format_paths_json(p, sock)
+    let doc = parse_json(json)
+    assert botlib.text(doc, "config") == "/c/botd"
+    assert botlib.text(doc, "data") == "/d/botd"
+    assert botlib.text(doc, "state") == "/s/botd"
+    assert botlib.text(doc, "runtime") == "/r/botd"
+    assert botlib.text(doc, "socket") == sock
+
+    let text = format_paths_text(p, sock)
+    assert text.contains("config  /c/botd")
+    assert text.contains("socket  /r/botd/server.sock")
+}
+
+test "parse run and capture args" {
+    let r_opt: Option<RunArgs> = try parse_run_args(["run", "--bot", "chief", "--project", "demo", "--title", "Check", "--json", "Verify", "CLI"])
+    let .Some(r) = r_opt else { assert false }
+    assert r.bot == "chief"
+    assert r.project == "demo"
+    assert r.title == "Check"
+    assert r.json
+    assert r.prompt == "Verify CLI"
+
+    let r_bad: Option<RunArgs> = try parse_run_args(["run", "--bot", "chief"])
+    assert r_bad.is_none()
+
+    let r_dash: Option<RunArgs> = try parse_run_args(["run", "--", "--literal"])
+    let .Some(rd) = r_dash else { assert false }
+    assert rd.prompt == "--literal"
+
+    let c_opt: Option<CaptureArgs> = try parse_capture_args(["capture", "--bot", "scout", "Remember", "logs"])
+    let .Some(c) = c_opt else { assert false }
+    assert c.bot == "scout"
+    assert c.text == "Remember logs"
+    assert !c.json
+
+    let c_bad: Option<CaptureArgs> = try parse_capture_args(["capture", "--unknown", "x"])
+    assert c_bad.is_none()
+}
+
+test "parse decide and new args" {
+    let d_opt: Option<DecideArgs> = try parse_decide_args(["decide", "t1", "d1", "--agent", "--text", "go", "ahead"])
+    let .Some(d) = d_opt else { assert false }
+    assert d.thread == "t1"
+    assert d.id == "d1"
+    assert d.agent
+    assert d.text
+    assert d.answer == "go ahead"
+
+    let d_bad: Option<DecideArgs> = try parse_decide_args(["decide", "t1", "d1"])
+    assert d_bad.is_none()
+
+    let n_opt: Option<NewArgs> = try parse_new_args(["new", "--project", "p1", "--profile", "local", "--model", "m1", "--title", "Chat"])
+    let .Some(n) = n_opt else { assert false }
+    assert n.project == "p1"
+    assert n.profile == "local"
+    assert n.model == "m1"
+    assert n.title == "Chat"
+
+    let n_bad: Option<NewArgs> = try parse_new_args(["new", "--profile", "local"])
+    assert n_bad.is_none()
+}
+
+test "format bots tasks and task detail" {
+    let bots = parse_json(r#"[{"name":"chief","id":"00000000-0000-4000-8000-000000000001","standing_thread":"00000000-0000-4000-8000-000000000002"}]"#)
+    let b_out = format_bots(bots)
+    assert b_out.contains("chief")
+    assert b_out.contains("00000000-0000-4000-8000-000000000001")
+    assert b_out.contains("00000000-0000-4000-8000-000000000002")
+    assert format_bots(parse_json("[]")) == "no bots"
+
+    let tasks = parse_json(r#"[{"id":"t1","phase":"working","title":"Build","doing":"Compiling","needs_user":true}]"#)
+    let t_out = format_tasks(tasks)
+    assert t_out.contains("t1  working  Build  [needs user]  (Compiling)")
+    assert format_tasks(parse_json("[]")) == "no tasks"
+
+    let detail = parse_json(r#"{"summary":{"id":"t1","bot":"b1","phase":"queued","title":"Review"},"brief":"Check it"}"#)
+    let d_out = format_task_detail(detail)
+    assert d_out.contains("id     t1")
+    assert d_out.contains("phase  queued")
+    assert d_out.contains("title  Review")
+    assert d_out.contains("brief  Check it")
+}

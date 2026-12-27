@@ -1,0 +1,77 @@
+namespace botd_cli
+
+pub fn format_paths_json(p: botd_config.Paths, socket: str) -> str {
+    let cfg = std.json.encode(p.config)
+    let data = std.json.encode(p.data)
+    let state = std.json.encode(p.state)
+    let runtime = std.json.encode(p.runtime)
+    let sock = std.json.encode(socket)
+    "{\"config\":$cfg,\"data\":$data,\"state\":$state,\"runtime\":$runtime,\"socket\":$sock}"
+}
+
+pub fn format_paths_text(p: botd_config.Paths, socket: str) -> str {
+    "config  ${p.config}\ndata    ${p.data}\nstate   ${p.state}\nruntime ${p.runtime}\nsocket  $socket"
+}
+
+pub fn cmd_paths(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let json = false
+    for i in 1..args.len() {
+        if args[i] == "--json" {
+            json = true
+        } else {
+            std.sys.Stdio.eprintln("botd: invalid paths arguments")
+            return 2
+        }
+    }
+    let p_opt: Option<botd_config.Paths> = try botd_config.paths()
+    let .Some(p) = p_opt else {
+        std.sys.Stdio.eprintln("botd: could not determine paths")
+        return 1
+    }
+    let socket = "${p.runtime}/server.sock"
+    let out = if json { format_paths_json(p, socket) } else { format_paths_text(p, socket) }
+    let _ = try std.sys.Stdio.write_out("$out\n")
+    0
+}
+
+pub fn format_config_summary(cfg: botd_config.Config) -> str {
+    let out = "config ok: ${cfg.bots.len()} bot(s), ${cfg.profiles.len()} profile(s)"
+    if !cfg.default_bot.is_empty() {
+        out.push(", default bot: ${cfg.default_bot}")
+    }
+    out
+}
+
+pub fn cmd_config(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    if args.len() != 2 {
+        std.sys.Stdio.eprintln("botd: usage: botd config path | check")
+        return 2
+    }
+    let p_opt: Option<botd_config.Paths> = try botd_config.paths()
+    let .Some(p) = p_opt else {
+        std.sys.Stdio.eprintln("botd: could not determine paths")
+        return 1
+    }
+    match args[1] {
+        "path" => {
+            let _ = try std.sys.Stdio.write_out("${p.config}/config.toml\n")
+            0
+        },
+        "check" => {
+            match try botd_config.load(p, false) {
+                .Ok(cfg) => {
+                    let _ = try std.sys.Stdio.write_out("${format_config_summary(cfg)}\n")
+                    0
+                },
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("botd: invalid config: ${e.reason}")
+                    1
+                },
+            }
+        },
+        _ => {
+            std.sys.Stdio.eprintln("botd: usage: botd config path | check")
+            2
+        },
+    }
+}
