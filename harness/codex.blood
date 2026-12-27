@@ -18,6 +18,8 @@ pub struct CodexState {
     priv mcp_token_env: str = "BOTD_TOOL_TOKEN"
     priv prompt: str = ""
     priv final_text: str = ""
+    priv cancel_pending: bool = false
+    priv cancel_sent: bool = false
     priv pending: Map<str, str> = Map.new<str, str>()
 }
 
@@ -184,6 +186,7 @@ pub fn CodexState.initial_frame(mut s: CodexState) -> str {
 
 pub fn CodexState.handle_line(mut s: CodexState, line: str) -> CodexStep fails { Error, std.json.Bad } {
     let step = CodexStep {}
+    if s.phase is .Done { return step }
     let f = std.json.Cursor.new(line)
     if f.get_field("method")? is .Some(m) {
         let method = m.as_str()?
@@ -256,6 +259,11 @@ pub fn CodexState.handle_line(mut s: CodexState, line: str) -> CodexStep fails {
     let result = f.field("result")?
     match s.phase {
         .Init => {
+            if s.cancel_pending {
+                s.phase = .Done
+                step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+                return step
+            }
             step.send.push(codex_initialized_frame())
             s.seq += 1
             step.send.push(codex_thread_frame_full(
@@ -281,6 +289,12 @@ pub fn CodexState.handle_line(mut s: CodexState, line: str) -> CodexStep fails {
                 s.thread_id = tid.clone()
                 step.events.push(.SessionBound { session_id: tid })
             }
+            if s.cancel_pending {
+                s.phase = .Done
+                step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+                return step
+            }
+            s.final_text = ""
             s.seq += 1
             step.send.push(codex_turn_start_frame(s.seq, s.thread_id, s.prompt))
             s.phase = .Running
@@ -290,6 +304,12 @@ pub fn CodexState.handle_line(mut s: CodexState, line: str) -> CodexStep fails {
                 if result.opt_field("turn")? is .Some(t) {
                     s.turn_id = t.str_or("id", "")?
                 }
+            }
+            if s.cancel_pending && !s.cancel_sent && s.thread_id != "" && s.turn_id != "" {
+                s.phase = .Cancelling
+                s.cancel_sent = true
+                s.seq += 1
+                step.send.push(codex_turn_interrupt_frame(s.seq, s.thread_id, s.turn_id))
             }
         }
         _ => {}
@@ -305,10 +325,23 @@ pub fn CodexState.answer_permission_frame(mut s: CodexState, id: str, allow: boo
 }
 
 pub fn CodexState.cancel_frame(mut s: CodexState) -> str fails { Error } {
-    if s.thread_id == "" { fail Error.Invalid }
-    s.phase = .Cancelling
-    s.seq += 1
-    codex_turn_interrupt_frame(s.seq, s.thread_id, s.turn_id)
+    match s.phase {
+        .Done => "",
+        .Init | .Opening => {
+            s.cancel_pending = true
+            ""
+        }
+        .Running | .Cancelling => {
+            s.cancel_pending = true
+            s.phase = .Cancelling
+            if s.thread_id == "" || s.turn_id == "" || s.cancel_sent {
+                return ""
+            }
+            s.cancel_sent = true
+            s.seq += 1
+            codex_turn_interrupt_frame(s.seq, s.thread_id, s.turn_id)
+        }
+    }
 }
 
 pub fn CodexDriver.start(spec: LaunchSpec) -> CodexDriver needs { std.sys.Process } fails { Error } {
@@ -346,7 +379,9 @@ pub fn CodexDriver.answer_permission(mut d: CodexDriver, id: str, _option_id: st
 
 pub fn CodexDriver.cancel(mut d: CodexDriver) fails { Error } {
     let frame = d.state.cancel_frame()?
-    d.child.send(frame)?
+    if frame != "" {
+        d.child.send(frame)?
+    }
 }
 
 pub fn CodexDriver.close(move d: CodexDriver) needs { std.sys.Process } {

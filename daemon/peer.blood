@@ -50,10 +50,13 @@ struct PeerDecisionRecord {
 }
 
 struct PeerReceiptRecord {
+    side: str = "inbound"
     issuer: str
     remote_command: str
     local_command: str
+    request_digest: str = ""
     task_id: str
+    local_task_id: str = ""
     bot_id: str
     from_bot: str
     from_host: str
@@ -62,6 +65,28 @@ struct PeerReceiptRecord {
     direction: str
     hops: u32
     status: str
+}
+
+enum PeerReceiptMatch {
+    Miss
+    Match(PeerReceiptRecord)
+    Conflict
+}
+
+struct SenderLineageOutcome {
+    local_task_id: str = ""
+    remote_task_id: str = ""
+    local_lineage_recorded: bool = false
+}
+
+struct HandoffResult {
+    task_id: str
+    local_task_id: str
+    bot_id: str
+    target_bot: str
+    target_host: str
+    hops: u32
+    local_lineage_recorded: bool = true
 }
 
 struct ContactRecord {
@@ -450,15 +475,71 @@ fn random_uuid_v4() -> str needs { std.sys.Random } {
     "${h[0..8]}-${h[8..12]}-4${h[13..16]}-8${h[17..20]}-${h[20..32]}"
 }
 
-fn save_peer_receipts(state: State) needs { std.os.Libc, std.sys.Fs } {
-    if state.state_dir.is_empty() { return }
+fn peer_handoff_request_digest(
+    from_bot: str,
+    from_host: str,
+    to_bot: str,
+    to_host: str,
+    direction: str,
+    title: str,
+    prompt: str,
+    parent_task: str,
+    project: str,
+) -> str {
+    let canonical = "{\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(from_host)},\"to_bot\":${std.json.encode(to_bot)},\"to_host\":${std.json.encode(to_host)},\"direction\":${std.json.encode(direction)},\"title\":${std.json.encode(title)},\"prompt\":${std.json.encode(prompt)},\"parent_task\":${std.json.encode(parent_task)},\"project\":${std.json.encode(project)}}"
+    std.enc.hex_32(std.crypto.sha256(canonical))
+}
+
+fn peer_receipts_to_json(receipts: Vec<PeerReceiptRecord>) -> str {
     let items = ""
-    for i in 0..state.peer_receipts.len() {
+    for i in 0..receipts.len() {
         if i > 0 { items.push(",") }
-        let r = state.peer_receipts[i]
-        items.push("{\"issuer\":${std.json.encode(r.issuer)},\"remote_command\":${std.json.encode(r.remote_command)},\"local_command\":${std.json.encode(r.local_command)},\"task_id\":${std.json.encode(r.task_id)},\"bot_id\":${std.json.encode(r.bot_id)},\"from_bot\":${std.json.encode(r.from_bot)},\"from_host\":${std.json.encode(r.from_host)},\"to_bot\":${std.json.encode(r.to_bot)},\"to_host\":${std.json.encode(r.to_host)},\"direction\":${std.json.encode(r.direction)},\"hops\":${r.hops},\"status\":${std.json.encode(r.status)}}")
+        let r = receipts[i]
+        items.push("{\"side\":${std.json.encode(r.side)},\"issuer\":${std.json.encode(r.issuer)},\"remote_command\":${std.json.encode(r.remote_command)},\"local_command\":${std.json.encode(r.local_command)},\"request_digest\":${std.json.encode(r.request_digest)},\"task_id\":${std.json.encode(r.task_id)},\"local_task_id\":${std.json.encode(r.local_task_id)},\"bot_id\":${std.json.encode(r.bot_id)},\"from_bot\":${std.json.encode(r.from_bot)},\"from_host\":${std.json.encode(r.from_host)},\"to_bot\":${std.json.encode(r.to_bot)},\"to_host\":${std.json.encode(r.to_host)},\"direction\":${std.json.encode(r.direction)},\"hops\":${r.hops},\"status\":${std.json.encode(r.status)}}")
     }
-    write_private_file("${state.state_dir}/peer_receipts.json", "{\"version\":1,\"receipts\":[$items]}")
+    "{\"version\":1,\"receipts\":[$items]}"
+}
+
+fn parse_peer_receipts_json(text: str) -> Vec<PeerReceiptRecord> fails { std.json.Bad, std.Malformed } {
+    let doc = std.json.Cursor.new(text)
+    let .Some(list) = doc.get_field("receipts")? else { return [] }
+    let items = list
+    let loaded: Vec<PeerReceiptRecord> = []
+    loop {
+        let .Some(item) = items.next_elem()? else { break }
+        loaded.push(PeerReceiptRecord {
+            side: item.str_or("side", "inbound")?,
+            issuer: item.field("issuer")?.as_str()?,
+            remote_command: item.field("remote_command")?.as_str()?,
+            local_command: item.field("local_command")?.as_str()?,
+            request_digest: item.str_or("request_digest", "")?,
+            task_id: item.field("task_id")?.as_str()?,
+            local_task_id: item.str_or("local_task_id", "")?,
+            bot_id: item.field("bot_id")?.as_str()?,
+            from_bot: item.str_or("from_bot", "")?,
+            from_host: item.str_or("from_host", "")?,
+            to_bot: item.str_or("to_bot", "")?,
+            to_host: item.str_or("to_host", "")?,
+            direction: item.str_or("direction", "cross_server")?,
+            hops: parse_hops_u32(item, 1)? ?? 1u32,
+            status: item.str_or("status", "queued")?,
+        })
+    }
+    loaded
+}
+
+fn save_peer_receipts_with(state_dir: str, receipts: Vec<PeerReceiptRecord>, writer: (str, str) -> bool) -> bool {
+    if state_dir.is_empty() { return true }
+    writer("$state_dir/peer_receipts.json", peer_receipts_to_json(receipts))
+}
+
+fn save_peer_receipts_to(state_dir: str, receipts: Vec<PeerReceiptRecord>) -> bool needs { std.sys.Fs } {
+    if state_dir.is_empty() { return true }
+    write_private_file("$state_dir/peer_receipts.json", peer_receipts_to_json(receipts))
+}
+
+fn save_peer_receipts(state: State) -> bool needs { std.sys.Fs } {
+    save_peer_receipts_to(state.state_dir, state.peer_receipts)
 }
 
 fn load_peer_receipts(mut state: State) needs { std.sys.Fs } {
@@ -467,34 +548,14 @@ fn load_peer_receipts(mut state: State) needs { std.sys.Fs } {
     if (try std.sys.Fs.exists(path)) != .Ok(true) { return }
     let text_opt: Option<str> = try std.sys.Fs.read_text(path)
     let .Some(text) = text_opt else { return }
-    let _: Option<()> = try {
-        let doc = std.json.Cursor.new(text)
-        let .Some(list) = doc.get_field("receipts")? else { return }
-        let items = list
-        let loaded: Vec<PeerReceiptRecord> = []
-        loop {
-            let .Some(item) = items.next_elem()? else { break }
-            loaded.push(PeerReceiptRecord {
-                issuer: item.field("issuer")?.as_str()?,
-                remote_command: item.field("remote_command")?.as_str()?,
-                local_command: item.field("local_command")?.as_str()?,
-                task_id: item.field("task_id")?.as_str()?,
-                bot_id: item.field("bot_id")?.as_str()?,
-                from_bot: item.str_or("from_bot", "")?,
-                from_host: item.str_or("from_host", "")?,
-                to_bot: item.str_or("to_bot", "")?,
-                to_host: item.str_or("to_host", "")?,
-                direction: item.str_or("direction", "cross_server")?,
-                hops: parse_hops_u32(item, 1)? ?? 1u32,
-                status: item.str_or("status", "queued")?,
-            })
-        }
+    let parsed_opt: Option<Vec<PeerReceiptRecord>> = try parse_peer_receipts_json(text)
+    if parsed_opt is .Some(loaded) {
         state.peer_receipts = loaded
     }
 }
 
-fn save_peer_decisions(state: State) needs { std.os.Libc, std.sys.Fs } {
-    if state.state_dir.is_empty() { return }
+fn save_peer_decisions(state: State) -> bool needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return true }
     let items = ""
     for i in 0..state.peer_decisions.len() {
         if i > 0 { items.push(",") }
@@ -529,8 +590,8 @@ fn load_peer_decisions(mut state: State) needs { std.sys.Fs } {
     }
 }
 
-fn save_captures(state: State) needs { std.os.Libc, std.sys.Fs } {
-    if state.state_dir.is_empty() { return }
+fn save_captures(state: State) -> bool needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return true }
     let items = ""
     let count = 0u64
     for cid in state.capture_ids {
@@ -608,8 +669,8 @@ fn apply_revoked_peer_links(mut cfg: botd_config.Config, server: str, records: V
     policy_graph_from_config(cfg, server)
 }
 
-fn save_revoked_peer_links(state: State) needs { std.os.Libc, std.sys.Fs } {
-    if state.state_dir.is_empty() { return }
+fn save_revoked_peer_links(state: State) -> bool needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return true }
     write_private_file("${state.state_dir}/revoked_peers.json", revoked_peers_to_json(state.revoked_peer_records))
 }
 
@@ -628,13 +689,54 @@ fn load_revoked_peer_links(mut state: State) needs { std.sys.Fs } {
     state.policy = apply_revoked_peer_links(mut state.config, state.server, state.revoked_peer_records)
 }
 
-fn find_peer_receipt(state: State, issuer: str, remote_command: str) -> Option<PeerReceiptRecord> {
-    for r in state.peer_receipts {
-        if r.issuer == issuer && r.remote_command == remote_command {
+fn find_peer_receipt_in(receipts: Vec<PeerReceiptRecord>, side: str, issuer: str, remote_command: str) -> Option<PeerReceiptRecord> {
+    for r in receipts {
+        if r.side == side && r.issuer == issuer && r.remote_command == remote_command {
             return .Some(r.clone())
         }
     }
     .None
+}
+
+fn find_peer_receipt(state: State, side: str, issuer: str, remote_command: str) -> Option<PeerReceiptRecord> {
+    find_peer_receipt_in(state.peer_receipts, side, issuer, remote_command)
+}
+
+fn check_peer_receipt_replay(receipts: Vec<PeerReceiptRecord>, side: str, issuer: str, remote_command: str, request_digest: str) -> PeerReceiptMatch {
+    match find_peer_receipt_in(receipts, side, issuer, remote_command) {
+        .None => .Miss,
+        .Some(old) => {
+            if !request_digest.is_empty() && old.request_digest == request_digest {
+                .Match(old)
+            } else {
+                .Conflict
+            }
+        }
+    }
+}
+
+fn finalize_sender_lineage(
+    remote_task_id: str,
+    candidate_local_tid: str,
+    plan_empty_idempotent: bool,
+    commit_result: Option<bool>,
+    existing_local_task: bool,
+) -> SenderLineageOutcome {
+    let recorded = if candidate_local_tid.is_empty() {
+        false
+    } else if plan_empty_idempotent {
+        existing_local_task
+    } else {
+        match commit_result {
+            .Some(true) => true,
+            _ => false,
+        }
+    }
+    SenderLineageOutcome {
+        local_task_id: if recorded { candidate_local_tid.clone() } else { "" },
+        remote_task_id: remote_task_id.clone(),
+        local_lineage_recorded: recorded,
+    }
 }
 
 fn execute_handoff_core(
@@ -652,7 +754,7 @@ fn execute_handoff_core(
     parent_task: str,
     project: str,
     hops: u32,
-) -> Option<(str, str, str, str, str, u32)>
+) -> Option<HandoffResult>
         needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs }
         fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     if from_bot.is_empty() || raw_to_bot.is_empty() || prompt.trim().is_empty() {
@@ -785,10 +887,41 @@ fn execute_handoff_core(
                 }
             }
         }
-        return .Some((created_tid.clone(), created_tid, target_bot_id, target_bot, state.server.clone(), next_hops))
+        return .Some(HandoffResult {
+            task_id: created_tid.clone(),
+            local_task_id: created_tid,
+            bot_id: target_bot_id,
+            target_bot,
+            target_host: state.server.clone(),
+            hops: next_hops,
+            local_lineage_recorded: true,
+        })
     }
 
-    // Cross-server handoff: open peer connection and deliver to receiver daemon.
+    // Cross-server handoff: verify outbound receipt idempotency / conflict before sending.
+    let out_digest = peer_handoff_request_digest(
+        from_bot, state.server, target_bot, target_host, "cross_server", title, prompt, parent_task, project,
+    )
+    match check_peer_receipt_replay(state.peer_receipts, "outbound", target_host, command_id, out_digest) {
+        .Match(old) => {
+            return .Some(HandoffResult {
+                task_id: old.task_id.clone(),
+                local_task_id: old.local_task_id.clone(),
+                bot_id: old.bot_id.clone(),
+                target_bot,
+                target_host,
+                hops: old.hops,
+                local_lineage_recorded: !old.local_task_id.is_empty(),
+            })
+        }
+        .Conflict => {
+            error_reply(mut c, id, "command_id_taken")?
+            return .None
+        }
+        .Miss => {}
+    }
+
+    // Open peer connection and deliver to receiver daemon.
     let .Some(host_cfg) = state.config.find_host(target_host) else {
         error_reply_msg(mut c, id, "policy_denied", "target host '$target_host' is not configured")?
         return .None
@@ -830,7 +963,11 @@ fn execute_handoff_core(
     }
 
     // Record outbound handoff receipt & lineage on sender daemon.
-    let local_tid = ""
+    let lineage = SenderLineageOutcome {
+        local_task_id: "",
+        remote_task_id: ack.task.clone(),
+        local_lineage_recorded: false,
+    }
     if state.projection.find_bot_id(from_bot) is .Some(src_bot_id) {
         if !parent_task.is_empty() {
             let out_plan_opt: Option<engine.Plan> = try state.projection.plan_record_outbound_handoff(
@@ -838,11 +975,14 @@ fn execute_handoff_core(
                 "cross_server", ack.hops, ack.task, command_id,
             )
             if out_plan_opt is .Some(out_plan) {
-                if !out_plan.rows.is_empty() {
-                    let _: Option<bool> = try commit_internal(mut s, mut state, out_plan, out_plan.command_id)
+                if out_plan.rows.is_empty() {
+                    let exists = state.projection.find_task(parent_task).is_some()
+                    lineage = finalize_sender_lineage(ack.task, parent_task, true, .None, exists)
+                } else {
+                    let commit_res: Option<bool> = try commit_internal(mut s, mut state, out_plan, out_plan.command_id)
+                    lineage = finalize_sender_lineage(ack.task, parent_task, false, commit_res, false)
                 }
             }
-            local_tid = parent_task.clone()
         } else {
             let sender_cmd = botd_config.bot_id_for_name("sender-handoff:$command_id")
             let resolved_proj = state.projection.resolve_project_id(project)
@@ -862,20 +1002,26 @@ fn execute_handoff_core(
                 journal_line: "Handed off cross-server to $target_bot@$target_host (remote task ${ack.task})",
             })
             if planned_opt is .Some((plan, stid)) {
-                if !plan.rows.is_empty() {
-                    let _: Option<bool> = try commit_internal(mut s, mut state, plan, sender_cmd)
+                if plan.rows.is_empty() {
+                    let exists = state.projection.find_task(stid).is_some()
+                    lineage = finalize_sender_lineage(ack.task, stid, true, .None, exists)
+                } else {
+                    let commit_res: Option<bool> = try commit_internal(mut s, mut state, plan, sender_cmd)
+                    lineage = finalize_sender_lineage(ack.task, stid, false, commit_res, false)
                 }
-                local_tid = stid
             }
         }
     }
 
-    if find_peer_receipt(state, target_host, command_id).is_none() {
+    if find_peer_receipt(state, "outbound", target_host, command_id).is_none() {
         state.peer_receipts.push(PeerReceiptRecord {
+            side: "outbound",
             issuer: target_host.clone(),
             remote_command: command_id.clone(),
             local_command: command_id.clone(),
+            request_digest: out_digest,
             task_id: ack.task.clone(),
+            local_task_id: lineage.local_task_id.clone(),
             bot_id: ack.bot.clone(),
             from_bot: from_bot.clone(),
             from_host: state.server.clone(),
@@ -885,10 +1031,22 @@ fn execute_handoff_core(
             hops: ack.hops,
             status: ack.status.clone(),
         })
-        save_peer_receipts(state)
+        if !save_peer_receipts(state) {
+            let _ = try state.peer_receipts.remove(state.peer_receipts.len() - 1)
+            error_reply(mut c, id, "unavailable")?
+            return .None
+        }
     }
 
-    .Some((ack.task, local_tid, ack.bot, target_bot, target_host, ack.hops))
+    .Some(HandoffResult {
+        task_id: ack.task,
+        local_task_id: lineage.local_task_id,
+        bot_id: ack.bot,
+        target_bot,
+        target_host,
+        hops: ack.hops,
+        local_lineage_recorded: lineage.local_lineage_recorded,
+    })
 }
 
 fn handle_handoff_task(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
@@ -910,21 +1068,22 @@ fn handle_handoff_task(mut c: Client, mut s: botd_store.Store, mut state: State,
         return
     }
 
-    let .Some((task_id, local_tid, bot_id, target_bot, target_host, final_hops)) = execute_handoff_core(
+    let .Some(res) = execute_handoff_core(
         mut c, mut s, mut state, id, key.text(), from_bot, raw_to_bot, raw_to_host,
         raw_direction, prompt, title, parent_task, project, hops,
     )? else { return }
 
-    let dir_str = if target_host != state.server {
+    let dir_str = if res.target_host != state.server {
         "cross_server"
     } else if raw_direction.is_empty() {
         "lateral"
     } else {
         raw_direction.clone()
     }
-    let local_f = if local_tid.is_empty() { "" } else { ",\"local_task_id\":${std.json.encode(local_tid)}" }
-    let remote_f = if target_host != state.server { ",\"remote_task_id\":${std.json.encode(task_id)}" } else { "" }
-    reply(mut c, id, "{\"kind\":\"task_handed_off\",\"task\":${std.json.encode(task_id)},\"bot\":${std.json.encode(bot_id)},\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(state.server)},\"to_bot\":${std.json.encode(target_bot)},\"to_host\":${std.json.encode(target_host)},\"direction\":${std.json.encode(dir_str)},\"hops\":$final_hops,\"status\":\"queued\"$local_f$remote_f}")?
+    let local_f = if res.local_task_id.is_empty() { "" } else { ",\"local_task_id\":${std.json.encode(res.local_task_id)}" }
+    let remote_f = if res.target_host != state.server { ",\"remote_task_id\":${std.json.encode(res.task_id)}" } else { "" }
+    let lineage_f = if res.target_host != state.server && !res.local_lineage_recorded { ",\"local_lineage_recorded\":false" } else { "" }
+    reply(mut c, id, "{\"kind\":\"task_handed_off\",\"task\":${std.json.encode(res.task_id)},\"bot\":${std.json.encode(res.bot_id)},\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(state.server)},\"to_bot\":${std.json.encode(res.target_bot)},\"to_host\":${std.json.encode(res.target_host)},\"direction\":${std.json.encode(dir_str)},\"hops\":${res.hops},\"status\":\"queued\"$local_f$remote_f$lineage_f}")?
 }
 
 fn handle_receive_peer_task(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
@@ -966,10 +1125,20 @@ fn handle_receive_peer_task(mut c: Client, mut s: botd_store.Store, mut state: S
         return
     }
 
-    // Idempotent replay via peer receipt cache
-    if find_peer_receipt(state, from_host, remote_cmd) is .Some(old) {
-        reply(mut c, id, "{\"kind\":\"peer_task_received\",\"task\":${std.json.encode(old.task_id)},\"bot\":${std.json.encode(old.bot_id)},\"from_bot\":${std.json.encode(old.from_bot)},\"from_host\":${std.json.encode(old.from_host)},\"to_bot\":${std.json.encode(old.to_bot)},\"to_host\":${std.json.encode(old.to_host)},\"direction\":\"cross_server\",\"hops\":${old.hops},\"status\":${std.json.encode(old.status)}}")?
-        return
+    // Idempotent replay vs conflict check via inbound peer receipt cache
+    let req_digest = peer_handoff_request_digest(
+        from_bot, from_host, to_bot, state.server, "cross_server", title, prompt, parent_task, project,
+    )
+    match check_peer_receipt_replay(state.peer_receipts, "inbound", from_host, remote_cmd, req_digest) {
+        .Match(old) => {
+            reply(mut c, id, "{\"kind\":\"peer_task_received\",\"task\":${std.json.encode(old.task_id)},\"bot\":${std.json.encode(old.bot_id)},\"from_bot\":${std.json.encode(old.from_bot)},\"from_host\":${std.json.encode(old.from_host)},\"to_bot\":${std.json.encode(old.to_bot)},\"to_host\":${std.json.encode(old.to_host)},\"direction\":\"cross_server\",\"hops\":${old.hops},\"status\":${std.json.encode(old.status)}}")?
+            return
+        }
+        .Conflict => {
+            error_reply(mut c, id, "command_id_taken")?
+            return
+        }
+        .Miss => {}
     }
 
     let .Some(target_bot_id) = state.projection.find_bot_id(to_bot) else {
@@ -1017,9 +1186,11 @@ fn handle_receive_peer_task(mut c: Client, mut s: botd_store.Store, mut state: S
     }
 
     state.peer_receipts.push(PeerReceiptRecord {
+        side: "inbound",
         issuer: from_host.clone(),
         remote_command: remote_cmd,
         local_command: local_cmd,
+        request_digest: req_digest,
         task_id: created_tid.clone(),
         bot_id: target_bot_id.clone(),
         from_bot: from_bot.clone(),
@@ -1030,7 +1201,11 @@ fn handle_receive_peer_task(mut c: Client, mut s: botd_store.Store, mut state: S
         hops: next_hops,
         status: "queued",
     })
-    save_peer_receipts(state)
+    if !save_peer_receipts(state) {
+        let _ = try state.peer_receipts.remove(state.peer_receipts.len() - 1)
+        error_reply(mut c, id, "unavailable")?
+        return
+    }
 
     reply(mut c, id, "{\"kind\":\"peer_task_received\",\"task\":${std.json.encode(created_tid)},\"bot\":${std.json.encode(target_bot_id)},\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(from_host)},\"to_bot\":${std.json.encode(to_bot)},\"to_host\":${std.json.encode(state.server)},\"direction\":\"cross_server\",\"hops\":$next_hops,\"status\":\"queued\"}")?
 }
@@ -1111,12 +1286,12 @@ fn handle_send_peer_task(mut c: Client, mut s: botd_store.Store, mut state: Stat
     }
     state.peer_send_reviews[r_idx].used = true
 
-    let .Some((task_id, _, _, _, _, _)) = execute_handoff_core(
+    let .Some(res) = execute_handoff_core(
         mut c, mut s, mut state, id, cmd, from_bot, to_bot, to_host,
         direction, prompt, title, parent, project, hops,
     )? else { return }
 
-    reply(mut c, id, "{\"kind\":\"peer_sent\",\"parent\":\"$parent\",\"command\":\"$cmd\",\"task\":${std.json.encode(task_id)}}")?
+    reply(mut c, id, "{\"kind\":\"peer_sent\",\"parent\":\"$parent\",\"command\":\"$cmd\",\"task\":${std.json.encode(res.task_id)}}")?
 }
 
 fn handle_review_peer_task(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
@@ -1165,6 +1340,7 @@ fn handle_decide_peer_task(mut c: Client, mut state: State, id: u64, body: std.j
     }
     state.peer_task_reviews[idx.to_u64()].used = true
     let now_ms = std.time.wall_ns() / 1000000
+    let prev_decisions = state.peer_decisions.clone()
     let updated = false
     for i in 0..state.peer_decisions.len() {
         if state.peer_decisions[i].task == task_id {
@@ -1183,7 +1359,11 @@ fn handle_decide_peer_task(mut c: Client, mut state: State, id: u64, body: std.j
             at: now_ms,
         })
     }
-    save_peer_decisions(state)
+    if !save_peer_decisions(state) {
+        state.peer_decisions = prev_decisions
+        error_reply(mut c, id, "unavailable")?
+        return
+    }
     let app_str = if approve { "true" } else { "false" }
     reply(mut c, id, "{\"kind\":\"peer_task_decision\",\"task\":\"$task_id\",\"approved\":$app_str}")?
 }
@@ -1257,6 +1437,9 @@ fn handle_revoke_peer_link(mut c: Client, mut state: State, id: u64, body: std.j
     // Immediately revoke matching host entry in live config & policy graph so future traffic is denied,
     // and persist to revoked_peers.json (0o600) so revocations survive restarts.
     state.policy = apply_revoked_peer_links(mut state.config, state.server, state.revoked_peer_records)
-    save_revoked_peer_links(state)
+    if !save_revoked_peer_links(state) {
+        error_reply(mut c, id, "unavailable")?
+        return
+    }
     reply(mut c, id, "{\"kind\":\"peer_link_revoked\",\"enrollment\":${std.json.encode(enrollment)},\"revision\":$revision}")?
 }

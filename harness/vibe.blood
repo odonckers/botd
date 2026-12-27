@@ -17,6 +17,8 @@ pub struct VibeState {
     priv prompt: str = ""
     priv pending_config: Vec<(str, str)> = []
     priv final_text: str = ""
+    priv cancel_pending: bool = false
+    priv cancel_sent: bool = false
     priv pending: Map<str, str> = Map.new<str, str>()
 }
 
@@ -166,18 +168,24 @@ pub fn vibe_parse_update(update: std.json.Cursor) -> Vec<Event> fails { std.json
     events
 }
 
-fn vibe_find_config_option(result: std.json.Cursor, wanted_category: str) -> (str, str) fails { std.json.Bad } {
+fn vibe_find_config_option(result: std.json.Cursor, wanted_category: str) -> (str, str, Vec<str>) fails { std.json.Bad } {
     if result.opt_field("configOptions")? is .Some(values) {
         let list = values
         while list.next_elem()? is .Some(opt) {
             let id = opt.str_or("id", "")?
             let category = opt.str_or("category", id)?
             if (category == wanted_category || id == wanted_category) && id != "" {
-                return (id, opt.str_or("currentValue", "")?)
+                let advertised: Vec<str> = []
+                if opt.opt_field("options")? is .Some(opts_arr) {
+                    if opts_arr.kind()? is .Array {
+                        collect_config_option_values(opts_arr, mut advertised)?
+                    }
+                }
+                return (id, opt.str_or("currentValue", "")?, advertised)
             }
         }
     }
-    ("", "")
+    ("", "", [])
 }
 
 fn vibe_mode_value(permission_mode: str) -> str {
@@ -209,6 +217,11 @@ pub fn VibeState.initial_frame(mut s: VibeState) -> str {
 }
 
 fn VibeState.next_config_or_prompt(mut s: VibeState, mut step: VibeStep) {
+    if s.cancel_pending {
+        s.phase = .Done
+        step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+        return
+    }
     if !s.pending_config.is_empty() {
         let .Ok((cid, val)) = try s.pending_config.remove(0) else { return }
         s.seq += 1
@@ -216,6 +229,7 @@ fn VibeState.next_config_or_prompt(mut s: VibeState, mut step: VibeStep) {
         s.phase = .Config
         return
     }
+    s.final_text = ""
     s.seq += 1
     step.send.push(vibe_prompt_frame(s.seq, s.session_id, s.system_prompt, s.prompt))
     s.phase = .Running
@@ -223,6 +237,7 @@ fn VibeState.next_config_or_prompt(mut s: VibeState, mut step: VibeStep) {
 
 pub fn VibeState.handle_line(mut s: VibeState, line: str) -> VibeStep fails { Error, std.json.Bad } {
     let step = VibeStep {}
+    if s.phase is .Done { return step }
     let f = std.json.Cursor.new(line)
     if f.get_field("method")? is .Some(m) {
         let method = m.as_str()?
@@ -253,6 +268,9 @@ pub fn VibeState.handle_line(mut s: VibeState, line: str) -> VibeStep fails { Er
             return step
         }
         if method == "session/update" {
+            if !(s.phase is .Running) && !(s.phase is .Cancelling) {
+                return step
+            }
             let params = f.field("params")?
             if params.opt_field("update")? is .Some(update) {
                 for ev in vibe_parse_update(update)? {
@@ -280,6 +298,11 @@ pub fn VibeState.handle_line(mut s: VibeState, line: str) -> VibeStep fails { Er
     let result = f.field("result")?
     match s.phase {
         .Init => {
+            if s.cancel_pending {
+                s.phase = .Done
+                step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+                return step
+            }
             let caps = result.opt_field("agentCapabilities")?
             let method = "session/new"
             if s.resume_session != "" {
@@ -305,26 +328,32 @@ pub fn VibeState.handle_line(mut s: VibeState, line: str) -> VibeStep fails { Er
                 s.session_id = sid.clone()
                 step.events.push(.SessionBound { session_id: sid })
             }
+            if s.cancel_pending {
+                s.phase = .Done
+                step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+                return step
+            }
             s.pending_config.clear()
-            let (model_cid, model_cur) = vibe_find_config_option(result, "model")?
+            let (model_cid, model_cur, _) = vibe_find_config_option(result, "model")?
             if s.model != "" && model_cid != "" && s.model != model_cur {
                 s.pending_config.push((model_cid, s.model.clone()))
             }
-            let (mode_cid, mode_cur) = vibe_find_config_option(result, "mode")?
+            let (mode_cid, mode_cur, mode_opts) = vibe_find_config_option(result, "mode")?
             if mode_cid == "" {
-                let (pm_cid, pm_cur) = vibe_find_config_option(result, "permission_mode")?
+                let (pm_cid, pm_cur, pm_opts) = vibe_find_config_option(result, "permission_mode")?
                 mode_cid = pm_cid
                 mode_cur = pm_cur
+                mode_opts = pm_opts
             }
             if s.permission_mode != "" && mode_cid != "" {
                 let desired = vibe_mode_value(s.permission_mode)
-                if desired != "" && desired != mode_cur {
+                if desired != "" && desired != mode_cur && mode_opts.contains(desired) {
                     s.pending_config.push((mode_cid, desired))
                 }
             }
             s.next_config_or_prompt(mut step)
         }
-        .Config => {
+        .Config | .Ready => {
             s.next_config_or_prompt(mut step)
         }
         .Running | .Cancelling => {
@@ -354,9 +383,22 @@ pub fn VibeState.answer_permission_frame(mut s: VibeState, id: str, option_id: s
 }
 
 pub fn VibeState.cancel_frame(mut s: VibeState) -> str fails { Error } {
-    if s.session_id == "" { fail Error.Invalid }
-    s.phase = .Cancelling
-    vibe_cancel_frame(s.session_id)
+    match s.phase {
+        .Done => "",
+        .Init | .Opening | .Config | .Ready => {
+            s.cancel_pending = true
+            ""
+        }
+        .Running | .Cancelling => {
+            s.cancel_pending = true
+            if s.session_id == "" || s.cancel_sent {
+                return ""
+            }
+            s.phase = .Cancelling
+            s.cancel_sent = true
+            vibe_cancel_frame(s.session_id)
+        }
+    }
 }
 
 pub fn VibeDriver.start(spec: LaunchSpec) -> VibeDriver needs { std.sys.Process, std.sys.Env } fails { Error } {
@@ -395,7 +437,9 @@ pub fn VibeDriver.answer_permission(mut d: VibeDriver, id: str, option_id: str, 
 
 pub fn VibeDriver.cancel(mut d: VibeDriver) fails { Error } {
     let frame = d.state.cancel_frame()?
-    d.child.send(frame)?
+    if frame != "" {
+        d.child.send(frame)?
+    }
 }
 
 pub fn VibeDriver.close(move d: VibeDriver) needs { std.sys.Process } {

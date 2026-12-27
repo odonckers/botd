@@ -304,6 +304,88 @@ for raw in sys.stdin:
         break
 '''
 
+FAKE_ACP_STRICT_MODE = r'''#!/usr/bin/env python3
+import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    method = msg.get("method")
+    rid = msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {}
+        }})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "sessionId": "acp-strict-1",
+            "configOptions": [{
+                "id": "mode",
+                "category": "mode",
+                "currentValue": "build",
+                "options": [
+                    {"value": "build", "name": "Build"},
+                    {"value": "plan", "name": "Plan"}
+                ]
+            }]
+        }})
+    elif method == "session/set_config_option":
+        params = msg.get("params", {})
+        val = params.get("value", "")
+        if params.get("configId") == "mode" and val not in ("build", "plan"):
+            send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"unsupported mode {val}"}})
+            break
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/prompt":
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "acp-strict-1",
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "strict-ok"}}
+        }})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        break
+'''
+
+FAKE_ACP_LOAD_REPLAY = r'''#!/usr/bin/env python3
+import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    method = msg.get("method")
+    rid = msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {"loadSession": True}
+        }})
+    elif method == "session/load":
+        sid = msg.get("params", {}).get("sessionId", "acp-load-1")
+        # Emit historical replay chunks BEFORE answering session/load
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "OLD "}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "inputTokens": 999, "outputTokens": 888}
+        }})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
+    elif method == "session/prompt":
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "acp-load-1",
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "NEW"}}
+        }})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        break
+'''
+
 
 def write_exec(path, content):
     with open(path, "w") as f:
@@ -373,6 +455,13 @@ def main():
             evs = run_probe(probe_bin, kind, peer, td, "--cancel")
             assert any(e["type"] == "permission_request" for e in evs), f"{kind} cancel missing permission_request: {evs}"
             assert evs[-1]["type"] == "turn_complete", f"{kind} cancel bad final: {evs[-1]}"
+            assert evs[-1]["stop_reason"] == "cancelled", f"{kind} cancel bad stop_reason: {evs[-1]}"
+            passed += 1
+
+            # 3b. Early cancel immediately after startup (before first poll / before SessionBound)
+            evs = run_probe(probe_bin, kind, peer, td, "--cancel-early")
+            assert evs[-1]["type"] == "turn_complete", f"{kind} early-cancel bad final: {evs}"
+            assert evs[-1]["stop_reason"] == "cancelled", f"{kind} early-cancel expected cancelled, got: {evs[-1]}"
             passed += 1
 
         # 4. Vibe session resume + model config + system prompt + BOTD_VIBE_BIN override
@@ -396,7 +485,34 @@ def main():
         assert evs[-1]["type"] == "turn_complete" and evs[-1]["final_text"] == "resumed ok", f"vibe resume bad final: {evs}"
         passed += 1
 
-        # 5. Direct harness rejected with actionable error
+        # 5. ACP peer advertising mode=["build","plan"] (no "default"): both vibe and opencode succeed
+        strict_mode_peer = os.path.join(td, "fake_acp_strict_mode.py")
+        write_exec(strict_mode_peer, FAKE_ACP_STRICT_MODE)
+        for acp_kind in ("vibe", "opencode"):
+            evs = run_probe(probe_bin, acp_kind, strict_mode_peer, td, "--approve")
+            assert evs[-1]["type"] == "turn_complete" and evs[-1]["final_text"] == "strict-ok", f"{acp_kind} strict mode failed: {evs}"
+            passed += 1
+
+        # 6. ACP peer replaying "OLD " during session/load followed by "NEW" during session/prompt: zero "OLD " contamination
+        load_replay_peer = os.path.join(td, "fake_acp_load_replay.py")
+        write_exec(load_replay_peer, FAKE_ACP_LOAD_REPLAY)
+        for acp_kind in ("vibe", "opencode"):
+            evs = run_probe(
+                probe_bin,
+                acp_kind,
+                load_replay_peer,
+                td,
+                "--approve",
+                extra_env={"BOTD_PROBE_RESUME": "acp-load-1"},
+            )
+            deltas = [e["text"] for e in evs if e["type"] == "text_delta"]
+            usages = [e for e in evs if e["type"] == "usage"]
+            assert deltas == ["NEW"], f"{acp_kind} session/load leaked history in text_delta: {deltas} ({evs})"
+            assert usages == [], f"{acp_kind} session/load leaked historical usage: {usages}"
+            assert evs[-1]["type"] == "turn_complete" and evs[-1]["final_text"] == "NEW", f"{acp_kind} session/load bad final: {evs[-1]}"
+            passed += 1
+
+        # 7. Direct harness rejected with actionable error
         proc = subprocess.run(
             [probe_bin, "direct", peers["vibe"], td, "say hi", "--approve"],
             capture_output=True,
@@ -407,7 +523,7 @@ def main():
         assert "unsupported" in proc.stderr and "vibe" in proc.stderr, f"unexpected stderr: {proc.stderr}"
         passed += 1
 
-        print(f"test_harnesses.py: {passed}/{passed} passed (opencode, codex, claude, vibe x approve/deny/cancel + vibe resume/env + direct rejected)")
+        print(f"test_harnesses.py: {passed}/{passed} passed (opencode, codex, claude, vibe x approve/deny/cancel/early-cancel + strict mode + session/load replay + vibe resume/env + direct rejected)")
 
 
 if __name__ == "__main__":

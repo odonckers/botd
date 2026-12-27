@@ -119,6 +119,31 @@ pub fn rpc_id_key(id: std.json.Cursor) -> str fails { Error, std.json.Bad } {
     fail Error.Protocol
 }
 
+pub fn collect_config_option_values(list: std.json.Cursor, mut out: Vec<str>) fails { std.json.Bad } {
+    let cur = list
+    while cur.next_elem()? is .Some(entry) {
+        if entry.kind()? is .Str {
+            let v = entry.as_str()?
+            if v != "" { out.push(v) }
+            continue
+        }
+        if entry.kind()? is .Object {
+            let v = entry.str_or("value", "")?
+            if v != "" {
+                out.push(v)
+            } else {
+                let id = entry.str_or("id", "")?
+                if id != "" { out.push(id) }
+            }
+            if entry.opt_field("options")? is .Some(nested) {
+                if nested.kind()? is .Array {
+                    collect_config_option_values(nested, mut out)?
+                }
+            }
+        }
+    }
+}
+
 pub fn token_env_name(spec: LaunchSpec) -> str {
     if spec.mcp_token_env == "" { "BOTD_TOOL_TOKEN" } else { spec.mcp_token_env.clone() }
 }
@@ -450,7 +475,9 @@ pub fn Driver.cancel(mut d: Driver) fails { Error } {
             f
         }
     }
-    d.child.send(frame)?
+    if frame != "" {
+        d.child.send(frame)?
+    }
 }
 
 pub fn Driver.close(move d: Driver) needs { std.sys.Process } {

@@ -675,3 +675,181 @@ allowed_bots = ["chief"]
     assert(!constant_time_eq("secret-token", "secret-tokeN"))
     assert(!constant_time_eq("secret", "secret-token"))
 }
+
+test "peer receipts separate inbound vs outbound and reject conflicting prompt retries with Conflict" {
+    let cmd = "00000000-0000-4000-8000-000000000999"
+    let d_out = peer_handoff_request_digest("chief", "workstation", "archivist", "nas", "cross_server", "Backup", "Archive v1", "", "")
+    let d_in = peer_handoff_request_digest("archivist", "nas", "chief", "workstation", "cross_server", "Report", "Status v1", "", "")
+    let d_in_conflict = peer_handoff_request_digest("archivist", "nas", "chief", "workstation", "cross_server", "Report", "TAMPERED PROMPT", "", "")
+    assert(d_out.len() == 64 && d_in.len() == 64 && d_in != d_in_conflict)
+
+    let receipts: Vec<PeerReceiptRecord> = [
+        PeerReceiptRecord {
+            side: "outbound",
+            issuer: "nas",
+            remote_command: cmd.clone(),
+            local_command: cmd.clone(),
+            request_digest: d_out.clone(),
+            task_id: "00000000-0000-4000-8000-000000000111",
+            local_task_id: "00000000-0000-4000-8000-000000000112",
+            bot_id: "bot-arch",
+            from_bot: "chief",
+            from_host: "workstation",
+            to_bot: "archivist",
+            to_host: "nas",
+            direction: "cross_server",
+            hops: 1,
+            status: "queued",
+        },
+    ]
+
+    // Outbound receipt MUST NOT collide with inbound lookup for the same (issuer, command_id)
+    assert(check_peer_receipt_replay(receipts, "inbound", "nas", cmd, d_in) is .Miss)
+
+    // Identical outbound retry returns cached Match; conflicting outbound retry returns Conflict
+    assert(check_peer_receipt_replay(receipts, "outbound", "nas", cmd, d_out) is .Match(r) && r.task_id == "00000000-0000-4000-8000-000000000111")
+    assert(check_peer_receipt_replay(receipts, "outbound", "nas", cmd, d_in_conflict) is .Conflict)
+
+    // Record inbound receipt with same issuer & command_id
+    receipts.push(PeerReceiptRecord {
+        side: "inbound",
+        issuer: "nas",
+        remote_command: cmd.clone(),
+        local_command: "local-in-cmd",
+        request_digest: d_in.clone(),
+        task_id: "00000000-0000-4000-8000-000000000222",
+        bot_id: "bot-chief",
+        from_bot: "archivist",
+        from_host: "nas",
+        to_bot: "chief",
+        to_host: "workstation",
+        direction: "cross_server",
+        hops: 1,
+        status: "queued",
+    })
+
+    // Both sides resolve independently without collision
+    assert(check_peer_receipt_replay(receipts, "outbound", "nas", cmd, d_out) is .Match(r) && r.task_id == "00000000-0000-4000-8000-000000000111")
+    assert(check_peer_receipt_replay(receipts, "inbound", "nas", cmd, d_in) is .Match(r) && r.task_id == "00000000-0000-4000-8000-000000000222")
+    // Conflicting inbound retry with different prompt is rejected
+    assert(check_peer_receipt_replay(receipts, "inbound", "nas", cmd, d_in_conflict) is .Conflict)
+
+    // Round-trip JSON serialization preserves side & request_digest
+    let encoded = peer_receipts_to_json(receipts)
+    validate(encoded)?
+    let decoded = parse_peer_receipts_json(encoded)?
+    assert(decoded.len() == 2)
+    assert(decoded[0].side == "outbound" && decoded[0].request_digest == d_out)
+    assert(decoded[1].side == "inbound" && decoded[1].request_digest == d_in)
+
+    // Backward-compatible load for legacy JSON lacking side/request_digest
+    let legacy = r#"{"version":1,"receipts":[{"issuer":"nas","remote_command":"c1","local_command":"lc1","task_id":"t1","bot_id":"b1","hops":1,"status":"queued"}]}"#
+    let legacy_loaded = parse_peer_receipts_json(legacy)?
+    assert(legacy_loaded.len() == 1 && legacy_loaded[0].side == "inbound" && legacy_loaded[0].request_digest == "")
+}
+
+fn mem_write_private_file(mut fs: std.test.MemFs, path: str, text: str) -> bool {
+    let opened = false
+    write_private_file_ops(path, text, { op =>
+        match op {
+            .OpenTmp(tmp) => {
+                let slash = -1i64
+                for i in 0..tmp.len() {
+                    if tmp.byte(i) == 47 { slash = i.to_i64() }
+                }
+                if slash > 0 {
+                    let parent = tmp[0..slash.to_u64()].clone()
+                    if (try fs.exists(parent)) != .Ok(true) { return false }
+                }
+                if (try fs.write(tmp, [])).is_err() { return false }
+                opened = true
+                true
+            }
+            .WriteTmp(tmp, body) => {
+                if !opened { return false }
+                let data: Vec<u8> = []
+                for b in std.bytes.of_str(body) { data.push(b) }
+                (try fs.write(tmp, data)).is_ok()
+            }
+            .CloseTmp => opened,
+            .RenameTmp(from, to) => (try fs.rename(from, to)).is_ok(),
+            .RemoveTmp(tmp) => {
+                let _ = try fs.remove(tmp)
+                true
+            }
+        }
+    })
+}
+
+test "write_private_file and save_peer_receipts propagate failure and clean up tmp on unwritable path" {
+    let fs = std.test.MemFs.new()
+
+    // Empty path returns false
+    assert(!mem_write_private_file(mut fs, "", "hello"))
+    // Unwritable / non-existent parent dir returns false (does not swallow errors)
+    assert(!mem_write_private_file(mut fs, "/nonexistent-botd-parent-dir-99999/peer_receipts.json", "{}"))
+    assert(!save_peer_receipts_with("/nonexistent-botd-parent-dir-99999", [], { p, t => mem_write_private_file(mut fs, p, t) }))
+    // Empty state_dir in pure in-memory mode returns true
+    assert(save_peer_receipts_with("", [], { p, t => mem_write_private_file(mut fs, p, t) }))
+
+    // Writable directory succeeds atomically and leaves no .tmp file behind
+    fs.create_dir("/state")?
+    assert(save_peer_receipts_with("/state", [], { p, t => mem_write_private_file(mut fs, p, t) }))
+    assert(fs.read_text("/state/peer_receipts.json")? == "{\"version\":1,\"receipts\":[]}")
+    assert((try fs.exists("/state/peer_receipts.json.tmp")) == .Ok(false))
+
+    // Write failure, close failure, and rename failure all return false and unlink temp file
+    let unlinked = false
+    assert(!write_private_file_ops("/state/a.json", "x", { op =>
+        match op {
+            .WriteTmp(_, _) => false,
+            .RemoveTmp(_) => { unlinked = true; true },
+            _ => true,
+        }
+    }))
+    assert(unlinked)
+
+    unlinked = false
+    assert(!write_private_file_ops("/state/b.json", "x", { op =>
+        match op {
+            .CloseTmp => false,
+            .RemoveTmp(_) => { unlinked = true; true },
+            _ => true,
+        }
+    }))
+    assert(unlinked)
+
+    unlinked = false
+    assert(!write_private_file_ops("/state/c.json", "x", { op =>
+        match op {
+            .RenameTmp(_, _) => false,
+            .RemoveTmp(_) => { unlinked = true; true },
+            _ => true,
+        }
+    }))
+    assert(unlinked)
+}
+
+test "sender local lineage helper keeps local_task_id empty on commit failure while preserving remote_task_id" {
+    let remote = "00000000-0000-4000-8000-000000000777"
+    let cand = "00000000-0000-4000-8000-000000000888"
+
+    // Commit threw error (.None) -> local_task_id empty, local_lineage_recorded false, remote preserved
+    let err_out = finalize_sender_lineage(remote, cand, false, .None, false)
+    assert(err_out.local_task_id == "" && !err_out.local_lineage_recorded && err_out.remote_task_id == remote)
+
+    // Commit returned false (.Some(false)) -> local_task_id empty, local_lineage_recorded false, remote preserved
+    let false_out = finalize_sender_lineage(remote, cand, false, .Some(false), false)
+    assert(false_out.local_task_id == "" && !false_out.local_lineage_recorded && false_out.remote_task_id == remote)
+
+    // Commit succeeded (.Some(true)) -> local_task_id populated, local_lineage_recorded true
+    let ok_out = finalize_sender_lineage(remote, cand, false, .Some(true), false)
+    assert(ok_out.local_task_id == cand && ok_out.local_lineage_recorded && ok_out.remote_task_id == remote)
+
+    // Empty plan idempotent reuse ONLY succeeds when existing local task is verified
+    let idem_ok = finalize_sender_lineage(remote, cand, true, .None, true)
+    assert(idem_ok.local_task_id == cand && idem_ok.local_lineage_recorded && idem_ok.remote_task_id == remote)
+
+    let idem_missing = finalize_sender_lineage(remote, cand, true, .None, false)
+    assert(idem_missing.local_task_id == "" && !idem_missing.local_lineage_recorded && idem_missing.remote_task_id == remote)
+}

@@ -345,7 +345,7 @@ fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State
                 let paired_field = if issued_token.is_empty() {
                     ""
                 } else {
-                    state.devices.save()
+                    if !state.devices.save() { reject(mut c, "unavailable")?; return }
                     let dev_j = std.json.encode(device_name)
                     let tok_j = std.json.encode(issued_token)
                     ",\"paired\":{\"device\":$dev_j,\"token\":$tok_j,\"proof\":\"ok\"}"
@@ -505,18 +505,23 @@ fn handle_save_bot_settings(mut c: Client, mut s: botd_store.Store, mut state: S
         }
     }
     if desc_changed {
-        state.config.bots[b_idx].description = new_desc.clone()
+        let prev_desc = state.config.bots[b_idx].description.clone()
         let bname = state.config.bots[b_idx].name.clone()
         let toml_text = if !state.config_dir.is_empty() {
             let path = "${state.config_dir}/bots/$bname.toml"
             let existing_opt: Option<str> = try std.sys.Fs.read_text(path)
             let existing = existing_opt ?? "id = ${std.json.encode(bot_id)}\n"
             let updated = upsert_toml_string_field(existing, "description", new_desc, new_desc.is_empty())
-            write_private_file(path, updated)
+            if !write_private_file(path, updated) {
+                state.config.bots[b_idx].description = prev_desc
+                error_reply(mut c, id, "unavailable")?
+                return
+            }
             updated
         } else {
             "${state.config.bots[b_idx].revision}:$new_desc"
         }
+        state.config.bots[b_idx].description = new_desc.clone()
         state.config.bots[b_idx].revision = botd_config.revision_for(toml_text)
         if state.projection.find_bot_id(bname) is .Some(actual_id) {
             let plan_opt: Option<engine.Plan> = try state.projection.plan_describe_bot(actual_id, new_desc)
@@ -602,7 +607,10 @@ fn handle_capture(mut c: Client, mut state: State, id: u64, body: std.json.Curso
         state.capture_ids.push(capture_id.clone())
     }
     state.captures.insert(capture_id.clone(), text.clone())
-    save_captures(state)
+    if !save_captures(state) {
+        error_reply(mut c, id, "unavailable")?
+        return
+    }
     reply(mut c, id, "{\"kind\":\"capture_stored\",\"capture\":\"$capture_id\",\"bot\":\"${bot.id}\"}")?
 }
 
@@ -633,7 +641,10 @@ fn handle_revoke_device(mut c: Client, mut state: State, id: u64, body: std.json
     let name = body.field("device")?.as_str()?
     match state.devices.revoke_device(c.role, name) {
         .Ok(_) => {
-            state.devices.save()
+            if !state.devices.save() {
+                error_reply(mut c, id, "unavailable")?
+                return
+            }
             let dev_j = std.json.encode(name)
             reply(mut c, id, "{\"kind\":\"device_revoked\",\"device\":$dev_j,\"closed\":0}")?
         },

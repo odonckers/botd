@@ -493,7 +493,8 @@ fn harness_controls(
     mut driver: botd_harness.Driver,
     mut tr: HarnessTranslator,
     job: HarnessJob
-) needs { botd_store.Pg, std.sys.Clock }
+) -> bool
+  needs { botd_store.Pg, std.sys.Clock }
   fails { Invalid, botd_store.Error, std.json.Bad, std.Malformed, engine.Invalid } {
     let thread = job.thread.clone()
     let changes = state.changes.clone()
@@ -505,8 +506,11 @@ fn harness_controls(
             if event.field("turn")?.as_str()? != job.ready.turn { continue }
             let row = std.text.from_utf8_slice(event.raw()?)?
             let key = claim(mut store, state, thread, row)?
-            let _ = try driver.cancel()
+            let cancel_res = try driver.cancel()
             consume(mut store, mut state, thread, key)?
+            if cancel_res.is_err() {
+                return true
+            }
         } else if kind == "request_resolved" {
             if event.field("turn")?.as_str()? != job.ready.turn { continue }
             let resolution = event.field("resolution")?
@@ -523,6 +527,7 @@ fn harness_controls(
             }
         }
     }
+    false
 }
 
 fn drive_harness(
@@ -542,8 +547,14 @@ fn drive_harness(
     while std.sys.Clock.now() - start_ns < 1800000000000 {
         if std.sys.Signals.try_recv(signals)?.is_some() { return (true, false) }
         pump(listener, tcp_raw, mut clients, mut store, mut state, 5)?
-        harness_controls(mut store, mut state, mut driver, mut tr, job)?
+        let force_interrupt = harness_controls(mut store, mut state, mut driver, mut tr, job)?
         flush_changes(mut clients, mut state)
+        if force_interrupt {
+            let (rows, _) = tr.translate(.TurnComplete { stop_reason: "cancelled", final_text: "" })?
+            apply_harness_rows(mut store, mut state, job.thread, rows)?
+            flush_changes(mut clients, mut state)
+            return (false, true)
+        }
         let events = driver.poll()?
         for ev in events {
             let (rows, finished) = tr.translate(ev)?

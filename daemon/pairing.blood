@@ -27,18 +27,47 @@ struct DeviceRegistry {
     devices: Vec<DeviceRecord> = []
 }
 
-fn write_private_file(path: str, text: str) needs { std.os.Libc, std.sys.Fs } {
-    if path.is_empty() { return }
+enum PrivateFileOp {
+    OpenTmp(str)
+    WriteTmp(str, str)
+    CloseTmp
+    RenameTmp(str, str)
+    RemoveTmp(str)
+}
+
+fn write_private_file_ops(path: str, text: str, op: (PrivateFileOp) -> bool) -> bool {
+    if path.is_empty() { return false }
     let tmp = "$path.tmp"
-    let opened = try std.os.open(tmp, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC, 0o600)
-    let .Ok(fd) = opened else { return }
-    let wrote = try std.os.write_all(fd, std.bytes.of_str(text))
-    std.os.close_quiet(move fd)
-    if wrote.is_err() {
-        std.os.unlink_quiet(tmp)
-        return
+    if !op(.OpenTmp(tmp.clone())) { return false }
+    let wrote_ok = op(.WriteTmp(tmp.clone(), text.clone()))
+    let closed_ok = op(.CloseTmp)
+    if !wrote_ok || !closed_ok {
+        let _ = op(.RemoveTmp(tmp))
+        return false
     }
-    let _ = try std.sys.Fs.rename(tmp, path)
+    if !op(.RenameTmp(tmp.clone(), path.clone())) {
+        let _ = op(.RemoveTmp(tmp))
+        return false
+    }
+    true
+}
+
+fn write_private_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    let tmp = "$path.tmp"
+    let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .ReadWriteCreateTrunc, 0o600)
+    let .Ok(fd) = opened else { return false }
+    let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+    let closed = try std.sys.Fs.close(move fd)
+    if wrote.is_err() || closed.is_err() {
+        let _ = try std.sys.Fs.remove(tmp)
+        return false
+    }
+    if (try std.sys.Fs.rename(tmp, path)).is_err() {
+        let _ = try std.sys.Fs.remove(tmp)
+        return false
+    }
+    true
 }
 
 fn DeviceRegistry.to_json(reg: DeviceRegistry) -> str {
@@ -89,8 +118,8 @@ fn DeviceRegistry.load_from_json(mut reg: DeviceRegistry, text: str) fails { std
     reg.devices = loaded
 }
 
-fn DeviceRegistry.save(reg: DeviceRegistry) needs { std.os.Libc, std.sys.Fs } {
-    if reg.state_path.is_empty() { return }
+fn DeviceRegistry.save(reg: DeviceRegistry) -> bool needs { std.sys.Fs } {
+    if reg.state_path.is_empty() { return true }
     write_private_file(reg.state_path, reg.to_json())
 }
 

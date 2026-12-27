@@ -5,6 +5,8 @@ pub struct ClaudeState {
     priv seq: u64 = 0
     priv saw_stream_text: bool = false
     priv final_text: str = ""
+    priv cancel_pending: bool = false
+    priv done: bool = false
     priv pending: Map<str, str> = Map.new<str, str>()
 }
 
@@ -206,16 +208,30 @@ pub fn claude_parse_line(line: str, saw_stream_text: bool, final_text: str) -> (
 }
 
 pub fn ClaudeState.handle_line(mut s: ClaudeState, line: str) -> ClaudeStep fails { std.json.Bad } {
+    if s.done { return ClaudeStep {} }
     let (step, new_session, new_saw, new_final) = claude_parse_line(line, s.saw_stream_text, s.final_text)?
     if new_session != "" { s.session_id = new_session }
     s.saw_stream_text = new_saw
     s.final_text = new_final
+    let normalized: Vec<Event> = []
     for ev in step.events {
         if ev is .PermissionRequest { id, .. } {
             s.pending.insert(id.clone(), id.clone())
         }
+        match ev {
+            .TurnComplete { stop_reason, final_text } => {
+                s.done = true
+                let final_stop = if s.cancel_pending { "cancelled" } else { stop_reason.clone() }
+                normalized.push(.TurnComplete { stop_reason: final_stop, final_text: final_text.clone() })
+            }
+            .TurnFailed { code, message } => {
+                s.done = true
+                normalized.push(.TurnFailed { code: code.clone(), message: message.clone() })
+            }
+            _ => normalized.push(ev.clone()),
+        }
     }
-    step
+    ClaudeStep { events: normalized, send: step.send }
 }
 
 pub fn ClaudeState.answer_permission_frame(mut s: ClaudeState, id: str, allow: bool) -> str fails { Error } {
@@ -226,6 +242,8 @@ pub fn ClaudeState.answer_permission_frame(mut s: ClaudeState, id: str, allow: b
 }
 
 pub fn ClaudeState.cancel_frame(mut s: ClaudeState) -> str {
+    if s.done { return "" }
+    s.cancel_pending = true
     s.seq += 1
     claude_interrupt_frame("botd-cancel-${s.seq}")
 }
@@ -264,7 +282,9 @@ pub fn ClaudeDriver.answer_permission(mut d: ClaudeDriver, id: str, _option_id: 
 
 pub fn ClaudeDriver.cancel(mut d: ClaudeDriver) fails { Error } {
     let frame = d.state.cancel_frame()
-    d.child.send(frame)?
+    if frame != "" {
+        d.child.send(frame)?
+    }
 }
 
 pub fn ClaudeDriver.close(move d: ClaudeDriver) needs { std.sys.Process } {

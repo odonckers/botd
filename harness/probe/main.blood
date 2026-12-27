@@ -49,6 +49,13 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys
     }
     defer driver.close()
     let cancelled = false
+    if mode == "--cancel-early" {
+        if (try driver.cancel()).is_err() {
+            emit(botd_harness.Event.TurnFailed { code: "cancel_failed", message: "early cancel failed" }.to_json())
+            return 1
+        }
+        cancelled = true
+    }
     let start = std.sys.Clock.now()
     while std.sys.Clock.now() - start < 15000000000 {
         let events = match try driver.poll() {
@@ -69,7 +76,7 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys
             emit(ev.to_json())
             match ev {
                 .PermissionRequest { id, options, .. } => {
-                    if mode == "--cancel" {
+                    if mode == "--cancel" || mode == "--cancel-early" {
                         if !cancelled {
                             let _ = try driver.cancel()
                             cancelled = true

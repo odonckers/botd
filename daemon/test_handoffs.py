@@ -431,6 +431,51 @@ cross_server_to = ["chief@workstation"]
                 assert ws_task["remote_task_id"] == remote_tid and ws_task["to_bot"] == "archivist" and ws_task["to_host"] == "nas", ws_task
                 assert len(ws_task["journal"]) >= 1, ws_task
 
+                # 5b. Idempotent replay returns same task, conflicting retry returns command_id_taken,
+                # and opposite-direction handoff with the SAME command_id does NOT collide!
+                x_replay = ca.ok(161, "handoff_task", command_id=x_cmd, from_bot="chief", to_bot="archivist@nas",
+                                 title="Archive release", prompt="Snapshot release artifacts to NAS")
+                assert x_replay["remote_task_id"] == remote_tid and x_replay["local_task_id"] == local_tid, x_replay
+
+                x_conflict = ca.err(162, "handoff_task", command_id=x_cmd, from_bot="chief", to_bot="archivist@nas",
+                                    title="Archive release", prompt="TAMPERED DIFFERENT PROMPT")
+                assert x_conflict["code"] == "command_id_taken", x_conflict
+
+                # Direct receiver-side conflicting retry with same command_id + different prompt -> command_id_taken
+                peer_dup = WireClient.tcp("127.0.0.1", port_b)
+                try:
+                    ph_dup = peer_dup.hello("peer-dup", peer_host="workstation", token=shared_token)
+                    assert ph_dup["type"] == "hello" and ph_dup["role"] == "peer", ph_dup
+                    dup_ok = peer_dup.ok(163, "receive_peer_task", command_id=x_cmd, from_bot="chief",
+                                         from_host="workstation", to_bot="archivist",
+                                         title="Archive release", prompt="Snapshot release artifacts to NAS", hops=0)
+                    assert dup_ok["task"] == remote_tid, dup_ok
+                    dup_bad = peer_dup.err(164, "receive_peer_task", command_id=x_cmd, from_bot="chief",
+                                           from_host="workstation", to_bot="archivist",
+                                           title="Archive release", prompt="CONFLICTING PAYLOAD", hops=0)
+                    assert dup_bad["code"] == "command_id_taken", dup_bad
+                finally:
+                    peer_dup.close()
+
+                # Opposite direction (nas -> workstation) reusing the SAME x_cmd MUST NOT collide with workstation's outbound receipt!
+                rev_same_cmd = cb.ok(165, "handoff_task", command_id=x_cmd, from_bot="archivist", to_bot="chief@workstation",
+                                     title="Reverse handoff", prompt="Reply from NAS using same command_id")
+                assert rev_same_cmd["kind"] == "task_handed_off" and rev_same_cmd["remote_task_id"] != remote_tid, rev_same_cmd
+
+                # 5c. Receipt persistence failure (read-only state_dir on receiver) returns unavailable & rolls back receipt
+                ro_cmd = uid()
+                os.chmod(state_b, 0o500)
+                try:
+                    ro_err = ca.err(166, "handoff_task", command_id=ro_cmd, from_bot="chief", to_bot="archivist@nas",
+                                    title="Unwritable receipt", prompt="Must fail when receipt cannot persist")
+                    assert ro_err["code"] == "unavailable", ro_err
+                finally:
+                    os.chmod(state_b, 0o700)
+                # After restoring state_dir permissions, retrying the same command succeeds cleanly!
+                ro_retry = ca.ok(167, "handoff_task", command_id=ro_cmd, from_bot="chief", to_bot="archivist@nas",
+                                 title="Unwritable receipt", prompt="Must fail when receipt cannot persist")
+                assert ro_retry["kind"] == "task_handed_off" and ro_retry["remote_task_id"], ro_retry
+
                 # Verify Daemon B live shell subscriber received the cross-server task_upserted event!
                 saw_remote_task_ev = False
                 deadline = time.monotonic() + 3.0
