@@ -55,6 +55,7 @@ pub fn run(args: Vec<str>, socket: str) -> u8 needs { std.os.Libc, std.sys.Stdio
         },
         "paths" => cmd_paths(args),
         "config" => cmd_config(args),
+        "memory" => cmd_memory(args),
         "bots" => cmd_bots(args, socket),
         "tasks" => cmd_tasks(args, socket),
         "task" => cmd_task(args, socket),

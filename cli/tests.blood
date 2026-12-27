@@ -101,3 +101,33 @@ test "format bots tasks and task detail" {
     assert d_out.contains("title  Review")
     assert d_out.contains("brief  Check it")
 }
+
+test "parse memory subcommand args" {
+    let s_opt: Option<MemoryStatusArgs> = parse_memory_status_args(["memory", "status", "--socket", "/tmp/m.sock", "--agent", "scout", "--json"])
+    let .Some(s) = s_opt else { assert false }
+    assert s.socket == "/tmp/m.sock"
+    assert s.agent == "scout"
+    assert s.json
+    assert parse_memory_status_args(["memory", "status", "--bogus"]).is_none()
+
+    let r_opt: Option<MemoryRememberArgs> = parse_memory_remember_args(["memory", "remember", "--agent", "chief", "--token", "abc", "--kind", "note", "Budget", "lives", "here"])
+    let .Some(r) = r_opt else { assert false }
+    assert r.agent == "chief"
+    assert r.token == "abc"
+    assert r.kind == "note"
+    assert r.content == "Budget lives here"
+    assert parse_memory_remember_args(["memory", "remember", "--agent", "chief"]).is_none()
+
+    let q_opt: Option<MemoryRecallArgs> = parse_memory_recall_args(["memory", "recall", "--json", "--agent", "guest", "budget", "file"])
+    let .Some(q) = q_opt else { assert false }
+    assert q.json
+    assert q.agent == "guest"
+    assert q.query == "budget file"
+    assert parse_memory_recall_args(["memory", "recall", "--json"]).is_none()
+
+    let p_opt: Option<MemoryPrimeArgs> = parse_memory_prime_args(["memory", "prime", "--json", "--", "--literal"])
+    let .Some(p) = p_opt else { assert false }
+    assert p.json
+    assert p.text == "--literal"
+    assert parse_memory_prime_args(["memory", "prime", "--unknown", "x"]).is_none()
+}

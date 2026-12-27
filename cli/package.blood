@@ -3,6 +3,7 @@ Package {
     ffi: .Some { value: Ffi { symbols: ["read", "write"] } }
     deps: [
         Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "95c5d862dce69a574cac2fa0af15d4b3c79564cd" }, allow_ffi: true },
-        Dep { name: "botd_config", source: .Path { path: "../config" }, caps: [.Fs, .Env], allow_ffi: true }
+        Dep { name: "botd_config", source: .Path { path: "../config" }, caps: [.Fs, .Env], allow_ffi: true },
+        Dep { name: "memory_preview", source: .Path { path: "../memory" }, allow_ffi: true }
     ]
 }
