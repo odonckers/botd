@@ -1,0 +1,148 @@
+namespace highlands_tests
+
+priv fn step_hk(mut surf: ui.web.Surface<highlands.Msg>, mut st: highlands.State, now_ns: u64, hk: u32) -> ui.web.FrameHeader {
+    surf.step_with(
+        mut st,
+        now_ns,
+        ui.engine.EV_HOTKEY,
+        0u32,
+        hk.to_i32(),
+        0,
+        highlands.draw,
+        highlands.on,
+    )
+}
+
+priv fn step_tick(mut surf: ui.web.Surface<highlands.Msg>, mut st: highlands.State, now_ns: u64) -> ui.web.FrameHeader {
+    surf.step_with(
+        mut st,
+        now_ns,
+        ui.engine.EV_TICK,
+        0u32,
+        0,
+        0,
+        highlands.draw,
+        highlands.on,
+    )
+}
+
+test "all 6 scenes render non-empty quads, strokes, controls and zero dropped canvas strokes" {
+    let surf = ui.web.Surface.open<highlands.Msg>(highlands.SURF_W, highlands.SURF_H, false)
+    let st = highlands.initial_state()
+    let hotkeys = [
+        highlands.HK_SCENE_BOTD,
+        highlands.HK_SCENE_PULSE,
+        highlands.HK_SCENE_OXI,
+        highlands.HK_SCENE_HEME,
+        highlands.HK_SCENE_MEMD,
+        highlands.HK_SCENE_WIRE,
+    ]
+    let t = 1_000_000u64
+    // Initial frame registers hotkeys
+    let _ = step_tick(mut surf, mut st, t)
+    for hk in hotkeys {
+        t = t + 100_000_000u64
+        let hdr = step_hk(mut surf, mut st, t, hk)
+        assert hdr.quads > 0u32
+        assert hdr.strokes > 0u32
+        assert hdr.controls >= 3u32
+        let i = 0u32
+        while i < highlands.STATIC_STRIPS + highlands.DYN_STRIPS {
+            let bg = i < highlands.STATIC_STRIPS
+            let height = if bg { highlands.STATIC_STRIP_H } else { highlands.DYN_STRIP_H }
+            let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, highlands.SURF_W, height), t)
+            if bg {
+                highlands.draw_static_strip(st.scene, i, mut c)
+            } else {
+                highlands.draw_dynamic_strip(st, i - highlands.STATIC_STRIPS, mut c)
+            }
+            assert c.len() < highlands.MAX_STRIP_STROKES
+            i = i + 1u32
+        }
+        for rec in surf.win.slab.v.decl.canvases {
+            assert rec.dropped == 0u32
+        }
+    }
+}
+
+test "Oxi starts Waiting for approval and never auto-advances until TriggerAction or Hit(Primary)" {
+    let surf = ui.web.Surface.open<highlands.Msg>(highlands.SURF_W, highlands.SURF_H, false)
+    let st = highlands.initial_state()
+    let t = 1_000_000u64
+    // Initial frame registers hotkeys before dispatching HK_SCENE_OXI
+    let _ = step_tick(mut surf, mut st, t)
+    t = t + 10_000_000u64
+    let _ = step_hk(mut surf, mut st, t, highlands.HK_SCENE_OXI)
+    assert st.scene is .Oxi
+    assert st.phase is .Idle
+    assert highlands.status_text(st) == "Waiting for approval"
+
+    // 20 ticks must not advance Oxi out of Idle
+    let i = 0u64
+    while i < 20u64 {
+        t = t + 60_000_000u64
+        let _ = step_tick(mut surf, mut st, t)
+        assert st.phase is .Idle
+        assert highlands.status_text(st) == "Waiting for approval"
+        i = i + 1u64
+    }
+
+    // Secondary hotspot (antenna) must NOT approve Oxi
+    let _ = highlands.on(mut st, highlands.Msg.Hit(.Secondary), ui.Cmds.new<highlands.Msg>())
+    assert st.phase is .Idle
+    assert highlands.status_text(st) == "Waiting for approval"
+
+    // TriggerAction approves Oxi and enters Running -> Complete
+    let _ = highlands.on(mut st, highlands.Msg.TriggerAction, ui.Cmds.new<highlands.Msg>())
+    assert st.phase is .Running
+    assert highlands.status_text(st) == "Approval sent"
+
+    let gen = st.tick_gen
+    // Stale tick generation must be ignored
+    let stale_before = st.action_tick
+    let _ = highlands.on(mut st, highlands.Msg.Tick(gen.wrapping_sub(1u64)), ui.Cmds.new<highlands.Msg>())
+    assert st.action_tick == stale_before
+
+    let j = 0u64
+    while j < 70u64 {
+        let _ = highlands.on(mut st, highlands.Msg.Tick(gen), ui.Cmds.new<highlands.Msg>())
+        j = j + 1u64
+    }
+    assert st.phase is .Complete
+    assert highlands.status_text(st) == "Edit complete"
+
+    // Reset and verify Hit(.Primary) also approves Oxi
+    let _ = highlands.on(mut st, highlands.Msg.SelectScene(.Oxi), ui.Cmds.new<highlands.Msg>())
+    assert st.phase is .Idle
+    let _ = highlands.on(mut st, highlands.Msg.Hit(.Primary), ui.Cmds.new<highlands.Msg>())
+    assert st.phase is .Running
+}
+
+test "pause yields Wakeup.Idle and StepOnce completes without resuming continuous animation" {
+    let surf = ui.web.Surface.open<highlands.Msg>(highlands.SURF_W, highlands.SURF_H, false)
+    let st = highlands.initial_state()
+    let t = 1_000_000u64
+    let _ = step_hk(mut surf, mut st, t, highlands.HK_SCENE_BOTD)
+    let hdr_paused = step_hk(mut surf, mut st, t + 10_000_000u64, highlands.HK_PAUSE)
+    assert st.paused
+    assert hdr_paused.wakeup is ui.web.Wakeup.Idle
+
+    let hdr_step = step_hk(mut surf, mut st, t + 20_000_000u64, highlands.HK_STEP_ONCE)
+    assert st.phase is .Complete
+    assert st.paused
+    assert hdr_step.wakeup is ui.web.Wakeup.Idle
+}
+
+test "hotspot hits trigger burst shockwave" {
+    let st = highlands.initial_state()
+    assert st.burst_age == 0u32
+    let _ = highlands.on(mut st, highlands.Msg.Hit(.Primary), ui.Cmds.new<highlands.Msg>())
+    assert st.burst_age == 1u32
+    assert st.burst_x > 0.0
+    assert st.burst_y > 0.0
+
+    let _ = highlands.on(mut st, highlands.Msg.Hit(.Secondary), ui.Cmds.new<highlands.Msg>())
+    assert st.burst_age == 1u32
+    let _ = highlands.on(mut st, highlands.Msg.Hit(.Tertiary), ui.Cmds.new<highlands.Msg>())
+    assert st.burst_age == 1u32
+}

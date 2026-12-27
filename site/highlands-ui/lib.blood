@@ -1,0 +1,462 @@
+/// Interactive Hudson Highlands pixel-art surface: state machine, `draw`, `on`, and canonical
+/// `ui.web` ABI v2 `@export` entry points for `botd.sh`.
+namespace highlands
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Tick(u64)
+    SelectScene(SceneKind)
+    TriggerAction
+    SetPaused(bool)
+    SetAmbient(bool)
+    StepOnce
+    Hit(Hotspot)
+}
+
+pub const HK_SCENE_BOTD: u32 = 1u32
+pub const HK_SCENE_PULSE: u32 = 2u32
+pub const HK_SCENE_OXI: u32 = 3u32
+pub const HK_SCENE_HEME: u32 = 4u32
+pub const HK_SCENE_MEMD: u32 = 5u32
+pub const HK_SCENE_WIRE: u32 = 6u32
+pub const HK_ACTION: u32 = 10u32
+pub const HK_PAUSE: u32 = 11u32
+pub const HK_RESUME: u32 = 12u32
+pub const HK_AMBIENT_ON: u32 = 13u32
+pub const HK_AMBIENT_OFF: u32 = 14u32
+pub const HK_STEP_ONCE: u32 = 15u32
+
+pub const FRAME_INTERVAL_NS: i64 = 50_000_000i64
+pub const ACTION_TICKS: u32 = 64u32
+
+pub fn initial_state() -> State {
+    State {}
+}
+
+priv fn hotspot_to_idx(s: SceneKind, hs: Hotspot) -> u32 {
+    let idx = match hs {
+        .Primary => 0u32
+        .Secondary => 1u32
+        .Tertiary => 2u32
+        .Celestial => 3u32
+    }
+    let count = hotspot_count(s)
+    if idx < count { idx } else { 0u32 }
+}
+
+priv fn trigger_burst(mut s: State, hs: Hotspot) {
+    let d = hotspot_def(s.scene, hotspot_to_idx(s.scene, hs))
+    let (cx, cy) = hotspot_center(d)
+    s.burst_x = cx
+    s.burst_y = cy
+    s.burst_age = 1u32
+    s.last_hotspot = hs
+    s.pulse_boost = 16u32
+}
+
+priv fn schedule_tick(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.tick_gen = s.tick_gen.wrapping_add(1u64)
+    if !s.paused {
+        cmds.after(std.time.Duration { ns: FRAME_INTERVAL_NS }, Msg.Tick(s.tick_gen))
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Tick(gen) => {
+            if !s.paused && gen == s.tick_gen {
+                s.tick = s.tick.wrapping_add(1u64)
+                if s.burst_age > 0u32 {
+                    s.burst_age = s.burst_age + 1u32
+                    if s.burst_age > 18u32 {
+                        s.burst_age = 0u32
+                    }
+                }
+                if s.pulse_boost > 0u32 {
+                    s.pulse_boost = s.pulse_boost - 1u32
+                }
+                if s.phase is .Running {
+                    s.action_tick = s.action_tick + 1u32
+                    if s.action_tick >= ACTION_TICKS {
+                        s.action_tick = ACTION_TICKS
+                        s.phase = .Complete
+                    }
+                }
+                cmds.after(std.time.Duration { ns: FRAME_INTERVAL_NS }, Msg.Tick(gen))
+            }
+        }
+        .SelectScene(kind) => {
+            s.scene = kind
+            s.phase = .Idle
+            s.action_tick = 0u32
+            s.burst_age = 0u32
+            s.pulse_boost = 0u32
+            s.hovered_idx = -1
+            schedule_tick(mut s, mut cmds)
+        }
+        .TriggerAction => {
+            // Explicitly starts the demo sequence (for Oxi, this is the required approval!).
+            s.phase = .Running
+            s.action_tick = 0u32
+            trigger_burst(mut s, .Primary)
+            schedule_tick(mut s, mut cmds)
+        }
+        .SetPaused(paused) => {
+            s.paused = paused
+            schedule_tick(mut s, mut cmds)
+        }
+        .SetAmbient(ambient) => {
+            s.ambient = ambient
+        }
+        .StepOnce => {
+            // Advances directly to Complete without resuming continuous animation if paused.
+            s.phase = .Complete
+            s.action_tick = ACTION_TICKS
+            s.tick = s.tick.wrapping_add(1u64)
+            trigger_burst(mut s, .Primary)
+        }
+        .Hit(hs) => {
+            trigger_burst(mut s, hs)
+            match s.scene {
+                .Oxi => {
+                    // Only Primary ("Lookout cabin") approves and advances Oxi!
+                    if hs is .Primary {
+                        s.phase = .Running
+                        s.action_tick = 0u32
+                    }
+                }
+                .Pulse => {
+                    if hs is .Primary {
+                        if s.phase is .Idle {
+                            s.phase = .Running
+                            s.action_tick = 0u32
+                        } else {
+                            s.phase = .Idle
+                            s.action_tick = 0u32
+                        }
+                    } else if hs is .Secondary {
+                        s.tick = s.tick.wrapping_add(6u64)
+                    }
+                }
+                _ => {
+                    if hs is .Primary || hs is .Secondary || hs is .Tertiary {
+                        s.phase = .Running
+                        s.action_tick = 0u32
+                    }
+                }
+            }
+            schedule_tick(mut s, mut cmds)
+        }
+    }
+    cmds
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    // Register canonical hotkeys for host control
+    v.key(ui.KeyIn.Hotkey { id: HK_SCENE_BOTD }, ui.Mods {}, Msg.SelectScene(.Botd))
+    v.key(ui.KeyIn.Hotkey { id: HK_SCENE_PULSE }, ui.Mods {}, Msg.SelectScene(.Pulse))
+    v.key(ui.KeyIn.Hotkey { id: HK_SCENE_OXI }, ui.Mods {}, Msg.SelectScene(.Oxi))
+    v.key(ui.KeyIn.Hotkey { id: HK_SCENE_HEME }, ui.Mods {}, Msg.SelectScene(.Heme))
+    v.key(ui.KeyIn.Hotkey { id: HK_SCENE_MEMD }, ui.Mods {}, Msg.SelectScene(.Memd))
+    v.key(ui.KeyIn.Hotkey { id: HK_SCENE_WIRE }, ui.Mods {}, Msg.SelectScene(.Wire))
+    v.key(ui.KeyIn.Hotkey { id: HK_ACTION }, ui.Mods {}, Msg.TriggerAction)
+    v.key(ui.KeyIn.Hotkey { id: HK_PAUSE }, ui.Mods {}, Msg.SetPaused(true))
+    v.key(ui.KeyIn.Hotkey { id: HK_RESUME }, ui.Mods {}, Msg.SetPaused(false))
+    v.key(ui.KeyIn.Hotkey { id: HK_AMBIENT_ON }, ui.Mods {}, Msg.SetAmbient(true))
+    v.key(ui.KeyIn.Hotkey { id: HK_AMBIENT_OFF }, ui.Mods {}, Msg.SetAmbient(false))
+    v.key(ui.KeyIn.Hotkey { id: HK_STEP_ONCE }, ui.Mods {}, Msg.StepOnce)
+
+    let root_bg = v.style(ui.Style { bg: .Some(rgb(COL_INK, 1.0)) })
+    let transparent = v.style(ui.Style {
+        color: .Some(ui.Color.clear()),
+        bg: .Some(ui.Color.clear()),
+    })
+    let bg_rev = scene_index(s.scene).wrapping_add(1u64)
+    let status = status_text(s)
+
+    v.stack("root", ui.Box { style: root_bg, w: .Fixed { pt: SURF_W }, h: .Fixed { pt: SURF_H } }, |mut v| {
+        v.col_rev("bg", bg_rev, ui.Box { w: .Fixed { pt: SURF_W }, h: .Fixed { pt: SURF_H } }, |mut v| {
+            let i = 0u32
+            while i < STATIC_STRIPS {
+                let strip = i
+                let skey = "bs${strip}"
+                v.canvas_static(skey, ui.Size { w: SURF_W, h: STATIC_STRIP_H }, |mut c| {
+                    c.set_clip(ui.Rect { x: 0.0, y: 0.0, w: SURF_W, h: STATIC_STRIP_H })
+                    draw_static_strip(s.scene, strip, mut c)
+                })
+                i = i + 1u32
+            }
+        })
+
+        // Layer 2: Dynamic animated + interactive pixel-art foreground (18 strips x 15 pt)
+        v.col("fg", ui.Box { w: .Fixed { pt: SURF_W }, h: .Fixed { pt: SURF_H } }, |mut v| {
+            let i = 0u32
+            while i < DYN_STRIPS {
+                let strip = i
+                let dkey = match strip {
+                    0u32 => "ds0", 1u32 => "ds1", 2u32 => "ds2", 3u32 => "ds3", 4u32 => "ds4",
+                    5u32 => "ds5", 6u32 => "ds6", 7u32 => "ds7", 8u32 => "ds8", 9u32 => "ds9",
+                    10u32 => "ds10", 11u32 => "ds11", 12u32 => "ds12", 13u32 => "ds13", 14u32 => "ds14",
+                    15u32 => "ds15", 16u32 => "ds16", _ => "ds17"
+                }
+                v.canvas_static(dkey, ui.Size { w: SURF_W, h: DYN_STRIP_H }, |mut c| {
+                    c.set_clip(ui.Rect { x: 0.0, y: 0.0, w: SURF_W, h: DYN_STRIP_H })
+                    draw_dynamic_strip(s, strip, mut c)
+                })
+                i = i + 1u32
+            }
+        })
+
+        // Interactive Blood UI hotspots over landmarks; hovered landmarks show a Blood UI chip.
+        let count = hotspot_count(s.scene)
+        v.stack("hotspots", ui.Box { w: .Fixed { pt: SURF_W }, h: .Fixed { pt: SURF_H } }, |mut v| {
+            let i = 0u32
+            while i < count {
+                let d = hotspot_def(s.scene, i)
+                let pad = ui.Insets {
+                    left: d.x.to_f32() * PX,
+                    top: d.y.to_f32() * PX,
+                    right: 0.0,
+                    bottom: 0.0,
+                }
+                v.col_ix(i.to_u64(), ui.Box { w: .Fixed { pt: SURF_W }, h: .Fixed { pt: SURF_H }, pad }, |mut v| {
+                    let hid = v.scope_id().child(d.key)
+                    let hovered = v.is_hovered(hid)
+                    let hs_style = if hovered {
+                        v.style(ui.Style {
+                            color: .Some(ui.Color.clear()),
+                            bg: .Some(rgb(COL_RED, 0.08)),
+                            border_w: 1.0,
+                            border: .Some(rgb(COL_RED, 0.85)),
+                            radius: 2.0,
+                        })
+                    } else {
+                        transparent
+                    }
+                    v.button_box(
+                        d.key,
+                        d.label,
+                        .Fixed { pt: d.w.to_f32() * PX },
+                        .Fixed { pt: d.h.to_f32() * PX },
+                        hs_style,
+                        Msg.Hit(d.kind),
+                    )
+                    v.describe(0u8, status)
+                    if !s.ambient && hovered {
+                        let chip_st = v.style(ui.Style {
+                            bg: .Some(rgb(0x0c0c0cu32, 0.92)),
+                            border_w: 1.0,
+                            border: .Some(rgb(COL_RED, 0.9)),
+                            color: .Some(rgb(COL_IVORY, 1.0)),
+                            font: ui.Font.sized(8.5, ui.FACE_MONO),
+                            pad: ui.Insets.xy(4.0, 2.0),
+                        })
+                        v.text("h_lbl", d.short_label, chip_st)
+                    }
+                })
+                i = i + 1u32
+            }
+        })
+    })
+}
+
+// =========================================================================
+// Canonical `ui.web` ABI v2 WebAssembly host entry points
+// =========================================================================
+
+pub struct AppSurface {
+    surface: ui.web.Surface<Msg>
+    state: State
+}
+
+priv fn take_surface(h: u64) -> AppSurface {
+    std.hot.box_take<AppSurface>(h)
+}
+
+priv fn put_surface(h: u64, move app: AppSurface) {
+    std.hot.box_put<AppSurface>(h, move app)
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: i32) -> u64 {
+    let w = if width > 0.0 { width } else { SURF_W }
+    let h = if height > 0.0 { height } else { SURF_H }
+    let surf = ui.web.Surface.open<Msg>(w, h, reduced != 0)
+    let st = initial_state()
+    if reduced != 0 {
+        st.paused = true
+    }
+    std.hot.box_new<AppSurface>(AppSurface { surface: move surf, state: st })
+}
+
+@export("close_surface")
+pub fn close_surface(h: u64) {
+    if h == 0u64 { return }
+    std.hot.box_drop<AppSurface>(h)
+}
+
+@export("step_surface")
+pub fn step_surface(
+    h: u64,
+    now_ns: u64,
+    kind: u32,
+    mods: u32,
+    a: i32,
+    b: i32,
+    mut out: [u32],
+) -> u32 {
+    if h == 0u64 || out.len() < ui.web.HEADER_WORDS {
+        return 0u32
+    }
+    let app = take_surface(h)
+    let hdr = app.surface.step_with(
+        mut app.state,
+        now_ns,
+        kind,
+        mods,
+        a,
+        b,
+        draw,
+        on,
+    )
+    let ok = ui.web.write_header(hdr, mut out)
+    put_surface(h, move app)
+    ok
+}
+
+@export("edit_surface")
+pub fn edit_surface(
+    h: u64,
+    id: u64,
+    time_ns: u64,
+    basis: u64,
+    command: u32,
+    anchor: u32,
+    caret: u32,
+    data: [u8],
+) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let ok = if app.surface.edit_with(
+        mut app.state,
+        id,
+        time_ns,
+        basis,
+        command,
+        anchor,
+        caret,
+        data,
+        draw,
+        on,
+    ) { 1u32 } else { 0u32 }
+    put_surface(h, move app)
+    ok
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(h: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_quads(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(h: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_tris(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(h: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_icons(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(h: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_runs(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(h: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_glyphs(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(h: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_strokes(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(h: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_images(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(h: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_clips(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_text")
+pub fn read_surface_text(h: u64, mut out: [u8]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_text(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(h: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_controls(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(h: u64, mut out: [u8]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_names(mut out)
+    put_surface(h, move app)
+    n
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(h: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    if h == 0u64 { return 0u32 }
+    let app = take_surface(h)
+    let n = app.surface.copy_surfaces(mut out)
+    put_surface(h, move app)
+    n
+}

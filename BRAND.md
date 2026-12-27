@@ -21,7 +21,7 @@ Write **botd** in lowercase. Keep the name in live text beside or below the mark
 
 ## Hudson Highlands
 
-Use Relay on the [botd landing page](https://botd.sh/). The [Relay scene](./site/public/highlands/botd.gif) shows a signal traveling between radio dishes above the Hudson. The crimson eclipse silhouettes the ridges. Keep the pixel edges sharp and the dithered shadows dark. Let the signal carry the motion. Give readers a pause control and a still view when they prefer reduced motion.
+Use Relay on the [botd landing page](https://botd.sh/). The interactive [Relay scene](./site/highlands-ui/) — built with Blood UI (`pkg/ui` and `pkg/ui.web`) and compiled to WebAssembly (`./site/public/highlands/highlands.wasm.gz`), with a static [still fallback](./site/public/highlands/botd.png) — shows a signal traveling between radio dishes above the Hudson. The crimson eclipse silhouettes the ridges. Keep the pixel edges sharp and the dithered shadows dark. Let the signal carry the motion. Give readers interactive landmarks, a pause control and a still view when they prefer reduced motion.
 
 | Product | Scene | Subject |
 | --- | --- | --- |

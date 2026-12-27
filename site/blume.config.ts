@@ -3,20 +3,11 @@
 import { defineConfig } from "blume";
 import { ansiDark, ansiLight } from "./ansi-themes";
 
-// Blume's default faces, Inter for text and a mono for code, read from
-// local files so the build fetches no fonts and readers ask no font host.
-const files = "./node_modules/@fontsource-variable";
-const inter = {
-  name: "Inter",
-  variants: [
-    { src: `${files}/inter/files/inter-latin-wght-normal.woff2`, weight: "100..900", style: "normal" },
-    { src: `${files}/inter/files/inter-latin-wght-italic.woff2`, weight: "100..900", style: "italic" },
-  ],
-} as const;
+// The Highlands faces live in theme.css. Blume bundles the variable code face locally.
 const jetbrainsMono = {
   name: "JetBrains Mono",
   fallback: "mono",
-  variants: [{ src: `${files}/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2`, weight: "100..800", style: "normal" }],
+  variants: [{ src: "./node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2", weight: "100..800", style: "normal" }],
 } as const;
 
 const replay = {
@@ -33,10 +24,10 @@ export default defineConfig({
   theme: {
     mode: "dark",
     toggle: false,
-    accent: { light: "#0b5cad", dark: "#ff6577" },
-    background: { light: "#ffffff", dark: "#09090b" },
-    radius: "md",
-    fonts: { display: inter, body: inter, mono: jetbrainsMono },
+    accent: { light: "#b21830", dark: "#ff4258" },
+    background: { light: "#ffffff", dark: "#090909" },
+    radius: "sm",
+    fonts: { display: jetbrainsMono, body: jetbrainsMono, mono: jetbrainsMono },
   },
   markdown: { code: { theme: { light: ansiLight, dark: ansiDark } } },
   // Keep product overviews, procedures, protocol contracts and rationale distinct.

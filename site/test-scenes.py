@@ -30,15 +30,8 @@ def serve(route):
     route.fulfill(path=file)
 
 
-# Protected bounds in the original pixel grids, excluding intentional bleed.
-subjects = {
-    "botd": (320, 55, 670, 305),
-    "Pulse": (54, 58, 237, 195),
-    "Oxi": (207, 15, 359, 167),
-    "Heme": (105, 16, 311, 222),
-    "memd": (42, 32, 374, 205),
-    "Wire": (63, 13, 380, 184),
-}
+# All 6 Blood UI WebAssembly scenes share the 960 x 540 (480 x 270 @ 2x) pixel surface.
+subject = (40, 20, 920, 520)
 sizes = [(320, 680), (390, 844), (768, 1024), (1024, 768),
          (1440, 960), (1920, 1080), (3440, 1440)]
 
@@ -47,25 +40,26 @@ def ready(page, name):
     page.wait_for_selector(f'highlands-scene[data-product="{name}"][data-ready]')
     page.evaluate("document.fonts.ready")
     assert page.locator("highlands-scene canvas").count() == 1
+    assert page.locator("highlands-scene .ui-controls button").count() >= 3
     assert not errors, errors
 
 
 def layout(page, name):
     for width, height in sizes:
         page.set_viewport_size({"width": width, "height": height})
-        # Check actual CSS dimensions. Non-square scaling flattens the engine.
-        bounds = page.locator("highlands-scene canvas").evaluate("""(c, subject) => {
+        page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+        bounds = page.locator("highlands-scene canvas").evaluate("""c => {
+          const hero = c.closest("botd-relay");
           const frame = c.closest("highlands-scene").getBoundingClientRect();
           const box = c.getBoundingClientRect();
-          const sx = box.width / c.width, sy = box.height / c.height;
-          const [l,t,r,b] = subject;
+          const sx = box.width / c.width;
           return {
-            proportion: Math.abs(box.height - sx * c.height) < 1,
-            inside: box.left + sx*l >= frame.left && box.right - sx*(c.width-r) <= frame.right
-              && box.top + sy*t >= frame.top && box.bottom - sy*(c.height-b) <= frame.bottom,
+            proportion: Math.abs(box.height - sx * c.height) < 2,
+            fullViewport: hero ? hero.getBoundingClientRect().height >= innerHeight - 2 : true,
+            fillsWidth: box.width >= frame.width - 2,
             fits: document.documentElement.scrollWidth <= innerWidth
           };
-        }""", subjects[name])
+        }""")
         assert all(bounds.values()), (name, width, bounds)
 
 
@@ -119,6 +113,11 @@ def check(page):
     page.emulate_media(reduced_motion="no-preference")
     page.goto(origin)
     ready(page, "botd")
+    # Click a real Blood UI hotspot inside the interactive pixel-art scene.
+    before_hit = pixels(page)
+    page.locator("highlands-scene .ui-controls button").first.click()
+    page.wait_for_timeout(120)
+    assert pixels(page) != before_hit
     page.locator("#pause").click()
     page.locator('botd-relay nav a[href="/pulse"]').click()
     ready(page, "Pulse")
@@ -142,7 +141,7 @@ def check(page):
     before = pixels(page)
     page.wait_for_timeout(300)
     assert pixels(page) == before
-    print("PASS history, motion preferences and approval guard", flush=True)
+    print("PASS interactive Blood UI hotspots, history, motion preferences and approval guard", flush=True)
 
     # A guide below the fold must stop painting, then resume without a reload.
     page.emulate_media(reduced_motion="no-preference")

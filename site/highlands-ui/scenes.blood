@@ -1,0 +1,1194 @@
+/// All 6 Hudson Highlands pixel-art scenes at native 480x270 (`PX = 1.0`), hotspot geometry,
+/// static memoized strips (30 strips x 9 rows), and animated dynamic strips (18 strips x 15 rows).
+namespace highlands
+
+@derive(Copy, Eq)
+pub enum SceneKind {
+    Botd
+    Pulse
+    Oxi
+    Heme
+    Memd
+    Wire
+}
+
+@derive(Copy, Eq)
+pub enum DemoPhase {
+    Idle
+    Running
+    Complete
+}
+
+@derive(Copy, Eq)
+pub enum Hotspot {
+    Primary
+    Secondary
+    Tertiary
+    Celestial
+}
+
+pub struct HotspotDef {
+    kind: Hotspot
+    key: str
+    label: str
+    short_label: str
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+}
+
+@derive(Copy)
+pub struct State {
+    scene: SceneKind = .Botd
+    phase: DemoPhase = .Idle
+    paused: bool = false
+    ambient: bool = false
+    tick: u64 = 0u64
+    action_tick: u32 = 0u32
+    burst_x: f32 = 0.0
+    burst_y: f32 = 0.0
+    burst_age: u32 = 0u32
+    last_hotspot: Hotspot = .Primary
+    hovered_idx: i32 = -1
+    pulse_boost: u32 = 0u32
+    tick_gen: u64 = 0u64
+}
+
+pub fn scene_index(s: SceneKind) -> u64 {
+    match s {
+        .Botd => 0u64
+        .Pulse => 1u64
+        .Oxi => 2u64
+        .Heme => 3u64
+        .Memd => 4u64
+        .Wire => 5u64
+    }
+}
+
+pub fn scene_name(s: SceneKind) -> str {
+    match s {
+        .Botd => "botd"
+        .Pulse => "Pulse"
+        .Oxi => "Oxi"
+        .Heme => "Heme"
+        .Memd => "memd"
+        .Wire => "Wire"
+    }
+}
+
+pub fn hotspot_count(s: SceneKind) -> u32 {
+    match s {
+        .Botd => 4u32
+        .Pulse => 4u32
+        .Oxi => 3u32
+        .Heme => 3u32
+        .Memd => 3u32
+        .Wire => 3u32
+    }
+}
+
+pub fn hotspot_def(s: SceneKind, idx: u32) -> HotspotDef {
+    match s {
+        .Botd => match idx {
+            0u32 => HotspotDef { kind: .Primary, key: "hs_mac", label: "Mac station — dispatch task", short_label: "MAC", x: 54, y: 120, w: 90, h: 84 }
+            1u32 => HotspotDef { kind: .Secondary, key: "hs_nas", label: "NAS relay — radar sweep", short_label: "NAS", x: 192, y: 114, w: 78, h: 72 }
+            2u32 => HotspotDef { kind: .Tertiary, key: "hs_linux", label: "Linux worker — return result", short_label: "LINUX", x: 324, y: 96, w: 114, h: 108 }
+            _ => HotspotDef { kind: .Celestial, key: "hs_eclipse", label: "Crimson eclipse — corona flare", short_label: "ECLIPSE", x: 276, y: 18, w: 126, h: 96 }
+        }
+        .Pulse => match idx {
+            0u32 => HotspotDef { kind: .Primary, key: "hs_crt", label: "CRT screen — toggle edit request", short_label: "CRT", x: 54, y: 54, w: 174, h: 126 }
+            1u32 => HotspotDef { kind: .Secondary, key: "hs_keys", label: "Keyboard — typing burst", short_label: "KEYS", x: 54, y: 192, w: 186, h: 54 }
+            2u32 => HotspotDef { kind: .Tertiary, key: "hs_mug", label: "Steaming mug — puff steam", short_label: "MUG", x: 312, y: 150, w: 78, h: 84 }
+            _ => HotspotDef { kind: .Celestial, key: "hs_led", label: "Power LED — pulse glow", short_label: "LED", x: 204, y: 174, w: 48, h: 30 }
+        }
+        .Oxi => match idx {
+            0u32 => HotspotDef { kind: .Primary, key: "hs_cabin", label: "Lookout cabin — approve edit", short_label: "APPROVE", x: 246, y: 72, w: 144, h: 66 }
+            1u32 => HotspotDef { kind: .Secondary, key: "hs_antenna", label: "Radio antenna — flash beacons", short_label: "BEACON", x: 288, y: 12, w: 90, h: 66 }
+            _ => HotspotDef { kind: .Tertiary, key: "hs_valley", label: "Valley beacons — sweep searchlight", short_label: "VALLEY", x: 12, y: 138, w: 156, h: 66 }
+        }
+        .Heme => match idx {
+            0u32 => HotspotDef { kind: .Primary, key: "hs_core", label: "Engine core — high-RPM surge", short_label: "CORE", x: 168, y: 66, w: 144, h: 144 }
+            1u32 => HotspotDef { kind: .Secondary, key: "hs_left", label: "Left conduit — fire energy in", short_label: "IN", x: 12, y: 78, w: 138, h: 126 }
+            _ => HotspotDef { kind: .Tertiary, key: "hs_right", label: "Right conduit — tool result out", short_label: "OUT", x: 330, y: 78, w: 138, h: 126 }
+        }
+        .Memd => match idx {
+            0u32 => HotspotDef { kind: .Primary, key: "hs_vault", label: "Archive vault — illuminate record", short_label: "VAULT", x: 198, y: 84, w: 84, h: 78 }
+            1u32 => HotspotDef { kind: .Secondary, key: "hs_west", label: "West stacks — scan left shelves", short_label: "WEST", x: 18, y: 36, w: 150, h: 204 }
+            _ => HotspotDef { kind: .Tertiary, key: "hs_east", label: "East stacks — scan right shelves", short_label: "EAST", x: 312, y: 36, w: 150, h: 204 }
+        }
+        .Wire => match idx {
+            0u32 => HotspotDef { kind: .Primary, key: "hs_west_t", label: "West tower — send outbound frame", short_label: "WEST", x: 48, y: 42, w: 96, h: 156 }
+            1u32 => HotspotDef { kind: .Secondary, key: "hs_span", label: "River span — dual packet crossing", short_label: "SPAN", x: 168, y: 84, w: 144, h: 108 }
+            _ => HotspotDef { kind: .Tertiary, key: "hs_east_t", label: "East tower — return ack pulse", short_label: "EAST", x: 342, y: 30, w: 96, h: 150 }
+        }
+    }
+}
+
+pub fn hotspot_center(d: HotspotDef) -> (f32, f32) {
+    (d.x.to_f32() + d.w.to_f32() * 0.5, d.y.to_f32() + d.h.to_f32() * 0.5)
+}
+
+pub fn action_progress(s: State) -> f32 {
+    match s.phase {
+        .Idle => 0.0
+        .Running => ui.clamp01(s.action_tick.to_f32() / 64.0)
+        .Complete => 1.0
+    }
+}
+
+pub fn status_text(s: State) -> str {
+    let p = action_progress(s)
+    match s.scene {
+        .Botd => match s.phase {
+            .Idle => "The relay"
+            .Complete => "Result received"
+            .Running => if p < 0.38 {
+                "Task sent from Mac"
+            } else if p < 0.58 {
+                "Running on Linux"
+            } else if p < 0.96 {
+                "Returning result"
+            } else {
+                "Result received"
+            }
+        }
+        .Pulse => match s.phase {
+            .Idle => "The console"
+            .Running => "Edit requested"
+            .Complete => "Waiting for approval"
+        }
+        .Oxi => match s.phase {
+            .Idle => "Waiting for approval"
+            .Complete => "Edit complete"
+            .Running => if p < 0.30 {
+                "Approval sent"
+            } else if p < 0.65 {
+                "Applying edit"
+            } else if p < 0.95 {
+                "Returning result"
+            } else {
+                "Edit complete"
+            }
+        }
+        .Heme => match s.phase {
+            .Idle => "The engine"
+            .Running => "Engine turning"
+            .Complete => "Engine cycle complete"
+        }
+        .Memd => match s.phase {
+            .Idle => "The archive"
+            .Running => "Scanning shelves"
+            .Complete => "Record illuminated"
+        }
+        .Wire => match s.phase {
+            .Idle => "The crossing"
+            .Running => "Signal crossing"
+            .Complete => "Signal received"
+        }
+    }
+}
+
+priv fn cycle_phase(s: State) -> f32 {
+    ((s.tick % 160u64).to_f32()) / 160.0
+}
+
+priv fn quad_pt(ax: f32, ay: f32, cx: f32, cy: f32, bx: f32, by: f32, t: f32) -> (f32, f32) {
+    let u = 1.0 - t
+    let x = u * u * ax + 2.0 * u * t * cx + t * t * bx
+    let y = u * u * ay + 2.0 * u * t * cy + t * t * by
+    (x, y)
+}
+
+// =========================================================================
+// Shared static helpers
+// =========================================================================
+
+priv fn draw_dish(mut c: ui.canvas.Ctx, y0: i32, y1: i32, x: i32, y: i32, scale: f32) {
+    let sc = if scale < 0.5 { 0.5 } else { scale }
+    let bw = floor_i(18.0 * sc)
+    let bh = floor_i(5.0 * sc)
+    let mw = floor_i(12.0 * sc)
+    let mh = floor_i(4.0 * sc)
+    // Skip quickly if outside vertical strip
+    if y + bh + 4 < y0 || y - floor_i(38.0 * sc) >= y1 { return }
+
+    // Stepped observatory base
+    rect(mut c, y0, y1, x - bw, y - floor_i(2.0 * sc), bw * 2, bh + 3, rgb(COL_INK, 1.0))
+    rect(mut c, y0, y1, x - mw, y - floor_i(6.0 * sc), mw * 2, mh + 2, rgb(COL_INK, 1.0))
+    hline(mut c, y0, y1, x - mw, y - floor_i(6.0 * sc), floor_i(18.0 * sc), rgb(COL_RED, 0.9))
+    hline(mut c, y0, y1, x - bw + 2, y - floor_i(2.0 * sc), bw * 2 - 4, rgb(COL_WINE, 0.85))
+    // Side mast / antenna spike
+    let mast_x = x + mw - 2
+    let mast_top = y - floor_i(18.0 * sc)
+    vline(mut c, y0, y1, mast_x, mast_top, y - floor_i(6.0 * sc) - mast_top, rgb(COL_BLACK, 1.0))
+    px(mut c, y0, y1, mast_x, mast_top - 1, rgb(COL_RED, 0.9))
+    // Lit red/wine window dots on base
+    let wy = y - floor_i(4.0 * sc)
+    rect(mut c, y0, y1, x - floor_i(8.0 * sc), wy, 2, 2, rgb(COL_RED, 0.9))
+    rect(mut c, y0, y1, x - floor_i(3.0 * sc), wy, 2, 2, rgb(COL_CLAY, 0.95))
+    rect(mut c, y0, y1, x + floor_i(2.0 * sc), wy, 2, 2, rgb(COL_RED, 0.85))
+    rect(mut c, y0, y1, x + floor_i(7.0 * sc), wy, 2, 2, rgb(COL_WINE, 0.95))
+    // Braced pedestal legs
+    let neck_y = y - floor_i(20.0 * sc)
+    let base_top = y - floor_i(6.0 * sc)
+    vline(mut c, y0, y1, x, neck_y, base_top - neck_y, rgb(COL_INK, 1.0))
+    line_px(mut c, y0, y1, (x - floor_i(9.0 * sc)).to_f32(), base_top.to_f32(), x.to_f32(), (neck_y + 2).to_f32(), 2.0 * sc, rgb(COL_INK, 1.0))
+    line_px(mut c, y0, y1, (x + floor_i(9.0 * sc)).to_f32(), base_top.to_f32(), x.to_f32(), (neck_y + 2).to_f32(), 2.0 * sc, rgb(COL_INK, 1.0))
+    // Cross brace
+    hline(mut c, y0, y1, x - floor_i(5.0 * sc), (base_top + neck_y) / 2, floor_i(10.0 * sc), rgb(COL_CLAY, 0.7))
+    // Stepped parabolic dish reflector (dark hull + glowing rose/red rim)
+    let d1x = (x.to_f32() - 16.0 * sc)
+    let d1y = (y.to_f32() - 15.0 * sc)
+    let d2x = (x.to_f32() + 13.0 * sc)
+    let d2y = (y.to_f32() - 32.0 * sc)
+    line_px(mut c, y0, y1, d1x, d1y, d2x, d2y, 6.2 * sc, rgb(COL_INK, 1.0))
+    line_px(mut c, y0, y1, d1x + 1.0, d1y - 2.0 * sc, d2x + 1.0, d2y - 2.0 * sc, 2.2 * sc, rgb(COL_CRIMSON, 0.92))
+    line_px(mut c, y0, y1, d1x, d1y - 3.2 * sc, d2x, d2y - 3.2 * sc, 1.2 * sc, rgb(COL_ROSE, 0.95))
+    // Feed tripod struts & glowing feed horn
+    let fx = x.to_f32() - 9.0 * sc
+    let fy = y.to_f32() - 33.0 * sc
+    line_px(mut c, y0, y1, d1x + 2.0, d1y - 2.0, fx, fy, 1.0, rgb(COL_INK, 1.0))
+    line_px(mut c, y0, y1, d2x - 2.0, d2y - 1.0, fx, fy, 1.0, rgb(COL_INK, 1.0))
+    line_px(mut c, y0, y1, x.to_f32() - 2.0 * sc, y.to_f32() - 22.0 * sc, fx, fy, 1.2, rgb(COL_INK, 1.0))
+    rect(mut c, y0, y1, floor_i(fx) - 1, floor_i(fy) - 1, 3, 3, rgb(COL_RED, 1.0))
+    px(mut c, y0, y1, floor_i(fx), floor_i(fy), rgb(COL_IVORY, 0.95))
+}
+
+priv fn draw_pine_row(mut c: ui.canvas.Ctx, y0: i32, y1: i32, start_x: i32, end_x: i32, step: i32, base_y: i32, max_h: i32, seed: u32, col_hex: u32) {
+    let rng = Rng.new(seed)
+    let x = start_x
+    while x < end_x && strip_ok(c) {
+        let h = 10 + rng.range(max_i32(4, max_h))
+        let jy = base_y + rng.range(7) - 3
+        pine(mut c, y0, y1, x, jy, h, rgb(col_hex, 1.0))
+        x = x + step
+    }
+}
+
+priv fn draw_shore_lights(mut c: ui.canvas.Ctx, y0: i32, y1: i32, y_min: i32, y_max: i32, seed: u32, count: i32) {
+    if y1 <= y_min || y0 > y_max { return }
+    let rng = Rng.new(seed)
+    let i = 0
+    while i < count && strip_ok(c) {
+        let lx = 8 + rng.range(GRID_W - 16)
+        let ly = y_min + rng.range(max_i32(1, y_max - y_min + 1))
+        let bright = rng.next_f32()
+        if ly >= y0 && ly < y1 {
+            let col = if bright > 0.75 { rgb(COL_WARM, 0.85) } else if bright > 0.35 { rgb(COL_RED, 0.72) } else { rgb(COL_CLAY, 0.75) }
+            px(mut c, y0, y1, lx, ly, col)
+            if bright > 0.82 {
+                px(mut c, y0, y1, lx + 1, ly, rgb(COL_RED, 0.4))
+            }
+        }
+        i = i + 1
+    }
+}
+
+priv fn draw_rack(mut c: ui.canvas.Ctx, y0: i32, y1: i32, x: i32, y: i32, w: i32, h: i32, seed: u32) {
+    if y + h < y0 || y >= y1 { return }
+    rect(mut c, y0, y1, x, y, w, h, rgb(COL_BLACK, 1.0))
+    hline(mut c, y0, y1, x + 1, y, w - 2, rgb(COL_CLAY, 0.9))
+    hline(mut c, y0, y1, x + 2, y + 2, w - 4, rgb(COL_WINE, 0.9))
+    let bay: i32 = 0
+    while bay < 3 && strip_ok(c) {
+        let by = y + 8 + bay * 12
+        if by + 6 < y + h {
+            hline(mut c, y0, y1, x + 4, by, w - 8, rgb(COL_DEEP, 1.0))
+            let j: i32 = 0
+            while j < 4 {
+                let lx = x + 6 + j * 9
+                if lx + 2 < x + w - 4 {
+                    let hval = hash_u32(seed.wrapping_add((bay * 13 + j * 7).to_u32()))
+                    let col = if (hval & 3u32) == 0u32 { rgb(COL_LIGHT, 0.95) } else if (hval & 3u32) == 1u32 { rgb(COL_WARM, 0.85) } else { rgb(COL_CLAY, 0.8) }
+                    rect(mut c, y0, y1, lx, by + 2, 2, 2, col)
+                }
+                j = j + 1
+            }
+        }
+        bay = bay + 1
+    }
+}
+
+// =========================================================================
+// Static background strips (30 strips, 9 pixel rows each)
+// =========================================================================
+
+pub fn draw_static_strip(scene: SceneKind, strip: u32, mut c: ui.canvas.Ctx) {
+    let y0 = (strip * STATIC_STRIP_ROWS.to_u32()).to_i32()
+    let y1 = y0 + STATIC_STRIP_ROWS
+    match scene {
+        .Botd => botd_static(mut c, y0, y1)
+        .Pulse => pulse_static(mut c, y0, y1)
+        .Oxi => oxi_static(mut c, y0, y1)
+        .Heme => heme_static(mut c, y0, y1)
+        .Memd => memd_static(mut c, y0, y1)
+        .Wire => wire_static(mut c, y0, y1)
+    }
+}
+
+// Scene 0: Botd — The relay
+priv fn botd_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    let horizon = 178
+    sky_gradient(mut c, y0, y1, horizon)
+    starfield(mut c, y0, y1, 128, 41521u32, 240)
+    eclipse(mut c, y0, y1, 336, 84, 52)
+    clouds(mut c, y0, y1, 124, 3031u32, 62)
+    // 4 layered Hudson mountain ridges
+    draw_ridge(mut c, y0, y1, 128.0, 20.0, 0.25, COL_RIDGE_FAR, 0xff6255u32, 0.26)
+    draw_ridge(mut c, y0, y1, 146.0, 17.0, 1.45, COL_RIDGE_MID, 0xff515du32, 0.34)
+    draw_ridge(mut c, y0, y1, 162.0, 14.0, 2.55, COL_RIDGE_NEAR, 0xfc3346u32, 0.28)
+    draw_ridge(mut c, y0, y1, 174.0, 6.0, 3.80, COL_RIDGE_DARK, COL_FIRE, 0.20)
+    // Shoreline town lights along y = 174..177
+    draw_shore_lights(mut c, y0, y1, 174, 177, 8821u32, 42)
+    // Hudson river with crimson reflection dither
+    water_gradient(mut c, y0, y1, horizon)
+    water_shimmer_static(mut c, y0, y1, horizon, 330, 9182u32)
+    // 2 dark foreground banks
+    draw_ridge(mut c, y0, y1, 204.0, 20.0, 0.85, COL_RIDGE_DARK, COL_FIRE, 0.16)
+    draw_ridge(mut c, y0, y1, 228.0, 18.0, 2.15, COL_INK, 0u32, 0.0)
+    // Tapered pixel pine forests on left (x = 0..175) and right (x = 350..480)
+    draw_pine_row(mut c, y0, y1, 4, 172, 12, 256, 30, 101u32, COL_BLACK)
+    draw_pine_row(mut c, y0, y1, 352, 476, 12, 256, 34, 202u32, COL_BLACK)
+    // 3 detailed radio dish observatories: Mac, NAS, Linux
+    draw_dish(mut c, y0, y1, 102, 198, 1.0)
+    draw_dish(mut c, y0, y1, 228, 174, 0.72)
+    draw_dish(mut c, y0, y1, 382, 194, 1.55)
+}
+
+// Scene 1: Pulse — The console
+priv fn pulse_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    let horizon = 160
+    sky_gradient(mut c, y0, y1, horizon)
+    starfield(mut c, y0, y1, 112, 1554u32, 160)
+    eclipse(mut c, y0, y1, 354, 68, 42)
+    clouds(mut c, y0, y1, 106, 4412u32, 48)
+    draw_ridge(mut c, y0, y1, 118.0, 17.0, 0.6, COL_RIDGE_MID, COL_ROSE, 0.25)
+    draw_ridge(mut c, y0, y1, 140.0, 14.0, 1.9, COL_RIDGE_NEAR, COL_FIRE, 0.22)
+    water_gradient(mut c, y0, y1, horizon)
+    water_shimmer_static(mut c, y0, y1, horizon, 354, 5119u32)
+    // Framed station windows
+    rect(mut c, y0, y1, 0, 0, 12, 178, rgb(COL_BLACK, 1.0))
+    rect(mut c, y0, y1, 282, 0, 14, 178, rgb(COL_BLACK, 1.0))
+    vline(mut c, y0, y1, 296, 0, 174, rgb(COL_CLAY, 0.85))
+    rect(mut c, y0, y1, 462, 0, 18, 178, rgb(COL_BLACK, 1.0))
+    rect(mut c, y0, y1, 0, 0, GRID_W, 12, rgb(COL_BLACK, 1.0))
+    hline(mut c, y0, y1, 12, 12, 450, rgb(COL_WINE, 0.8))
+    // Dark wooden/obsidian desk (y = 172..270) with subtle horizontal grain dither
+    rect(mut c, y0, y1, 0, 172, GRID_W, 10, rgb(COL_BLACK, 1.0))
+    hline(mut c, y0, y1, 0, 172, GRID_W, rgb(COL_CLAY, 0.92))
+    rect(mut c, y0, y1, 0, 182, GRID_W, 88, rgb(0x180b12u32, 1.0))
+    let gy = max_i32(y0, 185)
+    while gy < y1 && strip_ok(c) {
+        if gy % 4 == 0 {
+            let h = hash_u32(gy.to_u32().wrapping_mul(177u32))
+            let gw = 60 + (h % 140u32).to_i32()
+            let gx = ((h >> 8u32) % 340u32).to_i32()
+            hline(mut c, y0, y1, gx, gy, gw, rgb(COL_WINE, 0.25))
+        }
+        gy = gy + 1
+    }
+    // Side equipment racks
+    draw_rack(mut c, y0, y1, 0, 124, 48, 48, 1011u32)
+    draw_rack(mut c, y0, y1, 424, 128, 56, 46, 2022u32)
+    // Coiled cable loops from monitor & keyboard
+    let ci: i32 = 0
+    while ci < 5 && strip_ok(c) {
+        let cx = 236.0 + ci.to_f32() * 9.0
+        ring_arc(mut c, y0, y1, cx, 198.0 + (ci % 2).to_f32() * 3.0, 6.0, 1.3, rgb(COL_BLACK, 0.95))
+        ci = ci + 1
+    }
+    line_px(mut c, y0, y1, 224.0, 212.0, 240.0, 202.0, 1.8, rgb(COL_BLACK, 1.0))
+    line_px(mut c, y0, y1, 276.0, 200.0, 306.0, 184.0, 1.8, rgb(COL_BLACK, 1.0))
+    // Stepped CRT monitor (x = 58..232, y = 52..184)
+    rect(mut c, y0, y1, 58, 52, 174, 132, rgb(COL_BLACK, 1.0))
+    hline(mut c, y0, y1, 60, 52, 170, rgb(COL_LIGHT, 0.72))
+    hline(mut c, y0, y1, 62, 53, 166, rgb(COL_WARM, 0.35))
+    vline(mut c, y0, y1, 231, 54, 128, rgb(COL_CLAY, 0.85))
+    rect(mut c, y0, y1, 78, 184, 134, 12, rgb(COL_BLACK, 1.0))
+    hline(mut c, y0, y1, 80, 184, 130, rgb(COL_WINE, 0.75))
+    // 12 fine horizontal cooling vent slots on the right housing
+    let vi: i32 = 0
+    while vi < 12 && strip_ok(c) {
+        hline(mut c, y0, y1, 208, 66 + vi * 5, 16, rgb(COL_DEEP, 1.0))
+        hline(mut c, y0, y1, 209, 67 + vi * 5, 14, rgb(COL_WINE, 0.45))
+        vi = vi + 1
+    }
+    // 2 rotary dials with indicator ticks
+    disc(mut c, y0, y1, 217, 138, 7, rgb(COL_WINE, 1.0))
+    ring_arc(mut c, y0, y1, 217.0, 138.0, 7.0, 1.0, rgb(COL_CLAY, 0.85))
+    line_px(mut c, y0, y1, 217.0, 138.0, 222.0, 133.0, 1.2, rgb(COL_WARM, 0.9))
+    disc(mut c, y0, y1, 217, 158, 7, rgb(COL_WINE, 1.0))
+    ring_arc(mut c, y0, y1, 217.0, 158.0, 7.0, 1.0, rgb(COL_CLAY, 0.85))
+    line_px(mut c, y0, y1, 217.0, 158.0, 212.0, 154.0, 1.2, rgb(COL_WARM, 0.9))
+    // Deep recessed glowing CRT screen (x = 74..202, y = 68..162)
+    rect(mut c, y0, y1, 68, 62, 140, 106, rgb(COL_WINE, 1.0))
+    rect(mut c, y0, y1, 74, 68, 128, 94, rgb(0x280b16u32, 1.0))
+    // Crisp header bar + status dot
+    rect(mut c, y0, y1, 74, 68, 128, 9, rgb(0x3a1020u32, 1.0))
+    hline(mut c, y0, y1, 74, 77, 128, rgb(COL_FIRE, 0.65))
+    rect(mut c, y0, y1, 79, 71, 3, 3, rgb(COL_WARM, 0.95))
+    // Horizontal CRT scanlines every 3px
+    let sy = max_i32(y0, 79)
+    let sy_end = min_i32(y1, 162)
+    while sy < sy_end && strip_ok(c) {
+        if (sy - 68) % 3 == 0 {
+            hline(mut c, y0, y1, 74, sy, 128, rgb(COL_BLACK, 0.28))
+        }
+        sy = sy + 1
+    }
+    // Detailed perspective mechanical keyboard (x = 56..238, y = 198..238)
+    rect(mut c, y0, y1, 56, 198, 182, 40, rgb(COL_NIGHT, 1.0))
+    hline(mut c, y0, y1, 56, 198, 182, rgb(COL_LIGHT, 0.6))
+    hline(mut c, y0, y1, 56, 237, 182, rgb(COL_BLACK, 1.0))
+    // 4 rows of individual pixel keycaps & spacebar
+    let r: i32 = 0
+    while r < 3 && strip_ok(c) {
+        let ky = 203 + r * 8
+        let k: i32 = 0
+        while k < 14 && strip_ok(c) {
+            let kx = 62 + k * 12
+            let kc = if r == 0 && (k == 0 || k == 13) { COL_LIGHT } else if r == 0 { COL_CLAY } else { COL_WINE }
+            rect(mut c, y0, y1, kx, ky, 9, 5, rgb(kc, 0.92))
+            hline(mut c, y0, y1, kx, ky, 9, rgb(COL_ROSE, 0.25))
+            k = k + 1
+        }
+        r = r + 1
+    }
+    // Bottom row with wide spacebar
+    rect(mut c, y0, y1, 62, 227, 22, 6, rgb(COL_WINE, 0.92))
+    rect(mut c, y0, y1, 90, 227, 86, 6, rgb(COL_CLAY, 0.92))
+    hline(mut c, y0, y1, 92, 227, 82, rgb(COL_ROSE, 0.30))
+    rect(mut c, y0, y1, 182, 227, 20, 6, rgb(COL_WINE, 0.92))
+    rect(mut c, y0, y1, 208, 227, 22, 6, rgb(COL_WINE, 0.92))
+    // Detailed steaming coffee mug (x = 326..374, y = 164..210) with curved pixel handle
+    rect(mut c, y0, y1, 326, 164, 48, 46, rgb(COL_NIGHT, 1.0))
+    hline(mut c, y0, y1, 326, 164, 48, rgb(COL_LIGHT, 0.9))
+    hline(mut c, y0, y1, 328, 166, 44, rgb(COL_WARM, 0.35))
+    vline(mut c, y0, y1, 372, 166, 42, rgb(COL_CLAY, 0.85))
+    hline(mut c, y0, y1, 326, 209, 48, rgb(COL_WINE, 0.9))
+    // Curved pixel handle
+    rect(mut c, y0, y1, 374, 172, 8, 5, rgb(COL_WINE, 1.0))
+    rect(mut c, y0, y1, 380, 176, 5, 18, rgb(COL_WINE, 1.0))
+    rect(mut c, y0, y1, 374, 193, 8, 5, rgb(COL_WINE, 1.0))
+    hline(mut c, y0, y1, 374, 172, 8, rgb(COL_CLAY, 0.7))
+}
+
+// Scene 2: Oxi — The lookout
+priv fn oxi_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    let horizon = 168
+    sky_gradient(mut c, y0, y1, horizon)
+    starfield(mut c, y0, y1, 118, 281u32, 220)
+    eclipse(mut c, y0, y1, 118, 84, 52)
+    clouds(mut c, y0, y1, 112, 7731u32, 48)
+    draw_ridge(mut c, y0, y1, 124.0, 20.0, 1.1, COL_RIDGE_FAR, COL_ROSE, 0.25)
+    draw_ridge(mut c, y0, y1, 144.0, 16.0, 3.0, COL_RIDGE_MID, COL_FIRE, 0.28)
+    draw_shore_lights(mut c, y0, y1, 164, 167, 6231u32, 28)
+    water_gradient(mut c, y0, y1, horizon)
+    water_shimmer_static(mut c, y0, y1, horizon, 118, 3917u32)
+    // Steep forested right cliff rising from x = 156 to 480
+    let y = max_i32(y0, 170)
+    while y < y1 && strip_ok(c) {
+        let cliff_x = max_i32(156, 420 - ((y - 170) * 5) / 2)
+        if cliff_x < GRID_W {
+            rect(mut c, y0, y1, cliff_x, y, GRID_W - cliff_x, 1, rgb(COL_BLACK, 1.0))
+            if y < 220 {
+                hline(mut c, y0, y1, cliff_x, y, 3, rgb(COL_WINE, 0.5))
+            }
+        }
+        y = y + 1
+    }
+    // Lookout tower legs (4 steel legs with clay edge highlights)
+    let legs: [i32] = [262, 298, 340, 376]
+    let li: i32 = 0
+    while li < 4 && strip_ok(c) {
+        let lx = legs[li.to_u64()]
+        rect(mut c, y0, y1, lx, 124, 4, 108, rgb(COL_BLACK, 1.0))
+        vline(mut c, y0, y1, lx + 3, 124, 108, rgb(COL_CLAY, 0.6))
+        li = li + 1
+    }
+    // Double X cross-bracing
+    line_px(mut c, y0, y1, 264.0, 128.0, 378.0, 178.0, 2.0, rgb(COL_CLAY, 0.78))
+    line_px(mut c, y0, y1, 378.0, 128.0, 264.0, 178.0, 2.0, rgb(COL_CLAY, 0.78))
+    line_px(mut c, y0, y1, 264.0, 178.0, 378.0, 224.0, 2.0, rgb(COL_CLAY, 0.68))
+    line_px(mut c, y0, y1, 378.0, 178.0, 264.0, 224.0, 2.0, rgb(COL_CLAY, 0.68))
+    hline(mut c, y0, y1, 262, 176, 118, rgb(COL_NIGHT, 1.0))
+    // Stepped diagonal wooden staircase (14 individual treads + handrail + posts)
+    line_px(mut c, y0, y1, 224.0, 194.0, 268.0, 124.0, 2.6, rgb(COL_NIGHT, 1.0))
+    line_px(mut c, y0, y1, 220.0, 184.0, 264.0, 114.0, 1.2, rgb(COL_CLAY, 0.85))
+    let st_i: i32 = 0
+    while st_i < 14 && strip_ok(c) {
+        let tx = 224 + st_i * 3
+        let ty = 192 - st_i * 5
+        hline(mut c, y0, y1, tx - 3, ty, 8, rgb(COL_WINE, 0.95))
+        if st_i % 3 == 0 {
+            vline(mut c, y0, y1, tx - 2, ty - 10, 10, rgb(COL_NIGHT, 1.0))
+        }
+        st_i = st_i + 1
+    }
+    // Perimeter catwalk & railing pickets
+    rect(mut c, y0, y1, 234, 118, 174, 10, rgb(COL_NIGHT, 1.0))
+    hline(mut c, y0, y1, 232, 118, 178, rgb(COL_LIGHT, 0.88))
+    hline(mut c, y0, y1, 234, 108, 174, rgb(COL_NIGHT, 1.0))
+    let pi: i32 = 0
+    while pi < 22 && strip_ok(c) {
+        vline(mut c, y0, y1, 236 + pi * 8, 108, 10, rgb(COL_NIGHT, 1.0))
+        pi = pi + 1
+    }
+    // Glowing crimson glass cabin (x = 254..384, y = 80..118)
+    rect(mut c, y0, y1, 250, 78, 138, 40, rgb(COL_NIGHT, 1.0))
+    rect(mut c, y0, y1, 254, 80, 130, 34, rgb(COL_FIRE, 0.92))
+    // Interior equipment silhouettes
+    rect(mut c, y0, y1, 286, 100, 16, 14, rgb(COL_DEEP, 0.8))
+    rect(mut c, y0, y1, 326, 98, 22, 16, rgb(COL_DEEP, 0.78))
+    // 6 window bays with vertical mullions
+    let mi: i32 = 1
+    while mi < 6 {
+        vline(mut c, y0, y1, 254 + mi * 21, 80, 34, rgb(COL_NIGHT, 1.0))
+        mi = mi + 1
+    }
+    // Stepped 10-layer pyramid roof with warm highlight ridge
+    let ry_i: i32 = 0
+    while ry_i < 10 && strip_ok(c) {
+        let rw = 152 - ry_i * 11
+        let rx = 319 - rw / 2
+        let r_y = 76 - ry_i * 2
+        rect(mut c, y0, y1, rx, r_y, rw, 2, rgb(COL_NIGHT, 1.0))
+        if ry_i < 4 {
+            hline(mut c, y0, y1, rx, r_y, max_i32(6, rw / 4), rgb(COL_WARM, 0.75))
+        }
+        ry_i = ry_i + 1
+    }
+    // 3 radio antenna masts (y = 18..76) with crossbars & guy struts
+    vline(mut c, y0, y1, 336, 18, 58, rgb(COL_BLACK, 1.0))
+    hline(mut c, y0, y1, 322, 32, 29, rgb(COL_BLACK, 1.0))
+    hline(mut c, y0, y1, 326, 44, 21, rgb(COL_BLACK, 1.0))
+    line_px(mut c, y0, y1, 336.0, 26.0, 304.0, 62.0, 0.9, rgb(COL_INK, 0.8))
+    line_px(mut c, y0, y1, 336.0, 26.0, 368.0, 62.0, 0.9, rgb(COL_INK, 0.8))
+    vline(mut c, y0, y1, 288, 40, 28, rgb(COL_BLACK, 1.0))
+    hline(mut c, y0, y1, 280, 48, 17, rgb(COL_BLACK, 1.0))
+    vline(mut c, y0, y1, 356, 36, 32, rgb(COL_BLACK, 1.0))
+    // Foreground pine silhouettes framing left and right edges
+    draw_pine_row(mut c, y0, y1, 8, 96, 14, 266, 42, 701u32, COL_BLACK)
+    draw_pine_row(mut c, y0, y1, 392, 474, 13, 266, 52, 702u32, COL_BLACK)
+}
+
+// Scene 3: Heme — The engine
+priv fn heme_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    // Deep crimson chamber backdrop with vertical ribbed structural bays
+    let y = y0
+    while y < y1 && strip_ok(c) {
+        let dy = abs_f(y.to_f32() - 135.0) / 135.0
+        let col = mix_rgb(0x62152du32, COL_NIGHT, dy, 1.0)
+        hline(mut c, y0, y1, 0, y, GRID_W, col)
+        y = y + 1
+    }
+    // 8 vertical columns (4 left, 4 right) with clay/wine bevels & bolted brackets
+    let i: i32 = 0
+    while i < 4 && strip_ok(c) {
+        let lx = 26 + i * 32
+        let rx = 438 - i * 32
+        rect(mut c, y0, y1, lx, 0, 14, GRID_H, rgb(COL_BLACK, 1.0))
+        vline(mut c, y0, y1, lx + 2, 0, GRID_H, rgb(COL_CLAY, 0.6))
+        vline(mut c, y0, y1, lx + 12, 0, GRID_H, rgb(COL_WINE, 0.75))
+        rect(mut c, y0, y1, rx, 0, 14, GRID_H, rgb(COL_BLACK, 1.0))
+        vline(mut c, y0, y1, rx + 2, 0, GRID_H, rgb(COL_CLAY, 0.6))
+        vline(mut c, y0, y1, rx + 12, 0, GRID_H, rgb(COL_WINE, 0.75))
+        // Bolted horizontal brackets
+        let bi: i32 = 0
+        while bi < 5 {
+            let by = 24 + bi * 54
+            hline(mut c, y0, y1, lx, by, 14, rgb(COL_WINE, 0.9))
+            px(mut c, y0, y1, lx + 3, by + 2, rgb(COL_CLAY, 0.85))
+            hline(mut c, y0, y1, rx, by, 14, rgb(COL_WINE, 0.9))
+            px(mut c, y0, y1, rx + 10, by + 2, rgb(COL_CLAY, 0.85))
+            bi = bi + 1
+        }
+        i = i + 1
+    }
+    // 6 multi-layer glowing horizontal conduits (3 left, 3 right) with ribbed clamping rings
+    let j: i32 = 0
+    while j < 3 && strip_ok(c) {
+        let cy = 81 + j * 54
+        rect(mut c, y0, y1, 0, cy - 9, GRID_W, 19, rgb(COL_NIGHT, 1.0))
+        hline(mut c, y0, y1, 0, cy - 9, GRID_W, rgb(COL_CLAY, 0.75))
+        hline(mut c, y0, y1, 0, cy - 4, GRID_W, rgb(COL_CRIMSON, 0.65))
+        rect(mut c, y0, y1, 0, cy - 2, GRID_W, 5, rgb(COL_FIRE, 0.92))
+        hline(mut c, y0, y1, 0, cy, GRID_W, rgb(COL_WARM, 0.65))
+        hline(mut c, y0, y1, 0, cy + 9, GRID_W, rgb(COL_WINE, 0.88))
+        // Clamping rings
+        let rk: i32 = 0
+        while rk < 4 {
+            rect(mut c, y0, y1, 18 + rk * 32, cy - 11, 4, 23, rgb(COL_DEEP, 1.0))
+            rect(mut c, y0, y1, 366 + rk * 32, cy - 11, 4, 23, rgb(COL_DEEP, 1.0))
+            rk = rk + 1
+        }
+        j = j + 1
+    }
+    // Grand central turbine housing (cx = 240, cy = 135, r = 104) with 8 concentric rings
+    disc(mut c, y0, y1, 240, 135, 104, rgb(COL_NIGHT, 1.0))
+    ring_arc(mut c, y0, y1, 240.0, 135.0, 102.0, 2.2, rgb(COL_WINE, 0.95))
+    ring_arc(mut c, y0, y1, 240.0, 135.0, 96.0, 1.4, rgb(COL_CLAY, 0.8))
+    disc(mut c, y0, y1, 240, 135, 88, rgb(COL_BLACK, 1.0))
+    ring_arc(mut c, y0, y1, 240.0, 135.0, 84.0, 2.0, rgb(COL_FIRE, 0.85))
+    ring_arc(mut c, y0, y1, 240.0, 135.0, 74.0, 1.2, rgb(COL_CRIMSON, 0.72))
+    disc(mut c, y0, y1, 240, 135, 64, rgb(COL_DEEP, 1.0))
+    ring_arc(mut c, y0, y1, 240.0, 135.0, 56.0, 1.5, rgb(COL_CLAY, 0.85))
+    ring_arc(mut c, y0, y1, 240.0, 135.0, 48.0, 1.0, rgb(COL_WINE, 0.9))
+    // 48 crisp radial bezel tick marks
+    let tk: i32 = 0
+    while tk < 48 && strip_ok(c) {
+        let a = tk.to_f32() * (TAU / 48.0)
+        let r_in = if tk % 4 == 0 { 89.0 } else { 93.0 }
+        let r_out = 99.0
+        let x1 = 240.0 + r_in * cos_f(a)
+        let y1p = 135.0 + r_in * sin_f(a)
+        let x2 = 240.0 + r_out * cos_f(a)
+        let y2p = 135.0 + r_out * sin_f(a)
+        line_px(mut c, y0, y1, x1, y1p, x2, y2p, if tk % 4 == 0 { 1.4 } else { 0.8 }, rgb(if tk % 4 == 0 { COL_WARM } else { COL_CLAY }, 0.75))
+        tk = tk + 1
+    }
+    // 12 riveted perimeter bolts
+    let bt: i32 = 0
+    while bt < 12 && strip_ok(c) {
+        let a = bt.to_f32() * (TAU / 12.0)
+        let bx = 240 + floor_i(100.0 * cos_f(a))
+        let by = 135 + floor_i(100.0 * sin_f(a))
+        rect(mut c, y0, y1, bx - 2, by - 2, 4, 4, rgb(COL_CLAY, 0.9))
+        px(mut c, y0, y1, bx, by, rgb(COL_WARM, 0.8))
+        bt = bt + 1
+    }
+}
+
+// Scene 4: Memd — The archive
+priv fn memd_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    let x0 = 240
+    let vy = 124
+    // Deep crimson corridor backdrop
+    let y = y0
+    while y < y1 && strip_ok(c) {
+        let dy = abs_f((y - vy).to_f32()) / 146.0
+        let col = mix_rgb(0x690f24u32, COL_BLACK, dy, 1.0)
+        hline(mut c, y0, y1, 0, y, GRID_W, col)
+        y = y + 1
+    }
+    glow(mut c, y0, y1, x0, vy, 82, COL_FIRE, 0.5)
+    // One-point perspective ceiling/floor guide lines
+    let i: i32 = -6
+    while i <= 6 && strip_ok(c) {
+        line_px(mut c, y0, y1, x0.to_f32(), vy.to_f32(), (x0 + i * 54).to_f32(), 269.0, 1.0, rgb(0xa42339u32, 0.65))
+        line_px(mut c, y0, y1, x0.to_f32(), vy.to_f32(), (x0 + i * 58).to_f32(), 0.0, 1.0, rgb(0x500c1fu32, 0.65))
+        i = i + 1
+    }
+    // Receding ceiling lamps
+    let cl: i32 = 0
+    while cl < 5 && strip_ok(c) {
+        let ly = 14 + cl * 20
+        let lw = 64 - cl * 10
+        hline(mut c, y0, y1, x0 - lw / 2, ly, lw, rgb(COL_WARM, 0.45 + (4 - cl).to_f32() * 0.08))
+        hline(mut c, y0, y1, x0 - lw / 4, ly + 1, lw / 2, rgb(COL_IVORY, 0.35))
+        cl = cl + 1
+    }
+    // Glowing central vault portal (x = 210..270, y = 90..158)
+    rect(mut c, y0, y1, 206, 86, 68, 76, rgb(COL_DEEP, 1.0))
+    rect(mut c, y0, y1, 210, 90, 60, 68, rgb(COL_FIRE, 0.95))
+    rect(mut c, y0, y1, 216, 96, 48, 58, rgb(COL_BLACK, 1.0))
+    vline(mut c, y0, y1, 240, 96, 58, rgb(COL_CLAY, 0.92))
+    hline(mut c, y0, y1, 222, 87, 36, rgb(COL_LIGHT, 0.95))
+    // 7 receding pairs of tall perspective archive shelf stacks (d = 0..6)
+    let d: i32 = 0
+    while d < 7 && strip_ok(c) {
+        let dist = 40 + d * 28
+        let sw = 20 + d * 5
+        let sh = 58 + d * 32
+        let top = max_i32(8, vy - sh / 2)
+        // Left stack
+        let lx = x0 - dist - sw
+        rect(mut c, y0, y1, lx, top, sw, sh, rgb(COL_NIGHT, 1.0))
+        vline(mut c, y0, y1, lx + sw - 1, top, sh, rgb(COL_CLAY, 0.85))
+        hline(mut c, y0, y1, lx, top, sw, rgb(COL_WINE, 0.9))
+        hline(mut c, y0, y1, lx, top + sh - 1, sw, rgb(COL_FIRE, 0.72))
+        // Right stack
+        let rx = x0 + dist
+        rect(mut c, y0, y1, rx, top, sw, sh, rgb(COL_NIGHT, 1.0))
+        vline(mut c, y0, y1, rx, top, sh, rgb(COL_CLAY, 0.85))
+        hline(mut c, y0, y1, rx, top, sw, rgb(COL_WINE, 0.9))
+        hline(mut c, y0, y1, rx, top + sh - 1, sw, rgb(COL_FIRE, 0.72))
+        // Shelf ledges
+        let shelf_step = max_i32(10, sh / 6)
+        let s_i: i32 = 1
+        while s_i < 6 {
+            let sy = top + s_i * shelf_step
+            if sy < top + sh - 4 {
+                hline(mut c, y0, y1, lx + 2, sy, sw - 4, rgb(COL_WINE, 0.75))
+                hline(mut c, y0, y1, rx + 2, sy, sw - 4, rgb(COL_WINE, 0.75))
+            }
+            s_i = s_i + 1
+        }
+        d = d + 1
+    }
+}
+
+priv fn wire_tower_pos(i: i32) -> (i32, i32) {
+    match i {
+        0 => (24, 36)
+        1 => (96, 54)
+        2 => (186, 102)
+        3 => (294, 108)
+        4 => (384, 42)
+        _ => (456, 24)
+    }
+}
+
+priv fn cable_pt(seg: i32, lane: i32, t: f32) -> (f32, f32) {
+    let (x1, y1) = wire_tower_pos(seg)
+    let (x2, y2) = wire_tower_pos(seg + 1)
+    let x = x1.to_f32() + (x2 - x1).to_f32() * t
+    let sag = 4.0 * t * (1.0 - t) * (13.0 + lane.to_f32() * 4.2)
+    let y = y1.to_f32() + (y2 - y1).to_f32() * t + sag + lane.to_f32() * 14.0
+    (x, y)
+}
+
+// Scene 5: Wire — The crossing
+priv fn wire_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    let horizon = 180
+    sky_gradient(mut c, y0, y1, horizon)
+    starfield(mut c, y0, y1, 132, 749u32, 220)
+    eclipse(mut c, y0, y1, 258, 100, 64)
+    clouds(mut c, y0, y1, 126, 6111u32, 56)
+    draw_ridge(mut c, y0, y1, 140.0, 18.0, 0.5, COL_RIDGE_FAR, COL_ROSE, 0.22)
+    draw_ridge(mut c, y0, y1, 158.0, 15.0, 1.8, COL_RIDGE_MID, COL_FIRE, 0.24)
+    draw_ridge(mut c, y0, y1, 174.0, 10.0, 3.1, COL_RIDGE_DARK, 0u32, 0.0)
+    draw_shore_lights(mut c, y0, y1, 176, 179, 4429u32, 34)
+    water_gradient(mut c, y0, y1, horizon)
+    water_shimmer_static(mut c, y0, y1, horizon, 258, 8003u32)
+    // 4 catenary cable lanes with smooth multi-segment parabolic sag across 5 spans
+    let seg: i32 = 0
+    while seg < 5 && strip_ok(c) {
+        let lane: i32 = 0
+        while lane < 4 && strip_ok(c) {
+            let col = if lane == 1 { rgb(COL_CLAY, 0.9) } else if lane == 2 { rgb(COL_WINE, 0.9) } else { rgb(COL_BLACK, 0.92) }
+            let sub: i32 = 0
+            while sub < 6 && strip_ok(c) {
+                let t0 = sub.to_f32() / 6.0
+                let t1 = (sub + 1).to_f32() / 6.0
+                let (ax, ay) = cable_pt(seg, lane, t0)
+                let (bx, by) = cable_pt(seg, lane, t1)
+                line_px(mut c, y0, y1, ax, ay, bx, by, 1.1, col)
+                sub = sub + 1
+            }
+            lane = lane + 1
+        }
+        seg = seg + 1
+    }
+    // 6 high-detail tapered steel lattice transmission towers
+    let ti: i32 = 0
+    while ti < 6 && strip_ok(c) {
+        let (tx, ty) = wire_tower_pos(ti)
+        let th = if ti == 2 || ti == 3 { 98 } else { 174 }
+        // Mast finial & spine
+        vline(mut c, y0, y1, tx, ty - 14, th + 14, rgb(COL_BLACK, 1.0))
+        // Tapered legs
+        line_px(mut c, y0, y1, (tx - 3).to_f32(), (ty - 6).to_f32(), (tx - 16).to_f32(), (ty + th).to_f32(), 2.0, rgb(COL_BLACK, 1.0))
+        line_px(mut c, y0, y1, (tx + 3).to_f32(), (ty - 6).to_f32(), (tx + 16).to_f32(), (ty + th).to_f32(), 2.0, rgb(COL_BLACK, 1.0))
+        // Lattice X-bracing down tower body
+        let bi: i32 = 0
+        while bi < 4 {
+            let y_a = ty + 46 + bi * ((th - 50) / 4)
+            let y_b = y_a + ((th - 50) / 4)
+            let hw = 6 + bi * 2
+            if y_b <= ty + th {
+                line_px(mut c, y0, y1, (tx - hw).to_f32(), y_a.to_f32(), (tx + hw).to_f32(), y_b.to_f32(), 0.9, rgb(COL_INK, 0.95))
+                line_px(mut c, y0, y1, (tx + hw).to_f32(), y_a.to_f32(), (tx - hw).to_f32(), y_b.to_f32(), 0.9, rgb(COL_INK, 0.95))
+            }
+            bi = bi + 1
+        }
+        // 4 crossarms with insulator pins
+        let ai: i32 = 0
+        while ai < 4 {
+            let ay = ty + ai * 14
+            let aw = 14 + (3 - ai) * 2
+            hline(mut c, y0, y1, tx - aw, ay, aw * 2 + 1, rgb(COL_BLACK, 1.0))
+            vline(mut c, y0, y1, tx - aw, ay, 4, rgb(COL_CLAY, 0.85))
+            vline(mut c, y0, y1, tx + aw, ay, 4, rgb(COL_CLAY, 0.85))
+            ai = ai + 1
+        }
+        // Tower base
+        rect(mut c, y0, y1, tx - 18, ty + th - 4, 36, 6, rgb(COL_BLACK, 1.0))
+        ti = ti + 1
+    }
+    // Dense stepped pine silhouettes on both banks
+    draw_pine_row(mut c, y0, y1, 6, 138, 13, 266, 44, 901u32, COL_BLACK)
+    draw_pine_row(mut c, y0, y1, 342, 474, 13, 266, 48, 902u32, COL_BLACK)
+}
+
+// =========================================================================
+// Dynamic animated + interactive strips (18 strips, 15 pixel rows each)
+// =========================================================================
+
+pub fn draw_dynamic_strip(s: State, strip: u32, mut c: ui.canvas.Ctx) {
+    let y0 = (strip * DYN_STRIP_ROWS.to_u32()).to_i32()
+    let y1 = y0 + DYN_STRIP_ROWS
+    let ph = cycle_phase(s)
+    match s.scene {
+        .Botd => botd_dyn(s, ph, mut c, y0, y1)
+        .Pulse => pulse_dyn(s, ph, mut c, y0, y1)
+        .Oxi => oxi_dyn(s, ph, mut c, y0, y1)
+        .Heme => heme_dyn(s, ph, mut c, y0, y1)
+        .Memd => memd_dyn(s, ph, mut c, y0, y1)
+        .Wire => wire_dyn(s, ph, mut c, y0, y1)
+    }
+    // Hover reticle for active landmark
+    if s.hovered_idx >= 0 && !s.ambient {
+        let count = hotspot_count(s.scene).to_i32()
+        if s.hovered_idx < count {
+            let d = hotspot_def(s.scene, s.hovered_idx.to_u32())
+            hover_reticle(mut c, y0, y1, d.x, d.y, d.w, d.h)
+        }
+    }
+    // Click shockwave ring
+    if s.burst_age > 0u32 && s.burst_age <= 18u32 {
+        shockwave(mut c, y0, y1, s.burst_x, s.burst_y, s.burst_age)
+    }
+}
+
+priv fn botd_dyn(s: State, ph: f32, mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    // Dish feed coordinates
+    let ax = 93.0
+    let ay = 165.0
+    let bx = 222.0
+    let by = 150.0
+    let dx = 368.0
+    let dy = 143.0
+    // Twinkling 1px stars with + cross-glints
+    let i: i32 = 0
+    while i < 12 && strip_ok(c) {
+        let sx = 24 + i * 38
+        let sy = 18 + (i * 29) % 86
+        let tw = 0.35 + 0.65 * (0.5 + 0.5 * cos_f(ph * TAU + i.to_f32()))
+        px(mut c, y0, y1, sx, sy, rgb(COL_IVORY, tw))
+        if tw > 0.78 {
+            px(mut c, y0, y1, sx - 1, sy, rgb(COL_PALE, tw * 0.5))
+            px(mut c, y0, y1, sx + 1, sy, rgb(COL_PALE, tw * 0.5))
+            px(mut c, y0, y1, sx, sy - 1, rgb(COL_PALE, tw * 0.5))
+            px(mut c, y0, y1, sx, sy + 1, rgb(COL_PALE, tw * 0.5))
+        }
+        i = i + 1
+    }
+    // Eclipse corona flare on click
+    if s.pulse_boost > 0u32 && s.last_hotspot is .Celestial {
+        let k = ui.clamp01(s.pulse_boost.to_f32() / 16.0)
+        glow(mut c, y0, y1, 336, 84, 72 + (k * 24.0).to_i32(), COL_WARM, 0.55 * k)
+    }
+    // Animated river shimmer bars
+    let g: i32 = 0
+    while g < 10 && strip_ok(c) {
+        let gx = 248 + ((g * 33) % 140) + floor_i(sin_f(ph * TAU + g.to_f32()) * 10.0)
+        let gy = 184 + g * 8
+        hline(mut c, y0, y1, gx, gy, 12 + (g % 4) * 5, rgb(COL_RED, 0.42))
+        g = g + 1
+    }
+    // Fine dotted parabolic signal arcs
+    let k: i32 = 0
+    while k < 18 && strip_ok(c) {
+        let t = k.to_f32() / 18.0
+        let (p1x, p1y) = quad_pt(ax, ay, 158.0, 82.0, bx, by, t)
+        px(mut c, y0, y1, floor_i(p1x), floor_i(p1y), rgb(COL_WARM, 0.48))
+        let (p2x, p2y) = quad_pt(bx, by, 295.0, 66.0, dx, dy, t)
+        px(mut c, y0, y1, floor_i(p2x), floor_i(p2y), rgb(COL_WARM, 0.48))
+        k = k + 1
+    }
+    // Smooth 14-point fading crimson-to-ivory signal pulse with glowing head
+    let back = ph > 0.55
+    let u = if back { 1.0 - (ph - 0.55) / 0.45 } else { ph / 0.55 }
+    let seg_t = ui.clamp01(u) * 2.0
+    let j: i32 = 0
+    while j < 14 && strip_ok(c) {
+        let d = seg_t - j.to_f32() * 0.04
+        if d >= 0.0 && d <= 2.0 {
+            let (px_f, py_f) = if d <= 1.0 {
+                quad_pt(ax, ay, 158.0, 82.0, bx, by, d)
+            } else {
+                quad_pt(bx, by, 295.0, 66.0, dx, dy, d - 1.0)
+            }
+            let a = 1.0 - j.to_f32() / 14.0
+            if j == 0 {
+                glow(mut c, y0, y1, floor_i(px_f), floor_i(py_f), 18, COL_FIRE, 0.85)
+                disc(mut c, y0, y1, floor_i(px_f), floor_i(py_f), 3, rgb(COL_IVORY, 1.0))
+            } else {
+                let sz = if j < 4 { 2 } else { 1 }
+                rect(mut c, y0, y1, floor_i(px_f), floor_i(py_f), sz, sz, rgb(if j < 3 { COL_WARM } else { COL_RED }, a * 0.9))
+            }
+        }
+        j = j + 1
+    }
+    // 3 pulsing station beacons
+    beacon(mut c, y0, y1, floor_i(ax), floor_i(ay), 12, 0.75 + 0.25 * cos_f(ph * TAU))
+    beacon(mut c, y0, y1, floor_i(bx), floor_i(by), 10, 0.75 + 0.25 * sin_f(ph * TAU))
+    beacon(mut c, y0, y1, floor_i(dx), floor_i(dy), 16, 0.85 + 0.15 * cos_f(ph * TAU + 1.0))
+}
+
+priv fn pulse_dyn(s: State, ph: f32, mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    let request = !(s.phase is .Idle)
+    let reveal = if request {
+        ui.clamp01(0.15 + 0.85 * action_progress(s))
+    } else {
+        ph
+    }
+    // Crisp 4-line pixel-art terminal output inside CRT screen (x = 82..194, y = 84..152)
+    let line: i32 = 0
+    while line < 4 && strip_ok(c) {
+        let ly = 88 + line * 16
+        let start = line.to_f32() * 0.2
+        let frac = ui.clamp01((reveal - start) / 0.22)
+        if frac > 0.02 {
+            // Prompt '>' glyph
+            px(mut c, y0, y1, 82, ly, rgb(COL_WARM, 0.95))
+            px(mut c, y0, y1, 84, ly + 1, rgb(COL_WARM, 0.95))
+            px(mut c, y0, y1, 82, ly + 2, rgb(COL_WARM, 0.95))
+            let total_w = floor_i(frac * (if line % 2 == 0 { 72.0 } else { 94.0 }))
+            let col = if line % 2 == 0 { rgb(COL_SNOW, 0.92) } else { rgb(COL_LIGHT, 0.9) }
+            // Word-segmented pixel bars
+            let seg_w = min_i32(total_w, 26)
+            if seg_w > 0 { hline(mut c, y0, y1, 90, ly + 1, seg_w, col) }
+            if total_w > 30 {
+                hline(mut c, y0, y1, 120, ly + 1, min_i32(total_w - 30, 32), col)
+            }
+            if total_w > 66 {
+                hline(mut c, y0, y1, 156, ly + 1, total_w - 66, col)
+            }
+            if request && line == 3 {
+                hline(mut c, y0, y1, 90, ly + 4, min_i32(total_w, 54), rgb(COL_WARM, 0.75))
+            }
+        }
+        line = line + 1
+    }
+    // Sweeping phosphor scanline
+    let scan_y = 78 + floor_i(ph * 80.0)
+    hline(mut c, y0, y1, 74, scan_y, 128, rgb(COL_LIGHT, 0.36))
+    // Blinking block cursor
+    if sin_f(ph * TAU * 4.0) > 0.0 {
+        rect(mut c, y0, y1, 158, 138, 6, 8, rgb(COL_IVORY, 0.95))
+    }
+    // Pulsing power LED
+    let led_boost = if s.pulse_boost > 0u32 && s.last_hotspot is .Celestial { 1.0 } else { 0.5 + 0.5 * cos_f(ph * TAU * 3.0) }
+    beacon(mut c, y0, y1, 217, 174, 12, led_boost)
+    // Fine rising multi-wisp pixel steam above coffee mug (x = 336..364, y = 112..160)
+    let extra = if s.pulse_boost > 0u32 && s.last_hotspot is .Tertiary { 5 } else { 0 }
+    let w: i32 = 0
+    while w < 3 && strip_ok(c) {
+        let sx_base = 338 + w * 12
+        let k: i32 = 0
+        while k < 8 + extra && strip_ok(c) {
+            let sy = 158 - k * 5 - floor_i((ph * 18.0) % 10.0)
+            let sx = sx_base + floor_i(sin_f(ph * TAU * 2.0 + k.to_f32() * 0.7 + w.to_f32()) * 3.8)
+            let a = 0.62 - k.to_f32() * 0.048
+            if a > 0.05 {
+                hline(mut c, y0, y1, sx, sy, 2, rgb(COL_WARM, a))
+            }
+            k = k + 1
+        }
+        w = w + 1
+    }
+}
+
+priv fn oxi_dyn(s: State, ph: f32, mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    let p = action_progress(s)
+    // Shimmering river glints
+    let g: i32 = 0
+    while g < 8 && strip_ok(c) {
+        let gx = 68 + ((g * 25) % 98) + floor_i(sin_f(ph * TAU + g.to_f32()) * 7.0)
+        let gy = 176 + g * 10
+        hline(mut c, y0, y1, gx, gy, 14 + (g % 3) * 4, rgb(COL_RED, 0.4))
+        g = g + 1
+    }
+    // Volumetric multi-ray red/warm searchlight cone sweeping from cabin window (254, 96)
+    let sweep = match s.phase {
+        .Idle => 0.0
+        .Running => 1.0 - p
+        .Complete => 0.35
+    }
+    let angle = 2.95 + 0.30 * sin_f((ph + sweep * 0.4) * TAU)
+    let tx = 254.0 + 230.0 * cos_f(angle)
+    let ty = 96.0 + 230.0 * sin_f(angle)
+    let beam_a = 0.22 + 0.32 * sweep
+    line_px(mut c, y0, y1, 254.0, 96.0, tx, ty - 14.0, 14.0, rgb(COL_CRIMSON, beam_a * 0.22))
+    line_px(mut c, y0, y1, 254.0, 96.0, tx, ty, 8.0, rgb(COL_LIGHT, beam_a * 0.42))
+    line_px(mut c, y0, y1, 254.0, 96.0, tx, ty, 2.8, rgb(COL_WARM, beam_a * 0.9))
+    // Flickering warm glow inside each of the 6 cabin window bays
+    let j: i32 = 0
+    while j < 6 && strip_ok(c) {
+        let wx = 257 + j * 21
+        let a = 0.42 + 0.34 * sin_f(ph * TAU * 2.0 + j.to_f32() * 0.9) + 0.22 * sweep
+        rect(mut c, y0, y1, wx, 83, 15, 28, rgb(COL_WARM, ui.clamp01(a * 0.72)))
+        j = j + 1
+    }
+    // Blinking mast & valley beacons
+    let b_str = if s.pulse_boost > 0u32 && s.last_hotspot is .Secondary { 1.0 } else { 0.45 + 0.55 * (0.5 + 0.5 * cos_f(ph * TAU * 3.0)) }
+    beacon(mut c, y0, y1, 336, 18, 16, b_str)
+    beacon(mut c, y0, y1, 288, 40, 10, 0.5 + 0.5 * sin_f(ph * TAU * 2.0))
+    beacon(mut c, y0, y1, 356, 36, 10, 0.5 + 0.5 * cos_f(ph * TAU * 2.2))
+    beacon(mut c, y0, y1, 254, 96, 18 + floor_i(sweep * 14.0), 0.8 + 0.2 * sweep)
+    // Valley beacons
+    beacon(mut c, y0, y1, 38, 164, 10, 0.5 + 0.5 * cos_f(ph * TAU * 2.0))
+    beacon(mut c, y0, y1, 92, 168, 10, 0.5 + 0.5 * sin_f(ph * TAU * 2.0))
+}
+
+priv fn heme_dyn(s: State, ph: f32, mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    let extra = if s.pulse_boost > 0u32 { s.pulse_boost.to_f32() * 0.08 } else { 0.0 }
+    let q = (ph + action_progress(s) + extra) * TAU
+    let pulse = 0.5 + 0.5 * cos_f(q * 3.0)
+    // Counter-rotating inner arc rings
+    ring_arc_range(mut c, y0, y1, 240.0, 135.0, 44.0, -q, -q + 1.8, 2.0, rgb(COL_WARM, 0.65))
+    ring_arc_range(mut c, y0, y1, 240.0, 135.0, 44.0, -q + PI, -q + PI + 1.8, 2.0, rgb(COL_LIGHT, 0.65))
+    // 16 rotating stepped crimson/warm turbine blades
+    let i: i32 = 0
+    while i < 16 && strip_ok(c) {
+        let a = q + i.to_f32() * (TAU / 16.0)
+        let r_in = if i % 2 == 0 { 48.0 } else { 52.0 }
+        let r_out = if i % 2 == 0 { 74.0 } else { 68.0 }
+        let ox = 240.0 + r_in * cos_f(a)
+        let oy = 135.0 + r_in * sin_f(a)
+        let bx = 240.0 + r_out * cos_f(a)
+        let by = 135.0 + r_out * sin_f(a)
+        line_px(mut c, y0, y1, ox, oy, bx, by, if i % 2 == 0 { 3.4 } else { 2.2 }, rgb(if i % 2 == 0 { COL_WARM } else { COL_LIGHT }, 0.92))
+        i = i + 1
+    }
+    // Pulsing fiery core (fire -> warm -> ivory)
+    let core_r = 26 + floor_i(pulse * 10.0)
+    glow(mut c, y0, y1, 240, 135, 52 + floor_i(pulse * 16.0), COL_FIRE, 0.72)
+    disc(mut c, y0, y1, 240, 135, core_r, rgb(COL_FIRE, 0.95))
+    disc(mut c, y0, y1, 240, 135, (core_r * 2) / 3, rgb(COL_WARM, 0.95))
+    disc(mut c, y0, y1, 240, 135, max_i32(8, core_r / 3), rgb(COL_IVORY, 0.95))
+    // High-speed glowing energy packets with fading pixel tails racing through all 6 conduits
+    let j: i32 = 0
+    while j < 3 && strip_ok(c) {
+        let cy = 81 + j * 54
+        let f = (ph * 3.0 + j.to_f32() * 0.33) % 1.0
+        let lx = floor_i(f * 130.0)
+        let rx = 466 - floor_i(f * 130.0)
+        // Left conduit packet + tail
+        rect(mut c, y0, y1, max_i32(0, lx - 18), cy - 2, 18, 5, rgb(COL_RED, 0.45))
+        rect(mut c, y0, y1, max_i32(0, lx - 8), cy - 2, 8, 5, rgb(COL_WARM, 0.78))
+        rect(mut c, y0, y1, lx, cy - 3, 12, 7, rgb(COL_IVORY, 0.95))
+        glow(mut c, y0, y1, lx + 6, cy, 12, COL_RED, 0.65)
+        // Right conduit packet + tail
+        rect(mut c, y0, y1, rx + 12, cy - 2, 18, 5, rgb(COL_RED, 0.45))
+        rect(mut c, y0, y1, rx + 8, cy - 2, 8, 5, rgb(COL_WARM, 0.78))
+        rect(mut c, y0, y1, rx, cy - 3, 12, 7, rgb(COL_IVORY, 0.95))
+        glow(mut c, y0, y1, rx + 6, cy, 12, COL_RED, 0.65)
+        j = j + 1
+    }
+}
+
+priv fn memd_dyn(s: State, ph: f32, mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    // High-density twinkling amber/crimson record LEDs across shelf stacks
+    let d: i32 = 0
+    while d < 7 && strip_ok(c) {
+        let dist = 40 + d * 28
+        let r: i32 = 0
+        let sh = 58 + d * 32
+        let top = max_i32(8, 124 - sh / 2)
+        while r < 6 && strip_ok(c) {
+            let ly = top + (2 * r + 1) * sh / 12
+            let wave = sin_f((ph * 2.0 + d.to_f32() * 0.21 + r.to_f32() * 0.37) * TAU)
+            if ly >= y0 && ly < y1 {
+                let col = rgb(if wave > 0.75 { COL_WARM } else { COL_LIGHT }, 0.95)
+                let j: i32 = 0
+                while j < 3 {
+                    let offset = dist + 4 + j * (4 + d / 2)
+                    let lamp = if wave > j.to_f32() * 0.4 - 0.4 { col } else { rgb(COL_CLAY, 0.7) }
+                    hline(mut c, y0, y1, 240 - offset - 2, ly, 2, lamp)
+                    hline(mut c, y0, y1, 240 + offset, ly, 2, lamp)
+                    j = j + 1
+                }
+            }
+            r = r + 1
+        }
+        d = d + 1
+    }
+    // Dual-side sweeping scan glow bars moving in perspective depth
+    let scan_t = if s.phase is .Running {
+        1.0 - action_progress(s)
+    } else {
+        0.5 - 0.5 * cos_f(ph * TAU)
+    }
+    let sd = 34 + floor_i(scan_t * 186.0)
+    let beam_h = 26 + floor_i(scan_t * 62.0)
+    let lx = 240 - sd
+    let rx = 240 + sd
+    glow(mut c, y0, y1, lx, 124, 24, COL_FIRE, 0.55)
+    glow(mut c, y0, y1, rx, 124, 24, COL_FIRE, 0.55)
+    rect(mut c, y0, y1, lx - 1, 124 - beam_h, 3, beam_h * 2, rgb(COL_WARM, 0.85))
+    rect(mut c, y0, y1, rx - 1, 124 - beam_h, 3, beam_h * 2, rgb(COL_WARM, 0.85))
+    // Receding horizontal floor light waves
+    let fw: i32 = 0
+    while fw < 3 && strip_ok(c) {
+        let wt = (ph * 1.6 + fw.to_f32() * 0.33) % 1.0
+        let wy = 160 + floor_i(wt * wt * 104.0)
+        let ww = 30 + floor_i(wt * 260.0)
+        hline(mut c, y0, y1, 240 - ww / 2, wy, ww, rgb(COL_LIGHT, (1.0 - wt) * 0.45))
+        fw = fw + 1
+    }
+    // Bright corridor scan curtains on action/click
+    if s.phase is .Running || s.pulse_boost > 0u32 {
+        glow(mut c, y0, y1, 240, 124, 48, COL_WARM, 0.38)
+    }
+    // Vault beacon
+    let v_str = if s.phase is .Complete || s.pulse_boost > 0u32 { 1.0 } else { 0.55 + 0.45 * cos_f(ph * TAU * 2.0) }
+    beacon(mut c, y0, y1, 240, 87, 16, v_str)
+    if s.phase is .Complete {
+        glow(mut c, y0, y1, 240, 124, 44, COL_WARM, 0.55)
+    }
+}
+
+priv fn wire_dyn(s: State, ph: f32, mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
+    // Animated river shimmer under the eclipse
+    let g: i32 = 0
+    while g < 10 && strip_ok(c) {
+        let gx = 186 + ((g * 31) % 120) + floor_i(sin_f(ph * TAU + g.to_f32()) * 9.0)
+        let gy = 186 + g * 8
+        hline(mut c, y0, y1, gx, gy, 14 + (g % 3) * 5, rgb(COL_RED, 0.45))
+        g = g + 1
+    }
+    // Blinking red mast beacons on all 6 towers
+    let ti: i32 = 0
+    while ti < 6 && strip_ok(c) {
+        let (tx, ty) = wire_tower_pos(ti)
+        beacon(mut c, y0, y1, tx, ty - 14, 10, 0.45 + 0.55 * (0.5 + 0.5 * cos_f(ph * TAU * 2.0 + ti.to_f32())))
+        ti = ti + 1
+    }
+    // Fast multi-lane bidirectional Wire packet streams with 12-step fading pixel trails
+    let lane: i32 = 0
+    while lane < 4 && strip_ok(c) {
+        let speed = if lane == 1 { 2.0 } else if lane == 2 { 1.4 } else { 1.0 }
+        let z = (ph * speed + lane.to_f32() * 0.23) % 1.0
+        if lane == 2 || lane == 3 { z = 1.0 - z }
+        let k: i32 = 0
+        while k < 12 && strip_ok(c) {
+            let kt = (z - k.to_f32() * 0.012 + 1.0) % 1.0
+            let seg = min_i32(4, floor_i(kt * 5.0))
+            let local_t = kt * 5.0 - seg.to_f32()
+            let (fx, fy) = cable_pt(seg, lane, local_t)
+            let a = 1.0 - k.to_f32() / 12.0
+            if k == 0 {
+                glow(mut c, y0, y1, floor_i(fx), floor_i(fy), 14, COL_FIRE, 0.8)
+                rect(mut c, y0, y1, floor_i(fx) - 2, floor_i(fy) - 2, 5, 4, rgb(COL_IVORY, 1.0))
+            } else {
+                rect(mut c, y0, y1, floor_i(fx), floor_i(fy), if k < 4 { 2 } else { 1 }, 2, rgb(COL_LIGHT, a * 0.9))
+            }
+            k = k + 1
+        }
+        lane = lane + 1
+    }
+    // Bright demo/click signal pulse with halo & ring across central river span
+    if s.phase is .Running {
+        let p = action_progress(s)
+        let pos = 1.0 + p * 2.99
+        let seg = min_i32(3, floor_i(pos))
+        let (sx, sy) = cable_pt(seg, 1, pos - seg.to_f32())
+        glow(mut c, y0, y1, floor_i(sx), floor_i(sy), 28, COL_WARM, 0.8)
+        disc(mut c, y0, y1, floor_i(sx), floor_i(sy), 5, rgb(COL_IVORY, 1.0))
+        ring_arc(mut c, y0, y1, sx, sy, 14.0, 1.6, rgb(COL_WARM, 0.85))
+    }
+}

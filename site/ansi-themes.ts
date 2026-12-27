@@ -1,6 +1,6 @@
 // Code themes in a terminal's colors: gray text, with the ANSI colors for
 // keywords, strings, numbers, functions and types. The values match the
-// --botd-ansi-* tokens in theme.css: bright on dark pages, deep on light ones.
+// callouts in theme.css on dark pages.
 type Colors = Record<"bg" | "fg" | "dim" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan", string>;
 
 const theme = (type: "dark" | "light", c: Colors) => ({
@@ -25,7 +25,7 @@ const theme = (type: "dark" | "light", c: Colors) => ({
 });
 
 export const ansiDark = theme('dark', {
-  bg: '#0a0a0a', fg: '#ececec', dim: '#8f8f8f',
+  bg: '#131211', fg: '#efeee9', dim: '#898989',
   red: '#ff5f5f', green: '#5fd75f', yellow: '#ffd75f', blue: '#5fafff', magenta: '#d787ff', cyan: '#5fd7d7',
 });
 export const ansiLight = theme('light', {
