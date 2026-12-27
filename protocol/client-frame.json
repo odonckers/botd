@@ -477,6 +477,13 @@
               "type": "null"
             }
           ]
+        },
+        "peer_host": {
+          "description": "Peer daemon host alias when authenticating a cross-server peer connection.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2499,6 +2506,159 @@
           "required": [
             "method",
             "device"
+          ]
+        },
+        {
+          "description": "Hands off a task locally (lateral, downward, upward) or cross-server (<bot>@<host>) subject to TOML policy.",
+          "type": "object",
+          "properties": {
+            "command_id": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "direction": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "upward",
+                "lateral",
+                "downward",
+                "cross_server",
+                null
+              ]
+            },
+            "from_bot": {
+              "type": "string"
+            },
+            "hops": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "method": {
+              "type": "string",
+              "const": "handoff_task"
+            },
+            "parent_task": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TaskId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "project": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "to_bot": {
+              "type": "string"
+            },
+            "to_host": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "command_id",
+            "from_bot",
+            "to_bot",
+            "prompt"
+          ]
+        },
+        {
+          "description": "Inbound cross-server task handoff from an authenticated peer daemon.",
+          "type": "object",
+          "properties": {
+            "command_id": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "from_bot": {
+              "type": "string"
+            },
+            "from_host": {
+              "type": "string"
+            },
+            "hops": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "method": {
+              "type": "string",
+              "const": "receive_peer_task"
+            },
+            "parent_task": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TaskId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "project": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "to_bot": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "command_id",
+            "from_bot",
+            "to_bot",
+            "prompt"
+          ]
+        },
+        {
+          "description": "Reads recorded deny-by-default policy audit entries.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "read_policy_audit"
+            }
+          },
+          "required": [
+            "method"
           ]
         }
       ]

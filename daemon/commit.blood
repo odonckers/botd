@@ -1,5 +1,12 @@
 namespace daemon
 
+fn push_history(mut history: Vec<Change>, item: Change) {
+    if history.len() >= 512 {
+        let _ = try history.remove(0)
+    }
+    history.push(item.clone())
+}
+
 fn committed(mut state: State, s: botd_store.Store, through: i64)
         needs { botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
     if through <= state.high { fail Invalid {} }
@@ -12,11 +19,41 @@ fn committed(mut state: State, s: botd_store.Store, through: i64)
             let shell: Option<str> = try state.projection.event(row)
             let .Some(body) = shell else { fail Invalid {} }
             index_output(mut state.outputs, row)?
-            state.changes.push(change(row, body)?)
+            let ch = change(row, body)?
+            push_history(mut state.history, ch.clone())
+            state.changes.push(ch)
             state.high += 1
         }
     }
     if state.high != through { fail Invalid {} }
+}
+
+fn commit_internal(mut store: botd_store.Store, mut state: State, plan: engine.Plan, key: str) -> bool
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    if plan.rows.is_empty() || key.is_empty() || !plan.rejection.is_empty() { return false }
+    let existing = store.receipt(state.log, plan.stream, key)?
+    if existing.is_some() { return false }
+    let receipt = store.commit(state.log, batch(plan, key, state.origin)?)?
+    if !receipt.duplicate && receipt.rejection.is_empty() && receipt.end_sequence > receipt.first_sequence {
+        if receipt.first_sequence != state.high + 1 { fail Invalid {} }
+        committed(mut state, store, receipt.end_sequence - 1)?
+        return true
+    }
+    false
+}
+
+fn run_follow_ups(mut store: botd_store.Store, mut state: State)
+        needs { botd_store.Pg, std.sys.Clock } {
+    let steps = 0u64
+    while steps < 16 {
+        let next_opt: Option<Option<engine.Plan>> = try state.projection.follow_up()
+        let .Some(Some(plan)) = next_opt else { break }
+        if plan.rows.is_empty() || plan.command_id.is_empty() { break }
+        let applied: Option<bool> = try commit_internal(mut store, mut state, plan, plan.command_id)
+        if applied != .Some(true) { break }
+        steps += 1
+    }
 }
 
 struct CommitCheck { operator: bool, ledger: bool, poll: i32, now: u64 }

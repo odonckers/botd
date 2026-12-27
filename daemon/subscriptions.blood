@@ -1,22 +1,64 @@
 namespace daemon
 
 struct Subscription { id: u64, thread: str, last: i64, credit: u64 = 0 }
-struct Change { sequence: i64, stream: str, shell: str, record: str }
+struct Change { sequence: i64, stream: str, shell: str, record: str, event_type: str = "", task_id: str = "", recorded_at: i64 = 0 }
 
 fn change(row: str, shell: str) -> Change fails { std.json.Bad, std.Malformed } {
     let doc = std.json.Cursor.new(row)
     let stream = doc.field("stream")?.as_str()?
     let seq = doc.field("sequence")?.as_i64()?
+    let time = doc.i64_or("recorded_at", 0)?
+    let payload = doc.field("payload")?
+    let event_type = payload.str_or("type", "")?
+    let task_id = payload.str_or("task", "")?
     let record = ""
     if stream.starts_with("thread:") {
         let version = doc.field("version")?.as_i64()?
         let command = std.json.encode(doc.field("command_id")?.as_str()?)
-        let time = doc.field("recorded_at")?.as_i64()?
         let origin = std.text.from_utf8_slice(doc.field("origin")?.raw()?)?
-        let event = std.text.from_utf8_slice(doc.field("payload")?.raw()?)?
+        let event = std.text.from_utf8_slice(payload.raw()?)?
         record = "{\"kind\":\"thread\",\"version\":$version,\"command\":$command,\"recorded_at\":$time,\"origin\":$origin,\"event\":$event}"
     }
-    Change { sequence: seq, stream, shell: shell.clone(), record }
+    Change { sequence: seq, stream, shell: shell.clone(), record, event_type, task_id, recorded_at: time }
+}
+
+fn emit_resync(mut out: std.bytes.Bytes, sub_id: u64, reason: str) fails { Invalid } {
+    let r_j = std.json.encode(reason)
+    frame(mut out, "{\"type\":\"resync\",\"subscription\":$sub_id,\"reason\":$r_j}")?
+}
+
+fn emit_delta(mut c: Client, sub_id: u64, thread: str, turn: str, item: str, channel: str, text: str) -> bool fails { Invalid } {
+    for i in 0..c.subscriptions.len() {
+        if c.subscriptions[i].id != sub_id { continue }
+        if c.subscriptions[i].credit == 0 { return false }
+        c.subscriptions[i].credit -= 1
+        let t_j = std.json.encode(thread)
+        let turn_j = std.json.encode(turn)
+        let item_j = std.json.encode(item)
+        let ch_j = std.json.encode(channel)
+        let txt_j = std.json.encode(text)
+        frame(mut c.output, "{\"type\":\"delta\",\"subscription\":$sub_id,\"delta\":{\"thread\":$t_j,\"turn\":$turn_j,\"item\":$item_j,\"channel\":$ch_j,\"text\":$txt_j}}")?
+        return true
+    }
+    false
+}
+
+fn emit_notification(mut out: std.bytes.Bytes, event: str, title: str, detail: str, bot: str, task: str, thread: str, at: i64) fails { Invalid } {
+    let ev_j = std.json.encode(event)
+    let title_j = std.json.encode(title)
+    let detail_j = std.json.encode(detail)
+    let bot_f = if bot.is_empty() { "" } else { ",\"bot\":${std.json.encode(bot)}" }
+    let task_f = if task.is_empty() { "" } else { ",\"task\":${std.json.encode(task)}" }
+    let thread_f = if thread.is_empty() { "" } else { ",\"thread\":${std.json.encode(thread)}" }
+    frame(mut out, "{\"type\":\"notification\",\"notification\":{\"event\":$ev_j,\"title\":$title_j,\"detail\":$detail_j,\"at\":$at$bot_f$task_f$thread_f}}")?
+}
+
+fn client_wants_notification(c: Client, ev_name: str) -> bool {
+    if c.notify_events.is_empty() { return false }
+    for item in c.notify_events {
+        if item == "*" || item == ev_name { return true }
+    }
+    false
 }
 
 fn deliver(mut out: std.bytes.Bytes, mut sub: Subscription, update: Change) fails { Invalid } {
@@ -24,28 +66,53 @@ fn deliver(mut out: std.bytes.Bytes, mut sub: Subscription, update: Change) fail
     let shell = sub.thread.is_empty()
     if !shell && update.stream != "thread:${sub.thread}" { return }
     let body = if shell { update.shell.clone() } else { update.record.clone() }
+    if body.is_empty() { return }
     let prior = if sub.last == 0 { "" } else { ",\"previous\":${sub.last}" }
-    frame(mut out, "{\"type\":\"event\",\"subscription\":${sub.id},\"sequence\":${update.sequence}$prior,\"body\":$body}")?
+    let wire_msg = "{\"type\":\"event\",\"subscription\":${sub.id},\"sequence\":${update.sequence}$prior,\"body\":$body}"
+    if wire_msg.len() > MAX_FRAME {
+        emit_resync(mut out, sub.id, "too_large")?
+        sub.last = update.sequence
+        return
+    }
+    frame(mut out, wire_msg)?
     sub.last = update.sequence
 }
 
 fn broadcast(mut clients: Vec<Client>, changes: Vec<Change>, state: State) needs { std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } {
     for i in 0..clients.len() {
-        if clients[i].closing || clients[i].subscriptions.is_empty() { continue }
+        if clients[i].closing || (clients[i].subscriptions.is_empty() && clients[i].notify_events.is_empty()) { continue }
         let fd = std.os.from_raw(clients[i].raw)
         let ok = client_authorized(clients[i], fd, state)
         let _ = std.os.into_raw(move fd)
-        if !ok || (try publish(mut clients[i], changes)).is_err() {
+        if !ok || (try publish(mut clients[i], changes, state.restricted)).is_err() {
             clients[i].output.clear()
             clients[i].closing = true
         }
     }
 }
 
-fn publish(mut c: Client, changes: Vec<Change>) fails { Invalid } {
+fn notify_event_for(change: Change) -> str {
+    match change.event_type {
+        "request_opened" => "approval_needed",
+        "decision_raised" => "decision_raised",
+        "task_finished" => "task_finished",
+        "task_submitted" | "task_handed_off" => "task_updated",
+        _ => "",
+    }
+}
+
+fn publish(mut c: Client, changes: Vec<Change>, restricted: Set<str>) fails { Invalid } {
     for update in changes {
+        let is_restricted = update.stream.starts_with("thread:") && restricted.contains(update.stream[7..update.stream.len()])
+        if is_restricted { continue }
         for j in 0..c.subscriptions.len() {
             deliver(mut c.output, mut c.subscriptions[j], update)?
+        }
+        let notif = notify_event_for(update)
+        if !notif.is_empty() && client_wants_notification(c, notif) {
+            let bot = if update.stream.starts_with("bot:") { update.stream[4..update.stream.len()].clone() } else { "" }
+            let thread = if update.stream.starts_with("thread:") { update.stream[7..update.stream.len()].clone() } else { "" }
+            emit_notification(mut c.output, notif, update.event_type, update.stream, bot, update.task_id, thread, update.recorded_at)?
         }
     }
 }

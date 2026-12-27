@@ -9,14 +9,23 @@ struct State {
     server: str
     origin: str
     changes: Vec<Change> = []
+    history: Vec<Change> = []
     log: str
     high: i64
     projection: engine.Engine
     config: botd_config.Config
+    config_dir: str = ""
+    state_dir: str = ""
     captures: Map<str, str> = Map.new<str, str>()
+    capture_ids: Vec<str> = []
     devices: DeviceRegistry = DeviceRegistry {}
     policy: auth.PolicyGraph = auth.PolicyGraph {}
     policy_audit: Vec<auth.PolicyAuditEntry> = []
+    peer_send_reviews: Vec<PeerSendReview> = []
+    peer_task_reviews: Vec<PeerTaskReview> = []
+    peer_decisions: Vec<PeerDecisionRecord> = []
+    peer_receipts: Vec<PeerReceiptRecord> = []
+    revoked_peer_links: Set<str> = Set.new<str>()
 }
 
 fn policy_graph_from_config(cfg: botd_config.Config, server: str) -> auth.PolicyGraph {
@@ -64,29 +73,93 @@ fn policy_graph_from_config(cfg: botd_config.Config, server: str) -> auth.Policy
 
 fn restore(s: botd_store.Store, ledger: Ledger, config: botd_config.Config) -> State needs { botd_store.Pg, Host, std.sys.Env } fails { Invalid, botd_store.Error } {
     let head = s.head()?
+    let host = hostname()?
+    let server = if !config.server_name.is_empty() { config.server_name.clone() } else { host.clone() }
     let empty: Option<engine.Engine> = try engine.restore([])
     let .Some(projection) = empty else { fail Invalid {} }
+    projection.set_local_host(server)
     let outputs = Map.new<str,i64>()
     let restricted = Set.new<str>()
+    let history: Vec<Change> = []
+    let history_floor = if head.high_water > RESUME_WINDOW { head.high_water - RESUME_WINDOW } else { 0i64 }
     let at = 0i64
     while at < head.high_water {
         let rows = s.replay(head.log_id, at, 512)?
         if rows.is_empty() { fail Invalid {} }
-        let applied: Option<()> = try projection.apply(rows)
-        if applied.is_none() { fail Invalid {} }
         for row in rows {
+            let applied: Option<()> = try projection.apply([row.clone()])
+            if applied.is_none() { fail Invalid {} }
             let checked: Option<()> = try restrict_history(mut restricted, row)
             if checked.is_none() { fail Invalid {} }
             let indexed: Option<()> = try index_output(mut outputs, row)
             if indexed.is_none() { fail Invalid {} }
+            at += 1
+            if at > history_floor {
+                let shell: Option<str> = try projection.event(row)
+                let .Some(body) = shell else { fail Invalid {} }
+                let ch_opt: Option<Change> = try change(row, body)
+                if ch_opt is .Some(ch) {
+                    push_history(mut history, ch)
+                }
+            }
         }
-        at += rows.len().to_i64()
     }
     if at != head.high_water { fail Invalid {} }
-    let host = hostname()?
-    let server = if !config.server_name.is_empty() { config.server_name.clone() } else { host.clone() }
+    for b in config.bots {
+        let bhost = if b.host.is_empty() { server.clone() } else { b.host.clone() }
+        projection.sync_bot_meta(b.id, b.name, bhost, b.role, true)
+    }
     let policy = policy_graph_from_config(config, server)
-    State { ledger: ledger.clone(), outputs, restricted, server, origin: origin(host), log: head.log_id, high: at, projection, config: config.clone(), policy }
+    State { ledger: ledger.clone(), outputs, restricted, server, origin: origin(host), history, log: head.log_id, high: at, projection, config: config.clone(), policy }
+}
+
+fn reconcile_config_bots(mut store: botd_store.Store, mut state: State)
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error, engine.Invalid } {
+    state.projection.set_local_host(state.server)
+    if state.config.has_explicit_config {
+        for b in state.config.bots {
+            let prof = if !b.profile.is_empty() {
+                b.profile.clone()
+            } else if !state.config.default_profile.is_empty() {
+                state.config.default_profile.clone()
+            } else {
+                "local"
+            }
+            let plan = state.projection.plan_reconcile_bot(b.id, b.name, b.description, prof)?
+            if !plan.rows.is_empty() {
+                let _ = commit_internal(mut store, mut state, plan, plan.command_id)?
+            }
+            if state.projection.find_bot_id(b.name) is .Some(actual_id) {
+                let standing = state.projection.bot_standing(actual_id)
+                if !standing.is_empty() {
+                    let mdl = if !b.model.is_empty() {
+                        b.model.clone()
+                    } else if !state.config.default_model.is_empty() {
+                        state.config.default_model.clone()
+                    } else {
+                        "default"
+                    }
+                    let mode = if !b.permission_mode.is_empty() {
+                        b.permission_mode.clone()
+                    } else if !state.config.default_permission_mode.is_empty() {
+                        state.config.default_permission_mode.clone()
+                    } else {
+                        "approval_required"
+                    }
+                    let st_plan = state.projection.plan_open_standing_thread(actual_id, b.name, standing, prof, mdl, mode)?
+                    if !st_plan.rows.is_empty() {
+                        let _ = commit_internal(mut store, mut state, st_plan, st_plan.command_id)?
+                    }
+                }
+            }
+        }
+    }
+    for b in state.config.bots {
+        let bhost = if b.host.is_empty() { state.server.clone() } else { b.host.clone() }
+        state.projection.sync_bot_meta(b.id, b.name, bhost, b.role, true)
+    }
+    state.changes.clear()
 }
 
 fn reject(mut c: Client, code: str) fails { Invalid } {
@@ -141,8 +214,7 @@ fn enforce_policy(mut c: Client, mut state: State, id: u64, req: auth.PolicyRequ
     enforce_policy_with(mut c, state.policy, mut state.policy_audit, id, req)?
 }
 
-fn authenticate_peer_hello(cfg: botd_config.Config, doc: std.json.Cursor) -> Option<Result<(str, str, str), str>>
-        needs { std.sys.Env } {
+fn authenticate_peer_hello_pure(cfg: botd_config.Config, doc: std.json.Cursor, env_token: str) -> Option<Result<(str, str, str), str>> {
     let peer_val = try { doc.get_field("peer_host")? } catch { _ => return .Some(.Err("malformed")) }
     let peer_host = match peer_val {
         .None => return .None,
@@ -152,36 +224,78 @@ fn authenticate_peer_hello(cfg: botd_config.Config, doc: std.json.Cursor) -> Opt
             _ => return .Some(.Err("malformed")),
         },
     }
-    if peer_host.is_empty() { return .Some(.Err("unauthorized")) }
+    if peer_host.is_empty() { return .Some(.Err("unauthenticated")) }
     let token_val = try { doc.get_field("token")? } catch { _ => return .Some(.Err("malformed")) }
     let presented = match token_val {
         .Some(tv) => try { tv.as_str()? } catch { _ => return .Some(.Err("malformed")) },
-        .None => return .Some(.Err("unauthorized")),
+        .None => return .Some(.Err("unauthenticated")),
     }
-    if presented.is_empty() { return .Some(.Err("unauthorized")) }
+    if presented.is_empty() { return .Some(.Err("unauthenticated")) }
     let .Some(host_cfg) = cfg.find_host(peer_host) else {
-        return .Some(.Err("unauthorized"))
+        return .Some(.Err("unauthenticated"))
     }
     if !host_cfg.allow_inbound {
         return .Some(.Err("policy_denied"))
     }
     let expected = if !host_cfg.token.is_empty() {
         host_cfg.token.clone()
-    } else if !host_cfg.token_env.is_empty() {
-        std.sys.Env.var_non_empty(host_cfg.token_env) ?? ""
     } else {
-        ""
+        env_token.clone()
     }
     if expected.is_empty() || !constant_time_eq(expected, presented) {
-        return .Some(.Err("unauthorized"))
+        return .Some(.Err("unauthenticated"))
     }
     .Some(.Ok(("peer", peer_host, "")))
+}
+
+fn authenticate_peer_hello(cfg: botd_config.Config, doc: std.json.Cursor) -> Option<Result<(str, str, str), str>>
+        needs { std.sys.Env } {
+    let env_token = match try { doc.get_field("peer_host")? } catch { _ => .None } {
+        .Some(v) => match try { v.as_str()? } catch { _ => "" } {
+            "" => "",
+            ph => match cfg.find_host(ph) {
+                .Some(h) if !h.token_env.is_empty() => std.sys.Env.var_non_empty(h.token_env) ?? "",
+                _ => "",
+            },
+        },
+        .None => "",
+    }
+    authenticate_peer_hello_pure(cfg, doc, env_token)
 }
 
 fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, json: str)
         needs { std.sys.Random, std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
     if !c.ready {
         if !c.is_remote {
+            // Check if a peer daemon is authenticating over a Unix socket endpoint.
+            let unix_peer_hello = try {
+                validate(json)?
+                let d = std.json.Cursor.new(json)
+                d.field("type")?.as_str()? == "hello" && d.get_field("peer_host")?.is_some()
+            } catch { _ => false }
+            if unix_peer_hello {
+                let doc = std.json.Cursor.new(json)
+                let client_name = try { doc.field("client")?.as_str()? } catch { _ => "" }
+                if client_name.is_empty() { reject(mut c, "malformed")?; return }
+                let proto = try { doc.field("protocol")?.as_u64()? } catch { _ => 0u64 }
+                if proto != 1 { reject(mut c, "version_mismatch")?; return }
+                match authenticate_peer_hello(state.config, doc) {
+                    .Some(.Ok((role, peer_host, _))) => {
+                        let head = s.head()?
+                        if head.log_id != state.log || head.high_water != state.high { reject(mut c, "not_ready")?; return }
+                        let high = state.high
+                        let cursor = if high == 0 { "" } else { ",\"high_water\":$high" }
+                        let log = state.log.clone()
+                        c.role = role.clone()
+                        c.device_name = peer_host
+                        frame(mut c.output, "{\"type\":\"hello\",\"protocol\":1,\"server\":\"${state.server}\",\"role\":\"$role\",\"heartbeat_ms\":10000,\"log_id\":\"$log\"$cursor}")?
+                        c.ready = true
+                        return
+                    },
+                    .Some(.Err(code)) => { reject(mut c, code)?; return },
+                    .None => { reject(mut c, "unauthenticated")?; return },
+                }
+            }
             let code = handshake(json)
             if code != "" { reject(mut c, code)?; return }
             let head = s.head()?
@@ -221,6 +335,7 @@ fn route(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State
                 let paired_field = if issued_token.is_empty() {
                     ""
                 } else {
+                    state.devices.save()
                     let dev_j = std.json.encode(device_name)
                     let tok_j = std.json.encode(issued_token)
                     ",\"paired\":{\"device\":$dev_j,\"token\":$tok_j,\"proof\":\"ok\"}"
@@ -311,7 +426,140 @@ fn handle_read_bot_settings(mut c: Client, state: State, id: u64, body: std.json
     reply(mut c, id, "{\"kind\":\"bot_settings\",\"settings\":{\"bot\":$bid,\"revision\":$rev,\"description\":$desc}}")?
 }
 
+fn upsert_toml_string_field(content: str, key: str, value: str, remove: bool) -> str {
+    let out = ""
+    let found = false
+    let first = true
+    let prefix = "$key "
+    let prefix_eq = "$key="
+    for line in content.split("\n") {
+        let trimmed = line.trim()
+        let is_match = trimmed.starts_with(prefix) || trimmed.starts_with(prefix_eq)
+        if is_match {
+            found = true
+            if remove { continue }
+            if !first { out.push("\n") }
+            first = false
+            out.push("$key = ${std.json.encode(value)}")
+            continue
+        }
+        if !first { out.push("\n") }
+        first = false
+        out.push(line)
+    }
+    if !found && !remove {
+        if !out.is_empty() && !out.ends_with("\n") { out.push("\n") }
+        out.push("$key = ${std.json.encode(value)}\n")
+    }
+    out
+}
+
+fn handle_save_bot_settings(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Fs }
+        fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    if c.role != "operator" { error_reply(mut c, id, "forbidden")?; return }
+    let bot_id = std.Uuid.parse(body.field("bot")?.as_str()?)?.text()
+    let expected_rev = body.field("expected_revision")?.as_str()?
+    let idx = -1i64
+    for i in 0..state.config.bots.len() {
+        if state.config.bots[i].id == bot_id {
+            idx = i.to_i64()
+            break
+        }
+    }
+    if idx < 0 { error_reply(mut c, id, "no_such_bot")?; return }
+    let b_idx = idx.to_u64()
+    if state.config.bots[b_idx].revision != expected_rev {
+        error_reply(mut c, id, "config_conflict")?
+        return
+    }
+    let edits = body.field("edits")?
+    let new_desc = state.config.bots[b_idx].description.clone()
+    let desc_changed = false
+    loop {
+        let .Some(edit) = edits.next_elem()? else { break }
+        match edit.field("op")?.as_str()? {
+            "set_description" => {
+                new_desc = edit.field("value")?.as_str()?
+                desc_changed = true
+            },
+            "clear_description" => {
+                new_desc = ""
+                desc_changed = true
+            },
+            "set_avatar" => {
+                let _ = edit.field("value")?.as_str()?
+            },
+            "clear_avatar" => {},
+            _ => { error_reply(mut c, id, "malformed")?; return },
+        }
+    }
+    if desc_changed {
+        state.config.bots[b_idx].description = new_desc.clone()
+        let bname = state.config.bots[b_idx].name.clone()
+        let toml_text = if !state.config_dir.is_empty() {
+            let path = "${state.config_dir}/bots/$bname.toml"
+            let existing_opt: Option<str> = try std.sys.Fs.read_text(path)
+            let existing = existing_opt ?? "id = ${std.json.encode(bot_id)}\n"
+            let updated = upsert_toml_string_field(existing, "description", new_desc, new_desc.is_empty())
+            write_private_file(path, updated)
+            updated
+        } else {
+            "${state.config.bots[b_idx].revision}:$new_desc"
+        }
+        state.config.bots[b_idx].revision = botd_config.revision_for(toml_text)
+        if state.projection.find_bot_id(bname) is .Some(actual_id) {
+            let plan_opt: Option<engine.Plan> = try state.projection.plan_describe_bot(actual_id, new_desc)
+            if plan_opt is .Some(plan) {
+                if !plan.rows.is_empty() {
+                    let _: Option<bool> = try commit_internal(mut s, mut state, plan, plan.command_id)
+                }
+            }
+        }
+    }
+    reply(mut c, id, r#"{"kind":"bot_settings_saved"}"#)?
+}
+
+fn split_profile_model(raw: str) -> (str, str) {
+    for i in 0..raw.len() {
+        if raw.byte(i) == 47 {
+            return (raw[0..i].clone(), raw[i + 1..raw.len()].clone())
+        }
+    }
+    ("", raw.clone())
+}
+
+fn handle_preview_bot_model(mut c: Client, state: State, id: u64, body: std.json.Cursor)
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    let bot_id = std.Uuid.parse(body.field("bot")?.as_str()?)?.text()
+    let expected_rev = body.field("expected_revision")?.as_str()?
+    let .Some(bot) = state.config.find_bot(bot_id) else {
+        error_reply(mut c, id, "no_such_bot")?
+        return
+    }
+    if bot.revision != expected_rev {
+        error_reply(mut c, id, "config_conflict")?
+        return
+    }
+    let choice = body.field("choice")?
+    let current_prof = if !bot.profile.is_empty() { bot.profile.clone() } else { state.config.default_profile.clone() }
+    let replace_thread = match choice.field("action")?.as_str()? {
+        "options_only" => false,
+        "inherit" => current_prof != state.config.default_profile,
+        "select" => {
+            let chosen = choice.field("model")?.as_str()?
+            let (prof, _) = split_profile_model(chosen)
+            let next_prof = if !prof.is_empty() { prof } else { state.config.default_profile.clone() }
+            next_prof != current_prof
+        },
+        _ => { error_reply(mut c, id, "malformed")?; return },
+    }
+    let rep_str = if replace_thread { "true" } else { "false" }
+    reply(mut c, id, "{\"kind\":\"bot_model_impact\",\"bot\":${std.json.encode(bot.id)},\"replace_thread\":$rep_str}")?
+}
+
 fn handle_capture(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.os.Libc, std.sys.Fs }
         fails { Invalid, std.Malformed, std.json.Bad } {
     let key = std.Uuid.parse(body.field("command_id")?.as_str()?)?
     if key.version() == 5 { error_reply(mut c, id, "reserved_command_id")?; return }
@@ -340,7 +588,11 @@ fn handle_capture(mut c: Client, mut state: State, id: u64, body: std.json.Curso
     }
     let cmd_id = key.text()
     let capture_id = botd_config.bot_id_for_name("capture:$cmd_id")
+    if !state.captures.contains(capture_id) {
+        state.capture_ids.push(capture_id.clone())
+    }
     state.captures.insert(capture_id.clone(), text.clone())
+    save_captures(state)
     reply(mut c, id, "{\"kind\":\"capture_stored\",\"capture\":\"$capture_id\",\"bot\":\"${bot.id}\"}")?
 }
 
@@ -367,13 +619,42 @@ fn handle_create_pairing_code(mut c: Client, mut state: State, id: u64, body: st
 }
 
 fn handle_revoke_device(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.os.Libc, std.sys.Fs }
         fails { Invalid, std.Malformed, std.json.Bad } {
     let name = body.field("device")?.as_str()?
     match state.devices.revoke_device(c.role, name) {
         .Ok(_) => {
+            state.devices.save()
             let dev_j = std.json.encode(name)
             reply(mut c, id, "{\"kind\":\"device_revoked\",\"device\":$dev_j,\"closed\":0}")?
         },
+        .Err(code) => error_reply(mut c, id, code)?,
+    }
+}
+
+fn handle_register_notifier(mut c: Client, id: u64, body: std.json.Cursor)
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    let events: Vec<str> = []
+    match body.get_field("events")? {
+        .Some(list) => {
+            let items = list
+            loop {
+                let .Some(item) = items.next_elem()? else { break }
+                events.push(item.as_str()?)
+            }
+        },
+        .None => { events.push("*") },
+    }
+    if events.is_empty() { events.push("*") }
+    c.notify_events = events
+    reply(mut c, id, r#"{"kind":"notifier_registered"}"#)?
+}
+
+fn handle_resolve_contact(mut c: Client, state: State, id: u64, body: std.json.Cursor)
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    let addr = body.field("address")?.as_str()?
+    match resolve_contact_json(state.server, state.config, state.projection, addr) {
+        .Ok(resp) => reply(mut c, id, resp)?,
         .Err(code) => error_reply(mut c, id, code)?,
     }
 }
@@ -426,8 +707,22 @@ fn request(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: Sta
         "thread_command" | "project_command" | "bot_command" | "submit_task" => command(fd, mut c, mut s, mut state, id, body)?,
         "inspect_turn" | "item_output" => read_thread(mut c, s, state, id, body, method)?,
         "describe_server" => reply(mut c, id, describe_server_body(state))?,
+        "list_contacts" => reply(mut c, id, list_contacts_json(state.server, state.config, state.projection))?,
+        "resolve_contact" => handle_resolve_contact(mut c, state, id, body)?,
         "read_bot_settings" => handle_read_bot_settings(mut c, state, id, body)?,
+        "save_bot_settings" => handle_save_bot_settings(mut c, mut s, mut state, id, body)?,
+        "preview_bot_model" => handle_preview_bot_model(mut c, state, id, body)?,
         "capture" => handle_capture(mut c, mut state, id, body)?,
+        "handoff_task" => handle_handoff_task(mut c, mut s, mut state, id, body)?,
+        "receive_peer_task" => handle_receive_peer_task(mut c, mut s, mut state, id, body)?,
+        "review_peer_send" => handle_review_peer_send(mut c, mut state, id, body)?,
+        "send_peer_task" => handle_send_peer_task(mut c, mut s, mut state, id, body)?,
+        "review_peer_task" => handle_review_peer_task(mut c, mut state, id, body)?,
+        "decide_peer_task" => handle_decide_peer_task(mut c, mut state, id, body)?,
+        "read_peer_decision" => handle_read_peer_decision(mut c, state, id, body)?,
+        "revoke_peer_link" => handle_revoke_peer_link(mut c, mut state, id, body)?,
+        "register_notifier" => handle_register_notifier(mut c, id, body)?,
+        "unregister_notifier" => { c.notify_events.clear(); reply(mut c, id, r#"{"kind":"notifier_unregistered"}"#)? },
         "create_pairing_code" => handle_create_pairing_code(mut c, mut state, id, body)?,
         "list_devices" => reply(mut c, id, state.devices.list_devices_json([]))?,
         "revoke_device" => handle_revoke_device(mut c, mut state, id, body)?,

@@ -49,6 +49,7 @@ struct Client {
     received: u64
     sent: u64
     subscriptions: Vec<Subscription> = []
+    notify_events: Vec<str> = []
 }
 
 fn remote_client_authorized(c: Client, cfg: botd_config.Config, devices: DeviceRegistry) -> bool {
@@ -63,7 +64,15 @@ fn remote_client_authorized(c: Client, cfg: botd_config.Config, devices: DeviceR
 }
 
 fn client_authorized(c: Client, fd: std.os.Fd, state: State) -> bool needs { std.os.Libc, auth.Darwin, std.sys.Fs, std.sys.Env } {
-    if !c.is_remote { return authorized(fd) }
+    if !c.is_remote {
+        if !authorized(fd) { return false }
+        if c.ready && c.role == "peer" {
+            if c.device_name.is_empty() { return false }
+            let .Some(host) = state.config.find_host(c.device_name) else { return false }
+            return host.allow_inbound
+        }
+        return true
+    }
     remote_client_authorized(c, state.config, state.devices)
 }
 

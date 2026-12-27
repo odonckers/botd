@@ -45,7 +45,11 @@ fn serve(p: botd_config.Paths) needs { std.sys.Net, Groups, std.sys.Random, std.
     let lock = std.os.open("${p.data}/server.lock", std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | nofollow, 0o600)?
     defer std.os.close_quiet(move lock)
     std.os.flock(lock, .ExclusiveNonBlocking)?
+    private_dir(p.state)?
     let ledger = "${p.state}/processes"
+    if (try std.sys.Fs.exists(ledger)) != .Ok(true) {
+        let _ = try std.sys.Fs.create_dir_mode(ledger, 0o700)
+    }
     private_dir(ledger)?
     if std.sys.stat_mode(std.os.lstat(ledger)?) & 0o077 != 0 { fail Invalid {} }
     let path_lock = "$ledger/owner.lock"
@@ -68,6 +72,14 @@ fn serve(p: botd_config.Paths) needs { std.sys.Net, Groups, std.sys.Random, std.
     let store = botd_store.open(info)?
     defer store.close()
     let state = restore(store, ownership, cfg)?
+    state.config_dir = p.config.clone()
+    state.state_dir = p.state.clone()
+    state.devices.load("${p.state}/devices.json")
+    load_peer_receipts(mut state)
+    load_peer_decisions(mut state)
+    load_captures(mut state)
+    let bots_synced: Option<()> = try reconcile_config_bots(mut store, mut state)
+    if bots_synced.is_none() { fail Invalid {} }
     let config = lab()?
     let reconciled: Option<()> = try reconcile(mut store, mut state, config)
     if reconciled.is_none() { fail Invalid {} }
