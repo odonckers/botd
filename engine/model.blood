@@ -39,7 +39,25 @@ struct Decision {
     turn: str = ""
 }
 
-struct Task { brief: str, journal: u64 = 0, doing: str = "", bot: str, id: str, phase: str = "queued", created: i64, updated: i64, project: str = "", parent: str = "" }
+struct Task {
+    brief: str
+    journal: u64 = 0
+    doing: str = ""
+    bot: str
+    id: str
+    phase: str = "queued"
+    created: i64
+    updated: i64
+    project: str = ""
+    parent: str = ""
+    from_bot: str = ""
+    from_host: str = ""
+    to_bot: str = ""
+    to_host: str = ""
+    direction: str = ""
+    hops: u32 = 0
+    remote_task_id: str = ""
+}
 
 struct Turn {
     thread: str
@@ -63,6 +81,7 @@ struct Turn {
 
 struct Log {
     host: str
+    local_host: str = ""
     log_id: str
     sequence: u64 = 0
     at: i64 = 0

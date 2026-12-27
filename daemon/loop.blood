@@ -9,7 +9,7 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
     defer { let _ = std.os.into_raw(move fd) }
     let now = std.sys.Clock.now()
     if now - c.received >= CLIENT_TIMEOUT_NS { return false }
-    if c.is_remote && c.ready && state.devices.is_revoked(c.device_name) { return false }
+    if c.is_remote && c.ready && c.role != "peer" && state.devices.is_revoked(c.device_name) { return false }
     if !c.closing && std.os.term_poll(c.raw, std.os.POLLIN, 0) > 0 {
         receive(fd, mut c.input)?
         loop {
@@ -51,6 +51,7 @@ fn listen(listener: std.os.Fd, tcp_raw: i32, mut store: botd_store.Store, mut st
         if signal.is_some() { return }
         let timeout: i32 = if clients.is_empty() { 100 } else { 10 }
         pump(listener, tcp_raw, mut clients, mut store, mut state, timeout)?
+        run_follow_ups(mut store, mut state)
         flush_changes(mut clients, mut state)
         if config is .Some(profile) {
             let next: Option<Option<Job>> = try schedule(mut store, mut state, profile, .None)

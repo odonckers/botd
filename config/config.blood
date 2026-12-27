@@ -95,6 +95,7 @@ pub struct Config {
     pub profiles: Vec<ProfileConfig> = []
     pub bots: Vec<BotConfig> = []
     pub routines: Vec<RoutineConfig> = []
+    pub has_explicit_config: bool = false
 }
 
 fn fnv1a_32(seed: u64, text: str) -> u64 {
@@ -753,17 +754,20 @@ pub fn bootstrap_default_bot(config_dir: str) needs { std.sys.Fs, std.os.Libc } 
 
 pub fn load(p: Paths, bootstrap: bool) -> Config needs { std.sys.Fs, std.os.Libc } fails { Invalid } {
     let cfg_path = "${p.config}/config.toml"
-    let cfg = if (try std.sys.Fs.exists(cfg_path)) == .Ok(true) {
+    let had_config = (try std.sys.Fs.exists(cfg_path)) == .Ok(true)
+    let bots_dir = "${p.config}/bots"
+    let had_bots_dir = (try std.sys.Fs.exists(bots_dir)) == .Ok(true)
+    let cfg = if had_config {
         let text: Option<str> = try std.sys.Fs.read_text(cfg_path)
         let .Some(body) = text else { fail Invalid { reason: "could not read config.toml" } }
         parse_config(body)?
     } else {
         Config {}
     }
+    cfg.has_explicit_config = had_config || had_bots_dir
     if bootstrap {
         bootstrap_default_bot(p.config)
     }
-    let bots_dir = "${p.config}/bots"
     if (try std.sys.Fs.exists(bots_dir)) == .Ok(true) {
         let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(bots_dir)
         if listed is .Some(entries) {

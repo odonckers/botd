@@ -1,5 +1,24 @@
 namespace daemon
 
+const RESUME_WINDOW: i64 = 512
+
+fn history_covers(history: Vec<Change>, after: i64, high: i64) -> bool {
+    if after == high { return true }
+    if history.is_empty() { return false }
+    let first_seq = history[0].sequence
+    let last_seq = history[history.len() - 1].sequence
+    first_seq <= after + 1 && last_seq >= high
+}
+
+fn replay_from_history(mut out: std.bytes.Bytes, mut sub: Subscription, history: Vec<Change>, restricted: Set<str>, after: i64) fails { Invalid } {
+    sub.last = after
+    for update in history {
+        if update.sequence <= after { continue }
+        if update.stream.starts_with("thread:") && restricted.contains(update.stream[7..update.stream.len()]) { continue }
+        deliver(mut out, mut sub, update)?
+    }
+}
+
 fn subscribe(mut c: Client, s: botd_store.Store, state: State, id: u64, body: std.json.Cursor, method: str)
         needs { botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
     let key = body.field("subscription")?.as_u64()?
@@ -28,14 +47,26 @@ fn subscribe(mut c: Client, s: botd_store.Store, state: State, id: u64, body: st
         error_reply(mut c, id, "malformed")?
         return
     }
-    let resumed = thread != "" && after > 0 && after <= state.high && state.high - after <= 512
+    let in_window = after > 0 && after <= state.high && state.high - after <= RESUME_WINDOW
+    let can_resume = if !in_window {
+        false
+    } else if thread.is_empty() {
+        history_covers(state.history, after, state.high)
+    } else {
+        true
+    }
+    let out_of_window = after > 0 && !can_resume
     let sub = Subscription { id: key, thread: thread.clone(), last: state.high }
-    if resumed {
-        sub.last = after
-        let rows = s.replay(state.log, after, 512)?
-        for row in rows {
-            let update = change(row, "")?
-            deliver(mut c.output, mut sub, update)?
+    if can_resume {
+        if thread.is_empty() || history_covers(state.history, after, state.high) {
+            replay_from_history(mut c.output, mut sub, state.history, state.restricted, after)?
+        } else {
+            sub.last = after
+            let rows = s.replay(state.log, after, 512)?
+            for row in rows {
+                let update = change(row, "")?
+                deliver(mut c.output, mut sub, update)?
+            }
         }
     } else {
         let snapshot: Option<str> = try state.projection.snapshot(thread)
@@ -44,8 +75,11 @@ fn subscribe(mut c: Client, s: botd_store.Store, state: State, id: u64, body: st
         let seq = if state.high == 0 { "" } else { ",\"sequence\":${state.high}" }
         let json = "{\"type\":\"snapshot\",\"subscription\":$key$seq,\"body\":$data}"
         if json.len() > MAX_FRAME { error_reply(mut c, id, "too_large")?; return }
+        if out_of_window {
+            emit_resync(mut c.output, key, "behind")?
+        }
         frame(mut c.output, json)?
     }
     c.subscriptions.push(move sub)
-    reply(mut c, id, "{\"kind\":\"subscribed\",\"resumed\":$resumed}")?
+    reply(mut c, id, "{\"kind\":\"subscribed\",\"resumed\":$can_resume}")?
 }

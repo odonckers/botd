@@ -190,3 +190,247 @@ fn Engine.submit(state: Engine, body: std.json.Cursor, command: str) -> Plan fai
     }
     fail Invalid { reason: "no_such_bot" }
 }
+
+pub fn Engine.set_local_host(mut state: Engine, host: str) {
+    state.log.local_host = host.clone()
+}
+
+pub fn Engine.sync_bot_meta(mut state: Engine, id: str, name: str, host: str, role: str, online: bool) {
+    for b in mut state.log.bots {
+        if b.id == id || b.name == name {
+            b.host = host.clone()
+            b.role = role.clone()
+            b.online = online
+        }
+    }
+}
+
+pub fn Engine.find_bot_id(state: Engine, id_or_name: str) -> Option<str> {
+    for b in state.log.bots {
+        if !b.removed && (b.id == id_or_name || b.name == id_or_name) {
+            return .Some(b.id.clone())
+        }
+    }
+    .None
+}
+
+pub fn Engine.bot_standing(state: Engine, id_or_name: str) -> str {
+    for b in state.log.bots {
+        if !b.removed && (b.id == id_or_name || b.name == id_or_name) {
+            return b.standing.clone()
+        }
+    }
+    ""
+}
+
+pub fn Engine.bot_name_for_id(state: Engine, id: str) -> str {
+    for b in state.log.bots {
+        if !b.removed && b.id == id { return b.name.clone() }
+    }
+    ""
+}
+
+pub struct TaskMeta {
+    pub id: str
+    pub bot_id: str
+    pub bot_name: str
+    pub title: str
+    pub brief: str
+    pub phase: str
+    pub parent: str
+    pub project: str
+    pub from_bot: str
+    pub from_host: str
+    pub to_bot: str
+    pub to_host: str
+    pub direction: str
+    pub hops: u32
+    pub remote_task_id: str
+}
+
+pub fn Engine.find_task(state: Engine, task: str) -> Option<TaskMeta> {
+    let key = match try std.Uuid.parse(task) {
+        .Ok(u) => u.text(),
+        .Err(_) => return .None,
+    }
+    for t in state.log.tasks {
+        if t.id != key { continue }
+        let bot_id = if t.bot.starts_with("bot:") { t.bot[4..t.bot.len()].clone() } else { t.bot.clone() }
+        let bot_name = state.bot_name_for_id(bot_id)
+        return .Some(TaskMeta {
+            id: t.id.clone(),
+            bot_id,
+            bot_name,
+            title: state.proof.titles.get(t.id) ?? "",
+            brief: t.brief.clone(),
+            phase: t.phase.clone(),
+            parent: t.parent.clone(),
+            project: t.project.clone(),
+            from_bot: t.from_bot.clone(),
+            from_host: t.from_host.clone(),
+            to_bot: t.to_bot.clone(),
+            to_host: t.to_host.clone(),
+            direction: t.direction.clone(),
+            hops: t.hops,
+            remote_task_id: t.remote_task_id.clone(),
+        })
+    }
+    .None
+}
+
+pub fn Engine.resolve_project_id(state: Engine, selector: str) -> str {
+    if selector.is_empty() { return "" }
+    if (try std.Uuid.parse(selector)) is .Ok(u) {
+        let uid = u.text()
+        for p in state.log.projects {
+            if !p.removed && p.id == uid { return p.id.clone() }
+        }
+    }
+    for p in state.log.projects {
+        if !p.removed && (p.title == selector || p.root == selector) {
+            return p.id.clone()
+        }
+    }
+    ""
+}
+
+pub fn Engine.plan_reconcile_bot(state: Engine, id: str, name: str, description: str, profile: str) -> Plan fails { Invalid, std.Malformed } {
+    let prof = if profile.is_empty() { "local" } else { profile.clone() }
+    for b in state.log.bots {
+        if b.removed { continue }
+        if b.id != id && b.name != name { continue }
+        let plan = state.target("bot:${b.id}")
+        let standing = if !b.standing.is_empty() { b.standing.clone() } else { derived("standing.thread", b.id, b.id)? }
+        if !description.is_empty() && b.description != description {
+            plan.rows.push("{\"type\":\"bot_described\",\"description\":${std.json.encode(description)}}")
+        }
+        if b.standing.is_empty() {
+            plan.rows.push("{\"type\":\"standing_thread_opened\",\"thread\":\"$standing\",\"profile\":${std.json.encode(prof)}}")
+        }
+        if !plan.rows.is_empty() {
+            plan.command_id = derived("reconcile.bot.v${plan.expected}", b.id, standing)?
+        }
+        return plan
+    }
+    let canon_id = std.Uuid.parse(id)?.text()
+    let plan = state.target("bot:$canon_id")
+    let standing = derived("standing.thread", canon_id, canon_id)?
+    plan.command_id = derived("reconcile.bot.v${plan.expected}", canon_id, standing)?
+    plan.rows.push("{\"type\":\"bot_registered\",\"name\":${std.json.encode(name)}}")
+    if !description.is_empty() {
+        plan.rows.push("{\"type\":\"bot_described\",\"description\":${std.json.encode(description)}}")
+    }
+    plan.rows.push("{\"type\":\"standing_thread_opened\",\"thread\":\"$standing\",\"profile\":${std.json.encode(prof)}}")
+    plan
+}
+
+pub fn Engine.plan_open_standing_thread(state: Engine, bot_id: str, bot_name: str, standing_id: str, profile: str, model: str, permission_mode: str) -> Plan fails { Invalid, std.Malformed } {
+    let tid = std.Uuid.parse(standing_id)?.text()
+    let stream = "thread:$tid"
+    let plan = state.target(stream)
+    if state.log.routes.contains(stream) { return plan }
+    let bid = std.Uuid.parse(bot_id)?.text()
+    let proj = derived("bot.home", bid, bid)?
+    let prof = if profile.is_empty() { "local" } else { profile.clone() }
+    let mdl = if model.is_empty() { "default" } else { model.clone() }
+    let mode = match permission_mode {
+        "approval_required" | "auto" | "auto_accept_edits" | "full_access" => permission_mode.clone(),
+        _ => "approval_required",
+    }
+    plan.command_id = derived("reconcile.standing", tid, bid)?
+    plan.rows.push("{\"type\":\"thread_created\",\"project\":\"$proj\",\"title\":${std.json.encode(bot_name)},\"profile\":${std.json.encode(prof)},\"model\":{\"model\":${std.json.encode(mdl)}},\"permission_mode\":\"$mode\",\"role\":{\"type\":\"standing\",\"bot\":\"$bid\"}}")
+    plan
+}
+
+pub fn Engine.plan_describe_bot(state: Engine, id: str, description: str) -> Plan fails { Invalid, std.Malformed } {
+    let bid = std.Uuid.parse(id)?.text()
+    let plan = state.target("bot:$bid")
+    for b in state.log.bots {
+        if b.id == bid && !b.removed {
+            if b.description != description {
+                plan.command_id = derived("bot.describe.v${plan.expected}", bid, bid)?
+                plan.rows.push("{\"type\":\"bot_described\",\"description\":${std.json.encode(description)}}")
+            }
+            return plan
+        }
+    }
+    plan
+}
+
+pub struct HandoffSpec {
+    pub command_id: str
+    pub target_bot_id: str
+    pub from_bot: str
+    pub from_host: str
+    pub to_bot: str
+    pub to_host: str
+    pub direction: str
+    pub hops: u32
+    pub title: str
+    pub prompt: str
+    pub parent: str = ""
+    pub project: str = ""
+    pub remote_task_id: str = ""
+    pub journal_line: str = ""
+}
+
+pub fn Engine.plan_handoff_task(state: Engine, spec: HandoffSpec) -> (Plan, str) fails { Invalid, std.Malformed } {
+    let bid = std.Uuid.parse(spec.target_bot_id)?.text()
+    let found = false
+    for b in state.log.bots {
+        if b.id == bid && !b.removed { found = true; break }
+    }
+    expect(found, "no_such_bot")?
+    let title = if spec.title.trim().is_empty() { title_of(spec.prompt) } else { spec.title.clone() }
+    expect(!spec.prompt.trim().is_empty() && characters(spec.prompt) <= 20000 && characters(title) <= 120, "malformed")?
+    let plan = state.target("bot:$bid")
+    let tid = task_id(spec.command_id)?
+    plan.command_id = spec.command_id.clone()
+    for t in state.log.tasks {
+        if t.id == tid {
+            expect(t.bot == plan.stream && t.brief == spec.prompt, "command_id_taken")?
+            return (plan, tid)
+        }
+    }
+    let proj_f = field("project", spec.project)
+    let parent_f = field("parent", spec.parent)
+    let remote_f = field("remote_task_id", spec.remote_task_id)
+    let row = "{\"type\":\"task_submitted\",\"task\":\"$tid\",\"title\":${std.json.encode(title)},\"brief\":${std.json.encode(spec.prompt)}$proj_f$parent_f,\"from_bot\":${std.json.encode(spec.from_bot)},\"from_host\":${std.json.encode(spec.from_host)},\"to_bot\":${std.json.encode(spec.to_bot)},\"to_host\":${std.json.encode(spec.to_host)},\"direction\":${std.json.encode(spec.direction)},\"hops\":${spec.hops}$remote_f}"
+    plan.rows.push(row)
+    let jline = if !spec.journal_line.is_empty() {
+        spec.journal_line.clone()
+    } else {
+        "Handed off from ${spec.from_bot}@${spec.from_host} to ${spec.to_bot}@${spec.to_host} (${spec.direction}, hop ${spec.hops})"
+    }
+    plan.rows.push("{\"type\":\"task_reported\",\"task\":\"$tid\",\"line\":${std.json.encode(jline)}}")
+    (plan, tid)
+}
+
+pub fn Engine.plan_record_outbound_handoff(
+    state: Engine,
+    source_bot_id: str,
+    parent_task_id: str,
+    from_bot: str,
+    from_host: str,
+    to_bot: str,
+    to_host: str,
+    direction: str,
+    hops: u32,
+    remote_task_id: str,
+    command_id: str,
+) -> Plan fails { Invalid, std.Malformed } {
+    let bid = std.Uuid.parse(source_bot_id)?.text()
+    let ptid = std.Uuid.parse(parent_task_id)?.text()
+    let plan = state.target("bot:$bid")
+    for t in state.log.tasks {
+        if t.id == ptid && t.bot == plan.stream && t.open() {
+            plan.command_id = derived("handoff.out", ptid, command_id)?
+            let remote_f = field("remote_task_id", remote_task_id)
+            plan.rows.push("{\"type\":\"task_handed_off\",\"task\":\"$ptid\",\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(from_host)},\"to_bot\":${std.json.encode(to_bot)},\"to_host\":${std.json.encode(to_host)},\"direction\":${std.json.encode(direction)},\"hops\":$hops$remote_f}")
+            let line = "Handed off to $to_bot@$to_host ($direction, remote task $remote_task_id)"
+            plan.rows.push("{\"type\":\"task_reported\",\"task\":\"$ptid\",\"line\":${std.json.encode(line)}}")
+            return plan
+        }
+    }
+    plan
+}

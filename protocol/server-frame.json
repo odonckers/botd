@@ -619,6 +619,25 @@
               "type": "null"
             }
           ]
+        },
+        "host": {
+          "description": "Host daemon name owning this bot.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "description": "Hierarchy role (operator, supervisor, lead, peer, worker).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "online": {
+          "description": "Whether this bot is currently reachable.",
+          "type": "boolean",
+          "default": true
         }
       },
       "required": [
@@ -834,6 +853,41 @@
             }
           ],
           "default": null
+        },
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "online": {
+          "type": "boolean",
+          "default": true
+        },
+        "allowed_directions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       },
       "required": [
@@ -1422,6 +1476,21 @@
           "description": "`revoke_device` named a device the server does not have.",
           "type": "string",
           "const": "no_such_device"
+        },
+        {
+          "description": "Blocked by deny-by-default TOML authorization policy.",
+          "type": "string",
+          "const": "policy_denied"
+        },
+        {
+          "description": "Task handoff exceeded configured max_handoff_hops / bot max_hops.",
+          "type": "string",
+          "const": "hop_limit_exceeded"
+        },
+        {
+          "description": "Action requires explicit operator approval per bot ask_before policy.",
+          "type": "string",
+          "const": "approval_required"
         }
       ]
     },
@@ -4741,6 +4810,137 @@
             "device",
             "closed"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "direction": {
+              "type": "string"
+            },
+            "from_bot": {
+              "type": "string"
+            },
+            "from_host": {
+              "type": "string"
+            },
+            "hops": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "task_handed_off"
+            },
+            "local_task_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "remote_task_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "type": "string"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "to_bot": {
+              "type": "string"
+            },
+            "to_host": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "task",
+            "bot",
+            "from_bot",
+            "from_host",
+            "to_bot",
+            "to_host",
+            "direction",
+            "hops",
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "direction": {
+              "type": "string"
+            },
+            "from_bot": {
+              "type": "string"
+            },
+            "from_host": {
+              "type": "string"
+            },
+            "hops": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "peer_task_received"
+            },
+            "status": {
+              "type": "string"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "to_bot": {
+              "type": "string"
+            },
+            "to_host": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "task",
+            "bot",
+            "from_bot",
+            "from_host",
+            "to_bot",
+            "to_host",
+            "direction",
+            "hops",
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "denials": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "policy_audit"
+            }
+          },
+          "required": [
+            "kind",
+            "denials"
+          ]
         }
       ]
     },
@@ -5007,6 +5207,27 @@
           "items": {
             "$ref": "#/$defs/ProfileInfo"
           }
+        },
+        "host_role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "peers": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "bot_policies": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "policy": {
+          "type": "object"
         }
       },
       "required": [
@@ -5535,6 +5756,50 @@
         },
         "summary": {
           "$ref": "#/$defs/TaskSummary"
+        },
+        "from_bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hops": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "remote_task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5795,6 +6060,50 @@
           "items": {
             "$ref": "#/$defs/TaskLink"
           }
+        },
+        "from_bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hops": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "remote_task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

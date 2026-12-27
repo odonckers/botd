@@ -17,11 +17,28 @@ fn Log.ready(log: Log, task: str, finishing: bool) -> bool {
 fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof: Evidence) fails { Invalid, std.json.Bad, std.Malformed } {
     match kind {
         "bot_registered" | "bot_renamed" | "bot_revived" | "bot_described" | "standing_thread_opened" | "bot_removed" => return,
-        "task_submitted" | "subtask_created" => {
+        "task_submitted" | "subtask_created" | "task_received" => {
             let id = canonical(event.field("task")?.as_str()?)
             for task in log.tasks { expect(task.id != id, "duplicate task")? }
             proof.titles.insert(id.clone(), event.str_or("title", "")?)
-            log.tasks.push(Task { brief: event.field("brief")?.as_str()?, phase: if kind == "subtask_created" { "working" } else { "queued" }, bot: bot.clone(), id, created: log.at, updated: log.at, project: event.str_or("project", "")?, parent: event.str_or("parent", "")? })
+            let hops = event.u64_or("hops", 0)?.to_u32()
+            log.tasks.push(Task {
+                brief: event.field("brief")?.as_str()?,
+                phase: if kind == "subtask_created" { "working" } else { "queued" },
+                bot: bot.clone(),
+                id,
+                created: log.at,
+                updated: log.at,
+                project: event.str_or("project", "")?,
+                parent: event.str_or("parent", "")?,
+                from_bot: event.str_or("from_bot", "")?,
+                from_host: event.str_or("from_host", "")?,
+                to_bot: event.str_or("to_bot", "")?,
+                to_host: event.str_or("to_host", "")?,
+                direction: event.str_or("direction", "")?,
+                hops,
+                remote_task_id: event.str_or("remote_task_id", "")?,
+            })
             return
         },
         _ => {}
@@ -39,6 +56,22 @@ fn Log.bot(mut log: Log, bot: str, kind: str, event: std.json.Cursor, mut proof:
         "task_reported" => {
             log.tasks[index].doing = event.field("line")?.as_str()?
             log.tasks[index].journal += 1
+        },
+        "task_handed_off" => {
+            let fb = event.str_or("from_bot", "")?
+            let fh = event.str_or("from_host", "")?
+            let tb = event.str_or("to_bot", "")?
+            let th = event.str_or("to_host", "")?
+            let dir = event.str_or("direction", "")?
+            let hops = event.u64_or("hops", log.tasks[index].hops.to_u64())?.to_u32()
+            let remote = event.str_or("remote_task_id", "")?
+            if !fb.is_empty() { log.tasks[index].from_bot = fb }
+            if !fh.is_empty() { log.tasks[index].from_host = fh }
+            if !tb.is_empty() { log.tasks[index].to_bot = tb }
+            if !th.is_empty() { log.tasks[index].to_host = th }
+            if !dir.is_empty() { log.tasks[index].direction = dir }
+            log.tasks[index].hops = hops
+            if !remote.is_empty() { log.tasks[index].remote_task_id = remote }
         },
         "task_ordered" | "task_unordered" => {
             let after = canonical(event.field("after")?.as_str()?)
