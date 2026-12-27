@@ -756,7 +756,6 @@ pub fn load(p: Paths, bootstrap: bool) -> Config needs { std.sys.Fs, std.os.Libc
     let cfg_path = "${p.config}/config.toml"
     let had_config = (try std.sys.Fs.exists(cfg_path)) == .Ok(true)
     let bots_dir = "${p.config}/bots"
-    let had_bots_dir = (try std.sys.Fs.exists(bots_dir)) == .Ok(true)
     let cfg = if had_config {
         let text: Option<str> = try std.sys.Fs.read_text(cfg_path)
         let .Some(body) = text else { fail Invalid { reason: "could not read config.toml" } }
@@ -764,10 +763,10 @@ pub fn load(p: Paths, bootstrap: bool) -> Config needs { std.sys.Fs, std.os.Libc
     } else {
         Config {}
     }
-    cfg.has_explicit_config = had_config || had_bots_dir
     if bootstrap {
         bootstrap_default_bot(p.config)
     }
+    let has_user_bot_toml = false
     if (try std.sys.Fs.exists(bots_dir)) == .Ok(true) {
         let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(bots_dir)
         if listed is .Some(entries) {
@@ -782,12 +781,16 @@ pub fn load(p: Paths, bootstrap: bool) -> Config needs { std.sys.Fs, std.os.Libc
                 let path = "$bots_dir/$name.toml"
                 let raw: Option<str> = try std.sys.Fs.read_text(path)
                 let .Some(body) = raw else { continue }
+                if !(name == "chief" && body == STARTER_CHIEF_TOML) {
+                    has_user_bot_toml = true
+                }
                 let bot = parse_bot(name, body)?
                 load_soul(p.config, mut bot)
                 cfg.bots.push(bot)
             }
         }
     }
+    cfg.has_explicit_config = had_config || has_user_bot_toml
     validate_config(mut cfg)?
     cfg
 }
