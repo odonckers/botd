@@ -1,0 +1,173 @@
+namespace memory_preview
+
+pub struct MemoryConfig {
+  pub socket: str
+  pub agent: str
+  pub token: str = ""
+}
+
+pub struct HealthStatus {
+  pub reachable: bool
+  pub server: str = ""
+  pub protocol: str = ""
+  pub error: str = ""
+}
+
+pub struct PrimedContext {
+  pub prompt_block: str
+  pub item_count: u64 = 0
+  pub warning: str = ""
+}
+
+@derive(std.Json)
+struct CapServer {
+  name: str
+  version: str
+}
+
+@derive(std.Json)
+struct CapInfo {
+  protocol: str
+  priming: str
+  server: CapServer
+  calls: Vec<str>
+}
+
+pub fn compose_prompt(soul_text: str, items: Vec<str>) -> str {
+  let soul = soul_text.trim()
+  let bullets: Vec<str> = []
+  for item in items {
+    let t = item.trim()
+    if !t.is_empty() {
+      bullets.push(t.clone())
+    }
+  }
+  if soul.is_empty() && bullets.is_empty() {
+    return ""
+  }
+  if bullets.is_empty() {
+    return soul.clone()
+  }
+  let mem_block = "## Memory\n"
+  for i in 0..bullets.len() {
+    if i > 0 { mem_block.push("\n") }
+    mem_block.push("- ${bullets[i]}")
+  }
+  if soul.is_empty() {
+    return mem_block
+  }
+  "$soul\n\n$mem_block"
+}
+
+fn open_client(cfg: MemoryConfig) -> Result<memlib.Client, str> {
+  if cfg.token.is_empty() {
+    match try memlib.connect(cfg.socket, cfg.agent) {
+      .Ok(c) => .Ok(c),
+      .Err(_) => .Err("invalid memory socket or agent name"),
+    }
+  } else {
+    match try memlib.scoped(cfg.socket, cfg.agent, cfg.token) {
+      .Ok(c) => .Ok(c),
+      .Err(_) => .Err("invalid memory socket, agent name, or token (expected 64 lowercase hex chars)"),
+    }
+  }
+}
+
+pub fn check_health(socket: str, agent: str) -> HealthStatus needs { std.os.Libc } {
+  let c = match try memlib.connect(socket, agent) {
+    .Ok(client) => client,
+    .Err(_) => return HealthStatus { reachable: false, error: "invalid memory socket or agent name" },
+  }
+  try {
+    let reply = c.exchange("GET", "/v1/capabilities", "")?
+    if reply.status != 200 {
+      return HealthStatus { reachable: false, error: "memory server returned HTTP ${reply.status}" }
+    }
+    let info = std.json.decode<CapInfo>(reply.body)?
+    HealthStatus {
+      reachable: true,
+      server: info.server.name.clone(),
+      protocol: info.protocol.clone(),
+    }
+  } catch {
+    memlib.Rejection { message, .. } => HealthStatus { reachable: false, error: message.clone() },
+    std.os.Errno { code } => HealthStatus { reachable: false, error: "memory server unreachable (errno $code)" },
+    std.json.Bad { .. } => HealthStatus { reachable: false, error: "invalid capabilities response" },
+    _ => HealthStatus { reachable: false, error: "memory server unreachable" },
+  }
+}
+
+fn collect_layer(mut items: Vec<str>, text: str) {
+  let trimmed = text.trim()
+  if !trimmed.is_empty() {
+    items.push(trimmed.clone())
+  }
+}
+
+pub fn prime_turn(cfg: MemoryConfig, soul_text: str, user_text: str) -> PrimedContext needs { std.os.Libc } {
+  let c = match open_client(cfg) {
+    .Ok(client) => client,
+    .Err(msg) => return PrimedContext {
+      prompt_block: compose_prompt(soul_text, []),
+      item_count: 0,
+      warning: msg,
+    },
+  }
+  try {
+    let priming = c.prime(user_text)?
+    let items: Vec<str> = []
+    collect_layer(mut items, priming.standing.text)
+    collect_layer(mut items, priming.cued.text)
+    collect_layer(mut items, priming.recent.text)
+    let count = items.len()
+    PrimedContext {
+      prompt_block: compose_prompt(soul_text, items),
+      item_count: count,
+      warning: "",
+    }
+  } catch {
+    memlib.Rejection { message, .. } => PrimedContext {
+      prompt_block: compose_prompt(soul_text, []),
+      item_count: 0,
+      warning: message.clone(),
+    },
+    std.os.Errno { code } => PrimedContext {
+      prompt_block: compose_prompt(soul_text, []),
+      item_count: 0,
+      warning: "memory server unreachable (errno $code)",
+    },
+    _ => PrimedContext {
+      prompt_block: compose_prompt(soul_text, []),
+      item_count: 0,
+      warning: "memory priming failed",
+    },
+  }
+}
+
+pub fn remember_fact(cfg: MemoryConfig, kind: str, content: str) -> Result<str, str> needs { std.os.Libc } {
+  let c = open_client(cfg)?
+  try {
+    let saved = c.remember(kind, content)?
+    .Ok(saved.id.clone())
+  } catch {
+    memlib.Rejection { message, .. } => .Err(message.clone()),
+    std.os.Errno { code } => .Err("memory server unreachable (errno $code)"),
+    _ => .Err("memory remember failed"),
+  }
+}
+
+pub fn recall_facts(cfg: MemoryConfig, query: str) -> Result<Vec<str>, str> needs { std.os.Libc } {
+  let c = open_client(cfg)?
+  try {
+    let page = c.recall(query)?
+    let out: Vec<str> = []
+    for item in page.memories {
+      out.push(item.content.clone())
+    }
+    .Ok(out)
+  } catch {
+    memlib.Rejection { message, .. } => .Err(message.clone()),
+    std.os.Errno { code } => .Err("memory server unreachable (errno $code)"),
+    _ => .Err("memory recall failed"),
+  }
+}

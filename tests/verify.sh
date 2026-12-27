@@ -46,6 +46,9 @@ DIRECT_PROBE_BIN="$work/direct-probe" python3 -B direct/test_direct.py
 echo "==> mcp/test_mcp.py"
 MCP_PROBE_BIN="$work/mcp-probe" python3 -B mcp/test_mcp.py
 
+echo "==> memory/test_memory_live.py"
+BOTD_BIN="$work/botd" python3 -B memory/test_memory_live.py
+
 echo "==> daemon/test_wire_isolated.py"
 (cd daemon && umask 077 && BOTD_BIN="$work/botd" python3 -B test_wire_isolated.py "$repo_root/store/initialize.sql")
 

@@ -25,3 +25,12 @@ test "the adapter admits discovery and canonical read targets only" {
   assert (try endpoint.target("GET $path HTTP/1.1")).is_err()
   assert (try endpoint.target("GET $path HTTP/1.1\r\n$auth\r\nTransfer-Encoding: chunked")).is_err()
 }
+
+test "compose_prompt handles soul and memory combinations" {
+  assert compose_prompt("", []) == ""
+  assert compose_prompt("   ", ["", "  "]) == ""
+  assert compose_prompt("You are Chief.", []) == "You are Chief."
+  assert compose_prompt("  You are Chief.  ", ["  "]) == "You are Chief."
+  assert compose_prompt("", ["Budget lives in ledger.csv", "Ask before editing"]) == "## Memory\n- Budget lives in ledger.csv\n- Ask before editing"
+  assert compose_prompt("You are Chief.", ["Budget lives in ledger.csv"]) == "You are Chief.\n\n## Memory\n- Budget lives in ledger.csv"
+}

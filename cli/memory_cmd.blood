@@ -1,0 +1,309 @@
+namespace botd_cli
+
+pub struct MemoryStatusArgs {
+    pub socket: str = ""
+    pub agent: str = "chief"
+    pub json: bool = false
+}
+
+pub struct MemoryRememberArgs {
+    pub socket: str = ""
+    pub agent: str = "chief"
+    pub token: str = ""
+    pub kind: str = "fact"
+    pub content: str = ""
+}
+
+pub struct MemoryRecallArgs {
+    pub socket: str = ""
+    pub agent: str = "chief"
+    pub token: str = ""
+    pub json: bool = false
+    pub query: str = ""
+}
+
+pub struct MemoryPrimeArgs {
+    pub socket: str = ""
+    pub agent: str = "chief"
+    pub token: str = ""
+    pub json: bool = false
+    pub text: str = ""
+}
+
+pub fn parse_memory_status_args(args: Vec<str>) -> Option<MemoryStatusArgs> {
+    let out = MemoryStatusArgs {}
+    let i = 2u64
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "--socket" {
+            if i + 1 >= args.len() { return .None }
+            out.socket = args[i + 1].clone()
+            i += 2
+        } else if a == "--agent" {
+            if i + 1 >= args.len() { return .None }
+            out.agent = args[i + 1].clone()
+            i += 2
+        } else if a == "--json" {
+            out.json = true
+            i += 1
+        } else {
+            return .None
+        }
+    }
+    .Some(out)
+}
+
+pub fn parse_memory_remember_args(args: Vec<str>) -> Option<MemoryRememberArgs> {
+    let out = MemoryRememberArgs {}
+    let words: Vec<str> = []
+    let i = 2u64
+    let rest = false
+    while i < args.len() {
+        let a = args[i].clone()
+        if !rest && a == "--" {
+            rest = true
+            i += 1
+        } else if !rest && a == "--socket" {
+            if i + 1 >= args.len() { return .None }
+            out.socket = args[i + 1].clone()
+            i += 2
+        } else if !rest && a == "--agent" {
+            if i + 1 >= args.len() { return .None }
+            out.agent = args[i + 1].clone()
+            i += 2
+        } else if !rest && a == "--token" {
+            if i + 1 >= args.len() { return .None }
+            out.token = args[i + 1].clone()
+            i += 2
+        } else if !rest && a == "--kind" {
+            if i + 1 >= args.len() { return .None }
+            out.kind = args[i + 1].clone()
+            i += 2
+        } else if !rest && a.starts_with("--") {
+            return .None
+        } else {
+            words.push(a)
+            i += 1
+        }
+    }
+    if words.is_empty() { return .None }
+    out.content = join_words(words, 0)
+    .Some(out)
+}
+
+pub fn parse_memory_recall_args(args: Vec<str>) -> Option<MemoryRecallArgs> {
+    let out = MemoryRecallArgs {}
+    let words: Vec<str> = []
+    let i = 2u64
+    let rest = false
+    while i < args.len() {
+        let a = args[i].clone()
+        if !rest && a == "--" {
+            rest = true
+            i += 1
+        } else if !rest && a == "--socket" {
+            if i + 1 >= args.len() { return .None }
+            out.socket = args[i + 1].clone()
+            i += 2
+        } else if !rest && a == "--agent" {
+            if i + 1 >= args.len() { return .None }
+            out.agent = args[i + 1].clone()
+            i += 2
+        } else if !rest && a == "--token" {
+            if i + 1 >= args.len() { return .None }
+            out.token = args[i + 1].clone()
+            i += 2
+        } else if !rest && a == "--json" {
+            out.json = true
+            i += 1
+        } else if !rest && a.starts_with("--") {
+            return .None
+        } else {
+            words.push(a)
+            i += 1
+        }
+    }
+    if words.is_empty() { return .None }
+    out.query = join_words(words, 0)
+    .Some(out)
+}
+
+pub fn parse_memory_prime_args(args: Vec<str>) -> Option<MemoryPrimeArgs> {
+    let out = MemoryPrimeArgs {}
+    let words: Vec<str> = []
+    let i = 2u64
+    let rest = false
+    while i < args.len() {
+        let a = args[i].clone()
+        if !rest && a == "--" {
+            rest = true
+            i += 1
+        } else if !rest && a == "--socket" {
+            if i + 1 >= args.len() { return .None }
+            out.socket = args[i + 1].clone()
+            i += 2
+        } else if !rest && a == "--agent" {
+            if i + 1 >= args.len() { return .None }
+            out.agent = args[i + 1].clone()
+            i += 2
+        } else if !rest && a == "--token" {
+            if i + 1 >= args.len() { return .None }
+            out.token = args[i + 1].clone()
+            i += 2
+        } else if !rest && a == "--json" {
+            out.json = true
+            i += 1
+        } else if !rest && a.starts_with("--") {
+            return .None
+        } else {
+            words.push(a)
+            i += 1
+        }
+    }
+    if words.is_empty() { return .None }
+    out.text = join_words(words, 0)
+    .Some(out)
+}
+
+fn default_memory_socket() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let p_opt: Option<botd_config.Paths> = try botd_config.paths()
+    if p_opt is .Some(p) {
+        let cfg_opt: Option<botd_config.Config> = try botd_config.load(p, false)
+        if cfg_opt is .Some(cfg) {
+            if !cfg.memory_socket.is_empty() {
+                return cfg.memory_socket.clone()
+            }
+        }
+    }
+    if std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(rt) {
+        return "$rt/memd/server.sock"
+    }
+    if std.sys.Env.var_non_empty("XDG_STATE_HOME") is .Some(st) {
+        return "$st/memd/run/server.sock"
+    }
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+        return "$home/.local/state/memd/run/server.sock"
+    }
+    ""
+}
+
+fn resolve_socket(explicit: str) -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if !explicit.is_empty() { explicit.clone() } else { default_memory_socket() }
+}
+
+fn format_health_json(h: memory_preview.HealthStatus) -> str {
+    let reach = if h.reachable { "true" } else { "false" }
+    let srv = std.json.encode(h.server)
+    let proto = std.json.encode(h.protocol)
+    let err = std.json.encode(h.error)
+    "{\"reachable\":$reach,\"server\":$srv,\"protocol\":$proto,\"error\":$err}"
+}
+
+fn format_strings_json(items: Vec<str>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(std.json.encode(items[i]))
+    }
+    out.push("]")
+    out
+}
+
+fn format_primed_json(p: memory_preview.PrimedContext) -> str {
+    let block = std.json.encode(p.prompt_block)
+    let warn = std.json.encode(p.warning)
+    "{\"prompt_block\":$block,\"item_count\":${p.item_count},\"warning\":$warn}"
+}
+
+pub fn cmd_memory(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln("botd: usage: botd memory status | remember | recall | prime")
+        return 2
+    }
+    match args[1] {
+        "status" => {
+            let .Some(parsed) = parse_memory_status_args(args) else {
+                std.sys.Stdio.eprintln("botd: usage: botd memory status [--socket <path>] [--agent <name>] [--json]")
+                return 2
+            }
+            let sock = resolve_socket(parsed.socket)
+            let health = memory_preview.check_health(sock, parsed.agent)
+            if parsed.json {
+                let _ = try std.sys.Stdio.write_out("${format_health_json(health)}\n")
+            } else if health.reachable {
+                let _ = try std.sys.Stdio.write_out("memory reachable: ${health.server} (protocol ${health.protocol})\n")
+            } else {
+                let _ = try std.sys.Stdio.write_out("memory unreachable: ${health.error}\n")
+            }
+            if health.reachable { 0 } else { 1 }
+        },
+        "remember" => {
+            let .Some(parsed) = parse_memory_remember_args(args) else {
+                std.sys.Stdio.eprintln("botd: usage: botd memory remember [--socket <path>] [--agent <name>] [--token <t>] [--kind <k>] <content...>")
+                return 2
+            }
+            let sock = resolve_socket(parsed.socket)
+            let cfg = memory_preview.MemoryConfig { socket: sock, agent: parsed.agent, token: parsed.token }
+            match memory_preview.remember_fact(cfg, parsed.kind, parsed.content) {
+                .Ok(id) => {
+                    let _ = try std.sys.Stdio.write_out("$id\n")
+                    0
+                },
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("botd: $msg")
+                    1
+                },
+            }
+        },
+        "recall" => {
+            let .Some(parsed) = parse_memory_recall_args(args) else {
+                std.sys.Stdio.eprintln("botd: usage: botd memory recall [--socket <path>] [--agent <name>] [--token <t>] [--json] <query...>")
+                return 2
+            }
+            let sock = resolve_socket(parsed.socket)
+            let cfg = memory_preview.MemoryConfig { socket: sock, agent: parsed.agent, token: parsed.token }
+            match memory_preview.recall_facts(cfg, parsed.query) {
+                .Ok(items) => {
+                    if parsed.json {
+                        let _ = try std.sys.Stdio.write_out("${format_strings_json(items)}\n")
+                    } else if items.is_empty() {
+                        std.sys.Stdio.eprintln("no memories")
+                    } else {
+                        for item in items {
+                            let _ = try std.sys.Stdio.write_out("$item\n")
+                        }
+                    }
+                    0
+                },
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("botd: $msg")
+                    1
+                },
+            }
+        },
+        "prime" => {
+            let .Some(parsed) = parse_memory_prime_args(args) else {
+                std.sys.Stdio.eprintln("botd: usage: botd memory prime [--socket <path>] [--agent <name>] [--token <t>] [--json] <text...>")
+                return 2
+            }
+            let sock = resolve_socket(parsed.socket)
+            let cfg = memory_preview.MemoryConfig { socket: sock, agent: parsed.agent, token: parsed.token }
+            let primed = memory_preview.prime_turn(cfg, "", parsed.text)
+            if parsed.json {
+                let _ = try std.sys.Stdio.write_out("${format_primed_json(primed)}\n")
+            } else {
+                if !primed.warning.is_empty() {
+                    std.sys.Stdio.eprintln("botd: memory warning: ${primed.warning}")
+                }
+                if !primed.prompt_block.is_empty() {
+                    let _ = try std.sys.Stdio.write_out("${primed.prompt_block}\n")
+                }
+            }
+            0
+        },
+        _ => {
+            std.sys.Stdio.eprintln("botd: usage: botd memory status | remember | recall | prime")
+            2
+        },
+    }
+}
