@@ -1,0 +1,7 @@
+Package {
+  name: "supervisor"
+  deps: [
+    Dep { name: "acp", source: .Path { path: "../acp" }, caps: [.Process, .Clock] },
+    Dep { name: "engine", source: .Path { path: "../engine" } }
+  ]
+}

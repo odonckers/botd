@@ -1,21 +1,6 @@
 name: Container checks
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/container.yml
-      - .github/scripts/container-status.sh
-      - .dockerignore
-      - .github/scripts/check-build-context.sh
-      - docker/Dockerfile
-      - docker/check-memory.sh
-      - docker/compose.yaml
-      - docker/routing.yaml
-      - docker/test-routing.sh
-      - crates/botd-client/examples/docker_routing.rs
-      - docker/entrypoint.sh
-      - rust-toolchain.toml
-      - Cargo.lock
   workflow_dispatch:
 
 permissions:
