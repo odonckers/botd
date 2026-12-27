@@ -9,9 +9,9 @@ pub const PX: f32 = 1.0
 pub const SURF_W: f32 = 480.0
 pub const SURF_H: f32 = 270.0
 
-pub const STATIC_STRIPS: u32 = 30u32
-pub const STATIC_STRIP_ROWS: i32 = 9
-pub const STATIC_STRIP_H: f32 = 9.0
+pub const STATIC_STRIPS: u32 = 90u32
+pub const STATIC_STRIP_ROWS: i32 = 3
+pub const STATIC_STRIP_H: f32 = 3.0
 
 pub const DYN_STRIPS: u32 = 18u32
 pub const DYN_STRIP_ROWS: i32 = 15
@@ -39,14 +39,14 @@ pub const COL_PALE: u32 = 0xffac93u32
 pub const COL_SNOW: u32 = 0xffdad0u32
 pub const COL_IVORY: u32 = 0xfff3e8u32
 pub const COL_ECLIPSE_DARK: u32 = 0x1a0912u32
-pub const COL_SKY_MID: u32 = 0x490e20u32
-pub const COL_SKY_LOW: u32 = 0x95162fu32
+pub const COL_SKY_MID: u32 = 0x66132bu32
+pub const COL_SKY_LOW: u32 = 0xcc233du32
 pub const COL_SKY_HORIZON: u32 = 0xff4350u32
 pub const COL_WATER_TOP: u32 = 0x791328u32
 pub const COL_WATER_BOT: u32 = 0x0b0911u32
-pub const COL_RIDGE_FAR: u32 = 0xb31e36u32
-pub const COL_RIDGE_MID: u32 = 0x821328u32
-pub const COL_RIDGE_NEAR: u32 = 0x480f22u32
+pub const COL_RIDGE_FAR: u32 = 0xad213bu32
+pub const COL_RIDGE_MID: u32 = 0x70152fu32
+pub const COL_RIDGE_NEAR: u32 = 0x411228u32
 pub const COL_RIDGE_DARK: u32 = 0x270e1au32
 pub const COL_RIDGE_FORE: u32 = 0x140b15u32
 
@@ -237,13 +237,13 @@ pub fn sky_gradient(mut c: ui.canvas.Ctx, y0: i32, y1: i32, horizon: i32) {
         if y < horizon {
             let t = ui.clamp01(y.to_f32() / max_i32(1, horizon).to_f32())
             let col = if t < 0.30 {
-                mix_rgb(COL_NIGHT, 0x190c17u32, t / 0.30, 1.0)
+                mix_rgb(0x120b18u32, 0x360e21u32, t / 0.30, 1.0)
             } else if t < 0.58 {
-                mix_rgb(0x190c17u32, COL_SKY_MID, (t - 0.30) / 0.28, 1.0)
+                mix_rgb(0x360e21u32, COL_SKY_MID, (t - 0.30) / 0.28, 1.0)
             } else if t < 0.82 {
-                mix_rgb(COL_SKY_MID, COL_CRIMSON, (t - 0.58) / 0.24, 1.0)
+                mix_rgb(COL_SKY_MID, COL_SKY_LOW, (t - 0.58) / 0.24, 1.0)
             } else {
-                mix_rgb(COL_CRIMSON, COL_SKY_HORIZON, (t - 0.82) / 0.18, 1.0)
+                mix_rgb(COL_SKY_LOW, COL_SKY_HORIZON, (t - 0.82) / 0.18, 1.0)
             }
             hline(mut c, y0, y1, 0, y, GRID_W, col)
         }
@@ -258,16 +258,16 @@ pub fn clouds(mut c: ui.canvas.Ctx, y0: i32, y1: i32, max_y: i32, seed: u32, cou
     while i < count && strip_ok(c) {
         let cx = rng.range(GRID_W)
         let cy = 12 + rng.range(max_i32(1, max_y - 16))
-        let w = 28 + rng.range(68)
-        let warm = rng.next_f32() > 0.58
-        if cy >= y0 - 2 && cy < y1 + 2 {
-            let col = if warm { rgb(COL_CRIMSON, 0.14) } else { rgb(COL_DEEP, 0.32) }
-            hline(mut c, y0, y1, cx - w / 2, cy, w, col)
-            if w > 42 {
-                hline(mut c, y0, y1, cx - w / 3, cy - 1, (w * 2) / 3, col)
-            }
-            if warm {
-                hline(mut c, y0, y1, cx - w / 4, cy + 1, w / 2, rgb(COL_ROSE, 0.08))
+        if cy >= y0 - 4 && cy < y1 {
+            let band = Rng.new(hash_u32(seed + i.to_u32()))
+            let j: i32 = 0
+            while j < 8 {
+                let x = cx + band.range(52) - 26
+                let y = cy + band.range(5)
+                let w = 4 + band.range(48)
+                let col = if j % 2 == 0 { rgb(COL_BLACK, 0.32) } else { rgb(COL_ROSE, 0.16) }
+                hline(mut c, y0, y1, x, y, w, col)
+                j = j + 1
             }
         }
         i = i + 1
@@ -295,10 +295,19 @@ pub fn water_shimmer_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32, horizon: i32
     while y < r_end && strip_ok(c) {
         let dist = (y - horizon).to_f32()
         let h = hash_u32(seed.wrapping_add(y.to_u32().wrapping_mul(73u32)))
+        let ripples = Rng.new(h)
+        let n: i32 = 0
+        while n < 9 {
+            let x = ripples.range(GRID_W)
+            let len = 3 + ripples.range(24)
+            let ink = if n % 4 == 0 { rgb(COL_ROSE, 0.18) } else { rgb(COL_BLACK, 0.48) }
+            hline(mut c, y0, y1, x, y, len, ink)
+            n = n + 1
+        }
         let spread = 24 + floor_i(dist * 0.55)
         let w = 10 + (h % max_i32(8, spread).to_u32()).to_i32()
         let jitter = ((h >> 8u32) % 37u32).to_i32() - 18
-        let alpha = ui.clamp01(0.28 - dist * 0.0022)
+        let alpha = ui.clamp01(0.42 - dist * 0.0022)
         if alpha > 0.04 {
             let sx = reflect_x - w / 2 + jitter
             hline(mut c, y0, y1, sx, y, w, rgb(COL_RED, alpha))
@@ -313,9 +322,13 @@ pub fn water_shimmer_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32, horizon: i32
 
 /// Layered crimson eclipse with soft pixel glow, offset transit moon, rim arcs, and crescent dither.
 pub fn eclipse(mut c: ui.canvas.Ctx, y0: i32, y1: i32, cx: i32, cy: i32, r: i32) {
-    let glow_r = r + r / 2 + 16
+    let glow_r = r * 3
     if cy + glow_r < y0 || cy - glow_r >= y1 { return }
-    glow(mut c, y0, y1, cx, cy, glow_r, COL_FIRE, 0.58)
+    let radius = glow_r
+    while radius > r {
+        disc(mut c, y0, y1, cx, cy, radius, rgb(COL_FIRE, 0.046))
+        radius = radius - max_i32(1, r / 4)
+    }
     disc(mut c, y0, y1, cx, cy, r, rgb(COL_RED, 1.0))
     let dark_r = (r * 9) / 10
     let dx_off = r / 7
@@ -332,6 +345,15 @@ pub fn eclipse(mut c: ui.canvas.Ctx, y0: i32, y1: i32, cx: i32, cy: i32, r: i32)
         let dy = y - cy
         let span = floor_i(sqrt_f((r * r - dy * dy).to_f32()))
         let h = hash_u32(y.to_u32().wrapping_mul(2654435761u32).wrapping_add(cx.to_u32()))
+        let grit = Rng.new(h)
+        let j: i32 = 0
+        while j < 6 && span > 8 {
+            let t = grit.next_f32()
+            let offset = span - floor_i(t * t * 13.0)
+            let ox = if j % 2 == 0 { cx - offset } else { cx + offset }
+            px(mut c, y0, y1, ox, y, rgb(COL_WARM, 0.12 + grit.next_f32() * 0.30))
+            j = j + 1
+        }
         if (h & 3u32) == 0u32 && span > 4 {
             let ox = cx + span - 2 - ((h >> 4u32) % 4u32).to_i32()
             px(mut c, y0, y1, ox, y, rgb(COL_WARM, 0.55))
@@ -406,7 +428,8 @@ pub fn ridge_y(base: f32, amp: f32, x: i32, phase: f32) -> i32 {
             + 0.26 * sin_f(xf * 0.048 - phase * 1.65)
             + 0.14 * cos_f(xf * 0.105 + phase * 0.9)
             + 0.06 * sin_f(xf * 0.23 - phase * 2.1))
-    floor_i(h)
+    let rough = hash_u32((x / 3).to_u32() + base.to_u32() * 479u32)
+    floor_i(h + (rough >> 24u32).to_f32() * 0.007)
 }
 
 /// Paint a layered mountain ridge inside strip `[y0, y1)` using crisp single-pass row-scanned horizontal runs.

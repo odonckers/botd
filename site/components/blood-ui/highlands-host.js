@@ -203,6 +203,27 @@ function createInkPainter() {
   };
 }
 
+function grainLayer(seed) {
+  const layer = document.createElement("canvas");
+  layer.width = LOGICAL_W;
+  layer.height = LOGICAL_H;
+  const ctx = layer.getContext("2d");
+  const image = ctx.createImageData(LOGICAL_W, LOGICAL_H);
+  const pixels = image.data;
+  for (let i = 0; i < pixels.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const tone = seed >>> 24;
+    if (tone < 148) continue;
+    const warm = tone > 214;
+    pixels[i] = warm ? 255 : 4;
+    pixels[i + 1] = warm ? 125 + ((seed >>> 8) & 63) : 3;
+    pixels[i + 2] = warm ? 112 + ((seed >>> 16) & 63) : 24;
+    pixels[i + 3] = warm ? 6 + (seed & 31) : 16 + (seed & 63);
+  }
+  ctx.putImageData(image, 0, 0);
+  return layer;
+}
+
 function get2dContext(canvas) {
   try {
     const linear = canvas.getContext("2d", { colorSpace: "srgb-linear", colorType: "float16" });
@@ -230,6 +251,7 @@ export async function mountHighlands({
   const bytes = await loadWasmBytes();
   const app = await openWindow(bytes, LOGICAL_W, LOGICAL_H, reduced || paused);
   const drawInk = createInkPainter();
+  const grain = grainLayer(SCENE_HOTKEYS[name]);
 
   canvas.width = LOGICAL_W * SCALE;
   canvas.height = LOGICAL_H * SCALE;
@@ -314,6 +336,11 @@ export async function mountHighlands({
     const frame = app.step(now, type, mods, a, b);
     drawQuads2d(ctx, frame, LOGICAL_W, LOGICAL_H, SCALE);
     drawInk(ctx, frame.strokes, frame.strokeCount, frame.clips, frame.clipCount, SCALE);
+    ctx.save();
+    ctx.resetTransform();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(grain, 0, 0, canvas.width, canvas.height);
+    ctx.restore();
     labels(ctx, frame.runs, LOGICAL_W, LOGICAL_H, SCALE, "all", false);
     sync(frame, false);
     syncScale();

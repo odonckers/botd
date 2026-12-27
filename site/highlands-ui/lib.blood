@@ -175,19 +175,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let status = status_text(s)
 
     v.stack("root", ui.Box { style: root_bg, w: .Fixed { pt: SURF_W }, h: .Fixed { pt: SURF_H } }, |mut v| {
-        // Layer 1: Memoized static pixel-art background (30 strips x 9 pt)
         v.col_rev("bg", bg_rev, ui.Box { w: .Fixed { pt: SURF_W }, h: .Fixed { pt: SURF_H } }, |mut v| {
             let i = 0u32
             while i < STATIC_STRIPS {
                 let strip = i
-                let skey = match strip {
-                    0u32 => "bs0", 1u32 => "bs1", 2u32 => "bs2", 3u32 => "bs3", 4u32 => "bs4",
-                    5u32 => "bs5", 6u32 => "bs6", 7u32 => "bs7", 8u32 => "bs8", 9u32 => "bs9",
-                    10u32 => "bs10", 11u32 => "bs11", 12u32 => "bs12", 13u32 => "bs13", 14u32 => "bs14",
-                    15u32 => "bs15", 16u32 => "bs16", 17u32 => "bs17", 18u32 => "bs18", 19u32 => "bs19",
-                    20u32 => "bs20", 21u32 => "bs21", 22u32 => "bs22", 23u32 => "bs23", 24u32 => "bs24",
-                    25u32 => "bs25", 26u32 => "bs26", 27u32 => "bs27", 28u32 => "bs28", _ => "bs29"
-                }
+                let skey = "bs${strip}"
                 v.canvas_static(skey, ui.Size { w: SURF_W, h: STATIC_STRIP_H }, |mut c| {
                     c.set_clip(ui.Rect { x: 0.0, y: 0.0, w: SURF_W, h: STATIC_STRIP_H })
                     draw_static_strip(s.scene, strip, mut c)

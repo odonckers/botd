@@ -332,8 +332,8 @@ priv fn botd_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
     let horizon = 178
     sky_gradient(mut c, y0, y1, horizon)
     starfield(mut c, y0, y1, 128, 41521u32, 240)
-    clouds(mut c, y0, y1, 124, 3031u32, 18)
     eclipse(mut c, y0, y1, 336, 84, 52)
+    clouds(mut c, y0, y1, 124, 3031u32, 62)
     // 4 layered Hudson mountain ridges
     draw_ridge(mut c, y0, y1, 128.0, 20.0, 0.25, COL_RIDGE_FAR, 0xff6255u32, 0.26)
     draw_ridge(mut c, y0, y1, 146.0, 17.0, 1.45, COL_RIDGE_MID, 0xff515du32, 0.34)
@@ -361,8 +361,8 @@ priv fn pulse_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
     let horizon = 160
     sky_gradient(mut c, y0, y1, horizon)
     starfield(mut c, y0, y1, 112, 1554u32, 160)
-    clouds(mut c, y0, y1, 106, 4412u32, 12)
     eclipse(mut c, y0, y1, 354, 68, 42)
+    clouds(mut c, y0, y1, 106, 4412u32, 48)
     draw_ridge(mut c, y0, y1, 118.0, 17.0, 0.6, COL_RIDGE_MID, COL_ROSE, 0.25)
     draw_ridge(mut c, y0, y1, 140.0, 14.0, 1.9, COL_RIDGE_NEAR, COL_FIRE, 0.22)
     water_gradient(mut c, y0, y1, horizon)
@@ -479,8 +479,8 @@ priv fn oxi_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
     let horizon = 168
     sky_gradient(mut c, y0, y1, horizon)
     starfield(mut c, y0, y1, 118, 281u32, 220)
-    clouds(mut c, y0, y1, 112, 7731u32, 14)
     eclipse(mut c, y0, y1, 118, 84, 52)
+    clouds(mut c, y0, y1, 112, 7731u32, 48)
     draw_ridge(mut c, y0, y1, 124.0, 20.0, 1.1, COL_RIDGE_FAR, COL_ROSE, 0.25)
     draw_ridge(mut c, y0, y1, 144.0, 16.0, 3.0, COL_RIDGE_MID, COL_FIRE, 0.28)
     draw_shore_lights(mut c, y0, y1, 164, 167, 6231u32, 28)
@@ -754,8 +754,8 @@ priv fn wire_static(mut c: ui.canvas.Ctx, y0: i32, y1: i32) {
     let horizon = 180
     sky_gradient(mut c, y0, y1, horizon)
     starfield(mut c, y0, y1, 132, 749u32, 220)
-    clouds(mut c, y0, y1, 126, 6111u32, 16)
     eclipse(mut c, y0, y1, 258, 100, 64)
+    clouds(mut c, y0, y1, 126, 6111u32, 56)
     draw_ridge(mut c, y0, y1, 140.0, 18.0, 0.5, COL_RIDGE_FAR, COL_ROSE, 0.22)
     draw_ridge(mut c, y0, y1, 158.0, 15.0, 1.8, COL_RIDGE_MID, COL_FIRE, 0.24)
     draw_ridge(mut c, y0, y1, 174.0, 10.0, 3.1, COL_RIDGE_DARK, 0u32, 0.0)
