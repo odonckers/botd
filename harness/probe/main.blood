@@ -1,0 +1,81 @@
+namespace harness_probe
+
+fn emit(line: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out("$line\n")
+}
+
+pub fn main() -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 4 {
+        std.sys.Stdio.eprintln("Usage: harness_probe <kind> <command> <cwd> <prompt> [--approve|--deny|--cancel]")
+        return 2
+    }
+    let kind_s = args[0]
+    let command = args[1]
+    let cwd = args[2]
+    let prompt = args[3]
+    let mode = if args.len() >= 5 { args[4] } else { "--approve" }
+    let .Some(kind) = botd_harness.parse_kind(kind_s) else {
+        std.sys.Stdio.eprintln("unknown harness kind: $kind_s")
+        return 2
+    }
+    let mcp_url = std.sys.Env.var_non_empty("BOTD_PROBE_MCP_URL") ?? ""
+    let mcp_token = std.sys.Env.var_non_empty("BOTD_PROBE_MCP_TOKEN") ?? ""
+    let spec = botd_harness.LaunchSpec {
+        kind,
+        command: command.clone(),
+        cwd: cwd.clone(),
+        prompt: prompt.clone(),
+        mcp_url,
+        mcp_token,
+    }
+    let driver = match try botd_harness.Driver.start(spec) {
+        .Ok(d) => move d,
+        .Err(_) => {
+            emit(botd_harness.Event.TurnFailed { code: "launch", message: "failed to start harness" }.to_json())
+            return 1
+        }
+    }
+    defer driver.close()
+    let cancelled = false
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < 15000000000 {
+        let events = match try driver.poll() {
+            .Ok(evs) => evs,
+            .Err(e) => {
+                let code = match e {
+                    .Closed => "closed",
+                    .Protocol => "protocol",
+                    .Transport => "transport",
+                    .Limit => "limit",
+                    _ => "error",
+                }
+                emit(botd_harness.Event.TurnFailed { code, message: "harness poll failed" }.to_json())
+                return 1
+            }
+        }
+        for ev in events {
+            emit(ev.to_json())
+            match ev {
+                .PermissionRequest { id, options, .. } => {
+                    if mode == "--cancel" {
+                        if !cancelled {
+                            let _ = try driver.cancel()
+                            cancelled = true
+                        }
+                    } else {
+                        let allow = mode != "--deny"
+                        let opt_id = if !options.is_empty() { options[0].id.clone() } else { "" }
+                        if allow && opt_id == "" { opt_id = "allow" }
+                        let _ = try driver.answer_permission(id, opt_id, allow)
+                    }
+                }
+                .TurnComplete { .. } => return 0,
+                .TurnFailed { .. } => return 1,
+                _ => {}
+            }
+        }
+    }
+    emit(botd_harness.Event.TurnFailed { code: "timeout", message: "probe timed out" }.to_json())
+    1
+}
