@@ -1,4 +1,0 @@
-Package {
-  name: "acp"
-  toolchain: "0.0.22"
-}

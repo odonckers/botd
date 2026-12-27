@@ -1,0 +1,9 @@
+Package {
+  name: "probe"
+  entry: "probe.main"
+  ffi: .Some { value: Ffi { symbols: [] } }
+  deps: [
+    Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "5b728f38171bedb7a7a38d5408e177248924e066", path: "blood" }, allow_ffi: true },
+    Dep { name: "botd_store", source: .Path { path: "../../store" }, allow_ffi: true }
+  ]
+}

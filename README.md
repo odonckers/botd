@@ -46,7 +46,7 @@ Choose a [client library](https://botd.sh/libraries) or [implement Wire](https:/
 
 | Layer | Component | Repository | Responsibility | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Schedules work and records decisions | Wire, harnesses and memory | Rust release, Blood replay preview |
+| Daemon and CLI | botd | [botd](https://github.com/odonckers/botd) | Schedules work and records decisions | Wire, harnesses and memory | Pure Blood `0.0.22` workspace |
 | Memory SDK | memlib | [memlib](https://github.com/odonckers/memlib) | Calls memd | Memory and Priming | Blood source preview |
 | Memory service | memd | [memd](https://github.com/odonckers/memd) | Stores Markdown, indexes and controls access | Memory and Priming | Blood subset, Rust `botd-mem` |
 | Harness | Heme | [heme](https://github.com/odonckers/heme) | Runs a supervised turn | OpenCode | [Experimental Blood port](https://github.com/odonckers/heme/pull/9) |

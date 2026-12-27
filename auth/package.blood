@@ -1,0 +1,4 @@
+Package {
+    name: "auth"
+    ffi: .Some { value: Ffi { symbols: ["proc_pidinfo", "sysctl"] } }
+}

@@ -1,4 +1,8 @@
 /target
+.blood/
+.verify-artifacts/
+__pycache__/
+*.pyc
 .DS_Store
 *.log
 .env
