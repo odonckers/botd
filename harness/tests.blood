@@ -1,0 +1,185 @@
+namespace botd_harness
+
+test "parse_kind and Kind.as_str round-trip" {
+    assert(parse_kind("opencode") is .Some(.Opencode))
+    assert(parse_kind("acp") is .Some(.Opencode))
+    assert(parse_kind("codex") is .Some(.Codex))
+    assert(parse_kind("claude") is .Some(.Claude))
+    assert(parse_kind("claude-code") is .Some(.Claude))
+    assert(parse_kind("direct") is .Some(.Direct))
+    assert(parse_kind("unknown") is .None)
+
+    assert(Kind.Opencode.as_str() == "opencode")
+    assert(Kind.Codex.as_str() == "codex")
+    assert(Kind.Claude.as_str() == "claude")
+    assert(Kind.Direct.as_str() == "direct")
+}
+
+test "build_env injects BOTD_AGENT and secret mcp_token without duplicates" {
+    let spec = LaunchSpec {
+        kind: .Claude,
+        command: "claude",
+        cwd: "/tmp",
+        env: ["FOO=bar", "BOTD_AGENT=0", "BOTD_TOOL_TOKEN=old"],
+        mcp_url: "http://127.0.0.1:9999/mcp",
+        mcp_token: "super-secret-token-123",
+    }
+    let env = build_env(spec)
+    assert(env.len() == 3)
+    assert(env[0] == "FOO=bar")
+    assert(env[1] == "BOTD_AGENT=1")
+    assert(env[2] == "BOTD_TOOL_TOKEN=super-secret-token-123")
+}
+
+test "argv construction never leaks mcp_token for any harness" {
+    let secret = "sk-botd-super-secret-xyz"
+    let base_opencode = LaunchSpec {
+        kind: .Opencode,
+        command: "opencode",
+        cwd: "/work",
+        mcp_url: "http://127.0.0.1:8080/mcp",
+        mcp_token: secret.clone(),
+    }
+    let oc_args = opencode_args(base_opencode)
+    assert(oc_args.len() == 1 && oc_args[0] == "acp")
+    for a in oc_args { assert(!a.contains(secret)) }
+
+    let oc_override = LaunchSpec {
+        kind: .Opencode,
+        command: "python3",
+        extra_args: ["fake_acp.py"],
+        cwd: "/work",
+        mcp_token: secret.clone(),
+    }
+    assert(opencode_args(oc_override).len() == 1 && opencode_args(oc_override)[0] == "fake_acp.py")
+
+    let base_codex = LaunchSpec {
+        kind: .Codex,
+        command: "codex",
+        cwd: "/work",
+        mcp_url: "http://127.0.0.1:8080/mcp",
+        mcp_token: secret.clone(),
+    }
+    let cx_args = codex_args(base_codex)
+    assert(cx_args.len() == 1 && cx_args[0] == "app-server")
+    for a in cx_args { assert(!a.contains(secret)) }
+
+    let base_claude = LaunchSpec {
+        kind: .Claude,
+        command: "claude",
+        cwd: "/work",
+        model: "claude-sonnet-4",
+        resume_session: "sess-1",
+        permission_mode: "auto_accept_edits",
+        system_prompt: "Be helpful",
+        mcp_url: "http://127.0.0.1:8080/mcp",
+        mcp_token: secret.clone(),
+        mcp_token_env: "MY_MCP_TOKEN",
+    }
+    let cl_args = claude_args(base_claude)
+    assert(cl_args[0] == "-p")
+    let saw_mcp = false
+    for a in cl_args {
+        assert(!a.contains(secret))
+        if a.contains("MY_MCP_TOKEN") { saw_mcp = true }
+    }
+    assert(saw_mcp)
+}
+
+test "opencode frames and update parsing" {
+    let init = opencode_initialize_frame(1)
+    assert(valid_json_object(init))
+    assert(init.contains("\"protocolVersion\":1"))
+
+    let open_f = opencode_open_session_frame(2, "session/new", "/work", "", "http://127.0.0.1:8080/mcp", "tok")
+    assert(valid_json_object(open_f))
+    assert(open_f.contains("Bearer tok"))
+
+    let resume_f = opencode_open_session_frame(2, "session/resume", "/work", "ses-9", "", "")
+    assert(resume_f.contains("\"sessionId\":\"ses-9\""))
+
+    let perm_ok = opencode_permission_response("7", "allow_once", true)
+    assert(perm_ok.contains("\"optionId\":\"allow_once\""))
+    let perm_no = opencode_permission_response("7", "allow_once", false)
+    assert(perm_no.contains("\"outcome\":\"cancelled\""))
+
+    let cancel = opencode_cancel_frame("ses-9")
+    assert(cancel.contains("\"method\":\"session/cancel\""))
+
+    let delta_cur = std.json.Cursor.new(r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi "}}"#)
+    let evs = opencode_parse_update(delta_cur)?
+    assert(evs.len() == 1)
+    assert(evs[0] is .TextDelta { text } && text == "hi ")
+
+    let call_cur = std.json.Cursor.new(r#"{"sessionUpdate":"tool_call","toolCallId":"t1","kind":"execute","title":"ls","status":"pending","rawInput":{"cmd":"ls"}}"#)
+    let c_evs = opencode_parse_update(call_cur)?
+    assert(c_evs.len() == 1)
+    assert(c_evs[0] is .ToolCall { id, .. } && id == "t1")
+
+    let res_cur = std.json.Cursor.new(r#"{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}"#)
+    let r_evs = opencode_parse_update(res_cur)?
+    assert(r_evs.len() == 1)
+    assert(r_evs[0] is .ToolResult { id, output, is_error } && id == "t1" && output == "ok" && !is_error)
+}
+
+test "codex frames and item parsing" {
+    let init = codex_initialize_frame(1)
+    assert(valid_json_object(init))
+    assert(codex_initialized_frame().contains("\"method\":\"initialized\""))
+
+    let start_f = codex_thread_frame(2, "/work", "gpt-5", "", "approval_required")
+    assert(start_f.contains("\"method\":\"thread/start\""))
+    assert(start_f.contains("\"approvalPolicy\":\"on-request\""))
+
+    let resume_f = codex_thread_frame(2, "/work", "", "thr-1", "full_access")
+    assert(resume_f.contains("\"method\":\"thread/resume\""))
+    assert(resume_f.contains("\"approvalPolicy\":\"never\""))
+
+    assert(codex_approval_response("3", true).contains("\"decision\":\"accept\""))
+    assert(codex_approval_response("3", false).contains("\"decision\":\"decline\""))
+    assert(codex_turn_interrupt_frame(4, "thr-1", "turn-2").contains("\"method\":\"turn/interrupt\""))
+
+    let d_cur = std.json.Cursor.new(r#"{"delta":"hello"}"#)
+    let d_evs = codex_parse_item("item/agentMessage/delta", d_cur)?
+    assert(d_evs.len() == 1 && d_evs[0] is .TextDelta { text } && text == "hello")
+
+    let s_cur = std.json.Cursor.new(r#"{"item":{"type":"commandExecution","id":"c1","command":"echo hi"}}"#)
+    let s_evs = codex_parse_item("item/started", s_cur)?
+    assert(s_evs.len() == 1 && s_evs[0] is .ToolCall { id, kind, .. } && id == "c1" && kind == "commandExecution")
+
+    let e_cur = std.json.Cursor.new(r#"{"item":{"type":"commandExecution","id":"c1","status":"failed","aggregatedOutput":"boom"}}"#)
+    let e_evs = codex_parse_item("item/completed", e_cur)?
+    assert(e_evs.len() == 1 && e_evs[0] is .ToolResult { id, output, is_error } && id == "c1" && output == "boom" && is_error)
+}
+
+test "claude stream-json parsing and control frames" {
+    assert(claude_user_prompt_frame("hi").contains("\"type\":\"user\""))
+    assert(claude_control_response("req-1", true).contains("\"behavior\":\"allow\""))
+    assert(claude_control_response("req-1", false).contains("\"behavior\":\"deny\""))
+    assert(claude_interrupt_frame("req-2").contains("\"subtype\":\"interrupt\""))
+
+    let (s1, sid1, _, _) = claude_parse_line(r#"{"type":"system","subtype":"init","session_id":"cs-1"}"#, false, "")?
+    assert(sid1 == "cs-1")
+    assert(s1.events.len() == 1 && s1.events[0] is .SessionBound { session_id } && session_id == "cs-1")
+
+    let (s2, _, saw2, fin2) = claude_parse_line(r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hel"}}}"#, false, "")?
+    assert(saw2 && fin2 == "hel")
+    assert(s2.events.len() == 1 && s2.events[0] is .TextDelta { text } && text == "hel")
+
+    let (s3, _, _, _) = claude_parse_line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hel"},{"type":"tool_use","id":"u1","name":"Bash","input":{"cmd":"ls"}}]}}"#, saw2, fin2)?
+    assert(s3.events.len() == 1 && s3.events[0] is .ToolCall { id, name, .. } && id == "u1" && name == "Bash")
+
+    let (s4, _, _, _) = claude_parse_line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"file.txt","is_error":false}]}}"#, saw2, fin2)?
+    assert(s4.events.len() == 1 && s4.events[0] is .ToolResult { id, output, is_error } && id == "u1" && output == "file.txt" && !is_error)
+
+    let (s5, _, _, _) = claude_parse_line(r#"{"type":"control_request","request_id":"cr-9","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm"}}}"#, saw2, fin2)?
+    assert(s5.events.len() == 1 && s5.events[0] is .PermissionRequest { id, tool, .. } && id == "cr-9" && tool == "Bash")
+
+    let (s6, _, _, _) = claude_parse_line(r#"{"type":"result","subtype":"success","result":"hello","usage":{"input_tokens":12,"output_tokens":34}}"#, saw2, fin2)?
+    assert(s6.events.len() == 2)
+    assert(s6.events[0] is .Usage { input_tokens, output_tokens } && input_tokens == 12 && output_tokens == 34)
+    assert(s6.events[1] is .TurnComplete { stop_reason, final_text } && stop_reason == "end_turn" && final_text == "hello")
+
+    let (s7, _, _, _) = claude_parse_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"oops"}"#, saw2, fin2)?
+    assert(s7.events.len() == 1 && s7.events[0] is .TurnFailed { code, message } && code == "error_during_execution" && message == "oops")
+}

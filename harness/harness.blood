@@ -1,0 +1,413 @@
+namespace botd_harness
+
+pub const LINE_LIMIT: u64 = 1048576
+
+@derive(Copy)
+pub enum Kind { Opencode, Codex, Claude, Direct }
+
+pub fn parse_kind(name: str) -> Option<Kind> {
+    match name {
+        "opencode" | "acp" => .Some(.Opencode),
+        "codex" => .Some(.Codex),
+        "claude" | "claude-code" => .Some(.Claude),
+        "direct" => .Some(.Direct),
+        _ => .None,
+    }
+}
+
+pub fn Kind.as_str(kind: Kind) -> str {
+    match kind {
+        .Opencode => "opencode",
+        .Codex => "codex",
+        .Claude => "claude",
+        .Direct => "direct",
+    }
+}
+
+@derive(Copy)
+pub enum Error {
+    Launch,
+    Transport,
+    Closed,
+    Invalid,
+    Limit,
+    Busy,
+    Protocol,
+    Unsupported,
+}
+
+pub struct PermissionOption {
+    pub id: str
+    pub label: str
+    pub kind: str
+}
+
+pub enum Event {
+    SessionBound { session_id: str }
+    TextDelta { text: str }
+    ToolCall { id: str, name: str, kind: str, title: str, status: str, input: str }
+    ToolResult { id: str, output: str, is_error: bool }
+    PermissionRequest { id: str, tool: str, title: str, options: Vec<PermissionOption> }
+    Usage { input_tokens: u64, output_tokens: u64 }
+    TurnComplete { stop_reason: str, final_text: str }
+    TurnFailed { code: str, message: str }
+}
+
+pub struct LaunchSpec {
+    pub kind: Kind
+    pub profile: str = ""
+    pub command: str
+    pub extra_args: Vec<str> = []
+    pub cwd: str
+    pub env: Vec<str> = []
+    pub model: str = ""
+    pub permission_mode: str = "approval_required"
+    pub resume_session: str = ""
+    pub mcp_url: str = ""
+    pub mcp_token: str = ""
+    pub mcp_token_env: str = "BOTD_TOOL_TOKEN"
+    pub system_prompt: str = ""
+    pub prompt: str = ""
+    pub turn_id: str = ""
+}
+
+pub fn json_q(value: str) -> str { std.json.encode(value) }
+
+pub fn valid_json_object(line: str) -> bool {
+    let parsed: Option<bool> = try {
+        let c = std.json.Cursor.new(std.bytes.of_str(line))
+        if !(c.kind()? is .Object) { return false }
+        c.skip_value()?
+        c.at_end()
+    }
+    parsed ?? false
+}
+
+pub fn raw_or_empty(cursor: std.json.Cursor) -> str {
+    let res: Option<str> = try { std.text.from_utf8_slice(cursor.raw()?)? }
+    res ?? ""
+}
+
+pub fn rpc_id_json(id: std.json.Cursor) -> str fails { Error, std.json.Bad } {
+    if id.kind()? is .Str {
+        let v = id.as_str()?
+        if v.len() > 4096 { fail Error.Limit }
+        return json_q(v)
+    }
+    if !(id.kind()? is .Number) { fail Error.Protocol }
+    std.json.encode(id.as_i64()?)
+}
+
+pub fn rpc_id_key(id: std.json.Cursor) -> str fails { Error, std.json.Bad } {
+    if id.kind()? is .Str { return id.as_str()? }
+    if id.kind()? is .Number { return "${id.as_i64()?}" }
+    fail Error.Protocol
+}
+
+pub fn token_env_name(spec: LaunchSpec) -> str {
+    if spec.mcp_token_env == "" { "BOTD_TOOL_TOKEN" } else { spec.mcp_token_env.clone() }
+}
+
+pub fn build_env(spec: LaunchSpec) -> Vec<str> {
+    let env: Vec<str> = []
+    let token_key = token_env_name(spec)
+    for entry in spec.env {
+        if entry.starts_with("BOTD_AGENT=") { continue }
+        if spec.mcp_token != "" && entry.starts_with("$token_key=") { continue }
+        env.push(entry.clone())
+    }
+    env.push("BOTD_AGENT=1")
+    if spec.mcp_token != "" {
+        env.push("$token_key=${spec.mcp_token}")
+    }
+    env
+}
+
+pub fn Event.to_json(ev: Event) -> str {
+    match ev {
+        .SessionBound { session_id } => {
+            let sid = json_q(session_id)
+            "{\"type\":\"session_bound\",\"session_id\":$sid}"
+        }
+        .TextDelta { text } => {
+            let t = json_q(text)
+            "{\"type\":\"text_delta\",\"text\":$t}"
+        }
+        .ToolCall { id, name, kind, title, status, input } => {
+            let i = json_q(id)
+            let n = json_q(name)
+            let k = json_q(kind)
+            let ti = json_q(title)
+            let s = json_q(status)
+            let inp = json_q(input)
+            "{\"type\":\"tool_call\",\"id\":$i,\"name\":$n,\"kind\":$k,\"title\":$ti,\"status\":$s,\"input\":$inp}"
+        }
+        .ToolResult { id, output, is_error } => {
+            let i = json_q(id)
+            let o = json_q(output)
+            let e = if is_error { "true" } else { "false" }
+            "{\"type\":\"tool_result\",\"id\":$i,\"output\":$o,\"is_error\":$e}"
+        }
+        .PermissionRequest { id, tool, title, options } => {
+            let i = json_q(id)
+            let to = json_q(tool)
+            let ti = json_q(title)
+            let opts = ""
+            for opt in options {
+                if opts != "" { opts.push(",") }
+                let oid = json_q(opt.id)
+                let label = json_q(opt.label)
+                let okind = json_q(opt.kind)
+                opts.push("{\"id\":$oid,\"label\":$label,\"kind\":$okind}")
+            }
+            "{\"type\":\"permission_request\",\"id\":$i,\"tool\":$to,\"title\":$ti,\"options\":[$opts]}"
+        }
+        .Usage { input_tokens, output_tokens } => {
+            "{\"type\":\"usage\",\"input_tokens\":$input_tokens,\"output_tokens\":$output_tokens}"
+        }
+        .TurnComplete { stop_reason, final_text } => {
+            let sr = json_q(stop_reason)
+            let ft = json_q(final_text)
+            "{\"type\":\"turn_complete\",\"stop_reason\":$sr,\"final_text\":$ft}"
+        }
+        .TurnFailed { code, message } => {
+            let c = json_q(code)
+            let m = json_q(message)
+            "{\"type\":\"turn_failed\",\"code\":$c,\"message\":$m}"
+        }
+    }
+}
+
+pub struct LineChild {
+    priv child: std.sys.IoChild
+    priv input: std.bytes.Bytes
+    priv scanned: u64
+    priv output: str
+    priv sent: u64
+    priv queue: Vec<str>
+}
+
+pub fn LineChild.open(command: str, args: Vec<str>, cwd: str, env: Vec<str>) -> LineChild needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(command)
+    cmd.args = args.clone()
+    cmd.cwd = cwd.clone()
+    cmd.env = .Some { value: env.clone() }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = try { std.sys.spawn_io(cmd, options)? } catch { std.sys.IoError { .. } => fail Error.Launch }
+    LineChild {
+        child: move child,
+        input: std.bytes.Bytes.new(),
+        scanned: 0,
+        output: "",
+        sent: 0,
+        queue: [],
+    }
+}
+
+pub fn LineChild.pid(child: LineChild) -> u32 { child.child.pid() }
+
+fn LineChild.flush(mut child: LineChild) fails { Error } {
+    loop {
+        if child.output == "" {
+            if child.queue.is_empty() { return }
+            let .Ok(next) = try child.queue.remove(0) else { return }
+            child.output = next
+            child.sent = 0
+        }
+        let bytes = std.bytes.of_str(child.output)
+        let n = try { child.child.write_some(bytes[child.sent..bytes.len()])? } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .WouldBlock { return }
+                fail Error.Transport
+            }
+        }
+        child.sent += n
+        if child.sent == child.output.len() {
+            child.output = ""
+            child.sent = 0
+        }
+    }
+}
+
+pub fn LineChild.send(mut child: LineChild, line: str) fails { Error } {
+    if line.len() > LINE_LIMIT { fail Error.Limit }
+    if line.contains("\n") || line.contains("\r") || !valid_json_object(line) {
+        fail Error.Invalid
+    }
+    child.queue.push("$line\n")
+    child.flush()?
+}
+
+pub fn LineChild.poll(mut child: LineChild) -> Option<str> fails { Error } {
+    child.flush()?
+    for pass in 0..2 {
+        let size = child.input.len()
+        let end = std.bytes.find(child.input, child.scanned, size, std.bytes.of_str("\n"))
+        if end > LINE_LIMIT { fail Error.Limit }
+        if end < size {
+            let bytes = child.input.view_of()
+            let line = try { std.text.from_utf8_slice(bytes[0..end])? } catch { std.Malformed { .. } => fail Error.Invalid }
+            let tail = std.bytes.Bytes.new()
+            tail.push_bytes(bytes[end + 1..size])
+            child.input = move tail
+            child.scanned = 0
+            if line == "" { continue }
+            if !valid_json_object(line) { fail Error.Protocol }
+            return .Some { value: move line }
+        }
+        child.scanned = size
+        if pass == 1 { break }
+        let n = try { child.child.read_stdout_within(mut child.input, 5000000)? } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { return .None }
+                fail Error.Transport
+            }
+        }
+        if n == 0 { fail Error.Closed }
+    }
+    .None
+}
+
+pub fn LineChild.close(move child: LineChild) needs { std.sys.Process } {
+    let LineChild { child: inner, input: _, scanned: _, output: _, sent: _, queue: _ } = move child
+    inner.abort()
+}
+
+enum DriverState {
+    Opencode(OpencodeState)
+    Codex(CodexState)
+    Claude(ClaudeState)
+}
+
+pub struct Driver {
+    priv child: LineChild
+    priv state: DriverState
+}
+
+pub fn Driver.start(spec: LaunchSpec) -> Driver needs { std.sys.Process } fails { Error } {
+    let env = build_env(spec)
+    match spec.kind {
+        .Opencode => {
+            let args = opencode_args(spec)
+            let child = LineChild.open(spec.command, args, spec.cwd, env)?
+            let state = OpencodeState.from_spec(spec)
+            let init = state.initial_frame()
+            try { child.send(init)? } catch { e => { child.close(); fail e } }
+            Driver { child: move child, state: .Opencode(state) }
+        }
+        .Codex => {
+            let args = codex_args(spec)
+            let child = LineChild.open(spec.command, args, spec.cwd, env)?
+            let state = CodexState.from_spec(spec)
+            let init = state.initial_frame()
+            try { child.send(init)? } catch { e => { child.close(); fail e } }
+            Driver { child: move child, state: .Codex(state) }
+        }
+        .Claude => {
+            let args = claude_args(spec)
+            let child = LineChild.open(spec.command, args, spec.cwd, env)?
+            if spec.prompt != "" {
+                try { child.send(claude_user_prompt_frame(spec.prompt))? } catch { e => { child.close(); fail e } }
+            }
+            Driver { child: move child, state: .Claude(ClaudeState {}) }
+        }
+        .Direct => fail Error.Unsupported,
+    }
+}
+
+pub fn Driver.pid(d: Driver) -> u32 { d.child.pid() }
+
+pub fn Driver.poll(mut d: Driver) -> Vec<Event> fails { Error } {
+    let events: Vec<Event> = []
+    match d.child.poll()? {
+        .None => {}
+        .Some(line) => {
+            match d.state {
+                .Opencode(s) => {
+                    let next = s.clone()
+                    let step = try { next.handle_line(line)? } catch {
+                        std.json.Bad { .. } => fail Error.Protocol
+                        e => fail e
+                    }
+                    d.state = .Opencode(next)
+                    for out in step.send { d.child.send(out)? }
+                    for ev in step.events { events.push(ev.clone()) }
+                }
+                .Codex(s) => {
+                    let next = s.clone()
+                    let step = try { next.handle_line(line)? } catch {
+                        std.json.Bad { .. } => fail Error.Protocol
+                        e => fail e
+                    }
+                    d.state = .Codex(next)
+                    for out in step.send { d.child.send(out)? }
+                    for ev in step.events { events.push(ev.clone()) }
+                }
+                .Claude(s) => {
+                    let next = s.clone()
+                    let step = try { next.handle_line(line)? } catch {
+                        std.json.Bad { .. } => fail Error.Protocol
+                    }
+                    d.state = .Claude(next)
+                    for out in step.send { d.child.send(out)? }
+                    for ev in step.events { events.push(ev.clone()) }
+                }
+            }
+        }
+    }
+    events
+}
+
+pub fn Driver.answer_permission(mut d: Driver, id: str, option_id: str, allow: bool) fails { Error } {
+    let frame = match d.state {
+        .Opencode(s) => {
+            let next = s.clone()
+            let f = next.answer_permission_frame(id, option_id, allow)?
+            d.state = .Opencode(next)
+            f
+        }
+        .Codex(s) => {
+            let next = s.clone()
+            let f = next.answer_permission_frame(id, allow)?
+            d.state = .Codex(next)
+            f
+        }
+        .Claude(s) => {
+            let next = s.clone()
+            let f = next.answer_permission_frame(id, allow)?
+            d.state = .Claude(next)
+            f
+        }
+    }
+    d.child.send(frame)?
+}
+
+pub fn Driver.cancel(mut d: Driver) fails { Error } {
+    let frame = match d.state {
+        .Opencode(s) => {
+            let next = s.clone()
+            let f = next.cancel_frame()?
+            d.state = .Opencode(next)
+            f
+        }
+        .Codex(s) => {
+            let next = s.clone()
+            let f = next.cancel_frame()?
+            d.state = .Codex(next)
+            f
+        }
+        .Claude(s) => {
+            let next = s.clone()
+            let f = next.cancel_frame()
+            d.state = .Claude(next)
+            f
+        }
+    }
+    d.child.send(frame)?
+}
+
+pub fn Driver.close(move d: Driver) needs { std.sys.Process } {
+    let Driver { child, state: _ } = move d
+    child.close()
+}

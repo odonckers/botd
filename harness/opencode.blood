@@ -1,0 +1,360 @@
+namespace botd_harness
+
+pub struct OpencodeState {
+    priv phase: OpencodePhase = .Init
+    priv seq: u64 = 0
+    priv session_id: str = ""
+    priv cwd: str = ""
+    priv model: str = ""
+    priv resume_session: str = ""
+    priv mcp_url: str = ""
+    priv mcp_token: str = ""
+    priv prompt: str = ""
+    priv model_config_id: str = ""
+    priv model_current: str = ""
+    priv final_text: str = ""
+    priv pending: Map<str, str> = Map.new<str, str>()
+}
+
+@derive(Copy)
+enum OpencodePhase { Init, Opening, Config, Ready, Running, Cancelling, Done }
+
+pub struct OpencodeDriver {
+    priv child: LineChild
+    priv state: OpencodeState
+}
+
+pub struct OpencodeStep {
+    pub events: Vec<Event> = []
+    pub send: Vec<str> = []
+}
+
+pub fn opencode_args(spec: LaunchSpec) -> Vec<str> {
+    if !spec.extra_args.is_empty() {
+        return spec.extra_args.clone()
+    }
+    ["acp"]
+}
+
+fn opencode_rpc(id: u64, method: str, params: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
+}
+
+pub fn opencode_initialize_frame(id: u64) -> str {
+    opencode_rpc(id, "initialize", r#"{"protocolVersion":1,"clientCapabilities":{}}"#)
+}
+
+pub fn opencode_open_session_frame(id: u64, method: str, cwd: str, resume_session: str, mcp_url: str, mcp_token: str) -> str {
+    let cwd_q = json_q(cwd)
+    let resume_part = if resume_session != "" {
+        "\"sessionId\":${json_q(resume_session)},"
+    } else {
+        ""
+    }
+    let servers = if mcp_url != "" {
+        let url_q = json_q(mcp_url)
+        let headers = if mcp_token != "" {
+            let auth_q = json_q("Bearer $mcp_token")
+            "[{\"name\":\"Authorization\",\"value\":$auth_q}]"
+        } else {
+            "[]"
+        }
+        "{\"type\":\"http\",\"name\":\"botd\",\"url\":$url_q,\"headers\":$headers}"
+    } else {
+        ""
+    }
+    opencode_rpc(id, method, "{$resume_part\"cwd\":$cwd_q,\"mcpServers\":[$servers]}")
+}
+
+pub fn opencode_set_model_frame(id: u64, session_id: str, config_id: str, model: str) -> str {
+    let sid = json_q(session_id)
+    let cid = json_q(config_id)
+    let val = json_q(model)
+    opencode_rpc(id, "session/set_config_option", "{\"sessionId\":$sid,\"configId\":$cid,\"value\":$val}")
+}
+
+pub fn opencode_prompt_frame(id: u64, session_id: str, prompt: str) -> str {
+    let sid = json_q(session_id)
+    let body = json_q(prompt)
+    opencode_rpc(id, "session/prompt", "{\"sessionId\":$sid,\"prompt\":[{\"type\":\"text\",\"text\":$body}]}")
+}
+
+pub fn opencode_cancel_frame(session_id: str) -> str {
+    let sid = json_q(session_id)
+    "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":$sid}}"
+}
+
+pub fn opencode_permission_response(rpc_id: str, option_id: str, allow: bool) -> str {
+    if allow && option_id != "" {
+        let oid = json_q(option_id)
+        "{\"jsonrpc\":\"2.0\",\"id\":$rpc_id,\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":$oid}}}"
+    } else {
+        "{\"jsonrpc\":\"2.0\",\"id\":$rpc_id,\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}"
+    }
+}
+
+fn opencode_extract_tool_output(u: std.json.Cursor) -> str fails { std.json.Bad } {
+    let out = ""
+    if u.opt_field("content")? is .Some(list) {
+        let blocks = list
+        while blocks.next_elem()? is .Some(block) {
+            if block.str_or("type", "")? != "content" { continue }
+            if block.opt_field("content")? is .Some(c) {
+                if c.opt_str("text")? is .Some(text) {
+                    if out != "" { out.push("\n") }
+                    out.push(text)
+                }
+            }
+        }
+    }
+    if out == "" {
+        if u.opt_field("rawOutput")? is .Some(raw) {
+            out = raw_or_empty(raw)
+        }
+    }
+    out
+}
+
+pub fn opencode_parse_update(update: std.json.Cursor) -> Vec<Event> fails { std.json.Bad } {
+    let events: Vec<Event> = []
+    let kind = update.str_or("sessionUpdate", "")?
+    if kind == "agent_message_chunk" {
+        if update.opt_field("content")? is .Some(content) {
+            if content.str_or("type", "")? == "text" {
+                let text = content.str_or("text", "")?
+                if text != "" {
+                    events.push(.TextDelta { text })
+                }
+            }
+        }
+    } else if kind == "tool_call" {
+        let id = update.str_or("toolCallId", "")?
+        let tool_kind = update.str_or("kind", "tool")?
+        let title = update.str_or("title", "")?
+        let name = if title != "" { title.clone() } else { tool_kind.clone() }
+        let status = update.str_or("status", "pending")?
+        let input = if update.opt_field("rawInput")? is .Some(raw) { raw_or_empty(raw) } else { "" }
+        events.push(.ToolCall { id, name, kind: tool_kind, title, status, input })
+    } else if kind == "tool_call_update" {
+        let id = update.str_or("toolCallId", "")?
+        let status = update.str_or("status", "")?
+        let output = opencode_extract_tool_output(update)?
+        if status == "completed" || status == "failed" {
+            events.push(.ToolResult { id, output, is_error: status == "failed" })
+        } else {
+            let tool_kind = update.str_or("kind", "tool")?
+            let title = update.str_or("title", "")?
+            let name = if title != "" { title.clone() } else { tool_kind.clone() }
+            let input = if update.opt_field("rawInput")? is .Some(raw) { raw_or_empty(raw) } else { "" }
+            events.push(.ToolCall { id, name, kind: tool_kind, title, status, input })
+        }
+    }
+    events
+}
+
+fn opencode_find_model_option(result: std.json.Cursor) -> (str, str) fails { std.json.Bad } {
+    if result.opt_field("configOptions")? is .Some(values) {
+        let list = values
+        while list.next_elem()? is .Some(opt) {
+            let id = opt.str_or("id", "")?
+            let category = opt.str_or("category", id)?
+            if category == "model" && id != "" {
+                return (id, opt.str_or("currentValue", "")?)
+            }
+        }
+    }
+    ("", "")
+}
+
+pub fn OpencodeState.from_spec(spec: LaunchSpec) -> OpencodeState {
+    OpencodeState {
+        cwd: spec.cwd.clone(),
+        model: spec.model.clone(),
+        resume_session: spec.resume_session.clone(),
+        mcp_url: spec.mcp_url.clone(),
+        mcp_token: spec.mcp_token.clone(),
+        prompt: spec.prompt.clone(),
+    }
+}
+
+pub fn OpencodeState.initial_frame(mut s: OpencodeState) -> str {
+    s.seq += 1
+    opencode_initialize_frame(s.seq)
+}
+
+pub fn OpencodeState.handle_line(mut s: OpencodeState, line: str) -> OpencodeStep fails { Error, std.json.Bad } {
+    let step = OpencodeStep {}
+    let f = std.json.Cursor.new(line)
+    if f.get_field("method")? is .Some(m) {
+        let method = m.as_str()?
+        if f.get_field("id")? is .Some(id) {
+            let rpc = rpc_id_json(id)?
+            let key = rpc_id_key(id)?
+            if method == "session/request_permission" {
+                let params = f.field("params")?
+                let tool_call = params.opt_field("toolCall")?
+                let title = if tool_call is .Some(tc) { tc.str_or("title", "")? } else { "" }
+                let tool = if tool_call is .Some(tc) { tc.str_or("kind", "tool")? } else { "tool" }
+                let options: Vec<PermissionOption> = []
+                if params.opt_field("options")? is .Some(list) {
+                    let cur = list
+                    while cur.next_elem()? is .Some(opt) {
+                        let oid = opt.str_or("optionId", "")?
+                        if oid == "" { continue }
+                        let label = opt.str_or("name", oid)?
+                        let okind = opt.str_or("kind", "")?
+                        options.push(PermissionOption { id: oid, label, kind: okind })
+                    }
+                }
+                s.pending.insert(key.clone(), rpc)
+                step.events.push(.PermissionRequest { id: key, tool, title, options })
+                return step
+            }
+            step.send.push("{\"jsonrpc\":\"2.0\",\"id\":$rpc,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}")
+            return step
+        }
+        if method == "session/update" {
+            let params = f.field("params")?
+            if params.opt_field("update")? is .Some(update) {
+                for ev in opencode_parse_update(update)? {
+                    if ev is .TextDelta { text } {
+                        s.final_text.push(text)
+                    }
+                    step.events.push(ev.clone())
+                }
+            }
+        }
+        return step
+    }
+    if f.get_field("error")? is .Some(err) {
+        let code = if err.opt_field("code")? is .Some(c) {
+            let n: Option<i64> = try c.as_i64()
+            if n is .Some(v) { "$v" } else { "rpc_error" }
+        } else {
+            "rpc_error"
+        }
+        let message = err.str_or("message", "ACP RPC error")?
+        s.phase = .Done
+        step.events.push(.TurnFailed { code, message })
+        return step
+    }
+    let result = f.field("result")?
+    match s.phase {
+        .Init => {
+            let caps = result.opt_field("agentCapabilities")?
+            let method = "session/new"
+            if s.resume_session != "" {
+                let can_resume = if caps is .Some(c) {
+                    if c.opt_field("sessionCapabilities")? is .Some(sc) {
+                        sc.opt_field("resume")?.is_some()
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+                let can_load = if caps is .Some(c) { c.bool_or("loadSession", false)? } else { false }
+                method = if can_resume { "session/resume" } else if can_load { "session/load" } else { "session/resume" }
+            }
+            s.seq += 1
+            step.send.push(opencode_open_session_frame(s.seq, method, s.cwd, s.resume_session, s.mcp_url, s.mcp_token))
+            s.phase = .Opening
+        }
+        .Opening => {
+            let sid = result.str_or("sessionId", s.resume_session)?
+            if sid != "" {
+                s.session_id = sid.clone()
+                step.events.push(.SessionBound { session_id: sid })
+            }
+            let (cid, cur_val) = opencode_find_model_option(result)?
+            s.model_config_id = cid
+            s.model_current = cur_val
+            if s.model != "" && s.model_config_id != "" && s.model != s.model_current {
+                s.seq += 1
+                step.send.push(opencode_set_model_frame(s.seq, s.session_id, s.model_config_id, s.model))
+                s.phase = .Config
+            } else {
+                s.seq += 1
+                step.send.push(opencode_prompt_frame(s.seq, s.session_id, s.prompt))
+                s.phase = .Running
+            }
+        }
+        .Config => {
+            s.seq += 1
+            step.send.push(opencode_prompt_frame(s.seq, s.session_id, s.prompt))
+            s.phase = .Running
+        }
+        .Running | .Cancelling => {
+            if result.opt_field("usage")? is .Some(u) {
+                let input_tokens = u.u64_or("inputTokens", 0)?
+                let output_tokens = u.u64_or("outputTokens", 0)?
+                step.events.push(.Usage { input_tokens, output_tokens })
+            }
+            let stop_reason = result.str_or("stopReason", "end_turn")?
+            s.phase = .Done
+            if stop_reason == "end_turn" || stop_reason == "cancelled" {
+                step.events.push(.TurnComplete { stop_reason, final_text: s.final_text.clone() })
+            } else {
+                step.events.push(.TurnFailed { code: stop_reason.clone(), message: "turn stopped with $stop_reason" })
+            }
+        }
+        _ => {}
+    }
+    step
+}
+
+pub fn OpencodeState.answer_permission_frame(mut s: OpencodeState, id: str, option_id: str, allow: bool) -> str fails { Error } {
+    let .Some(rpc) = s.pending.lookup(id) else { fail Error.Invalid }
+    let frame = opencode_permission_response(rpc, option_id, allow)
+    s.pending.remove(id)
+    frame
+}
+
+pub fn OpencodeState.cancel_frame(mut s: OpencodeState) -> str fails { Error } {
+    if s.session_id == "" { fail Error.Invalid }
+    s.phase = .Cancelling
+    opencode_cancel_frame(s.session_id)
+}
+
+pub fn OpencodeDriver.start(spec: LaunchSpec) -> OpencodeDriver needs { std.sys.Process } fails { Error } {
+    let args = opencode_args(spec)
+    let env = build_env(spec)
+    let child = LineChild.open(spec.command, args, spec.cwd, env)?
+    let state = OpencodeState.from_spec(spec)
+    let init = state.initial_frame()
+    try { child.send(init)? } catch { e => { child.close(); fail e } }
+    OpencodeDriver { child: move child, state }
+}
+
+pub fn OpencodeDriver.pid(d: OpencodeDriver) -> u32 { d.child.pid() }
+
+pub fn OpencodeDriver.poll(mut d: OpencodeDriver) -> Vec<Event> fails { Error } {
+    let events: Vec<Event> = []
+    match d.child.poll()? {
+        .None => {}
+        .Some(line) => {
+            let step = try { d.state.handle_line(line)? } catch {
+                std.json.Bad { .. } => fail Error.Protocol
+                e => fail e
+            }
+            for out in step.send { d.child.send(out)? }
+            for ev in step.events { events.push(ev.clone()) }
+        }
+    }
+    events
+}
+
+pub fn OpencodeDriver.answer_permission(mut d: OpencodeDriver, id: str, option_id: str, allow: bool) fails { Error } {
+    let frame = d.state.answer_permission_frame(id, option_id, allow)?
+    d.child.send(frame)?
+}
+
+pub fn OpencodeDriver.cancel(mut d: OpencodeDriver) fails { Error } {
+    let frame = d.state.cancel_frame()?
+    d.child.send(frame)?
+}
+
+pub fn OpencodeDriver.close(move d: OpencodeDriver) needs { std.sys.Process } {
+    let OpencodeDriver { child, state: _ } = move d
+    child.close()
+}

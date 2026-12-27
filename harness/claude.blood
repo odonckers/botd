@@ -1,0 +1,271 @@
+namespace botd_harness
+
+pub struct ClaudeState {
+    priv session_id: str = ""
+    priv seq: u64 = 0
+    priv saw_stream_text: bool = false
+    priv final_text: str = ""
+    priv pending: Map<str, str> = Map.new<str, str>()
+}
+
+pub struct ClaudeDriver {
+    priv child: LineChild
+    priv state: ClaudeState
+}
+
+pub struct ClaudeStep {
+    pub events: Vec<Event> = []
+    pub send: Vec<str> = []
+}
+
+fn claude_permission_mode_arg(mode: str) -> str {
+    match mode {
+        "full_access" => "bypassPermissions",
+        "auto_accept_edits" => "acceptEdits",
+        "auto" => "default",
+        "" => "default",
+        "approval_required" => "default",
+        _ => mode.clone(),
+    }
+}
+
+pub fn claude_args(spec: LaunchSpec) -> Vec<str> {
+    let args: Vec<str> = [
+        "-p",
+        "--output-format", "stream-json",
+        "--input-format", "stream-json",
+        "--verbose",
+    ]
+    if spec.model != "" {
+        args.push("--model")
+        args.push(spec.model.clone())
+    }
+    if spec.resume_session != "" {
+        args.push("--resume")
+        args.push(spec.resume_session.clone())
+    }
+    if spec.permission_mode != "" {
+        args.push("--permission-mode")
+        args.push(claude_permission_mode_arg(spec.permission_mode))
+    }
+    if spec.system_prompt != "" {
+        args.push("--append-system-prompt")
+        args.push(spec.system_prompt.clone())
+    }
+    if spec.mcp_url != "" {
+        let env_name = token_env_name(spec)
+        let url_q = json_q(spec.mcp_url)
+        let headers = if spec.mcp_token != "" {
+            let dollar = "$"
+            let auth_val = json_q("Bearer $dollar{$env_name}")
+            ",\"headers\":{\"Authorization\":$auth_val}"
+        } else {
+            ""
+        }
+        let cfg = "{\"mcpServers\":{\"botd\":{\"type\":\"http\",\"url\":$url_q$headers}}}"
+        args.push("--mcp-config")
+        args.push(cfg)
+    }
+    for extra in spec.extra_args {
+        args.push(extra.clone())
+    }
+    args
+}
+
+pub fn claude_user_prompt_frame(prompt: str) -> str {
+    let body = json_q(prompt)
+    "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":$body}]}}"
+}
+
+pub fn claude_control_response(request_id: str, allow: bool) -> str {
+    let rid = json_q(request_id)
+    if allow {
+        "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":$rid,\"response\":{\"behavior\":\"allow\"}}}"
+    } else {
+        "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":$rid,\"response\":{\"behavior\":\"deny\",\"message\":\"denied by user\"}}}"
+    }
+}
+
+pub fn claude_interrupt_frame(request_id: str) -> str {
+    let rid = json_q(request_id)
+    "{\"type\":\"control_request\",\"request_id\":$rid,\"request\":{\"subtype\":\"interrupt\"}}"
+}
+
+pub fn claude_parse_line(line: str, saw_stream_text: bool, final_text: str) -> (ClaudeStep, str, bool, str) fails { std.json.Bad } {
+    let step = ClaudeStep {}
+    let new_session = ""
+    let new_saw = saw_stream_text
+    let new_final = final_text.clone()
+    let f = std.json.Cursor.new(line)
+    let kind = f.str_or("type", "")?
+    if kind == "system" {
+        if f.str_or("subtype", "")? == "init" {
+            let sid = f.str_or("session_id", "")?
+            if sid != "" {
+                new_session = sid.clone()
+                step.events.push(.SessionBound { session_id: sid })
+            }
+        }
+    } else if kind == "stream_event" {
+        if f.opt_field("event")? is .Some(ev) {
+            if ev.str_or("type", "")? == "content_block_delta" {
+                if ev.opt_field("delta")? is .Some(delta) {
+                    if delta.str_or("type", "")? == "text_delta" {
+                        let text = delta.str_or("text", "")?
+                        if text != "" {
+                            new_saw = true
+                            new_final.push(text)
+                            step.events.push(.TextDelta { text })
+                        }
+                    }
+                }
+            }
+        }
+    } else if kind == "assistant" {
+        if f.opt_field("message")? is .Some(msg) {
+            if msg.opt_field("content")? is .Some(content) {
+                let blocks = content
+                while blocks.next_elem()? is .Some(block) {
+                    let btype = block.str_or("type", "")?
+                    if btype == "text" && !new_saw {
+                        let text = block.str_or("text", "")?
+                        if text != "" {
+                            new_final.push(text)
+                            step.events.push(.TextDelta { text })
+                        }
+                    } else if btype == "tool_use" {
+                        let id = block.str_or("id", "")?
+                        let name = block.str_or("name", "tool")?
+                        let input = if block.opt_field("input")? is .Some(inp) { raw_or_empty(inp) } else { "" }
+                        step.events.push(.ToolCall { id, name: name.clone(), kind: "tool", title: name, status: "in_progress", input })
+                    }
+                }
+            }
+        }
+    } else if kind == "user" {
+        if f.opt_field("message")? is .Some(msg) {
+            if msg.opt_field("content")? is .Some(content) {
+                let blocks = content
+                while blocks.next_elem()? is .Some(block) {
+                    if block.str_or("type", "")? == "tool_result" {
+                        let id = block.str_or("tool_use_id", "")?
+                        let is_error = block.bool_or("is_error", false)?
+                        let output = ""
+                        if block.opt_field("content")? is .Some(c) {
+                            if c.kind()? is .Str {
+                                output = c.as_str()?
+                            } else {
+                                output = raw_or_empty(c)
+                            }
+                        }
+                        step.events.push(.ToolResult { id, output, is_error })
+                    }
+                }
+            }
+        }
+    } else if kind == "control_request" {
+        let rid = f.str_or("request_id", "")?
+        if f.opt_field("request")? is .Some(req) {
+            let subtype = req.str_or("subtype", "")?
+            if subtype == "can_use_tool" && rid != "" {
+                let tool = req.str_or("tool_name", "tool")?
+                let title = if req.opt_field("input")? is .Some(inp) {
+                    let s = raw_or_empty(inp)
+                    if s != "" { s } else { tool.clone() }
+                } else {
+                    tool.clone()
+                }
+                let options: Vec<PermissionOption> = [
+                    PermissionOption { id: "allow", label: "Allow", kind: "allow_once" },
+                    PermissionOption { id: "deny", label: "Deny", kind: "reject_once" },
+                ]
+                step.events.push(.PermissionRequest { id: rid, tool, title, options })
+            }
+        }
+    } else if kind == "result" {
+        if f.opt_field("usage")? is .Some(u) {
+            let input_tokens = u.u64_or("input_tokens", 0)?
+            let output_tokens = u.u64_or("output_tokens", 0)?
+            step.events.push(.Usage { input_tokens, output_tokens })
+        }
+        let subtype = f.str_or("subtype", "")?
+        let is_error = f.bool_or("is_error", false)? || subtype == "error" || subtype == "error_max_turns" || subtype == "error_during_execution"
+        let text = f.str_or("result", "")?
+        if is_error {
+            let code = if subtype != "" { subtype } else { "error" }
+            let message = if text != "" { text } else { "claude turn failed" }
+            step.events.push(.TurnFailed { code, message })
+        } else {
+            let out_text = if text != "" { text } else { new_final.clone() }
+            step.events.push(.TurnComplete { stop_reason: "end_turn", final_text: out_text })
+        }
+    }
+    (step, new_session, new_saw, new_final)
+}
+
+pub fn ClaudeState.handle_line(mut s: ClaudeState, line: str) -> ClaudeStep fails { std.json.Bad } {
+    let (step, new_session, new_saw, new_final) = claude_parse_line(line, s.saw_stream_text, s.final_text)?
+    if new_session != "" { s.session_id = new_session }
+    s.saw_stream_text = new_saw
+    s.final_text = new_final
+    for ev in step.events {
+        if ev is .PermissionRequest { id, .. } {
+            s.pending.insert(id.clone(), id.clone())
+        }
+    }
+    step
+}
+
+pub fn ClaudeState.answer_permission_frame(mut s: ClaudeState, id: str, allow: bool) -> str fails { Error } {
+    let .Some(rid) = s.pending.lookup(id) else { fail Error.Invalid }
+    let frame = claude_control_response(rid, allow)
+    s.pending.remove(id)
+    frame
+}
+
+pub fn ClaudeState.cancel_frame(mut s: ClaudeState) -> str {
+    s.seq += 1
+    claude_interrupt_frame("botd-cancel-${s.seq}")
+}
+
+pub fn ClaudeDriver.start(spec: LaunchSpec) -> ClaudeDriver needs { std.sys.Process } fails { Error } {
+    let args = claude_args(spec)
+    let env = build_env(spec)
+    let child = LineChild.open(spec.command, args, spec.cwd, env)?
+    if spec.prompt != "" {
+        try { child.send(claude_user_prompt_frame(spec.prompt))? } catch { e => { child.close(); fail e } }
+    }
+    ClaudeDriver { child: move child, state: ClaudeState {} }
+}
+
+pub fn ClaudeDriver.pid(d: ClaudeDriver) -> u32 { d.child.pid() }
+
+pub fn ClaudeDriver.poll(mut d: ClaudeDriver) -> Vec<Event> fails { Error } {
+    let events: Vec<Event> = []
+    match d.child.poll()? {
+        .None => {}
+        .Some(line) => {
+            let step = try { d.state.handle_line(line)? } catch {
+                std.json.Bad { .. } => fail Error.Protocol
+            }
+            for out in step.send { d.child.send(out)? }
+            for ev in step.events { events.push(ev.clone()) }
+        }
+    }
+    events
+}
+
+pub fn ClaudeDriver.answer_permission(mut d: ClaudeDriver, id: str, _option_id: str, allow: bool) fails { Error } {
+    let frame = d.state.answer_permission_frame(id, allow)?
+    d.child.send(frame)?
+}
+
+pub fn ClaudeDriver.cancel(mut d: ClaudeDriver) fails { Error } {
+    let frame = d.state.cancel_frame()
+    d.child.send(frame)?
+}
+
+pub fn ClaudeDriver.close(move d: ClaudeDriver) needs { std.sys.Process } {
+    let ClaudeDriver { child, state: _ } = move d
+    child.close()
+}

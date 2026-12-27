@@ -1,0 +1,6 @@
+Package {
+  name: "botd_harness"
+  deps: [
+    Dep { name: "acp", source: .Path { path: "../acp" }, caps: [.Process, .Clock] }
+  ]
+}
