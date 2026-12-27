@@ -3,15 +3,16 @@ namespace botd_harness
 pub const LINE_LIMIT: u64 = 1048576
 
 @derive(Copy)
-pub enum Kind { Opencode, Codex, Claude, Direct }
+pub enum Kind { Opencode, Codex, Claude, Vibe }
 
-pub fn parse_kind(name: str) -> Option<Kind> {
+pub fn parse_kind(name: str) -> Result<Kind, str> {
     match name {
-        "opencode" | "acp" => .Some(.Opencode),
-        "codex" => .Some(.Codex),
-        "claude" | "claude-code" => .Some(.Claude),
-        "direct" => .Some(.Direct),
-        _ => .None,
+        "opencode" | "acp" => .Ok(.Opencode),
+        "codex" => .Ok(.Codex),
+        "claude" | "claude-code" => .Ok(.Claude),
+        "vibe" | "mistral-vibe" => .Ok(.Vibe),
+        "direct" => .Err("unsupported harness 'direct': in-process direct loop is decoupled from botd; configure an external harness (opencode, codex, claude, vibe)"),
+        _ => .Err("unknown harness '$name': expected one of opencode, codex, claude, vibe"),
     }
 }
 
@@ -20,8 +21,22 @@ pub fn Kind.as_str(kind: Kind) -> str {
         .Opencode => "opencode",
         .Codex => "codex",
         .Claude => "claude",
-        .Direct => "direct",
+        .Vibe => "vibe",
     }
+}
+
+pub fn kind_name(kind: Kind) -> str {
+    kind.as_str()
+}
+
+pub fn compose_prompt_with_system(system_prompt: str, prompt: str) -> str {
+    if system_prompt == "" {
+        return prompt.clone()
+    }
+    if prompt == "" {
+        return "<system>\n$system_prompt\n</system>"
+    }
+    "<system>\n$system_prompt\n</system>\n\n$prompt"
 }
 
 @derive(Copy)
@@ -102,6 +117,31 @@ pub fn rpc_id_key(id: std.json.Cursor) -> str fails { Error, std.json.Bad } {
     if id.kind()? is .Str { return id.as_str()? }
     if id.kind()? is .Number { return "${id.as_i64()?}" }
     fail Error.Protocol
+}
+
+pub fn collect_config_option_values(list: std.json.Cursor, mut out: Vec<str>) fails { std.json.Bad } {
+    let cur = list
+    while cur.next_elem()? is .Some(entry) {
+        if entry.kind()? is .Str {
+            let v = entry.as_str()?
+            if v != "" { out.push(v) }
+            continue
+        }
+        if entry.kind()? is .Object {
+            let v = entry.str_or("value", "")?
+            if v != "" {
+                out.push(v)
+            } else {
+                let id = entry.str_or("id", "")?
+                if id != "" { out.push(id) }
+            }
+            if entry.opt_field("options")? is .Some(nested) {
+                if nested.kind()? is .Array {
+                    collect_config_option_values(nested, mut out)?
+                }
+            }
+        }
+    }
 }
 
 pub fn token_env_name(spec: LaunchSpec) -> str {
@@ -278,6 +318,7 @@ enum DriverState {
     Opencode(OpencodeState)
     Codex(CodexState)
     Claude(ClaudeState)
+    Vibe(VibeState)
 }
 
 pub struct Driver {
@@ -285,7 +326,7 @@ pub struct Driver {
     priv state: DriverState
 }
 
-pub fn Driver.start(spec: LaunchSpec) -> Driver needs { std.sys.Process } fails { Error } {
+pub fn Driver.start(spec: LaunchSpec) -> Driver needs { std.sys.Process, std.sys.Env } fails { Error } {
     let env = build_env(spec)
     match spec.kind {
         .Opencode => {
@@ -312,7 +353,15 @@ pub fn Driver.start(spec: LaunchSpec) -> Driver needs { std.sys.Process } fails 
             }
             Driver { child: move child, state: .Claude(ClaudeState {}) }
         }
-        .Direct => fail Error.Unsupported,
+        .Vibe => {
+            let command = vibe_command(spec)
+            let args = vibe_args(spec)
+            let child = LineChild.open(command, args, spec.cwd, env)?
+            let state = VibeState.from_spec(spec)
+            let init = state.initial_frame()
+            try { child.send(init)? } catch { e => { child.close(); fail e } }
+            Driver { child: move child, state: .Vibe(state) }
+        }
     }
 }
 
@@ -353,6 +402,16 @@ pub fn Driver.poll(mut d: Driver) -> Vec<Event> fails { Error } {
                     for out in step.send { d.child.send(out)? }
                     for ev in step.events { events.push(ev.clone()) }
                 }
+                .Vibe(s) => {
+                    let next = s.clone()
+                    let step = try { next.handle_line(line)? } catch {
+                        std.json.Bad { .. } => fail Error.Protocol
+                        e => fail e
+                    }
+                    d.state = .Vibe(next)
+                    for out in step.send { d.child.send(out)? }
+                    for ev in step.events { events.push(ev.clone()) }
+                }
             }
         }
     }
@@ -379,6 +438,12 @@ pub fn Driver.answer_permission(mut d: Driver, id: str, option_id: str, allow: b
             d.state = .Claude(next)
             f
         }
+        .Vibe(s) => {
+            let next = s.clone()
+            let f = next.answer_permission_frame(id, option_id, allow)?
+            d.state = .Vibe(next)
+            f
+        }
     }
     d.child.send(frame)?
 }
@@ -403,8 +468,16 @@ pub fn Driver.cancel(mut d: Driver) fails { Error } {
             d.state = .Claude(next)
             f
         }
+        .Vibe(s) => {
+            let next = s.clone()
+            let f = next.cancel_frame()?
+            d.state = .Vibe(next)
+            f
+        }
     }
-    d.child.send(frame)?
+    if frame != "" {
+        d.child.send(frame)?
+    }
 }
 
 pub fn Driver.close(move d: Driver) needs { std.sys.Process } {

@@ -1,9 +1,4 @@
 Workspace {
-  members: ["acp", "auth", "cli", "config", "daemon", "daemon/qualification", "direct", "direct/probe", "engine", "harness", "harness/probe", "mcp", "mcp/probe", "memory", "replay", "store", "supervisor"],
+  members: ["acp", "auth", "cli", "config", "daemon", "daemon/qualification", "engine", "harness", "harness/probe", "mcp", "mcp/probe", "memory", "memory/memlib", "replay", "store", "supervisor"],
   toolchain: "0.0.22"
-  grants: [
-    Grant { via: ["http", "schedule"], caps: [.Clock] }
-    Grant { via: ["http", "tls"], caps: [.Fs] }
-    Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-  ]
 }

@@ -6,13 +6,18 @@ pub struct OpencodeState {
     priv session_id: str = ""
     priv cwd: str = ""
     priv model: str = ""
+    priv permission_mode: str = "approval_required"
     priv resume_session: str = ""
     priv mcp_url: str = ""
     priv mcp_token: str = ""
+    priv system_prompt: str = ""
     priv prompt: str = ""
     priv model_config_id: str = ""
     priv model_current: str = ""
+    priv pending_config: Vec<(str, str)> = []
     priv final_text: str = ""
+    priv cancel_pending: bool = false
+    priv cancel_sent: bool = false
     priv pending: Map<str, str> = Map.new<str, str>()
 }
 
@@ -148,33 +153,82 @@ pub fn opencode_parse_update(update: std.json.Cursor) -> Vec<Event> fails { std.
             let input = if update.opt_field("rawInput")? is .Some(raw) { raw_or_empty(raw) } else { "" }
             events.push(.ToolCall { id, name, kind: tool_kind, title, status, input })
         }
+    } else if kind == "usage_update" {
+        let input_tokens = update.u64_or("inputTokens", update.u64_or("input_tokens", 0)?)?
+        let output_tokens = update.u64_or("outputTokens", update.u64_or("output_tokens", 0)?)?
+        if input_tokens > 0 || output_tokens > 0 {
+            events.push(.Usage { input_tokens, output_tokens })
+        }
     }
     events
 }
 
-fn opencode_find_model_option(result: std.json.Cursor) -> (str, str) fails { std.json.Bad } {
+fn opencode_find_config_option(result: std.json.Cursor, wanted_category: str) -> (str, str, Vec<str>) fails { std.json.Bad } {
     if result.opt_field("configOptions")? is .Some(values) {
         let list = values
         while list.next_elem()? is .Some(opt) {
             let id = opt.str_or("id", "")?
             let category = opt.str_or("category", id)?
-            if category == "model" && id != "" {
-                return (id, opt.str_or("currentValue", "")?)
+            if (category == wanted_category || id == wanted_category) && id != "" {
+                let advertised: Vec<str> = []
+                if opt.opt_field("options")? is .Some(opts_arr) {
+                    if opts_arr.kind()? is .Array {
+                        collect_config_option_values(opts_arr, mut advertised)?
+                    }
+                }
+                return (id, opt.str_or("currentValue", "")?, advertised)
             }
         }
     }
-    ("", "")
+    ("", "", [])
+}
+
+fn opencode_find_model_option(result: std.json.Cursor) -> (str, str) fails { std.json.Bad } {
+    let (id, cur, _) = opencode_find_config_option(result, "model")?
+    (id, cur)
+}
+
+fn opencode_mode_value(permission_mode: str) -> str {
+    match permission_mode {
+        "full_access" => "bypass",
+        "auto_accept_edits" => "auto_edits",
+        "auto" => "auto",
+        "approval_required" => "default",
+        _ => permission_mode.clone(),
+    }
 }
 
 pub fn OpencodeState.from_spec(spec: LaunchSpec) -> OpencodeState {
     OpencodeState {
         cwd: spec.cwd.clone(),
         model: spec.model.clone(),
+        permission_mode: spec.permission_mode.clone(),
         resume_session: spec.resume_session.clone(),
         mcp_url: spec.mcp_url.clone(),
         mcp_token: spec.mcp_token.clone(),
+        system_prompt: spec.system_prompt.clone(),
         prompt: spec.prompt.clone(),
     }
+}
+
+fn OpencodeState.next_config_or_prompt(mut s: OpencodeState, mut step: OpencodeStep) {
+    if s.cancel_pending {
+        s.phase = .Done
+        step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+        return
+    }
+    if !s.pending_config.is_empty() {
+        let .Ok((cid, val)) = try s.pending_config.remove(0) else { return }
+        s.seq += 1
+        step.send.push(opencode_set_model_frame(s.seq, s.session_id, cid, val))
+        s.phase = .Config
+        return
+    }
+    s.final_text = ""
+    s.seq += 1
+    let body = compose_prompt_with_system(s.system_prompt, s.prompt)
+    step.send.push(opencode_prompt_frame(s.seq, s.session_id, body))
+    s.phase = .Running
 }
 
 pub fn OpencodeState.initial_frame(mut s: OpencodeState) -> str {
@@ -184,6 +238,7 @@ pub fn OpencodeState.initial_frame(mut s: OpencodeState) -> str {
 
 pub fn OpencodeState.handle_line(mut s: OpencodeState, line: str) -> OpencodeStep fails { Error, std.json.Bad } {
     let step = OpencodeStep {}
+    if s.phase is .Done { return step }
     let f = std.json.Cursor.new(line)
     if f.get_field("method")? is .Some(m) {
         let method = m.as_str()?
@@ -214,6 +269,9 @@ pub fn OpencodeState.handle_line(mut s: OpencodeState, line: str) -> OpencodeSte
             return step
         }
         if method == "session/update" {
+            if !(s.phase is .Running) && !(s.phase is .Cancelling) {
+                return step
+            }
             let params = f.field("params")?
             if params.opt_field("update")? is .Some(update) {
                 for ev in opencode_parse_update(update)? {
@@ -241,6 +299,11 @@ pub fn OpencodeState.handle_line(mut s: OpencodeState, line: str) -> OpencodeSte
     let result = f.field("result")?
     match s.phase {
         .Init => {
+            if s.cancel_pending {
+                s.phase = .Done
+                step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+                return step
+            }
             let caps = result.opt_field("agentCapabilities")?
             let method = "session/new"
             if s.resume_session != "" {
@@ -266,23 +329,35 @@ pub fn OpencodeState.handle_line(mut s: OpencodeState, line: str) -> OpencodeSte
                 s.session_id = sid.clone()
                 step.events.push(.SessionBound { session_id: sid })
             }
+            if s.cancel_pending {
+                s.phase = .Done
+                step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+                return step
+            }
+            s.pending_config.clear()
             let (cid, cur_val) = opencode_find_model_option(result)?
             s.model_config_id = cid
             s.model_current = cur_val
             if s.model != "" && s.model_config_id != "" && s.model != s.model_current {
-                s.seq += 1
-                step.send.push(opencode_set_model_frame(s.seq, s.session_id, s.model_config_id, s.model))
-                s.phase = .Config
-            } else {
-                s.seq += 1
-                step.send.push(opencode_prompt_frame(s.seq, s.session_id, s.prompt))
-                s.phase = .Running
+                s.pending_config.push((s.model_config_id.clone(), s.model.clone()))
             }
+            let (mode_cid, mode_cur, mode_opts) = opencode_find_config_option(result, "mode")?
+            if mode_cid == "" {
+                let (pm_cid, pm_cur, pm_opts) = opencode_find_config_option(result, "permission_mode")?
+                mode_cid = pm_cid
+                mode_cur = pm_cur
+                mode_opts = pm_opts
+            }
+            if s.permission_mode != "" && mode_cid != "" {
+                let desired = opencode_mode_value(s.permission_mode)
+                if desired != "" && desired != mode_cur && mode_opts.contains(desired) {
+                    s.pending_config.push((mode_cid, desired))
+                }
+            }
+            s.next_config_or_prompt(mut step)
         }
-        .Config => {
-            s.seq += 1
-            step.send.push(opencode_prompt_frame(s.seq, s.session_id, s.prompt))
-            s.phase = .Running
+        .Config | .Ready => {
+            s.next_config_or_prompt(mut step)
         }
         .Running | .Cancelling => {
             if result.opt_field("usage")? is .Some(u) {
@@ -311,9 +386,22 @@ pub fn OpencodeState.answer_permission_frame(mut s: OpencodeState, id: str, opti
 }
 
 pub fn OpencodeState.cancel_frame(mut s: OpencodeState) -> str fails { Error } {
-    if s.session_id == "" { fail Error.Invalid }
-    s.phase = .Cancelling
-    opencode_cancel_frame(s.session_id)
+    match s.phase {
+        .Done => "",
+        .Init | .Opening | .Config | .Ready => {
+            s.cancel_pending = true
+            ""
+        }
+        .Running | .Cancelling => {
+            s.cancel_pending = true
+            if s.session_id == "" || s.cancel_sent {
+                return ""
+            }
+            s.phase = .Cancelling
+            s.cancel_sent = true
+            opencode_cancel_frame(s.session_id)
+        }
+    }
 }
 
 pub fn OpencodeDriver.start(spec: LaunchSpec) -> OpencodeDriver needs { std.sys.Process } fails { Error } {
@@ -351,7 +439,9 @@ pub fn OpencodeDriver.answer_permission(mut d: OpencodeDriver, id: str, option_i
 
 pub fn OpencodeDriver.cancel(mut d: OpencodeDriver) fails { Error } {
     let frame = d.state.cancel_frame()?
-    d.child.send(frame)?
+    if frame != "" {
+        d.child.send(frame)?
+    }
 }
 
 pub fn OpencodeDriver.close(move d: OpencodeDriver) needs { std.sys.Process } {

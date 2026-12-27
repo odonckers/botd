@@ -6,9 +6,11 @@ Package {
     Dep { name: "supervisor", source: .Path { path: "../supervisor" }, caps: [.Process, .Clock] },
     Dep { name: "botd_cli", source: .Path { path: "../cli" }, allow_ffi: true, caps: [.Stdio, .Clock, .Fs, .Env, .Random, .Process] },
     Dep { name: "acp", source: .Path { path: "../acp" }, caps: [.Process, .Clock] },
+    Dep { name: "botd_harness", source: .Path { path: "../harness" }, caps: [.Process, .Clock, .Env] },
     Dep { name: "botd_store", source: .Path { path: "../store" }, allow_ffi: true },
     Dep { name: "auth", source: .Path { path: "../auth" }, caps: [.Fs, .Env], allow_ffi: true },
     Dep { name: "botd_config", source: .Path { path: "../config" }, caps: [.Fs, .Env], allow_ffi: true },
+    Dep { name: "memory_preview", source: .Path { path: "../memory" }, caps: [.Env], allow_ffi: true },
     Dep { name: "engine", source: .Path { path: "../engine" } }
   ]
 }

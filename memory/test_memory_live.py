@@ -125,11 +125,21 @@ class MockMemd:
         if method == "POST" and route == "/v1/memories":
             doc = json.loads(body)
             rec_id = str(uuid.uuid4())
+            now = "2026-12-27T00:00:00Z"
             rec = {
                 "id": rec_id,
                 "mind": agent,
                 "kind": doc.get("kind", "fact"),
                 "content": doc.get("content", ""),
+                "pinned": False,
+                "channel_id": doc.get("channel_id"),
+                "subject_ids": doc.get("subject_ids", []),
+                "valid_to": doc.get("valid_to"),
+                "source_type": doc.get("source_type", "inferred"),
+                "written_by": "agent",
+                "recorded_at": now,
+                "updated_at": now,
+                "payload": doc.get("payload", {}),
             }
             with self.lock:
                 self.records[agent].append(rec)
@@ -152,14 +162,45 @@ class MockMemd:
             text = (doc.get("event", {}).get("text", "")).lower()
             with self.lock:
                 hits = [
-                    r["content"] for r in self.records[agent]
+                    r for r in self.records[agent]
                     if text and text in r["content"].lower()
                 ]
+            cued_items = []
+            blocks = []
+            for r in hits:
+                ref = r["id"].replace("-", "")[:8]
+                blocks.append(f'<memory ref="{ref}" kind="{r["kind"]}">\n{r["content"]}\n</memory>')
+                cued_items.append({
+                    "id": r["id"],
+                    "ref": ref,
+                    "content": r["content"],
+                    "tokens": max(1, len(r["content"]) // 4),
+                    "source": {
+                        "mind": {"kind": "agent", "id": agent, "name": None},
+                        "recorded_at": r["recorded_at"],
+                        "source_type": r["source_type"],
+                        "source_trust": "t2_agent",
+                        "written_by": r["written_by"],
+                        "author": None,
+                    },
+                    "why": "matches_event",
+                    "kind": r["kind"],
+                    "valid_to": None,
+                    "overdue": False,
+                    "change": None,
+                })
+            cued_text = ""
+            if blocks:
+                cued_text = '<memories layer="cued">\n' + "\n".join(blocks) + "\n</memories>"
             conn.sendall(http_response(200, "OK", {
-                "standing": {"text": ""},
-                "cued": {"text": "\n".join(hits)},
-                "recent": {"text": ""},
+                "standing": {"hash": "0" * 64, "unchanged": False, "text": "", "items": []},
+                "cued": {"text": cued_text, "items": cued_items},
+                "recent": {"text": "", "items": []},
                 "decision_id": str(uuid.uuid4()),
+                "left_out": {"standing": 0, "cued": 0, "recent": 0},
+                "token_estimate": "characters / 4",
+                "context_hash": "1" * 64,
+                "policy_version": "mock.v1",
             }))
             return
 
@@ -241,9 +282,12 @@ def main():
             )
             assert res.returncode == 0, f"prime failed: {res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"
             primed = json.loads(res.stdout)
-            assert primed["item_count"] >= 1, primed
+            assert primed["item_count"] == 1, primed
+            assert "<primed_memory>" in primed["prompt_block"], primed
             assert "Budget lives in ledger.csv" in primed["prompt_block"], primed
+            assert "- <memories" not in primed["prompt_block"], primed
             assert primed["warning"] == "", primed
+            assert primed["degraded"] is False, primed
         finally:
             server.stop()
 

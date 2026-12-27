@@ -250,3 +250,30 @@ test "bot rename, removal and revival preserve identity and standing thread" {
     assert shell == state.snapshot("")?
     assert shell.contains("Dispatch") && shell.contains("0000000000b1") && shell.contains("boss")
 }
+
+test "turn_primed fact is admitted on starting turn and projected in thread snapshot" {
+    let rows = waiting()
+    let prefix: Vec<str> = []
+    for i in 0..3 { prefix.push(rows[i].clone()) }
+    let state = restore(prefix)?
+    let thread = "00000000-0000-4000-8000-000000000001"
+    let payload = r#"{"type":"turn_primed","turn":"00000000-0000-4000-8000-000000000002","priming":{"decision_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","context_hash":"sha256:abc","item_count":2,"degraded":false,"warning":"","elapsed_ms":9}}"#
+    let plan = state.fact(thread, payload)?
+    assert plan.rejection.is_empty() && plan.rows.len() == 1
+    state.apply(envelopes(plan.rows, 3))?
+    let snap = state.snapshot(thread)?
+    validate(snap)?
+    assert snap.contains("\"priming\":")
+    assert snap.contains("\"decision_id\":\"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f\"")
+    assert snap.contains("\"item_count\":2")
+    // Re-reporting turn_primed on an already primed turn is an idempotent no-op.
+    assert state.fact(thread, payload)?.rows.is_empty()
+    // Non-object priming is rejected.
+    let bad: Option<Plan> = try state.fact(thread, r#"{"type":"turn_primed","turn":"00000000-0000-4000-8000-000000000002","priming":"nope"}"#)
+    assert bad.is_none()
+    // Turn still transitions cleanly to running after priming.
+    let running = state.fact(thread, r#"{"type":"turn_running","turn":"00000000-0000-4000-8000-000000000002"}"#)?
+    state.apply(envelopes(running.rows, 4))?
+    let late: Option<Plan> = try state.fact(thread, payload)
+    assert late.is_none()
+}

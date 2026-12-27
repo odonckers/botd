@@ -170,21 +170,18 @@ fn default_memory_socket() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc }
     if p_opt is .Some(p) {
         let cfg_opt: Option<botd_config.Config> = try botd_config.load(p, false)
         if cfg_opt is .Some(cfg) {
+            if !cfg.memory.endpoint.is_empty() {
+                return cfg.memory.endpoint.clone()
+            }
+            if !cfg.memory.socket.is_empty() {
+                return cfg.memory.socket.clone()
+            }
             if !cfg.memory_socket.is_empty() {
                 return cfg.memory_socket.clone()
             }
         }
     }
-    if std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(rt) {
-        return "$rt/memd/server.sock"
-    }
-    if std.sys.Env.var_non_empty("XDG_STATE_HOME") is .Some(st) {
-        return "$st/memd/run/server.sock"
-    }
-    if std.sys.Env.var_non_empty("HOME") is .Some(home) {
-        return "$home/.local/state/memd/run/server.sock"
-    }
-    ""
+    memory_preview.default_memory_socket()
 }
 
 fn resolve_socket(explicit: str) -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
@@ -212,7 +209,11 @@ fn format_strings_json(items: Vec<str>) -> str {
 fn format_primed_json(p: memory_preview.PrimedContext) -> str {
     let block = std.json.encode(p.prompt_block)
     let warn = std.json.encode(p.warning)
-    "{\"prompt_block\":$block,\"item_count\":${p.item_count},\"warning\":$warn}"
+    let dec = std.json.encode(p.decision_id)
+    let chash = std.json.encode(p.context_hash)
+    let dcode = std.json.encode(p.degraded_code)
+    let deg = if p.degraded { "true" } else { "false" }
+    "{\"prompt_block\":$block,\"item_count\":${p.item_count},\"decision_id\":$dec,\"context_hash\":$chash,\"elapsed_ms\":${p.elapsed_ms},\"degraded\":$deg,\"degraded_code\":$dcode,\"warning\":$warn}"
 }
 
 pub fn cmd_memory(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Env, std.sys.Fs } {
@@ -288,7 +289,7 @@ pub fn cmd_memory(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Stdio, std.
             }
             let sock = resolve_socket(parsed.socket)
             let cfg = memory_preview.MemoryConfig { socket: sock, agent: parsed.agent, token: parsed.token }
-            let primed = memory_preview.prime_turn(cfg, "", parsed.text)
+            let primed = memory_preview.prime_turn(cfg, "", parsed.text, .None, .None, .None)
             if parsed.json {
                 let _ = try std.sys.Stdio.write_out("${format_primed_json(primed)}\n")
             } else {

@@ -109,3 +109,270 @@ fn scoped_project(lab: Lab, snapshot: str, turn: str, binding: str) -> str fails
     }
     ""
 }
+
+struct ResolvedHarness {
+    kind: botd_harness.Kind
+    profile_name: str
+    command: str
+    extra_args: Vec<str> = []
+    model: str = ""
+    permission_mode: str = "approval_required"
+    system_prompt: str = ""
+    mcp_url: str = ""
+    mcp_token: str = ""
+    memory_cfg: Option<memory_preview.MemoryConfig> = .None
+}
+
+fn resolve_bot_memory_config(
+    cfg: botd_config.Config,
+    bot: Option<botd_config.BotConfig>,
+) -> Option<memory_preview.MemoryConfig> {
+    let auto_prime = match bot {
+        .Some(b) => match b.memory.auto_prime {
+            .Some(v) => v,
+            .None => if cfg.memory.configured { cfg.memory.auto_prime } else { b.memory.configured },
+        },
+        .None => cfg.memory.configured && cfg.memory.auto_prime,
+    }
+    if !auto_prime {
+        return .None
+    }
+
+    let endpoint = ""
+    let socket = ""
+    if bot is .Some(b) && !b.memory.endpoint.is_empty() {
+        endpoint = b.memory.endpoint.clone()
+    } else if !cfg.memory.endpoint.is_empty() {
+        endpoint = cfg.memory.endpoint.clone()
+    } else if !cfg.memory.socket.is_empty() {
+        socket = cfg.memory.socket.clone()
+    } else if !cfg.memory_socket.is_empty() {
+        socket = cfg.memory_socket.clone()
+    } else {
+        return .None
+    }
+
+    let agent = match bot {
+        .Some(b) => {
+            if !b.memory.mind.is_empty() {
+                b.memory.mind.clone()
+            } else if !b.name.is_empty() {
+                b.name.clone()
+            } else if !cfg.default_bot.is_empty() {
+                cfg.default_bot.clone()
+            } else {
+                "chief"
+            }
+        },
+        .None => if !cfg.default_bot.is_empty() { cfg.default_bot.clone() } else { "chief" },
+    }
+
+    let (token, token_env) = if bot is .Some(b) && (!b.memory.token.is_empty() || !b.memory.token_env.is_empty()) {
+        (b.memory.token.clone(), b.memory.token_env.clone())
+    } else {
+        (cfg.memory.token.clone(), cfg.memory.token_env.clone())
+    }
+
+    let timeout_ms = if cfg.memory.timeout_ms > 0 { cfg.memory.timeout_ms } else { 500u32 }
+    let standing_budget = if cfg.memory.standing_budget > 0 { cfg.memory.standing_budget } else { 1500u32 }
+    let cued_budget = if cfg.memory.cued_budget > 0 { cfg.memory.cued_budget } else { 1500u32 }
+
+    .Some(memory_preview.MemoryConfig {
+        socket,
+        endpoint,
+        agent,
+        token,
+        token_env,
+        timeout_ms,
+        standing_budget,
+        cued_budget,
+    })
+}
+
+fn default_harness_command(kind: botd_harness.Kind) -> str {
+    match kind {
+        .Opencode => "opencode",
+        .Codex => "codex",
+        .Claude => "claude",
+        .Vibe => "vibe-acp",
+    }
+}
+
+fn harness_env_override_var(kind: botd_harness.Kind) -> str {
+    match kind {
+        .Opencode => "BOTD_OPENCODE_BIN",
+        .Codex => "BOTD_CODEX_BIN",
+        .Claude => "BOTD_CLAUDE_BIN",
+        .Vibe => "BOTD_VIBE_BIN",
+    }
+}
+
+fn harness_command_with_env(kind: botd_harness.Kind, command: str) -> str needs { std.sys.Env } {
+    let default_cmd = default_harness_command(kind)
+    if command == "" || command == default_cmd || (kind is .Vibe && command == "vibe") {
+        if std.sys.Env.var_non_empty(harness_env_override_var(kind)) is .Some(bin) {
+            return bin
+        }
+        return default_cmd
+    }
+    command.clone()
+}
+
+fn compose_bot_system_prompt(bot: botd_config.BotConfig) -> str {
+    let out = ""
+    if !bot.soul_text.is_empty() {
+        out.push(bot.soul_text.clone())
+    }
+    if !bot.instructions.is_empty() {
+        if !out.is_empty() { out.push("\n\n") }
+        out.push(bot.instructions.clone())
+    }
+    out
+}
+
+fn split_non_empty_words(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in raw.split(" ") {
+        let trimmed = part.trim()
+        if !trimmed.is_empty() { out.push(trimmed.clone()) }
+    }
+    out
+}
+
+fn find_profile_config(cfg: botd_config.Config, name: str) -> Option<botd_config.ProfileConfig> {
+    for p in cfg.profiles {
+        if p.name == name { return .Some(p.clone()) }
+    }
+    .None
+}
+
+fn resolve_harness_profile(
+    cfg: botd_config.Config,
+    thread_profile: str,
+    thread_model: str,
+    thread_permission_mode: str,
+    bot_id: str
+) -> Result<ResolvedHarness, str> {
+    let bot: Option<botd_config.BotConfig> = if !bot_id.is_empty() { cfg.find_bot(bot_id) } else { .None }
+    let bot_profile = if bot is .Some(b) { b.profile.clone() } else { "" }
+    let bot_model = if bot is .Some(b) { b.model.clone() } else { "" }
+    let bot_perm = if bot is .Some(b) { b.permission_mode.clone() } else { "" }
+    let system_prompt = if bot is .Some(b) { compose_bot_system_prompt(b) } else { "" }
+
+    let profile_name = if !thread_profile.is_empty() {
+        thread_profile.clone()
+    } else if !bot_profile.is_empty() {
+        bot_profile.clone()
+    } else {
+        cfg.default_profile.clone()
+    }
+    if profile_name.is_empty() {
+        return .Err("no profile configured for thread or bot")
+    }
+
+    let prof_opt = find_profile_config(cfg, profile_name)
+    let (kind, command, extra_args, prof_model) = match prof_opt {
+        .Some(p) => {
+            let raw_harness = if !p.harness.is_empty() { p.harness.clone() } else { p.name.clone() }
+            let k = match botd_harness.parse_kind(raw_harness) {
+                .Ok(parsed) => parsed,
+                .Err(msg) => return .Err(msg),
+            }
+            let cmd = match p.options.lookup("command") {
+                .Some(c) if !c.is_empty() => c.clone(),
+                _ => match p.options.lookup("bin") {
+                    .Some(b) if !b.is_empty() => b.clone(),
+                    _ => default_harness_command(k),
+                },
+            }
+            let args: Vec<str> = match p.options.lookup("args") {
+                .Some(a) if !a.is_empty() => split_non_empty_words(a),
+                _ => [],
+            }
+            (k, cmd, args, p.model.clone())
+        },
+        .None => {
+            let k = match botd_harness.parse_kind(profile_name) {
+                .Ok(parsed) => parsed,
+                .Err(msg) => return .Err(msg),
+            }
+            let empty_args: Vec<str> = []
+            (k, default_harness_command(k), empty_args, "")
+        },
+    }
+
+    let model = if !thread_model.is_empty() {
+        thread_model.clone()
+    } else if !prof_model.is_empty() {
+        prof_model.clone()
+    } else if !bot_model.is_empty() {
+        bot_model.clone()
+    } else {
+        cfg.default_model.clone()
+    }
+
+    let permission_mode = if !thread_permission_mode.is_empty() {
+        thread_permission_mode.clone()
+    } else if !bot_perm.is_empty() {
+        bot_perm.clone()
+    } else if !cfg.default_permission_mode.is_empty() {
+        cfg.default_permission_mode.clone()
+    } else {
+        "approval_required"
+    }
+
+    let memory_cfg = resolve_bot_memory_config(cfg, bot)
+
+    .Ok(ResolvedHarness {
+        kind,
+        profile_name,
+        command,
+        extra_args,
+        model,
+        permission_mode,
+        system_prompt,
+        memory_cfg,
+    })
+}
+
+fn resolve_snapshot_harness(cfg: botd_config.Config, snapshot: str) -> Result<(str, ResolvedHarness), str> {
+    let parsed: Result<(str, str, str, str, str, bool), ()> = try {
+        let s = std.json.Cursor.new(snapshot).field("stream")?.field("thread")?
+        let archived = s.bool_or("archived", false)?
+        let project = std.Uuid.parse(s.field("project")?.as_str()?)?.text()
+        let profile = s.str_or("profile", "")?
+        let perm = s.str_or("permission_mode", "")?
+        let model = if s.opt_field("model")? is .Some(m) { m.str_or("model", "")? } else { "" }
+        let bot_id = if s.opt_field("role")? is .Some(r) { r.str_or("bot", "")? } else { "" }
+        .Ok((project, profile, model, perm, bot_id, archived))
+    } catch { _ => .Err(()) }
+    let .Ok((project, profile, model, perm, bot_id, archived)) = parsed else {
+        return .Err("malformed thread snapshot")
+    }
+    if archived {
+        return .Err("thread is archived")
+    }
+    let resolved = match resolve_harness_profile(cfg, profile, model, perm, bot_id) {
+        .Ok(r) => r,
+        .Err(msg) => return .Err(msg),
+    }
+    .Ok((project, resolved))
+}
+
+fn build_launch_spec(resolved: ResolvedHarness, ready: engine.Ready, command: str) -> botd_harness.LaunchSpec {
+    botd_harness.LaunchSpec {
+        kind: resolved.kind,
+        profile: resolved.profile_name.clone(),
+        command: command.clone(),
+        extra_args: resolved.extra_args.clone(),
+        cwd: ready.root.clone(),
+        model: resolved.model.clone(),
+        permission_mode: resolved.permission_mode.clone(),
+        resume_session: ready.resume.clone(),
+        mcp_url: resolved.mcp_url.clone(),
+        mcp_token: resolved.mcp_token.clone(),
+        system_prompt: resolved.system_prompt.clone(),
+        prompt: ready.text.clone(),
+        turn_id: ready.turn.clone(),
+    }
+}

@@ -9,7 +9,7 @@ fn tick(mut c: Client, mut store: botd_store.Store, mut state: State) -> bool
     defer { let _ = std.os.into_raw(move fd) }
     let now = std.sys.Clock.now()
     if now - c.received >= CLIENT_TIMEOUT_NS { return false }
-    if c.is_remote && c.ready && state.devices.is_revoked(c.device_name) { return false }
+    if c.is_remote && c.ready && c.role != "peer" && state.devices.is_revoked(c.device_name) { return false }
     if !c.closing && std.os.term_poll(c.raw, std.os.POLLIN, 0) > 0 {
         receive(fd, mut c.input)?
         loop {
@@ -51,6 +51,7 @@ fn listen(listener: std.os.Fd, tcp_raw: i32, mut store: botd_store.Store, mut st
         if signal.is_some() { return }
         let timeout: i32 = if clients.is_empty() { 100 } else { 10 }
         pump(listener, tcp_raw, mut clients, mut store, mut state, timeout)?
+        run_follow_ups(mut store, mut state)
         flush_changes(mut clients, mut state)
         if config is .Some(profile) {
             let next: Option<Option<Job>> = try schedule(mut store, mut state, profile, .None)
@@ -61,6 +62,9 @@ fn listen(listener: std.os.Fd, tcp_raw: i32, mut store: botd_store.Store, mut st
             let ok: Option<()> = try recover_dispatch(mut store, mut state, config)
             if ok.is_none() { fail Invalid {} }
             flush_changes(mut clients, mut state)
+            if shutdown { return }
+        } else {
+            let shutdown = dispatch_harness_turn(listener, tcp_raw, signals, mut clients, mut store, mut state)
             if shutdown { return }
         }
     }
@@ -85,7 +89,9 @@ fn pump(listener: std.os.Fd, tcp_raw: i32, mut clients: Vec<Client>, mut store: 
             std.os.close_quiet(std.os.from_raw(raw))
         } else {
             let now = std.sys.Clock.now()
-            clients.push(Client { raw, received: now, sent: now })
+            let conn_id = state.next_conn_id
+            state.next_conn_id += 1
+            clients.push(Client { raw, conn_id, received: now, sent: now })
         }
     }
     if tcp_raw >= 0 {
@@ -101,7 +107,9 @@ fn pump(listener: std.os.Fd, tcp_raw: i32, mut clients: Vec<Client>, mut store: 
                         std.os.close_quiet(std.os.from_raw(raw))
                     } else {
                         let now = std.sys.Clock.now()
-                        clients.push(Client { raw, is_remote: true, role: "", device_name: "", received: now, sent: now })
+                        let conn_id = state.next_conn_id
+                        state.next_conn_id += 1
+                        clients.push(Client { raw, conn_id, is_remote: true, role: "", device_name: "", received: now, sent: now })
                     }
                 },
                 .None => {},
@@ -114,6 +122,7 @@ fn pump(listener: std.os.Fd, tcp_raw: i32, mut clients: Vec<Client>, mut store: 
         let live: Option<bool> = try tick(mut clients[i], mut store, mut state)
         if live == .Some(true) { i += 1; continue }
         let .Ok(dead) = try clients.swap_remove(i) else { fail Invalid {} }
+        prune_peer_reviews(mut state.peer_send_reviews, mut state.peer_task_reviews, dead.conn_id)
         std.os.close_quiet(std.os.from_raw(dead.raw))
     }
 }

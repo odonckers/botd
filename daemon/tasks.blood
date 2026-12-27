@@ -7,6 +7,14 @@ struct TaskHistory {
     journal: str = ""
     outcome: str = ""
     count: u64 = 0
+    from_bot: str = ""
+    from_host: str = ""
+    to_bot: str = ""
+    to_host: str = ""
+    direction: str = ""
+    hops: u32 = 0
+    has_lineage: bool = false
+    remote_task_id: str = ""
 }
 
 fn TaskHistory.record(mut history: TaskHistory, row: std.json.Cursor, task: str)
@@ -15,8 +23,42 @@ fn TaskHistory.record(mut history: TaskHistory, row: std.json.Cursor, task: str)
     let .Some(key) = event.get_field("task")? else { return }
     if std.Uuid.parse(key.as_str()?)?.text() != task { return }
     match event.field("type")?.as_str()? {
-        "task_submitted" | "subtask_created" => {
+        "task_submitted" | "subtask_created" | "task_received" => {
             history.brief = std.json.encode(event.field("brief")?.as_str()?)
+            let fb = event.str_or("from_bot", "")?
+            let fh = event.str_or("from_host", "")?
+            let tb = event.str_or("to_bot", "")?
+            let th = event.str_or("to_host", "")?
+            let dir = event.str_or("direction", "")?
+            let remote = event.str_or("remote_task_id", "")?
+            let hops = event.u64_or("hops", 0)?.to_u32()
+            if !fb.is_empty() || !tb.is_empty() || !dir.is_empty() || !remote.is_empty() {
+                history.from_bot = fb
+                history.from_host = fh
+                history.to_bot = tb
+                history.to_host = th
+                history.direction = dir
+                history.hops = hops
+                history.remote_task_id = remote
+                history.has_lineage = true
+            }
+        },
+        "task_handed_off" => {
+            let fb = event.str_or("from_bot", "")?
+            let fh = event.str_or("from_host", "")?
+            let tb = event.str_or("to_bot", "")?
+            let th = event.str_or("to_host", "")?
+            let dir = event.str_or("direction", "")?
+            let remote = event.str_or("remote_task_id", "")?
+            let hops = event.u64_or("hops", history.hops.to_u64())?.to_u32()
+            if !fb.is_empty() { history.from_bot = fb }
+            if !fh.is_empty() { history.from_host = fh }
+            if !tb.is_empty() { history.to_bot = tb }
+            if !th.is_empty() { history.to_host = th }
+            if !dir.is_empty() { history.direction = dir }
+            if !remote.is_empty() { history.remote_task_id = remote }
+            history.hops = hops
+            history.has_lineage = true
         },
         "task_reported" => {
             let at = row.field("recorded_at")?.as_i64()?
@@ -91,7 +133,17 @@ fn task_detail(s: botd_store.Store, state: State, task: str) -> TaskRead
     }
     if history.brief.is_empty() || history.count != std.json.Cursor.new(summary).field("journal_len")?.as_u64()? { fail Invalid {} }
     let links = if before.is_empty() { "" } else { ",\"before\":${std.json.encode(before)}" }
-    let body = "{\"kind\":\"task\",\"task\":{\"summary\":$summary,\"brief\":${history.brief},\"journal\":[${history.journal}],\"subtasks\":${std.json.encode(subtasks)}$links${history.outcome}}}"
+    let lineage = ""
+    if history.has_lineage {
+        if !history.from_bot.is_empty() { lineage.push(",\"from_bot\":${std.json.encode(history.from_bot)}") }
+        if !history.from_host.is_empty() { lineage.push(",\"from_host\":${std.json.encode(history.from_host)}") }
+        if !history.to_bot.is_empty() { lineage.push(",\"to_bot\":${std.json.encode(history.to_bot)}") }
+        if !history.to_host.is_empty() { lineage.push(",\"to_host\":${std.json.encode(history.to_host)}") }
+        if !history.direction.is_empty() { lineage.push(",\"direction\":${std.json.encode(history.direction)}") }
+        lineage.push(",\"hops\":${history.hops}")
+        if !history.remote_task_id.is_empty() { lineage.push(",\"remote_task_id\":${std.json.encode(history.remote_task_id)}") }
+    }
+    let body = "{\"kind\":\"task\",\"task\":{\"summary\":$summary,\"brief\":${history.brief},\"journal\":[${history.journal}],\"subtasks\":${std.json.encode(subtasks)}$links${history.outcome}$lineage}}"
     if body.len() > MAX_FRAME - 128 { return .TooLarge }
     .Found { body }
 }

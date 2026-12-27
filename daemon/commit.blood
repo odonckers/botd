@@ -1,5 +1,12 @@
 namespace daemon
 
+fn push_history(mut history: Vec<Change>, item: Change) {
+    if history.len() >= 512 {
+        let _ = try history.remove(0)
+    }
+    history.push(item.clone())
+}
+
 fn committed(mut state: State, s: botd_store.Store, through: i64)
         needs { botd_store.Pg } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
     if through <= state.high { fail Invalid {} }
@@ -12,11 +19,41 @@ fn committed(mut state: State, s: botd_store.Store, through: i64)
             let shell: Option<str> = try state.projection.event(row)
             let .Some(body) = shell else { fail Invalid {} }
             index_output(mut state.outputs, row)?
-            state.changes.push(change(row, body)?)
+            let ch = change(row, body)?
+            push_history(mut state.history, ch.clone())
+            state.changes.push(ch)
             state.high += 1
         }
     }
     if state.high != through { fail Invalid {} }
+}
+
+fn commit_internal(mut store: botd_store.Store, mut state: State, plan: engine.Plan, key: str) -> bool
+        needs { botd_store.Pg, std.sys.Clock }
+        fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
+    if plan.rows.is_empty() || key.is_empty() || !plan.rejection.is_empty() { return false }
+    let existing = store.receipt(state.log, plan.stream, key)?
+    if existing.is_some() { return false }
+    let receipt = store.commit(state.log, batch(plan, key, state.origin)?)?
+    if !receipt.duplicate && receipt.rejection.is_empty() && receipt.end_sequence > receipt.first_sequence {
+        if receipt.first_sequence != state.high + 1 { fail Invalid {} }
+        committed(mut state, store, receipt.end_sequence - 1)?
+        return true
+    }
+    false
+}
+
+fn run_follow_ups(mut store: botd_store.Store, mut state: State)
+        needs { botd_store.Pg, std.sys.Clock } {
+    let steps = 0u64
+    while steps < 16 {
+        let next_opt: Option<Option<engine.Plan>> = try state.projection.follow_up()
+        let .Some(Some(plan)) = next_opt else { break }
+        if plan.rows.is_empty() || plan.command_id.is_empty() { break }
+        let applied: Option<bool> = try commit_internal(mut store, mut state, plan, plan.command_id)
+        if applied != .Some(true) { break }
+        steps += 1
+    }
 }
 
 struct CommitCheck { operator: bool, ledger: bool, poll: i32, now: u64 }
@@ -26,10 +63,23 @@ fn CommitCheck.require(check: CommitCheck, c: Client) fails { Invalid } {
         check.now - c.received >= CLIENT_TIMEOUT_NS { fail Invalid {} }
 }
 
-fn revalidate(fd: std.os.Fd, c: Client, ledger: Ledger)
+fn remote_commit_authorized(c: Client, cfg: botd_config.Config, devices: DeviceRegistry) -> bool {
+    if !c.is_remote || !c.ready { return false }
+    if c.role != "operator" && c.role != "peer" { return false }
+    remote_client_authorized(c, cfg, devices)
+}
+
+fn commit_caller_authorized(c: Client, fd: std.os.Fd, state: State) -> bool
+        needs { std.os.Libc, auth.Darwin, std.sys.Fs, std.sys.Env } {
+    if !c.ready { return false }
+    if c.role != "operator" && c.role != "peer" { return false }
+    client_authorized(c, fd, state)
+}
+
+fn revalidate(fd: std.os.Fd, c: Client, state: State)
         needs { std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid } {
-    let operator = authorized(fd)
-    let owned: Option<()> = try ledger.check()
+    let operator = commit_caller_authorized(c, fd, state)
+    let owned: Option<()> = try state.ledger.check()
     // poll always reports hangup, error and invalid descriptors. Ignore queued input.
     // Linux also reports a peer write shutdown with POLLRDHUP.
     let events: i16 = if std.os.target() is .Linux { 0x2000 } else { 0 }
@@ -41,7 +91,7 @@ fn revalidate(fd: std.os.Fd, c: Client, ledger: Ledger)
 fn command(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
         needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs, auth.Darwin } fails { Invalid, std.json.Bad, std.Malformed, botd_store.Error } {
     // The router read the store head after the original peer check.
-    revalidate(fd, c, state.ledger)?
+    revalidate(fd, c, state)?
     let key = std.Uuid.parse(body.field("command_id")?.as_str()?)?
     if key.version() == 5 { error_reply(mut c, id, "reserved_command_id")?; return }
     let method = body.field("method")?.as_str()?
@@ -85,9 +135,9 @@ fn command(fd: std.os.Fd, mut c: Client, mut s: botd_store.Store, mut state: Sta
     }
     let request = batch(p, key.text(), state.origin)?
     // Receipt reads can block. Recheck at the last daemon-controlled point.
-    revalidate(fd, c, state.ledger)?
+    revalidate(fd, c, state)?
     let result = try {
-        s.commit_if(state.log, request) { (try revalidate(fd, c, state.ledger)).is_ok() }?
+        s.commit_if(state.log, request) { (try revalidate(fd, c, state)).is_ok() }?
     } catch {
         botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
         _ => { error_reply(mut c, id, "unavailable")?; return }

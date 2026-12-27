@@ -267,3 +267,44 @@ pub fn serve_forever(listener: std.os.Fd, mut coord: Coordinator) needs { std.sy
         ()
     }
 }
+
+pub fn serve_one_durable(listener: std.os.Fd, mut coord: Coordinator) -> bool needs { std.sys.Net, std.os.Libc } {
+    let conn_opt: Option<std.os.Fd> = try { Option.Some(std.sys.Net.accept(listener)?) } catch { _ => Option.None }
+    let conn = match conn_opt {
+        .Some(fd) => move fd,
+        .None => return false,
+    }
+    let parsed_opt = read_http_request(conn)
+    if parsed_opt is .Some(req) {
+        let reply = if req.content_length > MAX_BODY_BYTES {
+            match extract_bearer(req.auth_header) {
+                .None => empty_reply(401u16, "Unauthorized"),
+                .Some(tok) => {
+                    if coord.lookup(tok) is .None {
+                        empty_reply(401u16, "Unauthorized")
+                    } else if strip_query(req.path) != MCP_PATH {
+                        empty_reply(404u16, "Not Found")
+                    } else if req.method != "POST" {
+                        empty_reply(405u16, "Method Not Allowed")
+                    } else {
+                        empty_reply(413u16, "Payload Too Large")
+                    }
+                }
+            }
+        } else {
+            handle_http_request_durable(mut coord, req.method, req.path, req.auth_header, req.body)
+        }
+        let resp = format_http_response(reply)
+        let resp_bytes = str_to_bytes(resp)
+        let _ = try { std.sys.Net.send(conn, resp_bytes.view_of())? } catch { _ => () }
+    }
+    let _ = try { std.sys.Net.shutdown_write(conn)? } catch { _ => () }
+    std.sys.Net.close_quiet(move conn)
+    true
+}
+
+pub fn serve_forever_durable(listener: std.os.Fd, mut coord: Coordinator) needs { std.sys.Net, std.os.Libc } {
+    while serve_one_durable(listener, mut coord) {
+        ()
+    }
+}

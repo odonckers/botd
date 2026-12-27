@@ -39,6 +39,7 @@ fn peer_pid(fd: std.os.Fd) -> i32 needs { std.os.Libc } fails { Invalid, std.os.
 
 struct Client {
     raw: i32
+    conn_id: u64 = 0
     input: std.bytes.Bytes = std.bytes.Bytes.new()
     output: std.bytes.Bytes = std.bytes.Bytes.new()
     ready: bool = false
@@ -49,12 +50,31 @@ struct Client {
     received: u64
     sent: u64
     subscriptions: Vec<Subscription> = []
+    notify_events: Vec<str> = []
+}
+
+fn remote_client_authorized(c: Client, cfg: botd_config.Config, devices: DeviceRegistry) -> bool {
+    if !c.is_remote { return false }
+    if !c.ready { return true }
+    if c.device_name.is_empty() { return false }
+    if c.role == "peer" {
+        let .Some(host) = cfg.find_host(c.device_name) else { return false }
+        return host.allow_inbound
+    }
+    !devices.is_revoked(c.device_name)
 }
 
 fn client_authorized(c: Client, fd: std.os.Fd, state: State) -> bool needs { std.os.Libc, auth.Darwin, std.sys.Fs, std.sys.Env } {
-    if !c.is_remote { return authorized(fd) }
-    if !c.ready { return true }
-    !state.devices.is_revoked(c.device_name)
+    if !c.is_remote {
+        if !authorized(fd) { return false }
+        if c.ready && c.role == "peer" {
+            if c.device_name.is_empty() { return false }
+            let .Some(host) = state.config.find_host(c.device_name) else { return false }
+            return host.allow_inbound
+        }
+        return true
+    }
+    remote_client_authorized(c, state.config, state.devices)
 }
 
 fn receive(fd: std.os.Fd, mut data: std.bytes.Bytes) needs { std.os.Libc }

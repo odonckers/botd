@@ -1,7 +1,7 @@
 namespace engine
 
 struct Project { id: str, title: str, root: str, created: i64, trusted: bool = false, removed: bool = false }
-struct Bot { id: str, name: str, description: str = "", standing: str = "", removed: bool = false }
+struct Bot { id: str, name: str, description: str = "", standing: str = "", host: str = "", role: str = "peer", online: bool = true, removed: bool = false }
 struct Session {
     stream: str
     id: str

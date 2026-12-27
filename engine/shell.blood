@@ -4,9 +4,13 @@ fn Project.summary(p: Project) -> str {
     "{\"id\":\"${p.id}\",\"title\":${std.json.encode(p.title)},\"root\":${std.json.encode(p.root)},\"created_at\":${p.created}}"
 }
 
-fn Bot.summary(b: Bot) -> str {
+fn Bot.summary(b: Bot, default_host: str) -> str {
     let standing = field("standing_thread", b.standing)
-    "{\"id\":\"${b.id}\",\"name\":${std.json.encode(b.name)},\"description\":${std.json.encode(b.description)}$standing}"
+    let host = if !b.host.is_empty() { b.host.clone() } else { default_host.clone() }
+    let host_f = field("host", host)
+    let role = if b.role.is_empty() { "peer" } else { b.role.clone() }
+    let online_str = if b.online { "true" } else { "false" }
+    "{\"id\":\"${b.id}\",\"name\":${std.json.encode(b.name)},\"description\":${std.json.encode(b.description)}$standing$host_f,\"role\":${std.json.encode(role)},\"online\":$online_str}"
 }
 
 fn Task.summary(t: Task, log: Log, proof: Evidence) -> str {
@@ -39,6 +43,15 @@ fn Task.summary(t: Task, log: Log, proof: Evidence) -> str {
     if t.open() { text.push(field("doing", t.doing)) }
     text.push(",\"after\":${array(links)},\"waiting_on\":${array(waiting)},\"journal_len\":${t.journal}")
     text.push(",\"threads\":${std.json.encode(threads)},\"open_decisions\":$pending,\"needs_user\":$needs_user")
+    if !t.from_bot.is_empty() || !t.to_bot.is_empty() || !t.direction.is_empty() || !t.remote_task_id.is_empty() {
+        text.push(field("from_bot", t.from_bot))
+        text.push(field("from_host", t.from_host))
+        text.push(field("to_bot", t.to_bot))
+        text.push(field("to_host", t.to_host))
+        text.push(field("direction", t.direction))
+        text.push(",\"hops\":${t.hops}")
+        text.push(field("remote_task_id", t.remote_task_id))
+    }
     text.push(",\"created_at\":${t.created},\"updated_at\":${t.updated}}")
     text
 }
@@ -56,7 +69,7 @@ pub fn Engine.snapshot(state: Engine, thread: str) -> str fails { Invalid, std.j
     let decisions: Vec<str> = []
     let agents: Vec<str> = []
     for p in state.log.projects { if !p.removed { projects.push(p.summary()) } }
-    for b in state.log.bots { if !b.removed { bots.push(b.summary()) } }
+    for b in state.log.bots { if !b.removed { bots.push(b.summary(state.log.local_host)) } }
     for t in state.log.tasks { tasks.push(t.summary(state.log, state.proof)) }
     for s in state.log.sessions { threads.push(s.summary(state.log)) }
     for d in state.log.decisions {
@@ -108,8 +121,8 @@ pub fn Engine.event(state: Engine, row: str) -> str fails { Invalid, std.json.Ba
     for b in state.log.bots {
         if stream != "bot:${b.id}" { continue }
         if b.removed { changes.push("{\"kind\":\"bot_removed\",\"bot\":\"${b.id}\"}") }
-        else if !kind.starts_with("task_") && kind != "worker_started" {
-            changes.push("{\"kind\":\"bot_upserted\",\"bot\":${b.summary()}}")
+        else if !kind.starts_with("task_") && kind != "worker_started" && kind != "handed_off_ended" {
+            changes.push("{\"kind\":\"bot_upserted\",\"bot\":${b.summary(state.log.local_host)}}")
         }
     }
     for t in state.log.tasks {

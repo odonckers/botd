@@ -74,3 +74,456 @@ test "Darwin missing and ambiguous evidence stay distinct from agent markers" {
     assert(args_evidence("\x01\0\0\0/exe\0\0\0\0arg\0BOTD_AGENT=1\0") is .Marked)
     assert(args_evidence("\x01\0\0\0/exe\0\0\0\0arg\0OTHER=1\0") is .Clear)
 }
+
+fn sample_policy_graph() -> PolicyGraph {
+    PolicyGraph {
+        local_host: "workstation",
+        local_role: "workstation",
+        default_action: "deny",
+        max_handoff_hops: 4,
+        audit_denials: true,
+        hosts: [
+            HostPolicy {
+                name: "nas",
+                endpoint: "tcp://10.0.0.5:4141",
+                role: "nas",
+                allow_outbound: true,
+                allow_inbound: true,
+                allowed_directions: ["cross_server", "lateral"],
+                allowed_bots: ["archivist", "backup-bot"],
+            },
+            HostPolicy {
+                name: "cloud",
+                endpoint: "tcp://10.0.0.9:4141",
+                role: "cloud",
+                allow_outbound: false,
+                allow_inbound: false,
+                allowed_directions: ["cross_server"],
+                allowed_bots: ["*"],
+            },
+            HostPolicy {
+                name: "wildcard-peer",
+                endpoint: "tcp://10.0.0.12:4141",
+                role: "company",
+                allow_outbound: true,
+                allow_inbound: true,
+                allowed_directions: ["cross_server"],
+                allowed_bots: ["*"],
+            },
+        ],
+        bots: [
+            BotPolicy {
+                name: "chief",
+                id: "10000000-0000-4000-8000-000000000001",
+                role: "supervisor",
+                host: "workstation",
+                reports_to: "operator",
+                escalate_to: ["operator"],
+                talk_to: ["reviewer"],
+                handoff_to: ["reviewer"],
+                delegate_to: ["worker-a"],
+                oversee: ["worker-b"],
+                cross_server_to: ["archivist@nas", "ops@wildcard-peer"],
+                ask_before: ["handoff", "tool_call"],
+                max_hops: .Some(3),
+                allowed_projects: ["alpha", "beta"],
+            },
+            BotPolicy {
+                name: "reviewer",
+                id: "10000000-0000-4000-8000-000000000002",
+                role: "peer",
+                host: "workstation",
+                reports_to: "chief",
+                talk_to: ["chief"],
+                handoff_to: ["chief"],
+            },
+            BotPolicy {
+                name: "worker-a",
+                id: "10000000-0000-4000-8000-000000000003",
+                role: "worker",
+                host: "workstation",
+                reports_to: "chief",
+                escalate_to: ["reviewer"],
+            },
+            BotPolicy {
+                name: "worker-b",
+                id: "10000000-0000-4000-8000-000000000004",
+                role: "worker",
+                host: "workstation",
+            },
+        ],
+    }
+}
+
+test "policy deny-by-default blocks isolated bot and unknown actors/targets" {
+    let g = sample_policy_graph()
+    // worker-b has no permissions at all
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-b", target_bot: "chief", direction: .Upward, action: .Escalate }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-b", target_bot: "chief", direction: .Lateral, action: .Message }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-b", target_bot: "chief", direction: .Lateral, action: .Handoff }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-b", target_bot: "chief", direction: .Downward, action: .Delegate }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-b", target_bot: "chief", direction: .Downward, action: .Oversee }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-b", target_bot: "archivist", target_host: "nas", direction: .CrossServer, action: .Handoff }).is_deny())
+
+    // Unknown actor or target always denied
+    assert(g.evaluate(PolicyRequest { actor_bot: "ghost", target_bot: "chief", direction: .Lateral, action: .Message }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "ghost", direction: .Lateral, action: .Message }).is_deny())
+
+    // Invalid default_action fails closed
+    let bad_g = sample_policy_graph()
+    bad_g.default_action = "allow"
+    assert(bad_g.evaluate(PolicyRequest { actor_bot: "worker-a", target_bot: "chief", direction: .Upward, action: .Escalate }).is_deny())
+}
+
+test "policy upward direction enforces reports_to and escalate_to" {
+    let g = sample_policy_graph()
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-a", target_bot: "chief", direction: .Upward, action: .Escalate }).is_allow())
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-a", target_bot: "chief", direction: .Upward, action: .RequestApproval }).is_allow())
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-a", target_bot: "reviewer", direction: .Upward, action: .Escalate }).is_allow())
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "operator", direction: .Upward, action: .Escalate }).is_allow())
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "operator", direction: .Upward, action: .RequestApproval }).is_allow())
+
+    // Denied: target not in reports_to/escalate_to, or wrong action for Upward
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-a", target_bot: "worker-b", direction: .Upward, action: .Escalate }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-a", target_bot: "chief", direction: .Upward, action: .Delegate }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "worker-a", target_bot: "chief", direction: .Upward, action: .Message }).is_deny())
+}
+
+test "policy lateral direction separates talk_to, handoff_to, and projects" {
+    let g = sample_policy_graph()
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "reviewer", direction: .Lateral, action: .Message }).is_allow())
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "reviewer", direction: .Lateral, action: .Consult }).is_allow())
+    // chief has ask_before = ["handoff"] so Handoff returns RequireApproval
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "reviewer", direction: .Lateral, action: .Handoff }).is_require_approval())
+    // reviewer has handoff_to = ["chief"] without ask_before -> Allow
+    assert(g.evaluate(PolicyRequest { actor_bot: "reviewer", target_bot: "chief", direction: .Lateral, action: .Handoff }).is_allow())
+
+    // worker-a is in chief.delegate_to, NOT talk_to or handoff_to
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "worker-a", direction: .Lateral, action: .Message }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "worker-a", direction: .Lateral, action: .Handoff }).is_deny())
+
+    // Project allowlist
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", direction: .Lateral, action: .JoinProject, project: .Some("alpha") }).is_allow())
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", direction: .Lateral, action: .JoinProject, project: .Some("secret") }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "reviewer", direction: .Lateral, action: .JoinProject, project: .Some("alpha") }).is_deny())
+}
+
+test "policy downward direction enforces delegate_to and oversee" {
+    let g = sample_policy_graph()
+    // delegate_to permits Delegate AND Oversee
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "worker-a", direction: .Downward, action: .Delegate }).is_allow())
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "worker-a", direction: .Downward, action: .Oversee }).is_allow())
+    // oversee permits Oversee ONLY, not Delegate
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "worker-b", direction: .Downward, action: .Oversee }).is_allow())
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "worker-b", direction: .Downward, action: .Delegate }).is_deny())
+    // reviewer is not in chief's downward lists
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "reviewer", direction: .Downward, action: .Delegate }).is_deny())
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "reviewer", direction: .Downward, action: .Oversee }).is_deny())
+}
+
+test "policy cross_server outbound requires bot rule, host allow_outbound, direction, and allowed_bots" {
+    let g = sample_policy_graph()
+    // Permitted outbound to archivist@nas (Message is not in ask_before)
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        actor_host: "workstation",
+        target_bot: "archivist",
+        target_host: "nas",
+        direction: .CrossServer,
+        action: .Message,
+    }).is_allow())
+
+    // Handoff to archivist@nas hits ask_before -> RequireApproval
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        actor_host: "workstation",
+        target_bot: "archivist",
+        target_host: "nas",
+        direction: .CrossServer,
+        action: .Handoff,
+    }).is_require_approval())
+
+    // Wildcard allowed_bots works when explicitly declared in cross_server_to
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "ops",
+        target_host: "wildcard-peer",
+        direction: .CrossServer,
+        action: .Message,
+    }).is_allow())
+
+    // Denied: backup-bot@nas is in host.allowed_bots but NOT in chief.cross_server_to
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "backup-bot",
+        target_host: "nas",
+        direction: .CrossServer,
+        action: .Message,
+    }).is_deny())
+
+    // Denied: cloud has allow_outbound = false (even if added to cross_server_to)
+    let g2 = sample_policy_graph()
+    g2.bots[0].cross_server_to.push("agent@cloud")
+    assert(g2.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "agent",
+        target_host: "cloud",
+        direction: .CrossServer,
+        action: .Message,
+    }).is_deny())
+
+    // Denied: missing "cross_server" in host.allowed_directions
+    let g3 = sample_policy_graph()
+    g3.hosts[0].allowed_directions = ["lateral"]
+    assert(g3.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "archivist",
+        target_host: "nas",
+        direction: .CrossServer,
+        action: .Message,
+    }).is_deny())
+
+    // Denied: target_bot not in host.allowed_bots
+    let g4 = sample_policy_graph()
+    g4.hosts[0].allowed_bots = ["backup-bot"]
+    assert(g4.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "archivist",
+        target_host: "nas",
+        direction: .CrossServer,
+        action: .Message,
+    }).is_deny())
+
+    // Denied: unknown host
+    let g5 = sample_policy_graph()
+    g5.bots[0].cross_server_to.push("bot@unknown-host")
+    assert(g5.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "bot",
+        target_host: "unknown-host",
+        direction: .CrossServer,
+        action: .Message,
+    }).is_deny())
+}
+
+test "policy cross_server inbound requires allow_inbound, direction, allowed_bots, and local target" {
+    let g = sample_policy_graph()
+    // Valid inbound from archivist@nas to chief@workstation
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "archivist",
+        actor_host: "nas",
+        target_bot: "chief",
+        target_host: "workstation",
+        direction: .CrossServer,
+        action: .Handoff,
+    }).is_allow())
+
+    // Denied: allow_inbound = false on cloud
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "anybot",
+        actor_host: "cloud",
+        target_bot: "chief",
+        target_host: "workstation",
+        direction: .CrossServer,
+        action: .Handoff,
+    }).is_deny())
+
+    // Denied: sender bot not in host.allowed_bots
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "rogue-bot",
+        actor_host: "nas",
+        target_bot: "chief",
+        target_host: "workstation",
+        direction: .CrossServer,
+        action: .Handoff,
+    }).is_deny())
+
+    // Denied: target_bot does not exist locally
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "archivist",
+        actor_host: "nas",
+        target_bot: "nonexistent",
+        target_host: "workstation",
+        direction: .CrossServer,
+        action: .Handoff,
+    }).is_deny())
+
+    // Denied: relay between two remote hosts
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "archivist",
+        actor_host: "nas",
+        target_bot: "ops",
+        target_host: "wildcard-peer",
+        direction: .CrossServer,
+        action: .Handoff,
+    }).is_deny())
+}
+
+test "policy enforces hop limits and produces structured audit entries on denial" {
+    let g = sample_policy_graph()
+    // chief has max_hops = 3 (stricter than global 4)
+    assert(g.evaluate(PolicyRequest { actor_bot: "chief", target_bot: "reviewer", direction: .Lateral, action: .Message, hops: 2 }).is_allow())
+    let (dec, audit_opt) = g.evaluate_with_audit(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "reviewer",
+        direction: .Lateral,
+        action: .Message,
+        hops: 3,
+    })
+    match dec {
+        .Deny { code, direction, .. } => {
+            assert(code == "hop_limit_exceeded")
+            assert(direction == .Lateral)
+        },
+        _ => assert(false),
+    }
+    let .Some(entry) = audit_opt else { assert(false) }
+    assert(entry.code == "hop_limit_exceeded")
+    assert(entry.actor_bot == "chief")
+    assert(entry.target_bot == "reviewer")
+    let json = entry.to_json()
+    assert(json.contains("\"code\":\"hop_limit_exceeded\""))
+    assert(json.contains("\"direction\":\"lateral\""))
+    assert(json.contains("\"action\":\"message\""))
+
+    // audit_denials = false suppresses audit entry while still denying
+    let g_no_audit = sample_policy_graph()
+    g_no_audit.audit_denials = false
+    let (dec2, audit2) = g_no_audit.evaluate_with_audit(PolicyRequest {
+        actor_bot: "worker-b",
+        target_bot: "chief",
+        direction: .Lateral,
+        action: .Message,
+    })
+    assert(dec2.is_deny())
+    assert(audit2.is_none())
+
+    // Topology and peers JSON serialization
+    let peers = g.peers_json()
+    assert(peers.contains("\"name\":\"nas\""))
+    assert(peers.contains("\"allow_outbound\":true"))
+    let topo = g.topology_json()
+    assert(topo.contains("\"name\":\"chief\""))
+    assert(topo.contains("\"cross_server_to\":[\"archivist@nas\",\"ops@wildcard-peer\"]"))
+    let text = g.format_topology_text()
+    assert(text.contains("server  workstation (role=workstation)"))
+    assert(text.contains("default_action=deny"))
+}
+
+test "policy enforces target.allowed_projects on local lateral, downward, and upward handoffs" {
+    let g = sample_policy_graph()
+    // Restrict reviewer to ["alpha"], worker-a to ["alpha"], chief already has ["alpha", "beta"].
+    g.bots[1].allowed_projects = ["alpha"]
+    g.bots[2].allowed_projects = ["alpha"]
+    // Remove ask_before on chief so allowed handoffs return Allow directly.
+    g.bots[0].ask_before = []
+
+    // Lateral handoff: chief (alpha, beta) -> reviewer (alpha) on "beta" MUST be denied
+    let lat_deny = g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "reviewer",
+        direction: .Lateral,
+        action: .Handoff,
+        project: .Some("beta"),
+    })
+    assert(lat_deny.is_deny())
+
+    // Lateral message: chief -> reviewer on "beta" MUST be denied
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "reviewer",
+        direction: .Lateral,
+        action: .Message,
+        project: .Some("beta"),
+    }).is_deny())
+
+    // Lateral handoff: chief -> reviewer on "alpha" is allowed
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "reviewer",
+        direction: .Lateral,
+        action: .Handoff,
+        project: .Some("alpha"),
+    }).is_allow())
+
+    // Downward delegate: chief (alpha, beta) -> worker-a (alpha) on "beta" MUST be denied
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "worker-a",
+        direction: .Downward,
+        action: .Delegate,
+        project: .Some("beta"),
+    }).is_deny())
+
+    // Downward delegate: chief -> worker-a on "alpha" is allowed
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "worker-a",
+        direction: .Downward,
+        action: .Delegate,
+        project: .Some("alpha"),
+    }).is_allow())
+
+    // Upward escalate: worker-a (alpha) -> reviewer (alpha) on "alpha" allowed;
+    // restrict chief to ["beta"] and give worker-a ["alpha", "beta"] to test upward denial on "alpha"
+    g.bots[0].allowed_projects = ["beta"]
+    g.bots[2].allowed_projects = ["alpha", "beta"]
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "worker-a",
+        target_bot: "chief",
+        direction: .Upward,
+        action: .Escalate,
+        project: .Some("alpha"),
+    }).is_deny())
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "worker-a",
+        target_bot: "chief",
+        direction: .Upward,
+        action: .Escalate,
+        project: .Some("beta"),
+    }).is_allow())
+}
+
+test "policy ask_before on cross_server handoff cannot be bypassed with upward direction" {
+    let g = sample_policy_graph()
+    // Allow upward direction on nas host to test that direction="upward" cannot bypass ask_before=["handoff"]
+    g.hosts[0].allowed_directions = ["cross_server", "upward", "downward"]
+    g.bots[0].ask_before = ["handoff"]
+
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        actor_host: "workstation",
+        target_bot: "archivist",
+        target_host: "nas",
+        direction: .Upward,
+        action: .Escalate,
+    }).is_require_approval())
+
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        actor_host: "workstation",
+        target_bot: "archivist",
+        target_host: "nas",
+        direction: .Downward,
+        action: .Delegate,
+    }).is_require_approval())
+
+    // Also enforce ask_before = ["cross_server_handoff"] across upward/cross_server handoffs
+    g.bots[0].ask_before = ["cross_server_handoff"]
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        actor_host: "workstation",
+        target_bot: "archivist",
+        target_host: "nas",
+        direction: .CrossServer,
+        action: .Handoff,
+    }).is_require_approval())
+    assert(g.evaluate(PolicyRequest {
+        actor_bot: "chief",
+        actor_host: "workstation",
+        target_bot: "archivist",
+        target_host: "nas",
+        direction: .Upward,
+        action: .Escalate,
+    }).is_require_approval())
+}

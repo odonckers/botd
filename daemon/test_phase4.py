@@ -166,12 +166,12 @@ description = "Chief coordinator"
 
     proc = wire.start(env, sock_path)
     try:
-        # 1. Unauthenticated TCP hello must be rejected with unauthorized
+        # 1. Unauthenticated TCP hello must be rejected with unauthenticated
         unauth = TcpWireClient("127.0.0.1", port)
         try:
             unauth.send({"type": "hello", "protocol": 1, "client": "rogue"})
             err = unauth.recv()
-            assert err["type"] == "error" and err["code"] == "unauthorized", err
+            assert err["type"] == "error" and err["code"] == "unauthenticated", err
         finally:
             unauth.close()
 
@@ -224,7 +224,7 @@ description = "Chief coordinator"
                     "pair": {"proof": pairing_code, "name": "laptop-2"},
                 })
                 replay_err = replay_pair.recv()
-                assert replay_err["type"] == "error" and replay_err["code"] == "unauthorized", replay_err
+                assert replay_err["type"] == "error" and replay_err["code"] == "invalid_code", replay_err
             finally:
                 replay_pair.close()
 
@@ -272,7 +272,7 @@ description = "Chief coordinator"
             })
             assert rev_resp["type"] == "response" and rev_resp["body"]["kind"] == "device_revoked", rev_resp
 
-            # 9. Revoked TCP client reconnects with old token -> rejected with unauthorized
+            # 9. Revoked TCP client reconnects with old token -> rejected with unauthenticated
             revoked = TcpWireClient("127.0.0.1", port)
             try:
                 revoked.send({
@@ -282,7 +282,7 @@ description = "Chief coordinator"
                     "token": device_token,
                 })
                 revoked_err = revoked.recv()
-                assert revoked_err["type"] == "error" and revoked_err["code"] == "unauthorized", revoked_err
+                assert revoked_err["type"] == "error" and revoked_err["code"] == "unauthenticated", revoked_err
             finally:
                 revoked.close()
         finally:

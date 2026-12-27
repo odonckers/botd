@@ -1,0 +1,105 @@
+namespace memlib
+
+pub struct SupersedeRequest {
+  content: str, reason: str, kind: Option<str> = .None, trigger: Option<Vec<str>> = .None,
+}
+
+@derive(std.Json)
+pub struct Superseded {
+  id: str, superseded_id: str, change_note_id: str, memory: Memory, change_note: Memory,
+}
+
+@derive(std.Json)
+pub struct TriggerResult { fired: Vec<Memory> }
+
+@derive(std.Json)
+pub struct DreamResult {
+  faded_ids: Vec<str>, consolidated_ids: Vec<str>, skipped_protected: u64, active_day: u64,
+}
+
+@derive(std.Json)
+pub struct WorkingSelf { agent: str, goals: Vec<str> }
+
+@derive(std.Json)
+struct UseRequest { outcome: str }
+
+@derive(std.Json)
+struct TriggerRequest { situation: str }
+
+@derive(std.Json)
+struct DreamRequest {}
+
+@derive(std.Json)
+struct GoalsRequest { goals: Vec<str> }
+
+fn supersede_body(input: SupersedeRequest) -> str {
+  let out = std.json.Writer.new()
+  out.begin_object()
+  out.field_str("content", input.content)
+  out.field_str("reason", input.reason)
+  out.field_opt("kind", input.kind)
+  out.field_opt("trigger", input.trigger)
+  out.end_object()
+  out.finish()
+}
+
+/// Replace a memory and record why it changed.
+pub fn Client.supersede(mut c: Client, id: std.Uuid, content: str, reason: str) -> Superseded
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  c.supersede_with(id, SupersedeRequest { content: content.clone(), reason: reason.clone() })?
+}
+
+/// Replace a memory, optionally changing its kind or trigger. Omit trigger to inherit it.
+pub fn Client.supersede_with(mut c: Client, id: std.Uuid, input: SupersedeRequest) -> Superseded
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let reply = request<Superseded>(mut c, "POST", "/v1/memories/${id.text()}/supersede", supersede_body(input), 201)?
+  let _ = std.Uuid.parse(reply.id)?
+  let _ = std.Uuid.parse(reply.superseded_id)?
+  let _ = std.Uuid.parse(reply.change_note_id)?
+  if reply.superseded_id != id.text() || reply.memory.id != reply.id || reply.change_note.id != reply.change_note_id ||
+      reply.memory.mind != c.agent || reply.change_note.mind != c.agent { fail Invalid {} }
+  reply
+}
+
+/// Report a use outcome and return the updated memory.
+pub fn Client.record_use(mut c: Client, id: std.Uuid, outcome: str) -> Memory
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let body = std.json.encode(UseRequest { outcome: outcome.clone() })
+  let record = request<Memory>(mut c, "POST", "/v1/memories/${id.text()}/use", body, 200)?
+  if record.id != id.text() || record.mind != c.agent { fail Invalid {} }
+  record
+}
+
+/// Ask memd which memories fire for the situation.
+pub fn Client.triggers(mut c: Client, situation: str) -> TriggerResult
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let body = std.json.encode(TriggerRequest { situation: situation.clone() })
+  let reply = request<TriggerResult>(mut c, "POST", "/v1/triggers", body, 200)?
+  for record in reply.fired {
+    if record.mind != c.agent { fail Invalid {} }
+  }
+  reply
+}
+
+/// Run the server's maintenance pass for this mind.
+pub fn Client.dream(mut c: Client) -> DreamResult
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  request<DreamResult>(mut c, "POST", "/v1/dream", std.json.encode(DreamRequest {}), 200)?
+}
+
+/// Read the current working-self goals for this agent.
+pub fn Client.working_self(mut c: Client) -> WorkingSelf
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let reply = request<WorkingSelf>(mut c, "GET", "/v1/working-self", "", 200)?
+  if reply.agent != c.agent { fail Invalid {} }
+  reply
+}
+
+/// Replace the current working-self goals for this agent.
+pub fn Client.set_working_self(mut c: Client, goals: Vec<str>) -> WorkingSelf
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let body = std.json.encode(GoalsRequest { goals: goals.clone() })
+  let reply = request<WorkingSelf>(mut c, "POST", "/v1/working-self", body, 200)?
+  if reply.agent != c.agent { fail Invalid {} }
+  reply
+}

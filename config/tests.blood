@@ -236,3 +236,264 @@ test "routine_command_key is deterministic per name and slot" {
     assert(k1 != k4)
     assert(k1.len() == 36)
 }
+
+test "parse_config parses server role, policy, hosts, and memory extensions" {
+    let src = r#"
+[server]
+name = "workstation"
+role = "workstation"
+listen = "127.0.0.1:4141"
+
+[policy]
+default_action = "deny"
+max_handoff_hops = 6
+audit_denials = true
+
+[hosts.nas]
+endpoint = "tcp://10.0.0.5:4141"
+role = "nas"
+token_env = "BOTD_NAS_TOKEN"
+pin_sha256 = "abcdef"
+allow_outbound = true
+allow_inbound = true
+allowed_directions = ["cross_server", "lateral"]
+allowed_bots = ["archivist"]
+routes = ["nas.local"]
+
+[hosts.cloud]
+endpoint = "tcp://10.0.0.9:4141"
+role = "cloud"
+
+[memory]
+socket = "/run/user/1000/botd-mem/memory.sock"
+endpoint = "unix:///run/user/1000/botd-mem/memory.sock"
+token_env = "MEMD_TOKEN"
+timeout_ms = 750
+standing_budget = 2000
+cued_budget = 1200
+"#
+    let cfg = parse_config(src)?
+    assert(cfg.server_name == "workstation")
+    assert(cfg.server_role == "workstation")
+    assert(cfg.policy.default_action == "deny")
+    assert(cfg.policy.max_handoff_hops == 6)
+    assert(cfg.policy.audit_denials)
+
+    assert(cfg.hosts.len() == 2)
+    let .Some(nas) = cfg.find_host("nas") else { assert(false) }
+    assert(nas.endpoint == "tcp://10.0.0.5:4141")
+    assert(nas.role == "nas")
+    assert(nas.token_env == "BOTD_NAS_TOKEN")
+    assert(nas.pin_sha256 == "abcdef")
+    assert(nas.allow_outbound)
+    assert(nas.allow_inbound)
+    assert(nas.allowed_directions.len() == 2)
+    assert(nas.allowed_bots.len() == 1 && nas.allowed_bots[0] == "archivist")
+    assert(nas.routes.len() == 1 && nas.routes[0] == "nas.local")
+
+    // Default deny for hosts without explicit allow_* flags
+    let .Some(cloud) = cfg.find_host("cloud") else { assert(false) }
+    assert(!cloud.allow_outbound)
+    assert(!cloud.allow_inbound)
+    assert(cloud.allowed_directions.is_empty())
+    assert(cloud.allowed_bots.is_empty())
+
+    assert(cfg.memory.configured)
+    assert(cfg.memory.auto_prime)
+    assert(cfg.memory.timeout_ms == 750)
+    assert(cfg.memory.standing_budget == 2000)
+    assert(cfg.memory.cued_budget == 1200)
+    assert(cfg.memory_socket == "/run/user/1000/botd-mem/memory.sock")
+}
+
+test "parse_config rejects allow default_action, invalid directions, roles, and bounds" {
+    // Reject default_action = "allow"
+    match try parse_config("[policy]\ndefault_action = \"allow\"\n") {
+        .Err(e) => assert(e.reason.contains("deny")),
+        .Ok(_) => assert(false),
+    }
+    assert((try parse_config("[policy]\ndefault_action = \"ask\"\n")).is_err())
+    assert((try parse_config("[policy]\nmax_handoff_hops = 0\n")).is_err())
+    assert((try parse_config("[policy]\nmax_handoff_hops = 17\n")).is_err())
+
+    // Reject invalid server role and host role
+    assert((try parse_config("[server]\nrole = \"datacenter\"\n")).is_err())
+    assert((try parse_config("[hosts.nas]\nrole = \"datacenter\"\n")).is_err())
+
+    // Reject unknown direction in [hosts.<alias>].allowed_directions
+    match try parse_config("[hosts.nas]\nallowed_directions = [\"diagonal\"]\n") {
+        .Err(e) => assert(e.reason.contains("diagonal") && e.reason.contains("nas")),
+        .Ok(_) => assert(false),
+    }
+
+    // Reject invalid [memory].timeout_ms bounds
+    assert((try parse_config("[memory]\ntimeout_ms = 49\n")).is_err())
+    assert((try parse_config("[memory]\ntimeout_ms = 10001\n")).is_err())
+    assert((try parse_config("[memory]\nstanding_budget = 0\n")).is_err())
+}
+
+test "parse_bot supports directional keys at top level, policy subtable, and memory subtable" {
+    let top_bot = parse_bot("chief", r#"
+role = "supervisor"
+host = "workstation"
+reports_to = "operator"
+escalate_to = ["operator"]
+talk_to = ["reviewer"]
+handoff_to = ["reviewer"]
+delegate_to = ["worker-a"]
+oversee = ["worker-b"]
+cross_server_to = ["archivist@nas"]
+ask_before = ["handoff"]
+max_hops = 3
+allowed_projects = ["alpha"]
+
+[memory]
+endpoint = "unix:///run/mem.sock"
+token_env = "CHIEF_MEM_TOKEN"
+auto_prime = false
+"#)?
+    assert(top_bot.role == "supervisor")
+    assert(top_bot.host == "workstation")
+    assert(top_bot.reports_to == "operator")
+    assert(top_bot.escalate_to.len() == 1 && top_bot.escalate_to[0] == "operator")
+    assert(top_bot.talk_to.len() == 1 && top_bot.talk_to[0] == "reviewer")
+    assert(top_bot.handoff_to.len() == 1 && top_bot.handoff_to[0] == "reviewer")
+    assert(top_bot.delegate_to.len() == 1 && top_bot.delegate_to[0] == "worker-a")
+    assert(top_bot.oversee.len() == 1 && top_bot.oversee[0] == "worker-b")
+    assert(top_bot.cross_server_to.len() == 1 && top_bot.cross_server_to[0] == "archivist@nas")
+    assert(top_bot.ask_before.len() == 1 && top_bot.ask_before[0] == "handoff")
+    assert(top_bot.max_hops == .Some(3))
+    assert(top_bot.allowed_projects.len() == 1 && top_bot.allowed_projects[0] == "alpha")
+    assert(top_bot.memory.configured)
+    assert(top_bot.memory.mind == "chief")
+    assert(top_bot.memory.auto_prime == .Some(false))
+
+    // [policy] subtable syntax
+    let sub_bot = parse_bot("reviewer", r#"
+role = "peer"
+reports_to = "chief"
+
+[policy]
+escalate_to = ["chief"]
+talk_to = ["chief"]
+handoff_to = ["chief"]
+delegate_to = []
+oversee = []
+cross_server_to = ["ops@nas"]
+ask_before = ["tool_call"]
+max_hops = 2
+allowed_projects = ["beta"]
+
+[memory]
+mind = "reviewer-shared"
+"#)?
+    assert(sub_bot.role == "peer")
+    assert(sub_bot.escalate_to.len() == 1 && sub_bot.escalate_to[0] == "chief")
+    assert(sub_bot.talk_to.len() == 1 && sub_bot.talk_to[0] == "chief")
+    assert(sub_bot.handoff_to.len() == 1 && sub_bot.handoff_to[0] == "chief")
+    assert(sub_bot.cross_server_to.len() == 1 && sub_bot.cross_server_to[0] == "ops@nas")
+    assert(sub_bot.max_hops == .Some(2))
+    assert(sub_bot.memory.mind == "reviewer-shared")
+
+    // Invalid bot role, malformed cross_server_to, out-of-range max_hops
+    assert((try parse_bot("bad-role", "role = \"admin\"\n")).is_err())
+    assert((try parse_bot("bad-cs1", "cross_server_to = [\"missing-at\"]\n")).is_err())
+    assert((try parse_bot("bad-cs2", "cross_server_to = [\"@nas\"]\n")).is_err())
+    assert((try parse_bot("bad-cs3", "cross_server_to = [\"bot@\"]\n")).is_err())
+    assert((try parse_bot("bad-hops0", "max_hops = 0\n")).is_err())
+    assert((try parse_bot("bad-hops17", "[policy]\nmax_hops = 17\n")).is_err())
+}
+
+test "validate_config cross-validates cross_server_to against hosts and max_hops" {
+    let base_toml = r#"
+[server]
+name = "workstation"
+
+[policy]
+default_action = "deny"
+max_handoff_hops = 4
+
+[hosts.nas]
+endpoint = "tcp://10.0.0.5:4141"
+allow_outbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["archivist"]
+
+[hosts.locked]
+endpoint = "tcp://10.0.0.6:4141"
+allow_outbound = false
+allowed_directions = ["cross_server"]
+allowed_bots = ["*"]
+
+[hosts.nodir]
+endpoint = "tcp://10.0.0.7:4141"
+allow_outbound = true
+allowed_directions = ["lateral"]
+allowed_bots = ["*"]
+
+[hosts.wild]
+endpoint = "tcp://10.0.0.8:4141"
+allow_outbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["*"]
+"#
+    // Valid config passes and defaults empty bot.host to server_name
+    let ok_cfg = parse_config(base_toml)?
+    ok_cfg.bots.push(parse_bot("chief", "cross_server_to = [\"archivist@nas\", \"any@wild\"]\nmax_hops = 4\n")?)
+    validate_config(mut ok_cfg)?
+    assert(ok_cfg.bots[0].host == "workstation")
+
+    // Missing host fails with actionable error naming bot and host
+    let bad_missing = parse_config(base_toml)?
+    bad_missing.bots.push(parse_bot("chief", "cross_server_to = [\"bot@ghost\"]\n")?)
+    match try validate_config(mut bad_missing) {
+        .Err(e) => assert(e.reason.contains("chief") && e.reason.contains("bot@ghost") && e.reason.contains("ghost")),
+        .Ok(_) => assert(false),
+    }
+
+    // allow_outbound = false fails with actionable error
+    let bad_outbound = parse_config(base_toml)?
+    bad_outbound.bots.push(parse_bot("chief", "cross_server_to = [\"bot@locked\"]\n")?)
+    match try validate_config(mut bad_outbound) {
+        .Err(e) => assert(e.reason.contains("chief") && e.reason.contains("allow_outbound")),
+        .Ok(_) => assert(false),
+    }
+
+    // Missing "cross_server" in allowed_directions fails
+    let bad_dir = parse_config(base_toml)?
+    bad_dir.bots.push(parse_bot("chief", "cross_server_to = [\"bot@nodir\"]\n")?)
+    match try validate_config(mut bad_dir) {
+        .Err(e) => assert(e.reason.contains("chief") && e.reason.contains("cross_server")),
+        .Ok(_) => assert(false),
+    }
+
+    // Target bot not in allowed_bots fails
+    let bad_bot = parse_config(base_toml)?
+    bad_bot.bots.push(parse_bot("chief", "cross_server_to = [\"other@nas\"]\n")?)
+    match try validate_config(mut bad_bot) {
+        .Err(e) => assert(e.reason.contains("chief") && e.reason.contains("allowed_bots")),
+        .Ok(_) => assert(false),
+    }
+
+    // Bot max_hops exceeding global max_handoff_hops fails
+    let bad_hops = parse_config(base_toml)?
+    bad_hops.bots.push(parse_bot("chief", "max_hops = 5\n")?)
+    match try validate_config(mut bad_hops) {
+        .Err(e) => assert(e.reason.contains("chief") && e.reason.contains("max_handoff_hops")),
+        .Ok(_) => assert(false),
+    }
+}
+
+test "parse_bot validates ask_before entries and rejects unknown or misspelled actions" {
+    let ok = parse_bot("chief", "ask_before = [\" handoff \", \"cross_server_handoff\", \"start_worker\", \"tool_call\"]\n")?
+    assert(ok.ask_before.len() == 4)
+    assert(ok.ask_before[0] == "handoff")
+    assert(ok.ask_before[1] == "cross_server_handoff")
+
+    match try parse_bot("chief", "ask_before = [\"hand_off\"]\n") {
+        .Err(e) => assert(e.reason.contains("chief") && e.reason.contains("hand_off") && e.reason.contains("ask_before")),
+        .Ok(_) => assert(false),
+    }
+    assert((try parse_bot("chief", "[policy]\nask_before = [\"bogus_action\"]\n")).is_err())
+    assert((try parse_bot("chief", "ask_before = [\"\"]\n")).is_err())
+}

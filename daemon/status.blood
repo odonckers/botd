@@ -1,24 +1,100 @@
 namespace daemon
 
-fn exchange(fd: std.os.Fd, json: str) -> str needs { std.os.Libc, std.sys.Clock }
-        fails { Invalid, std.Malformed, std.json.Bad, std.os.Errno } {
+fn remaining_poll_ms(now: u64, end: u64) -> Option<i32> {
+    if now >= end { return .None }
+    let rem = (end - now) / 1000000
+    let clamped = if rem < 1 { 1u64 } else if rem > 2147483647 { 2147483647u64 } else { rem }
+    .Some(clamped.to_i32())
+}
+
+fn poll_until(fd: std.os.Fd, events: i16, end: u64) needs { std.os.Libc, std.sys.Clock } fails { Invalid } {
+    loop {
+        let .Some(rem_ms) = remaining_poll_ms(std.sys.Clock.now(), end) else { fail Invalid {} }
+        let rc = std.os.term_poll(fd.borrow().raw_fd(), events, rem_ms)
+        if rc > 0 { return }
+        if rc == 0 {
+            if std.sys.Clock.now() >= end { fail Invalid {} }
+            continue
+        }
+        if rc == -std.os.EINTR || rc == -std.os.EAGAIN {
+            if std.sys.Clock.now() >= end { fail Invalid {} }
+            continue
+        }
+        fail Invalid {}
+    }
+}
+
+fn exchange_send_all(fd: std.os.Fd, json: str, end: u64)
+        needs { std.os.Libc, std.sys.Clock }
+        fails { Invalid, std.os.Errno } {
     let data = std.bytes.Bytes.new()
     frame(mut data, json)?
-    let end = std.sys.Clock.now() + 5000000000
     while data.len() > 0 {
-        if std.sys.Clock.now() >= end || std.os.term_poll(fd.borrow().raw_fd(), std.os.POLLOUT, 5000) <= 0 { fail Invalid {} }
-        let n = std.os.send(fd, data.view_of())?
-        if n == 0 { fail Invalid {} }
-        data.consume(n)
+        poll_until(fd, std.os.POLLOUT, end)?
+        let sent: Option<u64> = try {
+            .Some(std.os.send(fd, data.view_of())?)
+        } catch {
+            std.os.Errno { code } if code == std.os.EINTR || code == std.os.EAGAIN => .None,
+            _ => ?,
+        }
+        match sent {
+            .Some(n) => {
+                if n == 0 { fail Invalid {} }
+                data.consume(n)
+            },
+            .None => {
+                if std.sys.Clock.now() >= end { fail Invalid {} }
+            },
+        }
     }
+}
+
+fn exchange_read_frame(fd: std.os.Fd, mut recv_buf: std.bytes.Bytes, end: u64) -> str
+        needs { std.os.Libc, std.sys.Clock }
+        fails { Invalid, std.Malformed, std.json.Bad, std.os.Errno } {
     loop {
-        if std.sys.Clock.now() >= end || std.os.term_poll(fd.borrow().raw_fd(), std.os.POLLIN, 5000) <= 0 { fail Invalid {} }
-        receive(fd, mut data)?
-        if take(mut data)? is .Some(reply) {
+        if take(mut recv_buf)? is .Some(reply) {
             validate(reply)?
             return reply
         }
+        poll_until(fd, std.os.POLLIN, end)?
+        let got: Option<()> = try {
+            receive(fd, mut recv_buf)?
+            .Some(())
+        } catch {
+            std.os.Errno { code } if code == std.os.EINTR || code == std.os.EAGAIN => .None,
+            _ => ?,
+        }
+        if got.is_none() {
+            if std.sys.Clock.now() >= end { fail Invalid {} }
+        }
     }
+}
+
+fn exchange_on_buf(fd: std.os.Fd, mut recv_buf: std.bytes.Bytes, json: str, skip_heartbeat: bool) -> str
+        needs { std.os.Libc, std.sys.Clock }
+        fails { Invalid, std.Malformed, std.json.Bad, std.os.Errno } {
+    let end = std.sys.Clock.now() + 5000000000
+    exchange_send_all(fd, json, end)?
+    loop {
+        let reply = exchange_read_frame(fd, mut recv_buf, end)?
+        if skip_heartbeat {
+            let is_hb = try {
+                std.json.Cursor.new(reply).field("type")?.as_str()? == "heartbeat"
+            } catch { _ => false }
+            if is_hb {
+                if std.sys.Clock.now() >= end { fail Invalid {} }
+                continue
+            }
+        }
+        return reply
+    }
+}
+
+fn exchange(fd: std.os.Fd, json: str) -> str needs { std.os.Libc, std.sys.Clock }
+        fails { Invalid, std.Malformed, std.json.Bad, std.os.Errno } {
+    let recv_buf = std.bytes.Bytes.new()
+    exchange_on_buf(fd, mut recv_buf, json, true)?
 }
 
 fn status(path: str) needs { std.sys.Clock, std.os.Libc, std.sys.Stdio }

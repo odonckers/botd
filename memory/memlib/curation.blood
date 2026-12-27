@@ -1,0 +1,99 @@
+namespace memlib
+
+/// Optional fields are omitted. The server assigns identity and timestamps.
+pub struct NewMemory {
+  kind: str, content: str, channel_id: Option<str> = .None,
+  subject_ids: Option<Vec<str>> = .None, valid_to: Option<str> = .None,
+  source_type: Option<str> = .None, payload: Option<Map<str, std.json.Value>> = .None,
+  trigger: Option<Vec<str>> = .None, audience_id: Option<str> = .None,
+  cues: Option<Cues> = .None,
+  outcome_signals: Option<Vec<str>> = .None,
+  derived_from: Option<Vec<str>> = .None,
+}
+
+fn create_body(input: NewMemory) -> str {
+  let out = std.json.Writer.new()
+  out.begin_object()
+  out.field_str("kind", input.kind)
+  out.field_str("content", input.content)
+  out.field_opt("channel_id", input.channel_id)
+  out.field_opt("subject_ids", input.subject_ids)
+  out.field_opt("valid_to", input.valid_to)
+  out.field_opt("source_type", input.source_type)
+  out.field_opt("payload", input.payload)
+  out.field_opt("trigger", input.trigger)
+  out.field_opt("audience_id", input.audience_id)
+  out.field_opt("cues", input.cues)
+  out.field_opt("outcome_signals", input.outcome_signals)
+  out.field_opt("derived_from", input.derived_from)
+  out.end_object()
+  out.finish()
+}
+
+/// Store a record with caller-supplied provenance.
+pub fn Client.create(mut c: Client, input: NewMemory) -> Saved
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let saved = request<Saved>(mut c, "POST", "/v1/memories", create_body(input), 201)?
+  let _ = std.Uuid.parse(saved.id)?
+  saved
+}
+
+/// Clear removes a nullable field. Unchanged leaves it out of the PATCH.
+pub struct Patch {
+  content: Option<str> = .None, kind: Option<str> = .None,
+  channel_id: std.FieldPatch<str> = .Unchanged,
+  subject_ids: Option<Vec<str>> = .None, valid_to: std.FieldPatch<str> = .Unchanged,
+  source_type: Option<str> = .None, payload: Option<Map<str, std.json.Value>> = .None,
+}
+
+fn patch_body(input: Patch) -> str {
+  let out = std.json.Writer.new()
+  out.begin_object()
+  out.field_opt("content", input.content)
+  out.field_opt("kind", input.kind)
+  out.field_patch("channel_id", input.channel_id)
+  out.field_opt("subject_ids", input.subject_ids)
+  out.field_patch("valid_to", input.valid_to)
+  out.field_opt("source_type", input.source_type)
+  out.field_opt("payload", input.payload)
+  out.end_object()
+  out.finish()
+}
+
+/// Apply only the specified changes.
+pub fn Client.patch(mut c: Client, id: std.Uuid, input: Patch) -> Memory
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let record = request<Memory>(mut c, "PATCH", "/v1/memories/${id.text()}", patch_body(input), 200)?
+  if record.id != id.text() || record.mind != c.agent { fail Invalid {} }
+  record
+}
+
+/// Set or remove a pin and check the returned state.
+pub fn Client.pin(mut c: Client, id: std.Uuid, pinned: bool) -> Memory
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let method = if pinned { "PUT" } else { "DELETE" }
+  let record = request<Memory>(mut c, method, "/v1/memories/${id.text()}/pin", "", 200)?
+  if record.id != id.text() || record.mind != c.agent || record.pinned != pinned { fail Invalid {} }
+  record
+}
+
+@derive(std.Json)
+pub struct Document { path: str, content: str }
+@derive(std.Json)
+pub struct Archive { files: Vec<Document> }
+@derive(std.Json)
+pub struct Refusal { path: str, message: str }
+@derive(std.Json)
+pub struct Imported { imported: u64, refused: Vec<Refusal> }
+
+/// Paths are untrusted data. This method performs no file I/O.
+pub fn Client.export_files(mut c: Client) -> Archive
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  request<Archive>(mut c, "GET", "/v1/export", "", 200)?
+}
+
+/// Send Markdown documents to the current agent's mind.
+pub fn Client.import_files(mut c: Client, archive: Archive) -> Imported
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  request<Imported>(mut c, "POST", "/v1/import", std.json.encode(archive), 200)?
+}

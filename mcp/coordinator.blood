@@ -208,6 +208,25 @@ fn cursor_is_str(c: std.json.Cursor) -> bool {
 // Core types
 // ---------------------------------------------------------------------------
 
+pub struct MemoryTarget {
+    pub endpoint: str = ""
+    pub socket: str = ""
+    pub mind: str = ""
+    pub token: str = ""
+    pub token_env: str = ""
+    pub timeout_ms: u32 = 500
+}
+
+pub struct MemoryWriteRecord {
+    pub id: str
+    pub mind: str
+    pub kind: str
+    pub content: str
+    pub channel_id: str = ""
+    pub audience_id: str = ""
+    pub durable: bool = false
+}
+
 pub enum ThreadRole {
     Standing,
     Worker,
@@ -218,6 +237,7 @@ pub struct ThreadContext {
     pub bot_id: str,
     pub bot_name: str,
     pub role: ThreadRole,
+    pub host: str = "",
     pub depth: u64 = 0u64,
     pub task_id: str = "",
     pub parent_thread_id: str = "",
@@ -226,24 +246,35 @@ pub struct ThreadContext {
     pub permission_mode: str = "full_access",
     pub ask_before: Vec<str> = Vec.new(),
     pub talk_to: Vec<str> = Vec.new(),
+    pub handoff_to: Vec<str> = Vec.new(),
     pub delegate_to: Vec<str> = Vec.new(),
     pub reports_to: str = "",
     pub escalate: bool = false,
+    pub escalate_to: Vec<str> = Vec.new(),
     pub oversee: Vec<str> = Vec.new(),
+    pub cross_server_to: Vec<str> = Vec.new(),
+    pub allowed_projects: Vec<str> = Vec.new(),
     pub create_bots: str = "no",
+    pub memory: Option<MemoryTarget> = .None,
 }
 
 pub struct BotRecord {
     pub id: str,
     pub name: str,
     pub description: str = "",
+    pub role: str = "peer",
+    pub host: str = "",
     pub standing_thread_id: str = "",
     pub permission_mode: str = "full_access",
     pub reports_to: str = "",
+    pub escalate_to: Vec<str> = Vec.new(),
     pub talk_to: Vec<str> = Vec.new(),
+    pub handoff_to: Vec<str> = Vec.new(),
     pub delegate_to: Vec<str> = Vec.new(),
     pub escalate: bool = false,
     pub oversee: Vec<str> = Vec.new(),
+    pub cross_server_to: Vec<str> = Vec.new(),
+    pub allowed_projects: Vec<str> = Vec.new(),
     pub create_bots: str = "no",
     pub ask_before: Vec<str> = Vec.new(),
 }
@@ -339,6 +370,10 @@ pub fn unknown_tool_outcome(name: str) -> ToolOutcome {
 // ---------------------------------------------------------------------------
 
 pub struct Coordinator {
+    pub local_host: str = "local",
+    pub max_handoff_hops: u32 = 4,
+    pub hosts: Vec<auth.HostPolicy> = Vec.new(),
+    pub policy_audit: Vec<auth.PolicyAuditEntry> = Vec.new(),
     pub bots: Vec<BotRecord> = Vec.new(),
     pub tasks: Vec<TaskRecord> = Vec.new(),
     pub captures: Vec<CaptureRecord> = Vec.new(),
@@ -346,11 +381,86 @@ pub struct Coordinator {
     pub threads: Vec<ThreadContext> = Vec.new(),
     pub tokens: Vec<TokenEntry> = Vec.new(),
     pub inbox: Vec<InboxMessage> = Vec.new(),
+    pub default_memory: Option<MemoryTarget> = .None,
+    pub remembered: Vec<MemoryWriteRecord> = Vec.new(),
     pub next_seq: u64 = 1u64,
 }
 
 pub fn Coordinator.new() -> Coordinator {
     Coordinator {}
+}
+
+pub fn Coordinator.register_host(mut c: Coordinator, move host: auth.HostPolicy) {
+    c.hosts.push(move host)
+}
+
+pub fn Coordinator.build_policy_graph(c: Coordinator, ctx: ThreadContext) -> auth.PolicyGraph {
+    let local_host = if !ctx.host.is_empty() { ctx.host.clone() } else { c.local_host.clone() }
+    let ctx_hops = if ctx.max_hops > 4294967295u64 { 16u32 } else { ctx.max_hops.to_u32() }
+    let global_max = if c.max_handoff_hops > ctx_hops { c.max_handoff_hops } else { ctx_hops }
+    let bots: Vec<auth.BotPolicy> = []
+    for b in c.bots {
+        if b.id == ctx.bot_id {
+            let esc = ctx.escalate_to.clone()
+            if ctx.escalate && !ctx.reports_to.is_empty() && !vec_contains(esc, ctx.reports_to) {
+                esc.push(ctx.reports_to.clone())
+            }
+            bots.push(auth.BotPolicy {
+                name: ctx.bot_name.clone(),
+                id: ctx.bot_id.clone(),
+                role: b.role.clone(),
+                host: local_host.clone(),
+                reports_to: if ctx.escalate || !ctx.escalate_to.is_empty() { ctx.reports_to.clone() } else { "" },
+                escalate_to: esc,
+                talk_to: ctx.talk_to.clone(),
+                handoff_to: ctx.handoff_to.clone(),
+                delegate_to: ctx.delegate_to.clone(),
+                oversee: ctx.oversee.clone(),
+                cross_server_to: ctx.cross_server_to.clone(),
+                ask_before: ctx.ask_before.clone(),
+                max_hops: .Some(ctx_hops),
+                allowed_projects: ctx.allowed_projects.clone(),
+            })
+        } else {
+            let esc = b.escalate_to.clone()
+            if b.escalate && !b.reports_to.is_empty() && !vec_contains(esc, b.reports_to) {
+                esc.push(b.reports_to.clone())
+            }
+            bots.push(auth.BotPolicy {
+                name: b.name.clone(),
+                id: b.id.clone(),
+                role: b.role.clone(),
+                host: if b.host.is_empty() { local_host.clone() } else { b.host.clone() },
+                reports_to: if b.escalate || !b.escalate_to.is_empty() { b.reports_to.clone() } else { "" },
+                escalate_to: esc,
+                talk_to: b.talk_to.clone(),
+                handoff_to: b.handoff_to.clone(),
+                delegate_to: b.delegate_to.clone(),
+                oversee: b.oversee.clone(),
+                cross_server_to: b.cross_server_to.clone(),
+                ask_before: b.ask_before.clone(),
+                allowed_projects: b.allowed_projects.clone(),
+            })
+        }
+    }
+    auth.PolicyGraph {
+        local_host,
+        local_role: "workstation",
+        default_action: "deny",
+        max_handoff_hops: global_max,
+        audit_denials: true,
+        hosts: c.hosts.clone(),
+        bots,
+    }
+}
+
+fn Coordinator.eval_policy(mut c: Coordinator, ctx: ThreadContext, req: auth.PolicyRequest) -> auth.PolicyDecision {
+    let graph = c.build_policy_graph(ctx)
+    let (dec, audit_opt) = graph.evaluate_with_audit(req)
+    if audit_opt is .Some(entry) {
+        c.policy_audit.push(entry)
+    }
+    dec
 }
 
 pub fn Coordinator.next_id(mut c: Coordinator, prefix: str) -> str {
@@ -379,6 +489,8 @@ pub fn Coordinator.next_id(mut c: Coordinator, prefix: str) -> str {
         "50000000"
     } else if prefix == "msg" {
         "60000000"
+    } else if prefix == "mem" {
+        "70000000"
     } else {
         "90000000"
     }
@@ -720,6 +832,71 @@ pub fn Coordinator.tool_definitions(role: ThreadRole) -> str {
     out.into_str_lossy()
 }
 
+const REMEMBER_TOOL_DEF: str = r#"{"name":"remember","description":"Stores a durable memory in this bot's mind.","inputSchema":{"type":"object","properties":{"content":{"type":"string"},"kind":{"type":"string","enum":["fact","episode","intent","skill","trait","narrative","belief"]},"channel_id":{"type":"string"},"audience_id":{"type":"string"}},"required":["content"]}}"#
+
+pub fn Coordinator.resolve_memory(c: Coordinator, ctx: ThreadContext) -> Option<memory_preview.MemoryConfig> {
+    let endpoint = ""
+    let socket = ""
+    let mind = ""
+    let token = ""
+    let token_env = ""
+    let timeout_ms: u32 = 500u32
+
+    if c.default_memory is .Some(dm) {
+        endpoint = dm.endpoint.clone()
+        socket = dm.socket.clone()
+        mind = dm.mind.clone()
+        token = dm.token.clone()
+        token_env = dm.token_env.clone()
+        if dm.timeout_ms > 0u32 { timeout_ms = dm.timeout_ms }
+    }
+    if ctx.memory is .Some(tm) {
+        if !tm.endpoint.is_empty() {
+            endpoint = tm.endpoint.clone()
+            socket = ""
+        } else if !tm.socket.is_empty() {
+            socket = tm.socket.clone()
+            endpoint = ""
+        }
+        if !tm.mind.is_empty() { mind = tm.mind.clone() }
+        if !tm.token.is_empty() || !tm.token_env.is_empty() {
+            token = tm.token.clone()
+            token_env = tm.token_env.clone()
+        }
+        if tm.timeout_ms > 0u32 { timeout_ms = tm.timeout_ms }
+    }
+    if endpoint.is_empty() && socket.is_empty() {
+        return .None
+    }
+    let agent = if !mind.is_empty() {
+        mind
+    } else if !ctx.bot_name.is_empty() {
+        ctx.bot_name.clone()
+    } else {
+        "chief"
+    }
+    .Some(memory_preview.MemoryConfig {
+        socket,
+        endpoint,
+        agent,
+        token,
+        token_env,
+        timeout_ms,
+    })
+}
+
+pub fn Coordinator.tool_definitions_for(c: Coordinator, ctx: ThreadContext) -> str {
+    let base = Coordinator.tool_definitions(ctx.role)
+    if c.resolve_memory(ctx).is_none() {
+        return base
+    }
+    if base.len() < 2u64 {
+        return "[$REMEMBER_TOOL_DEF]"
+    }
+    let prefix = str_slice(base, 0u64, base.len() - 1u64)
+    "$prefix,$REMEMBER_TOOL_DEF]"
+}
+
 pub fn Coordinator.is_known_tool(name: str) -> bool {
     match name {
         "start_worker"
@@ -734,7 +911,8 @@ pub fn Coordinator.is_known_tool(name: str) -> bool {
         | "message_bot"
         | "hand_off_task"
         | "escalate"
-        | "create_bot" => true,
+        | "create_bot"
+        | "remember" => true,
         _ => false,
     }
 }
@@ -744,7 +922,8 @@ pub fn Coordinator.is_worker_tool(name: str) -> bool {
         "start_worker"
         | "message_thread"
         | "raise_decision"
-        | "withdraw_decision" => true,
+        | "withdraw_decision"
+        | "remember" => true,
         _ => false,
     }
 }
@@ -777,8 +956,19 @@ pub fn Coordinator.call_tool(mut c: Coordinator, ctx: ThreadContext, name: str, 
         "hand_off_task" => c.tool_hand_off_task(ctx, args),
         "escalate" => c.tool_escalate(ctx, args),
         "create_bot" => c.tool_create_bot(ctx, args),
+        "remember" => c.tool_remember(ctx, args),
         _ => unknown_tool_outcome(name),
     }
+}
+
+pub fn Coordinator.call_tool_durable(mut c: Coordinator, ctx: ThreadContext, name: str, args: std.json.Cursor) -> ToolOutcome needs { std.os.Libc } {
+    if name == "remember" {
+        if !cursor_is_object(args) {
+            return err_outcome("arguments must be a JSON object")
+        }
+        return c.tool_remember_durable(ctx, args)
+    }
+    c.call_tool(ctx, name, args)
 }
 
 // -----------------------------------------------------------------------
@@ -1431,6 +1621,7 @@ fn Coordinator.notify_task_order(mut c: Coordinator, done_id: str, outcome: str,
 // -----------------------------------------------------------------------
 
 fn Coordinator.tool_list_bots(c: Coordinator, ctx: ThreadContext) -> ToolOutcome {
+    let graph = c.build_policy_graph(ctx)
     let out = std.bytes.Bytes.new()
     let you_name = json_quote(ctx.bot_name)
     let you_mgr = json_str_or_null(ctx.reports_to)
@@ -1442,16 +1633,20 @@ fn Coordinator.tool_list_bots(c: Coordinator, ctx: ThreadContext) -> ToolOutcome
         }
         let may: Vec<str> = Vec.new()
         let can_talk = vec_contains(ctx.talk_to, b.name)
+        let can_handoff = vec_contains(ctx.handoff_to, b.name)
         let can_delegate = vec_contains(ctx.delegate_to, b.name)
-        let can_escalate = ctx.escalate && ctx.reports_to == b.name
-        let can_oversee = vec_contains(ctx.oversee, b.name)
+        let can_escalate = (ctx.escalate && ctx.reports_to == b.name) || vec_contains(ctx.escalate_to, b.name)
+        let can_oversee = vec_contains(ctx.oversee, b.name) || can_delegate
         if can_talk {
             may.push("message")
         } else if can_escalate || can_oversee {
             may.push("message_about_task")
         }
-        if can_delegate {
+        if can_handoff || can_delegate {
             may.push("hand_off")
+        }
+        if can_delegate {
+            may.push("delegate")
         }
         if can_escalate {
             may.push("escalate")
@@ -1466,6 +1661,26 @@ fn Coordinator.tool_list_bots(c: Coordinator, ctx: ThreadContext) -> ToolOutcome
             let bdesc = json_quote(b.description)
             let bmay = str_list_json(may)
             out.push_str("{\"name\":$bname,\"description\":$bdesc,\"may\":$bmay}")
+        }
+    }
+    for entry in ctx.cross_server_to {
+        if auth.parse_cross_server_target(entry) is .Some((remote_bot, remote_host)) {
+            let dec = graph.evaluate(auth.PolicyRequest {
+                actor_bot: ctx.bot_name.clone(),
+                actor_host: graph.local_host.clone(),
+                target_bot: remote_bot.clone(),
+                target_host: remote_host.clone(),
+                direction: .CrossServer,
+                action: .Message,
+                hops: 0,
+            })
+            if !dec.is_deny() {
+                if !first { out.push_str(",") }
+                first = false
+                let bname = json_quote(entry)
+                let hq = json_quote(remote_host)
+                out.push_str("{\"name\":$bname,\"host\":$hq,\"description\":\"remote bot\",\"may\":[\"message\",\"hand_off\",\"cross_server\"]}")
+            }
         }
     }
     out.push_str("]}")
@@ -1492,29 +1707,92 @@ fn Coordinator.tool_message_bot(mut c: Coordinator, ctx: ThreadContext, args: st
     if bot_name == ctx.bot_name {
         return err_outcome("cannot message c")
     }
-    let .Some(target) = c.find_bot_by_name(bot_name) else {
-        return err_outcome("unknown or unreachable bot '$bot_name'")
-    }
-    if target.standing_thread_id.is_empty() {
-        return err_outcome("bot '$bot_name' has no standing thread")
-    }
     let task_id = cursor_opt_str(args, "task") ?? ""
     let reply_to = cursor_opt_str(args, "reply_to") ?? ""
-
-    let in_talk = vec_contains(ctx.talk_to, bot_name)
-    let is_reply = !reply_to.is_empty() && c.received_message_from(ctx.thread_id, target.id, reply_to)
-    let is_handoff_task = !task_id.is_empty() && c.open_handoff_between(ctx.bot_id, target.id, task_id)
-    let has_msg_about_task = !task_id.is_empty() && ((ctx.escalate && ctx.reports_to == bot_name) || vec_contains(ctx.oversee, bot_name))
-    if !in_talk && !is_reply && !is_handoff_task && !has_msg_about_task {
-        return err_outcome("unknown or unreachable bot '$bot_name' (missing talk_to or valid task/reply relationship)")
-    }
     let next_hop = ctx.hop_count + 1u64
     if next_hop > ctx.max_hops {
         return err_code_outcome("max_hops", "message would exceed max_hops (${ctx.max_hops})")
     }
-    if vec_contains(ctx.ask_before, "message_bot") {
+
+    // Cross-server target "<bot>@<host>" enforced strictly via auth.PolicyGraph.
+    if auth.parse_cross_server_target(bot_name) is .Some((remote_bot, remote_host)) {
+        let local_host = if !ctx.host.is_empty() { ctx.host.clone() } else { c.local_host.clone() }
+        match c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            actor_host: local_host,
+            target_bot: remote_bot.clone(),
+            target_host: remote_host.clone(),
+            direction: .CrossServer,
+            action: .Message,
+            hops: ctx.hop_count.to_u32(),
+        }) {
+            .Allow { .. } => {},
+            .RequireApproval { .. } => {
+                return c.enqueue_approval(ctx, task_id, "message_bot", "Cross-server message to $bot_name: $text")
+            },
+            .Deny { code, reason, .. } => {
+                let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+                return err_code_outcome(err_code, reason)
+            },
+        }
+        let mid = c.next_id("msg")
+        let about = if task_id.is_empty() { "" } else { " about task $task_id" }
+        let framed = "Cross-server message from botd ${ctx.bot_name}$about (message $mid, step $next_hop of ${ctx.max_hops}):\n$text"
+        c.inbox.push(InboxMessage {
+            id: mid,
+            to_thread_id: "remote:$bot_name",
+            from_bot_id: ctx.bot_id.clone(),
+            from_bot_name: ctx.bot_name.clone(),
+            from_thread_id: ctx.thread_id.clone(),
+            task_id,
+            kind: "cross_server_message",
+            text: framed,
+            hop_count: next_hop,
+        })
+        let bq = json_quote(remote_bot)
+        let hq = json_quote(remote_host)
+        return ok_outcome("{\"queued\":true,\"bot\":$bq,\"host\":$hq,\"cross_server\":true}")
+    }
+
+    let .Some(target) = c.find_bot_by_name(bot_name) else {
+        let _ = c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            target_bot: bot_name.clone(),
+            direction: .Lateral,
+            action: .Message,
+            hops: ctx.hop_count.to_u32(),
+        })
+        return err_code_outcome("policy_denied", "unknown or unreachable bot '$bot_name'")
+    }
+    if target.standing_thread_id.is_empty() {
+        return err_outcome("bot '$bot_name' has no standing thread")
+    }
+
+    let is_reply = !reply_to.is_empty() && c.received_message_from(ctx.thread_id, target.id, reply_to)
+    let is_handoff_task = !task_id.is_empty() && c.open_handoff_between(ctx.bot_id, target.id, task_id)
+    let has_msg_about_task = !task_id.is_empty() && ((ctx.escalate && ctx.reports_to == bot_name) || vec_contains(ctx.escalate_to, bot_name) || vec_contains(ctx.oversee, bot_name) || vec_contains(ctx.delegate_to, bot_name))
+
+    if !is_reply && !is_handoff_task && !has_msg_about_task {
+        match c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            target_bot: bot_name.clone(),
+            direction: .Lateral,
+            action: .Message,
+            hops: ctx.hop_count.to_u32(),
+        }) {
+            .Allow { .. } => {},
+            .RequireApproval { .. } => {
+                return c.enqueue_approval(ctx, task_id, "message_bot", "Message bot $bot_name: $text")
+            },
+            .Deny { code, reason, .. } => {
+                let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+                return err_code_outcome(err_code, reason)
+            },
+        }
+    } else if vec_contains(ctx.ask_before, "message_bot") || vec_contains(ctx.ask_before, "message") {
         return c.enqueue_approval(ctx, task_id, "message_bot", "Message bot $bot_name: $text")
     }
+
     let mid = c.next_id("msg")
     let about = if task_id.is_empty() { "" } else { " about task $task_id" }
     let framed = "Message from botd ${ctx.bot_name}$about (message $mid, step $next_hop of ${ctx.max_hops}):\n$text"
@@ -1557,16 +1835,99 @@ fn Coordinator.tool_hand_off_task(mut c: Coordinator, ctx: ThreadContext, args: 
     if bot_name == ctx.bot_name {
         return err_outcome("cannot hand off a task to c")
     }
-    if !vec_contains(ctx.delegate_to, bot_name) {
-        return err_outcome("delegate_to does not include '$bot_name'")
+    let src_task_id = cursor_opt_str(args, "task") ?? ""
+    let next_hop = ctx.hop_count + 1u64
+    if next_hop > ctx.max_hops {
+        return err_code_outcome("max_hops", "hand-off would exceed max_hops (${ctx.max_hops})")
     }
+
+    // Cross-server handoff "<bot>@<host>" evaluated strictly via auth.PolicyGraph.
+    if auth.parse_cross_server_target(bot_name) is .Some((remote_bot, remote_host)) {
+        let local_host = if !ctx.host.is_empty() { ctx.host.clone() } else { c.local_host.clone() }
+        match c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            actor_host: local_host,
+            target_bot: remote_bot.clone(),
+            target_host: remote_host.clone(),
+            direction: .CrossServer,
+            action: .Handoff,
+            hops: ctx.hop_count.to_u32(),
+        }) {
+            .Allow { .. } => {},
+            .RequireApproval { .. } => {
+                return c.enqueue_approval(ctx, src_task_id, "hand_off_task", "Cross-server hand off task to $bot_name: $brief")
+            },
+            .Deny { code, reason, .. } => {
+                let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+                return err_code_outcome(err_code, reason)
+            },
+        }
+        let new_tid = c.next_id("task")
+        let mid = c.next_id("msg")
+        c.inbox.push(InboxMessage {
+            id: mid,
+            to_thread_id: "remote:$bot_name",
+            from_bot_id: ctx.bot_id.clone(),
+            from_bot_name: ctx.bot_name.clone(),
+            from_thread_id: ctx.thread_id.clone(),
+            task_id: new_tid.clone(),
+            kind: "cross_server_handoff",
+            text: "Cross-server handoff by botd ${ctx.bot_name} (step $next_hop of ${ctx.max_hops}).\n$title\n$brief",
+            hop_count: next_hop,
+        })
+        let tq = json_quote(new_tid)
+        let bq = json_quote(remote_bot)
+        let hq = json_quote(remote_host)
+        return ok_outcome("{\"task\":$tq,\"bot\":$bq,\"host\":$hq,\"cross_server\":true}")
+    }
+
+    // Local handoff allowed via Lateral (handoff_to) OR Downward (delegate_to).
+    let graph = c.build_policy_graph(ctx)
+    let lat_dec = graph.evaluate(auth.PolicyRequest {
+        actor_bot: ctx.bot_name.clone(),
+        target_bot: bot_name.clone(),
+        direction: .Lateral,
+        action: .Handoff,
+        hops: ctx.hop_count.to_u32(),
+    })
+    let down_dec = graph.evaluate(auth.PolicyRequest {
+        actor_bot: ctx.bot_name.clone(),
+        target_bot: bot_name.clone(),
+        direction: .Downward,
+        action: .Delegate,
+        hops: ctx.hop_count.to_u32(),
+    })
+    let chosen_dec = if !lat_dec.is_deny() {
+        lat_dec
+    } else if !down_dec.is_deny() {
+        down_dec
+    } else {
+        // Record audit entry via eval_policy.
+        c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            target_bot: bot_name.clone(),
+            direction: .Lateral,
+            action: .Handoff,
+            hops: ctx.hop_count.to_u32(),
+        })
+    }
+    match chosen_dec {
+        .Allow { .. } => {},
+        .RequireApproval { .. } => {
+            return c.enqueue_approval(ctx, src_task_id, "hand_off_task", "Hand off task to $bot_name: $brief")
+        },
+        .Deny { code, reason, .. } => {
+            let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+            return err_code_outcome(err_code, reason)
+        },
+    }
+
     let .Some(target) = c.find_bot_by_name(bot_name) else {
-        return err_outcome("unknown or unreachable bot '$bot_name'")
+        return err_code_outcome("policy_denied", "unknown or unreachable bot '$bot_name'")
     }
     if target.standing_thread_id.is_empty() {
         return err_outcome("bot '$bot_name' has no standing thread")
     }
-    let src_task_id = cursor_opt_str(args, "task") ?? ""
     let chain: Vec<str> = Vec.new()
     if !src_task_id.is_empty() {
         let .Some(s_idx) = c.find_task_index(src_task_id) else {
@@ -1591,13 +1952,6 @@ fn Coordinator.tool_hand_off_task(mut c: Coordinator, ctx: ThreadContext, args: 
         if t.owner_bot_id == ctx.bot_id && Coordinator.task_is_open(t.phase) && vec_contains(t.handoff_chain, target.id) {
             return err_code_outcome("handoff_loop", "cannot hand off task to bot '$bot_name': an open task of '${ctx.bot_name}' already came through that bot")
         }
-    }
-    let next_hop = ctx.hop_count + 1u64
-    if next_hop > ctx.max_hops {
-        return err_code_outcome("max_hops", "hand-off would exceed max_hops (${ctx.max_hops})")
-    }
-    if vec_contains(ctx.ask_before, "hand_off_task") {
-        return c.enqueue_approval(ctx, src_task_id, "hand_off_task", "Hand off task to $bot_name: $brief")
     }
     if !vec_contains(chain, ctx.bot_id) {
         chain.push(ctx.bot_id.clone())
@@ -1637,8 +1991,15 @@ fn Coordinator.tool_hand_off_task(mut c: Coordinator, ctx: ThreadContext, args: 
 // -----------------------------------------------------------------------
 
 fn Coordinator.tool_escalate(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
-    if !ctx.escalate {
-        return err_outcome("escalate is disabled for bot '${ctx.bot_name}'")
+    if !ctx.escalate && ctx.escalate_to.is_empty() {
+        let _ = c.eval_policy(ctx, auth.PolicyRequest {
+            actor_bot: ctx.bot_name.clone(),
+            target_bot: ctx.reports_to.clone(),
+            direction: .Upward,
+            action: .Escalate,
+            hops: ctx.hop_count.to_u32(),
+        })
+        return err_code_outcome("policy_denied", "escalate is disabled for bot '${ctx.bot_name}'")
     }
     let .Some(text) = cursor_opt_str(args, "text") else {
         return err_outcome("missing required argument 'text' (string)")
@@ -1662,8 +2023,30 @@ fn Coordinator.tool_escalate(mut c: Coordinator, ctx: ThreadContext, args: std.j
             return err_outcome("task '$task_id' is not one of bot '${ctx.bot_name}' open tasks")
         }
     }
-    // Reports to person -> raises decision directly (not a bot-to-bot step).
-    if ctx.reports_to.is_empty() {
+    let explicit_to = cursor_opt_str(args, "to") ?? ""
+    let target_name = if !explicit_to.is_empty() {
+        explicit_to
+    } else if !ctx.reports_to.is_empty() {
+        ctx.reports_to.clone()
+    } else if !ctx.escalate_to.is_empty() {
+        ctx.escalate_to[0].clone()
+    } else {
+        ""
+    }
+    // Reports to person / operator -> raises decision directly (not a bot-to-bot step).
+    if target_name.is_empty() || target_name == "operator" {
+        if target_name == "operator" {
+            match c.eval_policy(ctx, auth.PolicyRequest {
+                actor_bot: ctx.bot_name.clone(),
+                target_bot: "operator",
+                direction: .Upward,
+                action: .Escalate,
+                hops: ctx.hop_count.to_u32(),
+            }) {
+                .Deny { code, reason, .. } => return err_code_outcome(code, reason),
+                _ => {},
+            }
+        }
         if c.count_open_decisions(ctx.thread_id) >= MAX_OPEN_DECISIONS {
             return err_outcome("thread already has the maximum of 16 open decisions")
         }
@@ -1680,18 +2063,34 @@ fn Coordinator.tool_escalate(mut c: Coordinator, ctx: ThreadContext, args: std.j
         let tq = json_str_or_null(task_id)
         return ok_outcome("{\"decision\":$dq,\"task\":$tq}")
     }
-    let .Some(mgr) = c.find_bot_by_name(ctx.reports_to) else {
-        return err_outcome("manager bot '${ctx.reports_to}' not found")
-    }
-    if mgr.standing_thread_id.is_empty() {
-        return err_outcome("manager bot '${ctx.reports_to}' has no standing thread")
-    }
     let next_hop = ctx.hop_count + 1u64
     if next_hop > ctx.max_hops {
         return err_code_outcome("max_hops", "escalation would exceed max_hops (${ctx.max_hops})")
     }
-    if vec_contains(ctx.ask_before, "message_bot") {
-        return c.enqueue_approval(ctx, task_id, "escalate", "Escalate ($kind) to ${ctx.reports_to}: $text")
+    match c.eval_policy(ctx, auth.PolicyRequest {
+        actor_bot: ctx.bot_name.clone(),
+        target_bot: target_name.clone(),
+        direction: .Upward,
+        action: .Escalate,
+        hops: ctx.hop_count.to_u32(),
+    }) {
+        .Allow { .. } => {},
+        .RequireApproval { .. } => {
+            return c.enqueue_approval(ctx, task_id, "escalate", "Escalate ($kind) to $target_name: $text")
+        },
+        .Deny { code, reason, .. } => {
+            let err_code = if code == "hop_limit_exceeded" { "max_hops" } else { code }
+            return err_code_outcome(err_code, reason)
+        },
+    }
+    let .Some(mgr) = c.find_bot_by_name(target_name) else {
+        return err_code_outcome("policy_denied", "manager bot '$target_name' not found")
+    }
+    if mgr.standing_thread_id.is_empty() {
+        return err_outcome("manager bot '$target_name' has no standing thread")
+    }
+    if vec_contains(ctx.ask_before, "message_bot") || vec_contains(ctx.ask_before, "escalate") {
+        return c.enqueue_approval(ctx, task_id, "escalate", "Escalate ($kind) to $target_name: $text")
     }
     let mid = c.next_id("msg")
     let about = if task_id.is_empty() { "" } else { " about task $task_id" }
@@ -1707,7 +2106,7 @@ fn Coordinator.tool_escalate(mut c: Coordinator, ctx: ThreadContext, args: std.j
         text: framed,
         hop_count: next_hop,
     })
-    let toq = json_quote(ctx.reports_to)
+    let toq = json_quote(target_name)
     ok_outcome("{\"queued\":true,\"to\":$toq}")
 }
 
@@ -1773,4 +2172,103 @@ fn Coordinator.tool_create_bot(mut c: Coordinator, ctx: ThreadContext, args: std
     let bq = json_quote(name)
     let fq = json_quote("bots/$name.toml")
     ok_outcome("{\"bot\":$bq,\"file\":$fq}")
+}
+
+// -----------------------------------------------------------------------
+// 14. remember (durable write-back to memd via memlib / memory_preview)
+// -----------------------------------------------------------------------
+
+fn valid_memory_kind(kind: str) -> bool {
+    match kind {
+        "fact" | "episode" | "intent" | "skill" | "trait" | "narrative" | "belief" => true,
+        _ => false,
+    }
+}
+
+fn parse_remember_args(args: std.json.Cursor) -> Result<(str, str, Option<str>, Option<str>), ToolOutcome> {
+    let .Some(content) = cursor_opt_str(args, "content") else {
+        return .Err(err_outcome("missing required argument 'content' (string)"))
+    }
+    if content.trim().is_empty() {
+        return .Err(err_outcome("argument 'content' must not be empty"))
+    }
+    if char_count(content) > MAX_BODY_CHARS {
+        return .Err(err_outcome("argument 'content' exceeds maximum of 20000 characters"))
+    }
+    let kind = cursor_opt_str(args, "kind") ?? "fact"
+    if !valid_memory_kind(kind) {
+        return .Err(err_outcome("argument 'kind' must be one of fact, episode, intent, skill, trait, narrative, or belief"))
+    }
+    let channel_id: Option<str> = match cursor_opt_str(args, "channel_id") {
+        .Some(raw) if !raw.is_empty() => {
+            let parsed: Option<std.Uuid> = try std.Uuid.parse(raw)
+            let .Some(u) = parsed else {
+                return .Err(err_outcome("argument 'channel_id' must be a valid UUID"))
+            }
+            .Some(u.text())
+        },
+        _ => .None,
+    }
+    let audience_id: Option<str> = match cursor_opt_str(args, "audience_id") {
+        .Some(raw) if !raw.is_empty() => {
+            if char_count(raw) > 128u64 {
+                return .Err(err_outcome("argument 'audience_id' exceeds maximum of 128 characters"))
+            }
+            .Some(raw)
+        },
+        _ => .None,
+    }
+    .Ok((kind, content, channel_id, audience_id))
+}
+
+fn Coordinator.tool_remember(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(mem_cfg) = c.resolve_memory(ctx) else {
+        return err_code_outcome("memory_unconfigured", "memory write-back is not configured for bot '${ctx.bot_name}'")
+    }
+    let (kind, content, channel_id, audience_id) = match parse_remember_args(args) {
+        .Ok(parsed) => parsed,
+        .Err(out) => return out,
+    }
+    let id = c.next_id("mem")
+    c.remembered.push(MemoryWriteRecord {
+        id: id.clone(),
+        mind: mem_cfg.agent.clone(),
+        kind: kind.clone(),
+        content,
+        channel_id: channel_id ?? "",
+        audience_id: audience_id ?? "",
+        durable: false,
+    })
+    let iq = json_quote(id)
+    let mq = json_quote(mem_cfg.agent)
+    let kq = json_quote(kind)
+    ok_outcome("{\"id\":$iq,\"mind\":$mq,\"kind\":$kq,\"durable\":false}")
+}
+
+fn Coordinator.tool_remember_durable(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome needs { std.os.Libc } {
+    let .Some(mem_cfg) = c.resolve_memory(ctx) else {
+        return err_code_outcome("memory_unconfigured", "memory write-back is not configured for bot '${ctx.bot_name}'")
+    }
+    let (kind, content, channel_id, audience_id) = match parse_remember_args(args) {
+        .Ok(parsed) => parsed,
+        .Err(out) => return out,
+    }
+    match memory_preview.remember_durable(mem_cfg, kind, content, channel_id.clone(), audience_id.clone()) {
+        .Ok(saved_id) => {
+            c.remembered.push(MemoryWriteRecord {
+                id: saved_id.clone(),
+                mind: mem_cfg.agent.clone(),
+                kind: kind.clone(),
+                content,
+                channel_id: channel_id ?? "",
+                audience_id: audience_id ?? "",
+                durable: true,
+            })
+            let iq = json_quote(saved_id)
+            let mq = json_quote(mem_cfg.agent)
+            let kq = json_quote(kind)
+            ok_outcome("{\"id\":$iq,\"mind\":$mq,\"kind\":$kq,\"durable\":true}")
+        },
+        .Err(msg) => err_code_outcome("memory_unavailable", msg),
+    }
 }

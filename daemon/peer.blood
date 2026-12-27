@@ -1,0 +1,1445 @@
+namespace daemon
+
+enum PeerEndpoint {
+    Tcp { host: str, port: u16 }
+    Unix { path: str }
+}
+
+struct PeerTaskAck {
+    task: str
+    bot: str
+    status: str
+    hops: u32
+}
+
+struct PeerSendReview {
+    review_id: str
+    parent: str
+    command: str
+    conn_id: u64
+    from_bot: str = ""
+    to_bot: str = ""
+    to_host: str = ""
+    direction: str = ""
+    prompt: str = ""
+    title: str = ""
+    used: bool = false
+}
+
+struct PeerTaskReview {
+    review_id: str
+    task: str
+    conn_id: u64
+    used: bool = false
+}
+
+struct RevokedPeerLink {
+    enrollment: str
+    sender_name: str
+    sender_issuer: str
+    receiver_name: str
+    receiver_issuer: str
+    revision: u64 = 0
+}
+
+struct PeerDecisionRecord {
+    task: str
+    review: str
+    approved: bool
+    at: i64
+}
+
+struct PeerReceiptRecord {
+    side: str = "inbound"
+    issuer: str
+    remote_command: str
+    local_command: str
+    request_digest: str = ""
+    task_id: str
+    local_task_id: str = ""
+    bot_id: str
+    from_bot: str
+    from_host: str
+    to_bot: str
+    to_host: str
+    direction: str
+    hops: u32
+    status: str
+}
+
+enum PeerReceiptMatch {
+    Miss
+    Match(PeerReceiptRecord)
+    Conflict
+}
+
+struct SenderLineageOutcome {
+    local_task_id: str = ""
+    remote_task_id: str = ""
+    local_lineage_recorded: bool = false
+}
+
+struct HandoffResult {
+    task_id: str
+    local_task_id: str
+    bot_id: str
+    target_bot: str
+    target_host: str
+    hops: u32
+    local_lineage_recorded: bool = true
+}
+
+struct ContactRecord {
+    id: str
+    name: str
+    host: str
+    role: str
+    description: str
+    standing_thread: str
+    online: bool
+    allowed_directions: Vec<str>
+}
+
+fn parse_peer_endpoint(raw: str) -> Option<PeerEndpoint> {
+    let s = raw.trim()
+    if s.starts_with("tcp://") {
+        let rest = s[6..s.len()].clone()
+        let .Some((raw_host, port)) = parse_listen_addr(rest) else { return .None }
+        if port == 0 { return .None }
+        let host = if raw_host == "localhost" { "127.0.0.1" } else { raw_host }
+        return .Some(.Tcp { host, port })
+    }
+    if s.starts_with("unix://") {
+        let path = s[7..s.len()].clone()
+        if path.is_empty() { return .None }
+        return .Some(.Unix { path })
+    }
+    .None
+}
+
+fn resolve_host_token(host: botd_config.HostConfig) -> str needs { std.sys.Env } {
+    if !host.token.is_empty() { return host.token.clone() }
+    if !host.token_env.is_empty() {
+        return std.sys.Env.var_non_empty(host.token_env) ?? ""
+    }
+    ""
+}
+
+fn peer_connect_fd(ep: PeerEndpoint) -> Result<std.os.Fd, (str, str)> needs { std.os.Libc } {
+    match ep {
+        .Tcp { host, port } => {
+            let .Ok(ip) = try std.sys.IpAddr.parse(host) else {
+                return .Err(("unavailable", "invalid peer IP address '$host'"))
+            }
+            let addr = std.sys.SocketAddr.from_ip(ip, port)
+            let timeout = std.os.Timespec { sec: 5, nsec: 0 }
+            let .Ok(fd) = try std.os.tcp_connect_addr(addr, .Some(timeout)) else {
+                return .Err(("unavailable", "failed to connect to peer tcp://$host:$port"))
+            }
+            let nb = try std.os.fcntl_nonblocking(fd.borrow().raw_fd(), true)
+            if nb.is_err() {
+                std.os.close_quiet(move fd)
+                return .Err(("unavailable", "failed to configure peer TCP socket"))
+            }
+            .Ok(move fd)
+        },
+        .Unix { path } => {
+            let .Ok(fd) = try std.os.unix_connect(path) else {
+                return .Err(("unavailable", "failed to connect to peer unix://$path"))
+            }
+            let nb = try std.os.fcntl_nonblocking(fd.borrow().raw_fd(), true)
+            if nb.is_err() {
+                std.os.close_quiet(move fd)
+                return .Err(("unavailable", "failed to configure peer Unix socket"))
+            }
+            .Ok(move fd)
+        },
+    }
+}
+
+fn parse_hops_u32(body: std.json.Cursor, default_val: u64) -> Option<u32> fails { std.json.Bad } {
+    let v = body.u64_or("hops", default_val)?
+    if v > 65535 { return .None }
+    .Some(v.to_u32())
+}
+
+fn prune_peer_reviews(mut send_reviews: Vec<PeerSendReview>, mut task_reviews: Vec<PeerTaskReview>, disconnected_conn_id: u64) {
+    let kept_send: Vec<PeerSendReview> = []
+    for r in send_reviews {
+        if !r.used && r.conn_id != disconnected_conn_id {
+            kept_send.push(r.clone())
+        }
+    }
+    send_reviews = kept_send
+    let kept_task: Vec<PeerTaskReview> = []
+    for r in task_reviews {
+        if !r.used && r.conn_id != disconnected_conn_id {
+            kept_task.push(r.clone())
+        }
+    }
+    task_reviews = kept_task
+}
+
+fn resolve_reviewed_send_fields(rev: PeerSendReview, body: std.json.Cursor) -> Result<(str, str, str, str, str, str), str>
+        fails { std.json.Bad, std.Malformed } {
+    let from_bot = opt_str_field(body, "from_bot")?
+    if from_bot.is_empty() {
+        from_bot = rev.from_bot.clone()
+    } else if from_bot != rev.from_bot {
+        return .Err("malformed")
+    }
+    let to_bot = opt_str_field(body, "to_bot")?
+    if to_bot.is_empty() {
+        to_bot = rev.to_bot.clone()
+    } else if to_bot != rev.to_bot {
+        return .Err("malformed")
+    }
+    let to_host = opt_str_field(body, "to_host")?
+    if to_host.is_empty() {
+        to_host = rev.to_host.clone()
+    } else if to_host != rev.to_host {
+        return .Err("malformed")
+    }
+    let direction = opt_str_field(body, "direction")?
+    if direction.is_empty() {
+        direction = rev.direction.clone()
+    } else if direction != rev.direction {
+        return .Err("malformed")
+    }
+    let prompt = opt_str_field(body, "prompt")?
+    if prompt.is_empty() {
+        prompt = rev.prompt.clone()
+    } else if prompt != rev.prompt {
+        return .Err("malformed")
+    }
+    let title = opt_str_field(body, "title")?
+    if title.is_empty() {
+        title = rev.title.clone()
+    } else if title != rev.title {
+        return .Err("malformed")
+    }
+    .Ok((from_bot, to_bot, to_host, direction, prompt, title))
+}
+
+fn parse_wire_error(reply_json: str) -> Option<(str, str)> {
+    try {
+        let doc = std.json.Cursor.new(reply_json)
+        if doc.field("type")?.as_str()? != "error" { return .None }
+        let code = doc.str_or("code", "unavailable")?
+        let msg = doc.str_or("message", "peer request failed")?
+        .Some((code, msg))
+    } catch { _ => .None }
+}
+
+fn peer_send_handoff(
+    host_cfg: botd_config.HostConfig,
+    local_host: str,
+    command_id: str,
+    from_bot: str,
+    to_bot: str,
+    title: str,
+    prompt: str,
+    parent_task: str,
+    project: str,
+    hops: u32,
+) -> Result<PeerTaskAck, (str, str)> needs { std.os.Libc, std.sys.Clock, std.sys.Env } {
+    let .Some(ep) = parse_peer_endpoint(host_cfg.endpoint) else {
+        return .Err(("unavailable", "invalid or unsupported endpoint for host '${host_cfg.name}': '${host_cfg.endpoint}'"))
+    }
+    let token = resolve_host_token(host_cfg)
+    if token.is_empty() {
+        return .Err(("unauthenticated", "no peer token configured for host '${host_cfg.name}'"))
+    }
+    let fd = match peer_connect_fd(ep) {
+        .Ok(f) => move f,
+        .Err(e) => return .Err(e),
+    }
+    defer std.os.close_quiet(move fd)
+
+    let recv_buf = std.bytes.Bytes.new()
+    let hello_json = "{\"type\":\"hello\",\"protocol\":1,\"client\":\"botd-peer\",\"peer_host\":${std.json.encode(local_host)},\"token\":${std.json.encode(token)}}"
+    let hello_opt: Option<str> = try exchange_on_buf(fd, mut recv_buf, hello_json, true)
+    let .Some(hello_reply) = hello_opt else {
+        return .Err(("unavailable", "peer hello exchange failed with host '${host_cfg.name}'"))
+    }
+    if parse_wire_error(hello_reply) is .Some(err) {
+        return .Err(err)
+    }
+    let hello_ok = try {
+        let h = std.json.Cursor.new(hello_reply)
+        h.field("type")?.as_str()? == "hello" && h.field("protocol")?.as_u64()? == 1
+    } catch { _ => false }
+    if !hello_ok {
+        return .Err(("unavailable", "unexpected hello response from peer host '${host_cfg.name}'"))
+    }
+
+    let parent_f = if parent_task.is_empty() { "" } else { ",\"parent_task\":${std.json.encode(parent_task)}" }
+    let proj_f = if project.is_empty() { "" } else { ",\"project\":${std.json.encode(project)}" }
+    let title_f = if title.is_empty() { "" } else { ",\"title\":${std.json.encode(title)}" }
+    let req_json = "{\"type\":\"request\",\"id\":1,\"body\":{\"method\":\"receive_peer_task\",\"command_id\":${std.json.encode(command_id)},\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(local_host)},\"to_bot\":${std.json.encode(to_bot)},\"prompt\":${std.json.encode(prompt)},\"hops\":$hops$title_f$parent_f$proj_f}}"
+    let resp_opt: Option<str> = try exchange_on_buf(fd, mut recv_buf, req_json, true)
+    let .Some(resp_reply) = resp_opt else {
+        return .Err(("unavailable", "peer handoff request failed with host '${host_cfg.name}'"))
+    }
+    if parse_wire_error(resp_reply) is .Some(err) {
+        return .Err(err)
+    }
+    let parsed: Option<PeerTaskAck> = try {
+        let doc = std.json.Cursor.new(resp_reply)
+        if doc.field("type")?.as_str()? != "response" || doc.field("id")?.as_u64()? != 1 {
+            return .Err(("unavailable", "invalid response envelope from peer host '${host_cfg.name}'"))
+        }
+        let body = doc.field("body")?
+        if body.field("kind")?.as_str()? != "peer_task_received" {
+            return .Err(("unavailable", "unexpected response kind from peer host '${host_cfg.name}'"))
+        }
+        let .Some(ack_hops) = parse_hops_u32(body, (hops + 1).to_u64())? else {
+            return .Err(("unavailable", "peer host '${host_cfg.name}' returned out-of-range hops value"))
+        }
+        .Some(PeerTaskAck {
+            task: body.field("task")?.as_str()?,
+            bot: body.field("bot")?.as_str()?,
+            status: body.str_or("status", "queued")?,
+            hops: ack_hops,
+        })
+    } catch { _ => .None }
+    match parsed {
+        .Some(ack) => .Ok(ack),
+        .None => .Err(("unavailable", "malformed peer_task_received response from host '${host_cfg.name}'")),
+    }
+}
+
+fn bot_allowed_directions(b: botd_config.BotConfig) -> Vec<str> {
+    let dirs: Vec<str> = []
+    if !b.reports_to.is_empty() || !b.escalate_to.is_empty() { dirs.push("upward") }
+    if !b.talk_to.is_empty() || !b.handoff_to.is_empty() { dirs.push("lateral") }
+    if !b.delegate_to.is_empty() || !b.oversee.is_empty() { dirs.push("downward") }
+    if !b.cross_server_to.is_empty() { dirs.push("cross_server") }
+    dirs
+}
+
+fn has_contact(entries: Vec<ContactRecord>, name: str, host: str) -> bool {
+    for e in entries {
+        if e.name == name && e.host == host { return true }
+    }
+    false
+}
+
+fn build_contacts(server: str, cfg: botd_config.Config, projection: engine.Engine) -> Vec<ContactRecord> {
+    let entries: Vec<ContactRecord> = []
+    // 1. Local bots from config, enriched with engine standing_thread & id.
+    for b in cfg.bots {
+        let bhost = if b.host.is_empty() { server.clone() } else { b.host.clone() }
+        let id = projection.find_bot_id(b.name) ?? (projection.find_bot_id(b.id) ?? b.id.clone())
+        let standing = projection.bot_standing(id)
+        entries.push(ContactRecord {
+            id,
+            name: b.name.clone(),
+            host: bhost,
+            role: if b.role.is_empty() { "peer" } else { b.role.clone() },
+            description: b.description.clone(),
+            standing_thread: standing,
+            online: true,
+            allowed_directions: bot_allowed_directions(b),
+        })
+    }
+    // 2. Any local bots present in engine.log but absent from config.bots.
+    let snap_opt: Option<str> = try projection.snapshot("")
+    if snap_opt is .Some(snap) {
+        let _: Option<()> = try {
+            let bots = std.json.Cursor.new(snap).field("bots")?
+            loop {
+                let .Some(item) = bots.next_elem()? else { break }
+                let id = item.field("id")?.as_str()?
+                let name = item.field("name")?.as_str()?
+                if has_contact(entries, name, server) { continue }
+                entries.push(ContactRecord {
+                    id,
+                    name,
+                    host: server.clone(),
+                    role: item.str_or("role", "peer")?,
+                    description: item.str_or("description", "")?,
+                    standing_thread: item.str_or("standing_thread", "")?,
+                    online: true,
+                    allowed_directions: [],
+                })
+            }
+        }
+    }
+    // 3. Federated remote bots from [hosts.<alias>].allowed_bots.
+    for h in cfg.hosts {
+        let reachable = !h.endpoint.is_empty() && (h.allow_outbound || h.allow_inbound)
+        let role = if !h.role.is_empty() { h.role.clone() } else { "remote" }
+        for rb in h.allowed_bots {
+            if rb == "*" || rb.is_empty() { continue }
+            if has_contact(entries, rb, h.name) { continue }
+            entries.push(ContactRecord {
+                id: botd_config.bot_id_for_name("$rb@${h.name}"),
+                name: rb.clone(),
+                host: h.name.clone(),
+                role: role.clone(),
+                description: "Federated bot on ${h.name}",
+                standing_thread: "",
+                online: reachable,
+                allowed_directions: h.allowed_directions.clone(),
+            })
+        }
+    }
+    // 4. Explicit cross_server_to targets from local bots.
+    for b in cfg.bots {
+        for target in b.cross_server_to {
+            let .Some((rb, rh)) = auth.parse_cross_server_target(target) else { continue }
+            if has_contact(entries, rb, rh) { continue }
+            let host_opt = cfg.find_host(rh)
+            let (reachable, role, dirs) = match host_opt {
+                .Some(h) => (
+                    !h.endpoint.is_empty() && (h.allow_outbound || h.allow_inbound),
+                    if !h.role.is_empty() { h.role.clone() } else { "remote" },
+                    h.allowed_directions.clone(),
+                ),
+                .None => {
+                    let fallback_dirs: Vec<str> = ["cross_server"]
+                    (false, "remote", fallback_dirs)
+                },
+            }
+            entries.push(ContactRecord {
+                id: botd_config.bot_id_for_name("$rb@$rh"),
+                name: rb,
+                host: rh.clone(),
+                role,
+                description: "Federated bot on $rh",
+                standing_thread: "",
+                online: reachable,
+                allowed_directions: dirs,
+            })
+        }
+    }
+    entries
+}
+
+fn str_array_json(xs: Vec<str>) -> str {
+    let out = "["
+    for i in 0..xs.len() {
+        if i > 0 { out.push(",") }
+        out.push(std.json.encode(xs[i]))
+    }
+    out.push("]")
+    out
+}
+
+fn ContactRecord.to_json(c: ContactRecord) -> str {
+    let id_j = std.json.encode(c.id)
+    let name_j = std.json.encode(c.name)
+    let host_j = std.json.encode(c.host)
+    let addr_j = std.json.encode("${c.name}@${c.host}")
+    let role_j = std.json.encode(c.role)
+    let desc_j = std.json.encode(c.description)
+    let st_j = if c.standing_thread.is_empty() { "null" } else { std.json.encode(c.standing_thread) }
+    let online_j = if c.online { "true" } else { "false" }
+    let dirs_j = str_array_json(c.allowed_directions)
+    "{\"id\":$id_j,\"name\":$name_j,\"address\":$addr_j,\"host\":$host_j,\"role\":$role_j,\"description\":$desc_j,\"standing_thread\":$st_j,\"online\":$online_j,\"allowed_directions\":$dirs_j,\"avatar\":null}"
+}
+
+fn list_contacts_json(server: str, cfg: botd_config.Config, projection: engine.Engine) -> str {
+    let entries = build_contacts(server, cfg, projection)
+    let out = ""
+    for i in 0..entries.len() {
+        if i > 0 { out.push(",") }
+        out.push(entries[i].to_json())
+    }
+    "{\"kind\":\"contacts\",\"entries\":[$out]}"
+}
+
+fn resolve_contact_json(server: str, cfg: botd_config.Config, projection: engine.Engine, address: str) -> Result<str, str> {
+    let trimmed = address.trim()
+    if trimmed.is_empty() { return .Err("malformed") }
+    let (target_name, target_host) = match auth.parse_cross_server_target(trimmed) {
+        .Some((n, h)) => (n, h),
+        .None => {
+            if trimmed.contains("@") { return .Err("malformed") }
+            (trimmed.clone(), server.clone())
+        },
+    }
+    let entries = build_contacts(server, cfg, projection)
+    for e in entries {
+        if e.name == target_name && e.host == target_host {
+            return .Ok("{\"kind\":\"contacts\",\"entries\":[${e.to_json()}]}")
+        }
+    }
+    .Ok(r#"{"kind":"contacts","entries":[]}"#)
+}
+
+fn random_uuid_v4() -> str needs { std.sys.Random } {
+    let h = random_hex(16)
+    if h.len() != 32 { return "00000000-0000-4000-8000-000000000001" }
+    "${h[0..8]}-${h[8..12]}-4${h[13..16]}-8${h[17..20]}-${h[20..32]}"
+}
+
+fn peer_handoff_request_digest(
+    from_bot: str,
+    from_host: str,
+    to_bot: str,
+    to_host: str,
+    direction: str,
+    title: str,
+    prompt: str,
+    parent_task: str,
+    project: str,
+) -> str {
+    let canonical = "{\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(from_host)},\"to_bot\":${std.json.encode(to_bot)},\"to_host\":${std.json.encode(to_host)},\"direction\":${std.json.encode(direction)},\"title\":${std.json.encode(title)},\"prompt\":${std.json.encode(prompt)},\"parent_task\":${std.json.encode(parent_task)},\"project\":${std.json.encode(project)}}"
+    std.enc.hex_32(std.crypto.sha256(canonical))
+}
+
+fn peer_receipts_to_json(receipts: Vec<PeerReceiptRecord>) -> str {
+    let items = ""
+    for i in 0..receipts.len() {
+        if i > 0 { items.push(",") }
+        let r = receipts[i]
+        items.push("{\"side\":${std.json.encode(r.side)},\"issuer\":${std.json.encode(r.issuer)},\"remote_command\":${std.json.encode(r.remote_command)},\"local_command\":${std.json.encode(r.local_command)},\"request_digest\":${std.json.encode(r.request_digest)},\"task_id\":${std.json.encode(r.task_id)},\"local_task_id\":${std.json.encode(r.local_task_id)},\"bot_id\":${std.json.encode(r.bot_id)},\"from_bot\":${std.json.encode(r.from_bot)},\"from_host\":${std.json.encode(r.from_host)},\"to_bot\":${std.json.encode(r.to_bot)},\"to_host\":${std.json.encode(r.to_host)},\"direction\":${std.json.encode(r.direction)},\"hops\":${r.hops},\"status\":${std.json.encode(r.status)}}")
+    }
+    "{\"version\":1,\"receipts\":[$items]}"
+}
+
+fn parse_peer_receipts_json(text: str) -> Vec<PeerReceiptRecord> fails { std.json.Bad, std.Malformed } {
+    let doc = std.json.Cursor.new(text)
+    let .Some(list) = doc.get_field("receipts")? else { return [] }
+    let items = list
+    let loaded: Vec<PeerReceiptRecord> = []
+    loop {
+        let .Some(item) = items.next_elem()? else { break }
+        loaded.push(PeerReceiptRecord {
+            side: item.str_or("side", "inbound")?,
+            issuer: item.field("issuer")?.as_str()?,
+            remote_command: item.field("remote_command")?.as_str()?,
+            local_command: item.field("local_command")?.as_str()?,
+            request_digest: item.str_or("request_digest", "")?,
+            task_id: item.field("task_id")?.as_str()?,
+            local_task_id: item.str_or("local_task_id", "")?,
+            bot_id: item.field("bot_id")?.as_str()?,
+            from_bot: item.str_or("from_bot", "")?,
+            from_host: item.str_or("from_host", "")?,
+            to_bot: item.str_or("to_bot", "")?,
+            to_host: item.str_or("to_host", "")?,
+            direction: item.str_or("direction", "cross_server")?,
+            hops: parse_hops_u32(item, 1)? ?? 1u32,
+            status: item.str_or("status", "queued")?,
+        })
+    }
+    loaded
+}
+
+fn save_peer_receipts_with(state_dir: str, receipts: Vec<PeerReceiptRecord>, writer: (str, str) -> bool) -> bool {
+    if state_dir.is_empty() { return true }
+    writer("$state_dir/peer_receipts.json", peer_receipts_to_json(receipts))
+}
+
+fn save_peer_receipts_to(state_dir: str, receipts: Vec<PeerReceiptRecord>) -> bool needs { std.sys.Fs } {
+    if state_dir.is_empty() { return true }
+    write_private_file("$state_dir/peer_receipts.json", peer_receipts_to_json(receipts))
+}
+
+fn save_peer_receipts(state: State) -> bool needs { std.sys.Fs } {
+    save_peer_receipts_to(state.state_dir, state.peer_receipts)
+}
+
+fn load_peer_receipts(mut state: State) needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return }
+    let path = "${state.state_dir}/peer_receipts.json"
+    if (try std.sys.Fs.exists(path)) != .Ok(true) { return }
+    let text_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = text_opt else { return }
+    let parsed_opt: Option<Vec<PeerReceiptRecord>> = try parse_peer_receipts_json(text)
+    if parsed_opt is .Some(loaded) {
+        state.peer_receipts = loaded
+    }
+}
+
+fn save_peer_decisions(state: State) -> bool needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return true }
+    let items = ""
+    for i in 0..state.peer_decisions.len() {
+        if i > 0 { items.push(",") }
+        let d = state.peer_decisions[i]
+        let app = if d.approved { "true" } else { "false" }
+        items.push("{\"task\":${std.json.encode(d.task)},\"review\":${std.json.encode(d.review)},\"approved\":$app,\"at\":${d.at}}")
+    }
+    write_private_file("${state.state_dir}/peer_decisions.json", "{\"version\":1,\"decisions\":[$items]}")
+}
+
+fn load_peer_decisions(mut state: State) needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return }
+    let path = "${state.state_dir}/peer_decisions.json"
+    if (try std.sys.Fs.exists(path)) != .Ok(true) { return }
+    let text_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = text_opt else { return }
+    let _: Option<()> = try {
+        let doc = std.json.Cursor.new(text)
+        let .Some(list) = doc.get_field("decisions")? else { return }
+        let items = list
+        let loaded: Vec<PeerDecisionRecord> = []
+        loop {
+            let .Some(item) = items.next_elem()? else { break }
+            loaded.push(PeerDecisionRecord {
+                task: item.field("task")?.as_str()?,
+                review: item.field("review")?.as_str()?,
+                approved: item.field("approved")?.decode<bool>()?,
+                at: item.i64_or("at", 0)?,
+            })
+        }
+        state.peer_decisions = loaded
+    }
+}
+
+fn save_captures(state: State) -> bool needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return true }
+    let items = ""
+    let count = 0u64
+    for cid in state.capture_ids {
+        let body = state.captures.get(cid) ?? ""
+        if count > 0 { items.push(",") }
+        items.push("{\"id\":${std.json.encode(cid)},\"text\":${std.json.encode(body)}}")
+        count += 1
+    }
+    write_private_file("${state.state_dir}/captures.json", "{\"version\":1,\"captures\":[$items]}")
+}
+
+fn load_captures(mut state: State) needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return }
+    let path = "${state.state_dir}/captures.json"
+    if (try std.sys.Fs.exists(path)) != .Ok(true) { return }
+    let text_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = text_opt else { return }
+    let _: Option<()> = try {
+        let doc = std.json.Cursor.new(text)
+        let .Some(list) = doc.get_field("captures")? else { return }
+        let items = list
+        loop {
+            let .Some(item) = items.next_elem()? else { break }
+            let cid = item.field("id")?.as_str()?
+            let body = item.field("text")?.as_str()?
+            if !state.captures.contains(cid) {
+                state.capture_ids.push(cid.clone())
+            }
+            state.captures.insert(cid, body)
+        }
+    }
+}
+
+fn revoked_peers_to_json(records: Vec<RevokedPeerLink>) -> str {
+    let items = ""
+    for i in 0..records.len() {
+        if i > 0 { items.push(",") }
+        let r = records[i]
+        items.push("{\"enrollment\":${std.json.encode(r.enrollment)},\"sender_name\":${std.json.encode(r.sender_name)},\"sender_issuer\":${std.json.encode(r.sender_issuer)},\"receiver_name\":${std.json.encode(r.receiver_name)},\"receiver_issuer\":${std.json.encode(r.receiver_issuer)},\"revision\":${r.revision}}")
+    }
+    "{\"version\":1,\"revoked\":[$items]}"
+}
+
+fn parse_revoked_peers_json(text: str) -> Vec<RevokedPeerLink> fails { std.json.Bad, std.Malformed } {
+    let doc = std.json.Cursor.new(text)
+    let .Some(list) = doc.get_field("revoked")? else { return [] }
+    let items = list
+    let loaded: Vec<RevokedPeerLink> = []
+    loop {
+        let .Some(item) = items.next_elem()? else { break }
+        let enrollment = item.field("enrollment")?.as_str()?
+        if enrollment.is_empty() { continue }
+        loaded.push(RevokedPeerLink {
+            enrollment,
+            sender_name: item.str_or("sender_name", "")?,
+            sender_issuer: item.str_or("sender_issuer", "")?,
+            receiver_name: item.str_or("receiver_name", "")?,
+            receiver_issuer: item.str_or("receiver_issuer", "")?,
+            revision: item.u64_or("revision", 0)?,
+        })
+    }
+    loaded
+}
+
+fn apply_revoked_peer_links(mut cfg: botd_config.Config, server: str, records: Vec<RevokedPeerLink>) -> auth.PolicyGraph {
+    for rec in records {
+        for i in 0..cfg.hosts.len() {
+            let hname = cfg.hosts[i].name.clone()
+            if hname == rec.sender_issuer || hname == rec.sender_name || hname == rec.receiver_issuer || hname == rec.receiver_name {
+                cfg.hosts[i].allow_inbound = false
+                cfg.hosts[i].allow_outbound = false
+            }
+        }
+    }
+    policy_graph_from_config(cfg, server)
+}
+
+fn save_revoked_peer_links(state: State) -> bool needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return true }
+    write_private_file("${state.state_dir}/revoked_peers.json", revoked_peers_to_json(state.revoked_peer_records))
+}
+
+fn load_revoked_peer_links(mut state: State) needs { std.sys.Fs } {
+    if state.state_dir.is_empty() { return }
+    let path = "${state.state_dir}/revoked_peers.json"
+    if (try std.sys.Fs.exists(path)) != .Ok(true) { return }
+    let text_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = text_opt else { return }
+    let parsed_opt: Option<Vec<RevokedPeerLink>> = try parse_revoked_peers_json(text)
+    let .Some(loaded) = parsed_opt else { return }
+    state.revoked_peer_records = loaded.clone()
+    for rec in loaded {
+        let _ = state.revoked_peer_links.insert(rec.enrollment.clone())
+    }
+    state.policy = apply_revoked_peer_links(mut state.config, state.server, state.revoked_peer_records)
+}
+
+fn find_peer_receipt_in(receipts: Vec<PeerReceiptRecord>, side: str, issuer: str, remote_command: str) -> Option<PeerReceiptRecord> {
+    for r in receipts {
+        if r.side == side && r.issuer == issuer && r.remote_command == remote_command {
+            return .Some(r.clone())
+        }
+    }
+    .None
+}
+
+fn find_peer_receipt(state: State, side: str, issuer: str, remote_command: str) -> Option<PeerReceiptRecord> {
+    find_peer_receipt_in(state.peer_receipts, side, issuer, remote_command)
+}
+
+fn check_peer_receipt_replay(receipts: Vec<PeerReceiptRecord>, side: str, issuer: str, remote_command: str, request_digest: str) -> PeerReceiptMatch {
+    match find_peer_receipt_in(receipts, side, issuer, remote_command) {
+        .None => .Miss,
+        .Some(old) => {
+            if !request_digest.is_empty() && old.request_digest == request_digest {
+                .Match(old)
+            } else {
+                .Conflict
+            }
+        }
+    }
+}
+
+fn finalize_sender_lineage(
+    remote_task_id: str,
+    candidate_local_tid: str,
+    plan_empty_idempotent: bool,
+    commit_result: Option<bool>,
+    existing_local_task: bool,
+) -> SenderLineageOutcome {
+    let recorded = if candidate_local_tid.is_empty() {
+        false
+    } else if plan_empty_idempotent {
+        existing_local_task
+    } else {
+        match commit_result {
+            .Some(true) => true,
+            _ => false,
+        }
+    }
+    SenderLineageOutcome {
+        local_task_id: if recorded { candidate_local_tid.clone() } else { "" },
+        remote_task_id: remote_task_id.clone(),
+        local_lineage_recorded: recorded,
+    }
+}
+
+fn execute_handoff_core(
+    mut c: Client,
+    mut s: botd_store.Store,
+    mut state: State,
+    id: u64,
+    command_id: str,
+    from_bot: str,
+    raw_to_bot: str,
+    raw_to_host: str,
+    raw_direction: str,
+    prompt: str,
+    title: str,
+    parent_task: str,
+    project: str,
+    hops: u32,
+) -> Option<HandoffResult>
+        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs }
+        fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    if from_bot.is_empty() || raw_to_bot.is_empty() || prompt.trim().is_empty() {
+        error_reply(mut c, id, "malformed")?
+        return .None
+    }
+    let target_bot = raw_to_bot.clone()
+    let target_host = if raw_to_host.is_empty() { state.server.clone() } else { raw_to_host.clone() }
+    if raw_to_bot.contains("@") {
+        let .Some((tb, th)) = auth.parse_cross_server_target(raw_to_bot) else {
+            error_reply(mut c, id, "malformed")?
+            return .None
+        }
+        if !raw_to_host.is_empty() && raw_to_host != th {
+            error_reply(mut c, id, "malformed")?
+            return .None
+        }
+        target_bot = tb
+        target_host = th
+    }
+    let is_cross_server = target_host != state.server
+    let (dir, action) = if is_cross_server {
+        if !raw_direction.is_empty() && raw_direction != "cross_server" {
+            let .Some(parsed_d) = auth.parse_direction(raw_direction) else {
+                error_reply(mut c, id, "malformed")?
+                return .None
+            }
+            let act = match parsed_d {
+                .Upward => auth.PolicyAction.Escalate,
+                .Downward => auth.PolicyAction.Delegate,
+                _ => auth.PolicyAction.Handoff,
+            }
+            (parsed_d, act)
+        } else {
+            (auth.Direction.CrossServer, auth.PolicyAction.Handoff)
+        }
+    } else {
+        match raw_direction {
+            "" | "lateral" => (auth.Direction.Lateral, auth.PolicyAction.Handoff),
+            "downward" => (auth.Direction.Downward, auth.PolicyAction.Delegate),
+            "upward" => (auth.Direction.Upward, auth.PolicyAction.Escalate),
+            "cross_server" => (auth.Direction.CrossServer, auth.PolicyAction.Handoff),
+            _ => { error_reply(mut c, id, "malformed")?; return .None },
+        }
+    }
+    let proj_opt: Option<str> = if project.is_empty() { .None } else { .Some(project.clone()) }
+    if !enforce_policy(mut c, mut state, id, auth.PolicyRequest {
+        actor_bot: from_bot.clone(),
+        actor_host: state.server.clone(),
+        target_bot: target_bot.clone(),
+        target_host: target_host.clone(),
+        direction: dir,
+        action,
+        hops,
+        project: proj_opt.clone(),
+    })? {
+        return .None
+    }
+    if is_cross_server && !(action is .Handoff) {
+        if !enforce_policy(mut c, mut state, id, auth.PolicyRequest {
+            actor_bot: from_bot.clone(),
+            actor_host: state.server.clone(),
+            target_bot: target_bot.clone(),
+            target_host: target_host.clone(),
+            direction: dir,
+            action: auth.PolicyAction.Handoff,
+            hops,
+            project: proj_opt,
+        })? {
+            return .None
+        }
+    }
+
+    if !is_cross_server {
+        // Local handoff (lateral, downward, or upward) on the same daemon.
+        let .Some(target_bot_id) = state.projection.find_bot_id(target_bot) else {
+            error_reply(mut c, id, "no_such_bot")?
+            return .None
+        }
+        let resolved_proj = state.projection.resolve_project_id(project)
+        let next_hops = hops + 1
+        let planned = try {
+            state.projection.plan_handoff_task(engine.HandoffSpec {
+                command_id: command_id.clone(),
+                target_bot_id: target_bot_id.clone(),
+                from_bot: from_bot.clone(),
+                from_host: state.server.clone(),
+                to_bot: target_bot.clone(),
+                to_host: state.server.clone(),
+                direction: dir.as_str(),
+                hops: next_hops,
+                title: title.clone(),
+                prompt: prompt.clone(),
+                parent: parent_task.clone(),
+                project: resolved_proj,
+            })?
+        } catch {
+            engine.Invalid { reason } => {
+                let code = match reason {
+                    "command_id_taken" | "no_such_bot" => reason.clone(),
+                    _ => "malformed",
+                }
+                error_reply(mut c, id, code)?
+                return .None
+            },
+            _ => ?
+        }
+        let (plan, created_tid) = planned
+        if !plan.rows.is_empty() {
+            let committed_ok = try {
+                commit_internal(mut s, mut state, plan, command_id)?
+            } catch {
+                botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return .None },
+                _ => { error_reply(mut c, id, "unavailable")?; return .None },
+            }
+            if !committed_ok {
+                // Already committed under same command_id; idempotent replay
+            }
+        }
+        if !parent_task.is_empty() {
+            if state.projection.find_bot_id(from_bot) is .Some(src_bot_id) {
+                let out_plan_opt: Option<engine.Plan> = try state.projection.plan_record_outbound_handoff(
+                    src_bot_id, parent_task, from_bot, state.server, target_bot, state.server,
+                    dir.as_str(), next_hops, created_tid, command_id,
+                )
+                if out_plan_opt is .Some(out_plan) {
+                    if !out_plan.rows.is_empty() {
+                        let _: Option<bool> = try commit_internal(mut s, mut state, out_plan, out_plan.command_id)
+                    }
+                }
+            }
+        }
+        return .Some(HandoffResult {
+            task_id: created_tid.clone(),
+            local_task_id: created_tid,
+            bot_id: target_bot_id,
+            target_bot,
+            target_host: state.server.clone(),
+            hops: next_hops,
+            local_lineage_recorded: true,
+        })
+    }
+
+    // Cross-server handoff: verify outbound receipt idempotency / conflict before sending.
+    let out_digest = peer_handoff_request_digest(
+        from_bot, state.server, target_bot, target_host, "cross_server", title, prompt, parent_task, project,
+    )
+    match check_peer_receipt_replay(state.peer_receipts, "outbound", target_host, command_id, out_digest) {
+        .Match(old) => {
+            return .Some(HandoffResult {
+                task_id: old.task_id.clone(),
+                local_task_id: old.local_task_id.clone(),
+                bot_id: old.bot_id.clone(),
+                target_bot,
+                target_host,
+                hops: old.hops,
+                local_lineage_recorded: !old.local_task_id.is_empty(),
+            })
+        }
+        .Conflict => {
+            error_reply(mut c, id, "command_id_taken")?
+            return .None
+        }
+        .Miss => {}
+    }
+
+    // Open peer connection and deliver to receiver daemon.
+    let .Some(host_cfg) = state.config.find_host(target_host) else {
+        error_reply_msg(mut c, id, "policy_denied", "target host '$target_host' is not configured")?
+        return .None
+    }
+    let ack = match peer_send_handoff(
+        host_cfg,
+        state.server,
+        command_id,
+        from_bot,
+        target_bot,
+        title,
+        prompt,
+        parent_task,
+        project,
+        hops,
+    ) {
+        .Ok(a) => a,
+        .Err((code, msg)) => {
+            if code == "policy_denied" || code == "hop_limit_exceeded" {
+                if state.policy.audit_denials {
+                    if state.policy_audit.len() >= MAX_POLICY_AUDIT {
+                        let _ = try state.policy_audit.remove(0)
+                    }
+                    state.policy_audit.push(auth.PolicyAuditEntry {
+                        actor_bot: from_bot.clone(),
+                        actor_host: state.server.clone(),
+                        target_bot: target_bot.clone(),
+                        target_host: target_host.clone(),
+                        direction: .CrossServer,
+                        action: .Handoff,
+                        code: code.clone(),
+                        reason: msg.clone(),
+                    })
+                }
+            }
+            error_reply_msg(mut c, id, code, msg)?
+            return .None
+        },
+    }
+
+    // Record outbound handoff receipt & lineage on sender daemon.
+    let lineage = SenderLineageOutcome {
+        local_task_id: "",
+        remote_task_id: ack.task.clone(),
+        local_lineage_recorded: false,
+    }
+    if state.projection.find_bot_id(from_bot) is .Some(src_bot_id) {
+        if !parent_task.is_empty() {
+            let out_plan_opt: Option<engine.Plan> = try state.projection.plan_record_outbound_handoff(
+                src_bot_id, parent_task, from_bot, state.server, target_bot, target_host,
+                "cross_server", ack.hops, ack.task, command_id,
+            )
+            if out_plan_opt is .Some(out_plan) {
+                if out_plan.rows.is_empty() {
+                    let exists = state.projection.find_task(parent_task).is_some()
+                    lineage = finalize_sender_lineage(ack.task, parent_task, true, .None, exists)
+                } else {
+                    let commit_res: Option<bool> = try commit_internal(mut s, mut state, out_plan, out_plan.command_id)
+                    lineage = finalize_sender_lineage(ack.task, parent_task, false, commit_res, false)
+                }
+            }
+        } else {
+            let sender_cmd = botd_config.bot_id_for_name("sender-handoff:$command_id")
+            let resolved_proj = state.projection.resolve_project_id(project)
+            let planned_opt: Option<(engine.Plan, str)> = try state.projection.plan_handoff_task(engine.HandoffSpec {
+                command_id: sender_cmd.clone(),
+                target_bot_id: src_bot_id,
+                from_bot: from_bot.clone(),
+                from_host: state.server.clone(),
+                to_bot: target_bot.clone(),
+                to_host: target_host.clone(),
+                direction: "cross_server",
+                hops: ack.hops,
+                title: title.clone(),
+                prompt: prompt.clone(),
+                project: resolved_proj,
+                remote_task_id: ack.task.clone(),
+                journal_line: "Handed off cross-server to $target_bot@$target_host (remote task ${ack.task})",
+            })
+            if planned_opt is .Some((plan, stid)) {
+                if plan.rows.is_empty() {
+                    let exists = state.projection.find_task(stid).is_some()
+                    lineage = finalize_sender_lineage(ack.task, stid, true, .None, exists)
+                } else {
+                    let commit_res: Option<bool> = try commit_internal(mut s, mut state, plan, sender_cmd)
+                    lineage = finalize_sender_lineage(ack.task, stid, false, commit_res, false)
+                }
+            }
+        }
+    }
+
+    if find_peer_receipt(state, "outbound", target_host, command_id).is_none() {
+        state.peer_receipts.push(PeerReceiptRecord {
+            side: "outbound",
+            issuer: target_host.clone(),
+            remote_command: command_id.clone(),
+            local_command: command_id.clone(),
+            request_digest: out_digest,
+            task_id: ack.task.clone(),
+            local_task_id: lineage.local_task_id.clone(),
+            bot_id: ack.bot.clone(),
+            from_bot: from_bot.clone(),
+            from_host: state.server.clone(),
+            to_bot: target_bot.clone(),
+            to_host: target_host.clone(),
+            direction: "cross_server",
+            hops: ack.hops,
+            status: ack.status.clone(),
+        })
+        if !save_peer_receipts(state) {
+            let _ = try state.peer_receipts.remove(state.peer_receipts.len() - 1)
+            error_reply(mut c, id, "unavailable")?
+            return .None
+        }
+    }
+
+    .Some(HandoffResult {
+        task_id: ack.task,
+        local_task_id: lineage.local_task_id,
+        bot_id: ack.bot,
+        target_bot,
+        target_host,
+        hops: ack.hops,
+        local_lineage_recorded: lineage.local_lineage_recorded,
+    })
+}
+
+fn handle_handoff_task(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs }
+        fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    if c.role != "operator" { error_reply(mut c, id, "forbidden")?; return }
+    let key = std.Uuid.parse(body.field("command_id")?.as_str()?)?
+    if key.version() == 5 { error_reply(mut c, id, "reserved_command_id")?; return }
+    let from_bot = body.field("from_bot")?.as_str()?
+    let raw_to_bot = body.field("to_bot")?.as_str()?
+    let raw_to_host = opt_str_field(body, "to_host")?
+    let raw_direction = opt_str_field(body, "direction")?
+    let prompt = body.field("prompt")?.as_str()?
+    let title = opt_str_field(body, "title")?
+    let parent_task = opt_str_field(body, "parent_task")?
+    let project = opt_str_field(body, "project")?
+    let .Some(hops) = parse_hops_u32(body, 0)? else {
+        error_reply(mut c, id, "malformed")?
+        return
+    }
+
+    let .Some(res) = execute_handoff_core(
+        mut c, mut s, mut state, id, key.text(), from_bot, raw_to_bot, raw_to_host,
+        raw_direction, prompt, title, parent_task, project, hops,
+    )? else { return }
+
+    let dir_str = if res.target_host != state.server {
+        "cross_server"
+    } else if raw_direction.is_empty() {
+        "lateral"
+    } else {
+        raw_direction.clone()
+    }
+    let local_f = if res.local_task_id.is_empty() { "" } else { ",\"local_task_id\":${std.json.encode(res.local_task_id)}" }
+    let remote_f = if res.target_host != state.server { ",\"remote_task_id\":${std.json.encode(res.task_id)}" } else { "" }
+    let lineage_f = if res.target_host != state.server && !res.local_lineage_recorded { ",\"local_lineage_recorded\":false" } else { "" }
+    reply(mut c, id, "{\"kind\":\"task_handed_off\",\"task\":${std.json.encode(res.task_id)},\"bot\":${std.json.encode(res.bot_id)},\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(state.server)},\"to_bot\":${std.json.encode(res.target_bot)},\"to_host\":${std.json.encode(res.target_host)},\"direction\":${std.json.encode(dir_str)},\"hops\":${res.hops},\"status\":\"queued\"$local_f$remote_f$lineage_f}")?
+}
+
+fn handle_receive_peer_task(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Fs }
+        fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    if c.role != "peer" || c.device_name.is_empty() {
+        error_reply(mut c, id, "forbidden")?
+        return
+    }
+    let remote_cmd = std.Uuid.parse(body.field("command_id")?.as_str()?)?.text()
+    let from_bot = body.field("from_bot")?.as_str()?
+    let from_host_claimed = opt_str_field(body, "from_host")?
+    if !from_host_claimed.is_empty() && from_host_claimed != c.device_name {
+        error_reply_msg(mut c, id, "forbidden", "from_host does not match authenticated peer host")?
+        return
+    }
+    let from_host = c.device_name.clone()
+    let to_bot = body.field("to_bot")?.as_str()?
+    let prompt = body.field("prompt")?.as_str()?
+    let title = opt_str_field(body, "title")?
+    let parent_task = opt_str_field(body, "parent_task")?
+    let project = opt_str_field(body, "project")?
+    let .Some(hops) = parse_hops_u32(body, 0)? else {
+        error_reply(mut c, id, "malformed")?
+        return
+    }
+
+    let proj_opt: Option<str> = if project.is_empty() { .None } else { .Some(project.clone()) }
+    if !enforce_policy(mut c, mut state, id, auth.PolicyRequest {
+        actor_bot: from_bot.clone(),
+        actor_host: from_host.clone(),
+        target_bot: to_bot.clone(),
+        target_host: state.server.clone(),
+        direction: .CrossServer,
+        action: .Handoff,
+        hops,
+        project: proj_opt,
+    })? {
+        return
+    }
+
+    // Idempotent replay vs conflict check via inbound peer receipt cache
+    let req_digest = peer_handoff_request_digest(
+        from_bot, from_host, to_bot, state.server, "cross_server", title, prompt, parent_task, project,
+    )
+    match check_peer_receipt_replay(state.peer_receipts, "inbound", from_host, remote_cmd, req_digest) {
+        .Match(old) => {
+            reply(mut c, id, "{\"kind\":\"peer_task_received\",\"task\":${std.json.encode(old.task_id)},\"bot\":${std.json.encode(old.bot_id)},\"from_bot\":${std.json.encode(old.from_bot)},\"from_host\":${std.json.encode(old.from_host)},\"to_bot\":${std.json.encode(old.to_bot)},\"to_host\":${std.json.encode(old.to_host)},\"direction\":\"cross_server\",\"hops\":${old.hops},\"status\":${std.json.encode(old.status)}}")?
+            return
+        }
+        .Conflict => {
+            error_reply(mut c, id, "command_id_taken")?
+            return
+        }
+        .Miss => {}
+    }
+
+    let .Some(target_bot_id) = state.projection.find_bot_id(to_bot) else {
+        error_reply(mut c, id, "no_such_bot")?
+        return
+    }
+    let local_cmd = botd_config.bot_id_for_name("peer-recv:$from_host:$remote_cmd")
+    let resolved_proj = state.projection.resolve_project_id(project)
+    let next_hops = hops + 1
+    let planned = try {
+        state.projection.plan_handoff_task(engine.HandoffSpec {
+            command_id: local_cmd.clone(),
+            target_bot_id: target_bot_id.clone(),
+            from_bot: from_bot.clone(),
+            from_host: from_host.clone(),
+            to_bot: to_bot.clone(),
+            to_host: state.server.clone(),
+            direction: "cross_server",
+            hops: next_hops,
+            title,
+            prompt,
+            parent: parent_task,
+            project: resolved_proj,
+            journal_line: "Received cross-server handoff from $from_bot@$from_host (hop $next_hops)",
+        })?
+    } catch {
+        engine.Invalid { reason } => {
+            let code = match reason {
+                "command_id_taken" | "no_such_bot" => reason.clone(),
+                _ => "malformed",
+            }
+            error_reply(mut c, id, code)?
+            return
+        },
+        _ => ?
+    }
+    let (plan, created_tid) = planned
+    if !plan.rows.is_empty() {
+        let _ = try {
+            commit_internal(mut s, mut state, plan, local_cmd)?
+        } catch {
+            botd_store.Error.Taken => { error_reply(mut c, id, "command_id_taken")?; return },
+            _ => { error_reply(mut c, id, "unavailable")?; return },
+        }
+    }
+
+    state.peer_receipts.push(PeerReceiptRecord {
+        side: "inbound",
+        issuer: from_host.clone(),
+        remote_command: remote_cmd,
+        local_command: local_cmd,
+        request_digest: req_digest,
+        task_id: created_tid.clone(),
+        bot_id: target_bot_id.clone(),
+        from_bot: from_bot.clone(),
+        from_host: from_host.clone(),
+        to_bot: to_bot.clone(),
+        to_host: state.server.clone(),
+        direction: "cross_server",
+        hops: next_hops,
+        status: "queued",
+    })
+    if !save_peer_receipts(state) {
+        let _ = try state.peer_receipts.remove(state.peer_receipts.len() - 1)
+        error_reply(mut c, id, "unavailable")?
+        return
+    }
+
+    reply(mut c, id, "{\"kind\":\"peer_task_received\",\"task\":${std.json.encode(created_tid)},\"bot\":${std.json.encode(target_bot_id)},\"from_bot\":${std.json.encode(from_bot)},\"from_host\":${std.json.encode(from_host)},\"to_bot\":${std.json.encode(to_bot)},\"to_host\":${std.json.encode(state.server)},\"direction\":\"cross_server\",\"hops\":$next_hops,\"status\":\"queued\"}")?
+}
+
+fn handle_review_peer_send(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Random }
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    if c.role != "operator" { error_reply(mut c, id, "forbidden")?; return }
+    let parent = std.Uuid.parse(body.field("parent")?.as_str()?)?.text()
+    let cmd = std.Uuid.parse(body.field("command")?.as_str()?)?.text()
+    let .Some(task_meta) = state.projection.find_task(parent) else {
+        error_reply(mut c, id, "no_such_task")?
+        return
+    }
+    let from_bot = opt_str_field(body, "from_bot")?
+    if from_bot.is_empty() { from_bot = task_meta.bot_name.clone() }
+    let to_bot = opt_str_field(body, "to_bot")?
+    let to_host = opt_str_field(body, "to_host")?
+    let direction = opt_str_field(body, "direction")?
+    let prompt = opt_str_field(body, "prompt")?
+    if prompt.is_empty() { prompt = task_meta.brief.clone() }
+    let title = opt_str_field(body, "title")?
+    if title.is_empty() { title = task_meta.title.clone() }
+
+    let review_id = random_uuid_v4()
+    state.peer_send_reviews.push(PeerSendReview {
+        review_id: review_id.clone(),
+        parent: parent.clone(),
+        command: cmd.clone(),
+        conn_id: c.conn_id,
+        from_bot: from_bot.clone(),
+        to_bot: to_bot.clone(),
+        to_host: to_host.clone(),
+        direction,
+        prompt,
+        title: title.clone(),
+        used: false,
+    })
+    let target_desc = if to_bot.is_empty() { "peer" } else if to_host.is_empty() { to_bot } else { "$to_bot@$to_host" }
+    let summary = "Send task '${title}' from $from_bot to $target_desc"
+    reply(mut c, id, "{\"kind\":\"peer_send_review\",\"parent\":\"$parent\",\"command\":\"$cmd\",\"review\":\"$review_id\",\"summary\":${std.json.encode(summary)}}")?
+}
+
+fn handle_send_peer_task(mut c: Client, mut s: botd_store.Store, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, botd_store.Pg, std.os.Libc, std.sys.Env, std.sys.Fs }
+        fails { Invalid, std.Malformed, std.json.Bad, botd_store.Error } {
+    if c.role != "operator" { error_reply(mut c, id, "forbidden")?; return }
+    let parent = std.Uuid.parse(body.field("parent")?.as_str()?)?.text()
+    let cmd = std.Uuid.parse(body.field("command")?.as_str()?)?.text()
+    let review = std.Uuid.parse(body.field("review")?.as_str()?)?.text()
+
+    let idx = -1i64
+    for i in 0..state.peer_send_reviews.len() {
+        let r = state.peer_send_reviews[i]
+        if !r.used && r.review_id == review && r.parent == parent && r.command == cmd && r.conn_id == c.conn_id {
+            idx = i.to_i64()
+            break
+        }
+    }
+    if idx < 0 {
+        error_reply_msg(mut c, id, "forbidden", "unknown or already used peer send review")?
+        return
+    }
+    let r_idx = idx.to_u64()
+    let rev = state.peer_send_reviews[r_idx].clone()
+
+    let (from_bot, to_bot, to_host, direction, prompt, title) = match resolve_reviewed_send_fields(rev, body)? {
+        .Ok(fields) => fields,
+        .Err(code) => {
+            error_reply_msg(mut c, id, code, "send_peer_task fields must match reviewed peer_send_review")?
+            return
+        },
+    }
+    let project = opt_str_field(body, "project")?
+    let .Some(hops) = parse_hops_u32(body, 0)? else {
+        error_reply(mut c, id, "malformed")?
+        return
+    }
+    state.peer_send_reviews[r_idx].used = true
+
+    let .Some(res) = execute_handoff_core(
+        mut c, mut s, mut state, id, cmd, from_bot, to_bot, to_host,
+        direction, prompt, title, parent, project, hops,
+    )? else { return }
+
+    reply(mut c, id, "{\"kind\":\"peer_sent\",\"parent\":\"$parent\",\"command\":\"$cmd\",\"task\":${std.json.encode(res.task_id)}}")?
+}
+
+fn handle_review_peer_task(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Random }
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    if c.role != "operator" || c.is_remote { error_reply(mut c, id, "forbidden")?; return }
+    let task_id = std.Uuid.parse(body.field("task")?.as_str()?)?.text()
+    let .Some(meta) = state.projection.find_task(task_id) else {
+        error_reply(mut c, id, "no_such_task")?
+        return
+    }
+    let review_id = random_uuid_v4()
+    state.peer_task_reviews.push(PeerTaskReview {
+        review_id: review_id.clone(),
+        task: task_id.clone(),
+        conn_id: c.conn_id,
+        used: false,
+    })
+    let from_bot = if meta.from_bot.is_empty() { meta.bot_name.clone() } else { meta.from_bot.clone() }
+    let from_host = if meta.from_host.is_empty() { state.server.clone() } else { meta.from_host.clone() }
+    let to_bot = if meta.to_bot.is_empty() { meta.bot_name.clone() } else { meta.to_bot.clone() }
+    let to_host = if meta.to_host.is_empty() { state.server.clone() } else { meta.to_host.clone() }
+    let parent_f = if meta.parent.is_empty() { "" } else { ",\"parent\":${std.json.encode(meta.parent)}" }
+    reply(mut c, id, "{\"kind\":\"peer_task_review\",\"task\":\"$task_id\",\"review\":\"$review_id\",\"from\":[${std.json.encode("$from_bot@$from_host")}],\"recipient\":${std.json.encode("$to_bot@$to_host")}$parent_f,\"title\":${std.json.encode(meta.title)},\"brief\":${std.json.encode(meta.brief)}}")?
+}
+
+fn handle_decide_peer_task(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.sys.Clock, std.os.Libc, std.sys.Fs }
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    if c.role != "operator" || c.is_remote { error_reply(mut c, id, "forbidden")?; return }
+    let task_id = std.Uuid.parse(body.field("task")?.as_str()?)?.text()
+    let review = std.Uuid.parse(body.field("review")?.as_str()?)?.text()
+    let approve = body.field("approve")?.decode<bool>()?
+
+    let idx = -1i64
+    for i in 0..state.peer_task_reviews.len() {
+        let r = state.peer_task_reviews[i]
+        if !r.used && r.review_id == review && r.task == task_id && r.conn_id == c.conn_id {
+            idx = i.to_i64()
+            break
+        }
+    }
+    if idx < 0 {
+        error_reply_msg(mut c, id, "forbidden", "unknown or already used peer task review")?
+        return
+    }
+    state.peer_task_reviews[idx.to_u64()].used = true
+    let now_ms = std.time.wall_ns() / 1000000
+    let prev_decisions = state.peer_decisions.clone()
+    let updated = false
+    for i in 0..state.peer_decisions.len() {
+        if state.peer_decisions[i].task == task_id {
+            state.peer_decisions[i].review = review.clone()
+            state.peer_decisions[i].approved = approve
+            state.peer_decisions[i].at = now_ms
+            updated = true
+            break
+        }
+    }
+    if !updated {
+        state.peer_decisions.push(PeerDecisionRecord {
+            task: task_id.clone(),
+            review,
+            approved: approve,
+            at: now_ms,
+        })
+    }
+    if !save_peer_decisions(state) {
+        state.peer_decisions = prev_decisions
+        error_reply(mut c, id, "unavailable")?
+        return
+    }
+    let app_str = if approve { "true" } else { "false" }
+    reply(mut c, id, "{\"kind\":\"peer_task_decision\",\"task\":\"$task_id\",\"approved\":$app_str}")?
+}
+
+fn handle_read_peer_decision(mut c: Client, state: State, id: u64, body: std.json.Cursor)
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    if c.role != "operator" || c.is_remote { error_reply(mut c, id, "forbidden")?; return }
+    let task_id = std.Uuid.parse(body.field("task")?.as_str()?)?.text()
+    for d in state.peer_decisions {
+        if d.task == task_id {
+            let app_str = if d.approved { "true" } else { "false" }
+            reply(mut c, id, "{\"kind\":\"peer_decision_status\",\"task\":\"${d.task}\",\"review\":\"${d.review}\",\"approved\":$app_str,\"at\":${d.at}}")?
+            return
+        }
+    }
+    error_reply(mut c, id, "no_such_task")?
+}
+
+fn validate_key32(arr: std.json.Cursor) -> bool {
+    let items = arr
+    try {
+        let count = 0u64
+        loop {
+            let .Some(el) = items.next_elem()? else { break }
+            let v = el.as_u64()?
+            if v > 255 { return false }
+            count += 1
+        }
+        count == 32
+    } catch { _ => false }
+}
+
+fn handle_revoke_peer_link(mut c: Client, mut state: State, id: u64, body: std.json.Cursor)
+        needs { std.os.Libc, std.sys.Fs }
+        fails { Invalid, std.Malformed, std.json.Bad } {
+    if c.role != "operator" { error_reply(mut c, id, "forbidden")?; return }
+    let receiver_name = body.field("receiver_name")?.as_str()?
+    let receiver_issuer = body.field("receiver_issuer")?.as_str()?
+    let sender_name = body.field("sender_name")?.as_str()?
+    let sender_issuer = body.field("sender_issuer")?.as_str()?
+    let enrollment = body.field("enrollment")?.as_str()?
+    let revision = body.field("revision")?.as_u64()?
+    if receiver_name.is_empty() || receiver_issuer.is_empty() || sender_name.is_empty() || sender_issuer.is_empty() || enrollment.is_empty() {
+        error_reply(mut c, id, "malformed")?
+        return
+    }
+    if !validate_key32(body.field("receiver_key")?) || !validate_key32(body.field("sender_key")?) {
+        error_reply(mut c, id, "malformed")?
+        return
+    }
+    let _ = state.revoked_peer_links.insert(enrollment.clone())
+    let rec = RevokedPeerLink {
+        enrollment: enrollment.clone(),
+        sender_name: sender_name.clone(),
+        sender_issuer: sender_issuer.clone(),
+        receiver_name: receiver_name.clone(),
+        receiver_issuer: receiver_issuer.clone(),
+        revision,
+    }
+    let updated = false
+    for i in 0..state.revoked_peer_records.len() {
+        if state.revoked_peer_records[i].enrollment == enrollment {
+            state.revoked_peer_records[i] = rec.clone()
+            updated = true
+            break
+        }
+    }
+    if !updated {
+        state.revoked_peer_records.push(rec)
+    }
+    // Immediately revoke matching host entry in live config & policy graph so future traffic is denied,
+    // and persist to revoked_peers.json (0o600) so revocations survive restarts.
+    state.policy = apply_revoked_peer_links(mut state.config, state.server, state.revoked_peer_records)
+    if !save_revoked_peer_links(state) {
+        error_reply(mut c, id, "unavailable")?
+        return
+    }
+    reply(mut c, id, "{\"kind\":\"peer_link_revoked\",\"enrollment\":${std.json.encode(enrollment)},\"revision\":$revision}")?
+}

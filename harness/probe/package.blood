@@ -2,6 +2,6 @@ Package {
   name: "harness_probe"
   entry: "harness_probe.main"
   deps: [
-    Dep { name: "botd_harness", source: .Path { path: ".." }, caps: [.Process, .Clock] }
+    Dep { name: "botd_harness", source: .Path { path: ".." }, caps: [.Process, .Clock, .Env] }
   ]
 }

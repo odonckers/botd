@@ -162,3 +162,47 @@ test "parse and render service unit args" {
     assert parse_service_args(["service", "uninstall", "--binary", "/x"]).is_none()
     assert parse_service_args(["service", "bogus"]).is_none()
 }
+
+test "format policy text and json prints effective host and bot topology without tokens" {
+    let cfg = botd_config.parse_config(r#"
+[server]
+name = "workstation"
+role = "workstation"
+
+[policy]
+default_action = "deny"
+max_handoff_hops = 4
+
+[hosts.nas]
+endpoint = "tcp://10.0.0.5:4141"
+role = "nas"
+token = "do-not-print-me"
+allow_outbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["archivist"]
+"#)?
+    cfg.bots.push(botd_config.parse_bot("chief", r#"
+role = "supervisor"
+reports_to = "operator"
+escalate_to = ["operator"]
+talk_to = ["reviewer"]
+handoff_to = ["reviewer"]
+delegate_to = ["worker"]
+cross_server_to = ["archivist@nas"]
+"#)?)
+    botd_config.validate_config(mut cfg)?
+
+    let text = format_policy_text(cfg)
+    assert text.contains("server  workstation (role=workstation)")
+    assert text.contains("default_action=deny")
+    assert text.contains("nas (role=nas")
+    assert text.contains("chief (role=supervisor")
+    assert text.contains("archivist@nas")
+    assert !text.contains("do-not-print-me")
+
+    let json = format_policy_json(cfg)
+    let doc = parse_json(json)
+    assert botlib.text(doc, "server") == "workstation"
+    assert botlib.text(doc, "role") == "workstation"
+    assert !json.contains("do-not-print-me")
+}

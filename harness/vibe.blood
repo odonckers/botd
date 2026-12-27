@@ -1,0 +1,448 @@
+namespace botd_harness
+
+@derive(Copy)
+enum VibePhase { Init, Opening, Config, Ready, Running, Cancelling, Done }
+
+pub struct VibeState {
+    priv phase: VibePhase = .Init
+    priv seq: u64 = 0
+    priv session_id: str = ""
+    priv cwd: str = ""
+    priv model: str = ""
+    priv permission_mode: str = "approval_required"
+    priv resume_session: str = ""
+    priv mcp_url: str = ""
+    priv mcp_token: str = ""
+    priv system_prompt: str = ""
+    priv prompt: str = ""
+    priv pending_config: Vec<(str, str)> = []
+    priv final_text: str = ""
+    priv cancel_pending: bool = false
+    priv cancel_sent: bool = false
+    priv pending: Map<str, str> = Map.new<str, str>()
+}
+
+pub struct VibeDriver {
+    priv child: LineChild
+    priv state: VibeState
+}
+
+pub struct VibeStep {
+    pub events: Vec<Event> = []
+    pub send: Vec<str> = []
+}
+
+pub fn vibe_command(spec: LaunchSpec) -> str needs { std.sys.Env } {
+    if spec.command != "" && spec.command != "vibe" && spec.command != "vibe-acp" {
+        return spec.command.clone()
+    }
+    if std.sys.Env.var_non_empty("BOTD_VIBE_BIN") is .Some(bin) {
+        return bin
+    }
+    "vibe-acp"
+}
+
+pub fn vibe_args(spec: LaunchSpec) -> Vec<str> {
+    spec.extra_args.clone()
+}
+
+fn vibe_rpc(id: u64, method: str, params: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
+}
+
+pub fn vibe_initialize_frame(id: u64) -> str {
+    vibe_rpc(id, "initialize", r#"{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"botd","version":"0.1.0"}}"#)
+}
+
+pub fn vibe_open_session_frame(id: u64, method: str, cwd: str, resume_session: str, mcp_url: str, mcp_token: str) -> str {
+    let cwd_q = json_q(cwd)
+    let resume_part = if resume_session != "" {
+        "\"sessionId\":${json_q(resume_session)},"
+    } else {
+        ""
+    }
+    let servers = if mcp_url != "" {
+        let url_q = json_q(mcp_url)
+        let headers = if mcp_token != "" {
+            let auth_q = json_q("Bearer $mcp_token")
+            "[{\"name\":\"Authorization\",\"value\":$auth_q}]"
+        } else {
+            "[]"
+        }
+        "{\"type\":\"http\",\"name\":\"botd\",\"url\":$url_q,\"headers\":$headers}"
+    } else {
+        ""
+    }
+    vibe_rpc(id, method, "{$resume_part\"cwd\":$cwd_q,\"mcpServers\":[$servers]}")
+}
+
+pub fn vibe_set_config_option_frame(id: u64, session_id: str, config_id: str, value: str) -> str {
+    let sid = json_q(session_id)
+    let cid = json_q(config_id)
+    let val = json_q(value)
+    vibe_rpc(id, "session/set_config_option", "{\"sessionId\":$sid,\"configId\":$cid,\"value\":$val}")
+}
+
+pub fn vibe_prompt_frame(id: u64, session_id: str, system_prompt: str, prompt: str) -> str {
+    let sid = json_q(session_id)
+    let body = json_q(compose_prompt_with_system(system_prompt, prompt))
+    vibe_rpc(id, "session/prompt", "{\"sessionId\":$sid,\"prompt\":[{\"type\":\"text\",\"text\":$body}]}")
+}
+
+pub fn vibe_cancel_frame(session_id: str) -> str {
+    let sid = json_q(session_id)
+    "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":$sid}}"
+}
+
+pub fn vibe_permission_response(rpc_id: str, option_id: str, allow: bool) -> str {
+    if allow && option_id != "" {
+        let oid = json_q(option_id)
+        "{\"jsonrpc\":\"2.0\",\"id\":$rpc_id,\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":$oid}}}"
+    } else {
+        "{\"jsonrpc\":\"2.0\",\"id\":$rpc_id,\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}"
+    }
+}
+
+fn vibe_extract_tool_output(u: std.json.Cursor) -> str fails { std.json.Bad } {
+    let out = ""
+    if u.opt_field("content")? is .Some(list) {
+        let blocks = list
+        while blocks.next_elem()? is .Some(block) {
+            if block.str_or("type", "")? != "content" { continue }
+            if block.opt_field("content")? is .Some(c) {
+                if c.opt_str("text")? is .Some(text) {
+                    if out != "" { out.push("\n") }
+                    out.push(text)
+                }
+            }
+        }
+    }
+    if out == "" {
+        if u.opt_field("rawOutput")? is .Some(raw) {
+            out = raw_or_empty(raw)
+        }
+    }
+    out
+}
+
+pub fn vibe_parse_update(update: std.json.Cursor) -> Vec<Event> fails { std.json.Bad } {
+    let events: Vec<Event> = []
+    let kind = update.str_or("sessionUpdate", "")?
+    if kind == "agent_message_chunk" {
+        if update.opt_field("content")? is .Some(content) {
+            if content.str_or("type", "")? == "text" {
+                let text = content.str_or("text", "")?
+                if text != "" {
+                    events.push(.TextDelta { text })
+                }
+            }
+        }
+    } else if kind == "tool_call" {
+        let id = update.str_or("toolCallId", "")?
+        let tool_kind = update.str_or("kind", "tool")?
+        let title = update.str_or("title", "")?
+        let name = if title != "" { title.clone() } else { tool_kind.clone() }
+        let status = update.str_or("status", "pending")?
+        let input = if update.opt_field("rawInput")? is .Some(raw) { raw_or_empty(raw) } else { "" }
+        events.push(.ToolCall { id, name, kind: tool_kind, title, status, input })
+    } else if kind == "tool_call_update" {
+        let id = update.str_or("toolCallId", "")?
+        let status = update.str_or("status", "")?
+        let output = vibe_extract_tool_output(update)?
+        if status == "completed" || status == "failed" {
+            events.push(.ToolResult { id, output, is_error: status == "failed" })
+        } else {
+            let tool_kind = update.str_or("kind", "tool")?
+            let title = update.str_or("title", "")?
+            let name = if title != "" { title.clone() } else { tool_kind.clone() }
+            let input = if update.opt_field("rawInput")? is .Some(raw) { raw_or_empty(raw) } else { "" }
+            events.push(.ToolCall { id, name, kind: tool_kind, title, status, input })
+        }
+    } else if kind == "usage_update" {
+        let input_tokens = update.u64_or("inputTokens", update.u64_or("input_tokens", 0)?)?
+        let output_tokens = update.u64_or("outputTokens", update.u64_or("output_tokens", 0)?)?
+        if input_tokens > 0 || output_tokens > 0 {
+            events.push(.Usage { input_tokens, output_tokens })
+        }
+    }
+    events
+}
+
+fn vibe_find_config_option(result: std.json.Cursor, wanted_category: str) -> (str, str, Vec<str>) fails { std.json.Bad } {
+    if result.opt_field("configOptions")? is .Some(values) {
+        let list = values
+        while list.next_elem()? is .Some(opt) {
+            let id = opt.str_or("id", "")?
+            let category = opt.str_or("category", id)?
+            if (category == wanted_category || id == wanted_category) && id != "" {
+                let advertised: Vec<str> = []
+                if opt.opt_field("options")? is .Some(opts_arr) {
+                    if opts_arr.kind()? is .Array {
+                        collect_config_option_values(opts_arr, mut advertised)?
+                    }
+                }
+                return (id, opt.str_or("currentValue", "")?, advertised)
+            }
+        }
+    }
+    ("", "", [])
+}
+
+fn vibe_mode_value(permission_mode: str) -> str {
+    match permission_mode {
+        "full_access" => "bypass",
+        "auto_accept_edits" => "auto_edits",
+        "auto" => "auto",
+        "approval_required" => "default",
+        _ => permission_mode.clone(),
+    }
+}
+
+pub fn VibeState.from_spec(spec: LaunchSpec) -> VibeState {
+    VibeState {
+        cwd: spec.cwd.clone(),
+        model: spec.model.clone(),
+        permission_mode: spec.permission_mode.clone(),
+        resume_session: spec.resume_session.clone(),
+        mcp_url: spec.mcp_url.clone(),
+        mcp_token: spec.mcp_token.clone(),
+        system_prompt: spec.system_prompt.clone(),
+        prompt: spec.prompt.clone(),
+    }
+}
+
+pub fn VibeState.initial_frame(mut s: VibeState) -> str {
+    s.seq += 1
+    vibe_initialize_frame(s.seq)
+}
+
+fn VibeState.next_config_or_prompt(mut s: VibeState, mut step: VibeStep) {
+    if s.cancel_pending {
+        s.phase = .Done
+        step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+        return
+    }
+    if !s.pending_config.is_empty() {
+        let .Ok((cid, val)) = try s.pending_config.remove(0) else { return }
+        s.seq += 1
+        step.send.push(vibe_set_config_option_frame(s.seq, s.session_id, cid, val))
+        s.phase = .Config
+        return
+    }
+    s.final_text = ""
+    s.seq += 1
+    step.send.push(vibe_prompt_frame(s.seq, s.session_id, s.system_prompt, s.prompt))
+    s.phase = .Running
+}
+
+pub fn VibeState.handle_line(mut s: VibeState, line: str) -> VibeStep fails { Error, std.json.Bad } {
+    let step = VibeStep {}
+    if s.phase is .Done { return step }
+    let f = std.json.Cursor.new(line)
+    if f.get_field("method")? is .Some(m) {
+        let method = m.as_str()?
+        if f.get_field("id")? is .Some(id) {
+            let rpc = rpc_id_json(id)?
+            let key = rpc_id_key(id)?
+            if method == "session/request_permission" {
+                let params = f.field("params")?
+                let tool_call = params.opt_field("toolCall")?
+                let title = if tool_call is .Some(tc) { tc.str_or("title", "")? } else { "" }
+                let tool = if tool_call is .Some(tc) { tc.str_or("kind", "tool")? } else { "tool" }
+                let options: Vec<PermissionOption> = []
+                if params.opt_field("options")? is .Some(list) {
+                    let cur = list
+                    while cur.next_elem()? is .Some(opt) {
+                        let oid = opt.str_or("optionId", "")?
+                        if oid == "" { continue }
+                        let label = opt.str_or("name", oid)?
+                        let okind = opt.str_or("kind", "")?
+                        options.push(PermissionOption { id: oid, label, kind: okind })
+                    }
+                }
+                s.pending.insert(key.clone(), rpc)
+                step.events.push(.PermissionRequest { id: key, tool, title, options })
+                return step
+            }
+            step.send.push("{\"jsonrpc\":\"2.0\",\"id\":$rpc,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}")
+            return step
+        }
+        if method == "session/update" {
+            if !(s.phase is .Running) && !(s.phase is .Cancelling) {
+                return step
+            }
+            let params = f.field("params")?
+            if params.opt_field("update")? is .Some(update) {
+                for ev in vibe_parse_update(update)? {
+                    if ev is .TextDelta { text } {
+                        s.final_text.push(text)
+                    }
+                    step.events.push(ev.clone())
+                }
+            }
+        }
+        return step
+    }
+    if f.get_field("error")? is .Some(err) {
+        let code = if err.opt_field("code")? is .Some(c) {
+            let n: Option<i64> = try c.as_i64()
+            if n is .Some(v) { "$v" } else { "rpc_error" }
+        } else {
+            "rpc_error"
+        }
+        let message = err.str_or("message", "Vibe ACP RPC error")?
+        s.phase = .Done
+        step.events.push(.TurnFailed { code, message })
+        return step
+    }
+    let result = f.field("result")?
+    match s.phase {
+        .Init => {
+            if s.cancel_pending {
+                s.phase = .Done
+                step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+                return step
+            }
+            let caps = result.opt_field("agentCapabilities")?
+            let method = "session/new"
+            if s.resume_session != "" {
+                let can_resume = if caps is .Some(c) {
+                    if c.opt_field("sessionCapabilities")? is .Some(sc) {
+                        sc.opt_field("resume")?.is_some()
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+                let can_load = if caps is .Some(c) { c.bool_or("loadSession", false)? } else { false }
+                method = if can_resume { "session/resume" } else if can_load { "session/load" } else { "session/resume" }
+            }
+            s.seq += 1
+            step.send.push(vibe_open_session_frame(s.seq, method, s.cwd, s.resume_session, s.mcp_url, s.mcp_token))
+            s.phase = .Opening
+        }
+        .Opening => {
+            let sid = result.str_or("sessionId", s.resume_session)?
+            if sid != "" {
+                s.session_id = sid.clone()
+                step.events.push(.SessionBound { session_id: sid })
+            }
+            if s.cancel_pending {
+                s.phase = .Done
+                step.events.push(.TurnComplete { stop_reason: "cancelled", final_text: "" })
+                return step
+            }
+            s.pending_config.clear()
+            let (model_cid, model_cur, _) = vibe_find_config_option(result, "model")?
+            if s.model != "" && model_cid != "" && s.model != model_cur {
+                s.pending_config.push((model_cid, s.model.clone()))
+            }
+            let (mode_cid, mode_cur, mode_opts) = vibe_find_config_option(result, "mode")?
+            if mode_cid == "" {
+                let (pm_cid, pm_cur, pm_opts) = vibe_find_config_option(result, "permission_mode")?
+                mode_cid = pm_cid
+                mode_cur = pm_cur
+                mode_opts = pm_opts
+            }
+            if s.permission_mode != "" && mode_cid != "" {
+                let desired = vibe_mode_value(s.permission_mode)
+                if desired != "" && desired != mode_cur && mode_opts.contains(desired) {
+                    s.pending_config.push((mode_cid, desired))
+                }
+            }
+            s.next_config_or_prompt(mut step)
+        }
+        .Config | .Ready => {
+            s.next_config_or_prompt(mut step)
+        }
+        .Running | .Cancelling => {
+            if result.opt_field("usage")? is .Some(u) {
+                let input_tokens = u.u64_or("inputTokens", u.u64_or("input_tokens", 0)?)?
+                let output_tokens = u.u64_or("outputTokens", u.u64_or("output_tokens", 0)?)?
+                step.events.push(.Usage { input_tokens, output_tokens })
+            }
+            let stop_reason = result.str_or("stopReason", "end_turn")?
+            s.phase = .Done
+            if stop_reason == "end_turn" || stop_reason == "cancelled" {
+                step.events.push(.TurnComplete { stop_reason, final_text: s.final_text.clone() })
+            } else {
+                step.events.push(.TurnFailed { code: stop_reason.clone(), message: "turn stopped with $stop_reason" })
+            }
+        }
+        _ => {}
+    }
+    step
+}
+
+pub fn VibeState.answer_permission_frame(mut s: VibeState, id: str, option_id: str, allow: bool) -> str fails { Error } {
+    let .Some(rpc) = s.pending.lookup(id) else { fail Error.Invalid }
+    let frame = vibe_permission_response(rpc, option_id, allow)
+    s.pending.remove(id)
+    frame
+}
+
+pub fn VibeState.cancel_frame(mut s: VibeState) -> str fails { Error } {
+    match s.phase {
+        .Done => "",
+        .Init | .Opening | .Config | .Ready => {
+            s.cancel_pending = true
+            ""
+        }
+        .Running | .Cancelling => {
+            s.cancel_pending = true
+            if s.session_id == "" || s.cancel_sent {
+                return ""
+            }
+            s.phase = .Cancelling
+            s.cancel_sent = true
+            vibe_cancel_frame(s.session_id)
+        }
+    }
+}
+
+pub fn VibeDriver.start(spec: LaunchSpec) -> VibeDriver needs { std.sys.Process, std.sys.Env } fails { Error } {
+    let command = vibe_command(spec)
+    let args = vibe_args(spec)
+    let env = build_env(spec)
+    let child = LineChild.open(command, args, spec.cwd, env)?
+    let state = VibeState.from_spec(spec)
+    let init = state.initial_frame()
+    try { child.send(init)? } catch { e => { child.close(); fail e } }
+    VibeDriver { child: move child, state }
+}
+
+pub fn VibeDriver.pid(d: VibeDriver) -> u32 { d.child.pid() }
+
+pub fn VibeDriver.poll(mut d: VibeDriver) -> Vec<Event> fails { Error } {
+    let events: Vec<Event> = []
+    match d.child.poll()? {
+        .None => {}
+        .Some(line) => {
+            let step = try { d.state.handle_line(line)? } catch {
+                std.json.Bad { .. } => fail Error.Protocol
+                e => fail e
+            }
+            for out in step.send { d.child.send(out)? }
+            for ev in step.events { events.push(ev.clone()) }
+        }
+    }
+    events
+}
+
+pub fn VibeDriver.answer_permission(mut d: VibeDriver, id: str, option_id: str, allow: bool) fails { Error } {
+    let frame = d.state.answer_permission_frame(id, option_id, allow)?
+    d.child.send(frame)?
+}
+
+pub fn VibeDriver.cancel(mut d: VibeDriver) fails { Error } {
+    let frame = d.state.cancel_frame()?
+    if frame != "" {
+        d.child.send(frame)?
+    }
+}
+
+pub fn VibeDriver.close(move d: VibeDriver) needs { std.sys.Process } {
+    let VibeDriver { child, state: _ } = move d
+    child.close()
+}

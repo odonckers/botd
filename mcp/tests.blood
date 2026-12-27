@@ -317,3 +317,116 @@ test "max_hops and ask_before enforcement" {
     let r_gate = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(2u64, "start_worker", "{\"task\":\"$task_id\",\"prompt\":\"Need approval\"}"))
     assert(r_gate.body.contains("\"isError\":false") && r_gate.body.contains("waiting") && r_gate.body.contains("decision"))
 }
+
+test "mcp coordinator enforces directional auth.PolicyGraph including handoff_to, escalate_to, and cross_server_to" {
+    let (c, _task_id, _cap_id, _worker_tid, _builder_tid, tok_chief, _tok_worker) = make_test_coord()
+    c.local_host = "workstation"
+    let reviewer_bid = c.next_id("bot")
+    let reviewer_tid = c.next_id("thr")
+    c.register_bot(BotRecord {
+        id: reviewer_bid.clone(),
+        name: "reviewer",
+        description: "Peer reviewer",
+        standing_thread_id: reviewer_tid.clone(),
+        permission_mode: "full_access",
+    })
+    c.register_thread(ThreadContext {
+        thread_id: reviewer_tid.clone(),
+        bot_id: reviewer_bid,
+        bot_name: "reviewer",
+        role: .Standing,
+        max_hops: 4u64,
+        escalate_to: ["chief"],
+        handoff_to: ["builder"],
+    })
+    let _ = c.mint_token(reviewer_tid, "tok-reviewer")
+
+    c.register_host(auth.HostPolicy {
+        name: "nas",
+        endpoint: "tcp://10.0.0.5:4141",
+        allow_outbound: true,
+        allow_inbound: true,
+        allowed_directions: ["cross_server"],
+        allowed_bots: ["archivist"],
+    })
+    c.register_host(auth.HostPolicy {
+        name: "locked",
+        endpoint: "tcp://10.0.0.6:4141",
+        allow_outbound: false,
+        allow_inbound: false,
+        allowed_directions: ["cross_server"],
+        allowed_bots: ["*"],
+    })
+
+    // reviewer cannot message builder (no talk_to) -> policy_denied + audit recorded
+    let r_deny_msg = handle_http_request(mut c, "POST", "/mcp", "Bearer tok-reviewer", rpc_call_body(1u64, "message_bot", "{\"bot\":\"builder\",\"text\":\"Hi\"}"))
+    assert(r_deny_msg.body.contains("\"isError\":true") && r_deny_msg.body.contains("policy_denied"))
+    assert(c.policy_audit.len() >= 1)
+
+    // reviewer CAN hand_off_task to builder via lateral handoff_to (even without delegate_to)
+    let r_ho_lat = handle_http_request(mut c, "POST", "/mcp", "Bearer tok-reviewer", rpc_call_body(2u64, "hand_off_task", "{\"bot\":\"builder\",\"brief\":\"Review fix\"}"))
+    assert(r_ho_lat.body.contains("\"isError\":false") && r_ho_lat.body.contains("builder"))
+
+    // reviewer CAN escalate to chief via escalate_to (even without legacy escalate=true)
+    let r_esc_to = handle_http_request(mut c, "POST", "/mcp", "Bearer tok-reviewer", rpc_call_body(3u64, "escalate", "{\"to\":\"chief\",\"text\":\"Need sign-off\"}"))
+    assert(r_esc_to.body.contains("\"isError\":false") && r_esc_to.body.contains("chief"))
+
+    // chief cross-server target denied until listed in cross_server_to
+    let r_cs_deny1 = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(4u64, "hand_off_task", "{\"bot\":\"archivist@nas\",\"brief\":\"Archive\"}"))
+    assert(r_cs_deny1.body.contains("\"isError\":true") && r_cs_deny1.body.contains("policy_denied"))
+
+    // Add cross_server_to for archivist@nas and agent@locked
+    c.threads[0].cross_server_to.push("archivist@nas")
+    c.threads[0].cross_server_to.push("agent@locked")
+
+    // archivist@nas now allowed (allow_outbound=true, cross_server in directions, archivist in allowed_bots)
+    let r_cs_ok = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(5u64, "hand_off_task", "{\"bot\":\"archivist@nas\",\"brief\":\"Archive logs\"}"))
+    assert(r_cs_ok.body.contains("\"isError\":false") && r_cs_ok.body.contains("cross_server") && r_cs_ok.body.contains("nas"))
+
+    // agent@locked still denied (allow_outbound=false)
+    let r_cs_locked = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(6u64, "message_bot", "{\"bot\":\"agent@locked\",\"text\":\"Ping\"}"))
+    assert(r_cs_locked.body.contains("\"isError\":true") && r_cs_locked.body.contains("policy_denied"))
+
+    // list_bots exposes archivist@nas but NOT agent@locked
+    let r_lb = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(7u64, "list_bots", "{}"))
+    assert(r_lb.body.contains("archivist@nas"))
+    assert(!r_lb.body.contains("agent@locked"))
+}
+
+test "remember tool exposes conditionally on memory config, validates inputs, and respects per-bot mind" {
+    let (c, _task_id, _cap_id, _worker_tid, _builder_tid, tok_chief, tok_worker) = make_test_coord()
+
+    // 1. Without memory configured, tools/list omits remember and calling it returns memory_unconfigured.
+    let list_off = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+    assert(!list_off.body.contains("\"remember\""))
+    let call_off = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(2u64, "remember", "{\"content\":\"Budget is in ledger.csv\"}"))
+    assert(call_off.body.contains("\"isError\":true") && call_off.body.contains("memory_unconfigured"))
+
+    // 2. Configure default memory + per-thread override for builder mind.
+    c.default_memory = .Some(MemoryTarget { socket: "/run/botd-mem/memory.sock", timeout_ms: 400u32 })
+    c.threads[1].memory = .Some(MemoryTarget { mind: "builder-mind" })
+
+    // Both standing and worker threads see remember in tools/list.
+    let list_on = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}")
+    assert(list_on.body.contains("\"remember\""))
+    let list_w = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_worker", "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}")
+    assert(list_w.body.contains("\"remember\""))
+
+    // 3. Invalid inputs are rejected cleanly.
+    let bad_empty = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(5u64, "remember", "{\"content\":\"   \"}"))
+    assert(bad_empty.body.contains("\"isError\":true"))
+    let bad_kind = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(6u64, "remember", "{\"content\":\"x\",\"kind\":\"invalid_kind\"}"))
+    assert(bad_kind.body.contains("\"isError\":true"))
+    let bad_ch = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(7u64, "remember", "{\"content\":\"x\",\"channel_id\":\"not-a-uuid\"}"))
+    assert(bad_ch.body.contains("\"isError\":true"))
+
+    // 4. Valid remember for chief defaults mind to "chief"; builder uses its override "builder-mind".
+    let ok_chief = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(8u64, "remember", "{\"content\":\"Budget is in ledger.csv\",\"kind\":\"fact\",\"channel_id\":\"00000000-0000-4000-8000-000000000001\",\"audience_id\":\"ops\"}"))
+    assert(ok_chief.body.contains("\"isError\":false") && ok_chief.body.contains("chief"))
+    let ok_builder = handle_http_request(mut c, "POST", "/mcp", "Bearer tok-builder", rpc_call_body(9u64, "remember", "{\"content\":\"Deploy script uses make release\",\"kind\":\"skill\"}"))
+    assert(ok_builder.body.contains("\"isError\":false") && ok_builder.body.contains("builder-mind"))
+
+    assert(c.remembered.len() == 2u64)
+    assert(c.remembered[0].mind == "chief" && c.remembered[0].channel_id == "00000000-0000-4000-8000-000000000001" && c.remembered[0].audience_id == "ops")
+    assert(c.remembered[1].mind == "builder-mind" && c.remembered[1].kind == "skill")
+}

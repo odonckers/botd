@@ -54,3 +54,802 @@ test "commit guard cancels previously authorized work on revocation" {
     c.closing = true
     assert((try live.require(c)).is_err())
 }
+
+test "describe_server includes host_role, peers without tokens, and bot_policies topology" {
+    let cfg = botd_config.parse_config(r#"
+[server]
+name = "workstation"
+role = "workstation"
+
+[policy]
+default_action = "deny"
+max_handoff_hops = 5
+audit_denials = true
+
+[hosts.nas]
+endpoint = "tcp://10.0.0.5:4141"
+role = "nas"
+token = "super-secret-token"
+allow_outbound = true
+allow_inbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["archivist"]
+"#)?
+    cfg.bots.push(botd_config.parse_bot("chief", r#"
+role = "supervisor"
+reports_to = "operator"
+escalate_to = ["operator"]
+talk_to = ["reviewer"]
+handoff_to = ["reviewer"]
+delegate_to = ["worker"]
+cross_server_to = ["archivist@nas"]
+"#)?)
+    cfg.bots.push(botd_config.parse_bot("reviewer", "role = \"peer\"\ntalk_to = [\"chief\"]\n")?)
+    cfg.bots.push(botd_config.parse_bot("worker", "role = \"worker\"\nreports_to = \"chief\"\n")?)
+    botd_config.validate_config(mut cfg)?
+
+    let policy = policy_graph_from_config(cfg, "workstation")
+    let body = describe_server_json("workstation", cfg, policy, 0)
+    validate(body)?
+    assert(body.contains("\"kind\":\"server\""))
+    assert(body.contains("\"name\":\"workstation\""))
+    assert(body.contains("\"host_role\":\"workstation\""))
+    assert(body.contains("\"peers\":["))
+    assert(body.contains("\"name\":\"nas\""))
+    assert(body.contains("\"bot_policies\":["))
+    assert(body.contains("\"cross_server_to\":[\"archivist@nas\"]"))
+    assert(body.contains("\"default_action\":\"deny\""))
+    // Never leak host bearer tokens in describe_server
+    assert(!body.contains("super-secret-token"))
+}
+
+test "enforce_policy records denials in audit log and replies with policy_denied frame" {
+    let cfg = botd_config.parse_config("[server]\nname = \"workstation\"\n")?
+    cfg.bots.push(botd_config.parse_bot("chief", "talk_to = [\"reviewer\"]\n")?)
+    cfg.bots.push(botd_config.parse_bot("reviewer", "")?)
+    let policy = policy_graph_from_config(cfg, "workstation")
+    let audit: Vec<auth.PolicyAuditEntry> = []
+    let c = Client { raw: -1, ready: true, received: 100, sent: 100 }
+
+    // Allowed lateral message
+    let ok = enforce_policy_with(mut c, policy, mut audit, 1, auth.PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "reviewer",
+        direction: .Lateral,
+        action: .Message,
+    })?
+    assert(ok)
+    assert(audit.is_empty())
+    assert(c.output.len() == 0)
+
+    // Denied downward delegate (chief has no delegate_to)
+    let denied = enforce_policy_with(mut c, policy, mut audit, 2, auth.PolicyRequest {
+        actor_bot: "chief",
+        target_bot: "reviewer",
+        direction: .Downward,
+        action: .Delegate,
+    })?
+    assert(!denied)
+    assert(audit.len() == 1)
+    assert(audit[0].code == "policy_denied")
+    let frame_json = take(mut c.output)? ?? ""
+    assert(frame_json.contains("\"type\":\"error\""))
+    assert(frame_json.contains("\"id\":2"))
+    assert(frame_json.contains("\"code\":\"policy_denied\""))
+}
+
+test "remote TCP commit revalidation allows authenticated operator and inbound peer, rejects observer and revoked" {
+    let cfg = botd_config.parse_config(r#"
+[server]
+name = "workstation"
+
+[hosts.nas]
+endpoint = "tcp://10.0.0.5:4141"
+token = "peer-secret"
+allow_inbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["archivist"]
+
+[hosts.locked]
+endpoint = "tcp://10.0.0.6:4141"
+token = "locked-secret"
+allow_inbound = false
+"#)?
+    let devices = DeviceRegistry {
+        devices: [
+            DeviceRecord { name: "laptop-op", label: "laptop", member: "m", role: "operator", token: "bdt_1", revoked: false },
+            DeviceRecord { name: "tablet-obs", label: "tablet", member: "m", role: "observer", token: "bdt_2", revoked: false },
+            DeviceRecord { name: "old-op", label: "old", member: "m", role: "operator", token: "bdt_3", revoked: true },
+        ],
+    }
+
+    // Authenticated remote TCP operator passes
+    let op_client = Client { raw: -1, ready: true, is_remote: true, role: "operator", device_name: "laptop-op", received: 100, sent: 100 }
+    assert(remote_commit_authorized(op_client, cfg, devices))
+    let op_check = CommitCheck { operator: remote_commit_authorized(op_client, cfg, devices), ledger: true, poll: 0, now: 101 }
+    op_check.require(op_client)?
+
+    // Revoked remote TCP operator is rejected
+    let revoked_op = Client { raw: -1, ready: true, is_remote: true, role: "operator", device_name: "old-op", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(revoked_op, cfg, devices))
+
+    // Remote TCP observer is rejected for commits
+    let obs_client = Client { raw: -1, ready: true, is_remote: true, role: "observer", device_name: "tablet-obs", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(obs_client, cfg, devices))
+
+    // Unready or empty device_name remote client is rejected
+    let unready = Client { raw: -1, ready: false, is_remote: true, role: "operator", device_name: "laptop-op", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(unready, cfg, devices))
+    let empty_dev = Client { raw: -1, ready: true, is_remote: true, role: "operator", device_name: "", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(empty_dev, cfg, devices))
+
+    // Authorized peer daemon with allow_inbound = true passes; allow_inbound = false or unknown fails
+    let peer_ok = Client { raw: -1, ready: true, is_remote: true, role: "peer", device_name: "nas", received: 100, sent: 100 }
+    assert(remote_commit_authorized(peer_ok, cfg, devices))
+    let peer_locked = Client { raw: -1, ready: true, is_remote: true, role: "peer", device_name: "locked", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(peer_locked, cfg, devices))
+    let peer_unknown = Client { raw: -1, ready: true, is_remote: true, role: "peer", device_name: "rogue", received: 100, sent: 100 }
+    assert(!remote_commit_authorized(peer_unknown, cfg, devices))
+}
+
+fn apply_plan_in_memory(mut proj: engine.Engine, plan: engine.Plan, mut seq: u64, log_id: str) -> Vec<str>
+        fails { engine.Invalid, std.json.Bad, std.Malformed } {
+    let rows: Vec<str> = []
+    let ver = plan.expected
+    for payload in plan.rows {
+        seq += 1
+        ver += 1
+        let row = "{\"log_id\":\"$log_id\",\"sequence\":$seq,\"stream\":\"${plan.stream}\",\"version\":$ver,\"command_id\":\"${plan.command_id}\",\"recorded_at\":1700000000000,\"schema_version\":4,\"origin\":{\"author\":\"tester@workstation\",\"via\":{\"type\":\"device\",\"device\":\"local\"},\"on_behalf_of\":[]},\"payload\":$payload}"
+        proj.apply([row.clone()])?
+        rows.push(row)
+    }
+    rows
+}
+
+test "config-to-engine bot sync reconciles bots with host, role, online, and standing thread" {
+    let proj = engine.restore([])?
+    proj.set_local_host("workstation")
+    let seq = 0u64
+    let log_id = "00000000-0000-4000-8000-000000000010"
+    let chief = botd_config.parse_bot("chief", "description = \"Lead coordinator\"\nrole = \"supervisor\"\n")?
+
+    let plan = proj.plan_reconcile_bot(chief.id, chief.name, chief.description, "local")?
+    assert(plan.rows.len() == 3)
+    let _ = apply_plan_in_memory(mut proj, plan, mut seq, log_id)?
+    proj.sync_bot_meta(chief.id, chief.name, "workstation", chief.role, true)
+
+    let standing = proj.bot_standing(chief.id)
+    assert(!standing.is_empty())
+    let st_plan = proj.plan_open_standing_thread(chief.id, chief.name, standing, "local", "test-model", "approval_required")?
+    assert(st_plan.rows.len() == 1)
+    let _ = apply_plan_in_memory(mut proj, st_plan, mut seq, log_id)?
+
+    // Re-running reconciliation is a no-op (idempotent)
+    let noop = proj.plan_reconcile_bot(chief.id, chief.name, chief.description, "local")?
+    assert(noop.rows.is_empty())
+
+    let snap = proj.snapshot("")?
+    validate(snap)?
+    assert(snap.contains("\"name\":\"chief\""))
+    assert(snap.contains("\"description\":\"Lead coordinator\""))
+    assert(snap.contains("\"host\":\"workstation\""))
+    assert(snap.contains("\"role\":\"supervisor\""))
+    assert(snap.contains("\"online\":true"))
+    assert(snap.contains("\"standing_thread\":\"$standing\""))
+}
+
+test "list_contacts and resolve_contact build multi-host directory with exact resolution" {
+    let cfg = botd_config.parse_config(r#"
+[server]
+name = "workstation"
+role = "workstation"
+
+[hosts.nas]
+endpoint = "tcp://10.0.0.5:4141"
+role = "nas"
+allow_outbound = true
+allow_inbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["archivist", "backup"]
+"#)?
+    let chief = botd_config.parse_bot("chief", r#"
+description = "Coordinator"
+role = "supervisor"
+reports_to = "operator"
+handoff_to = ["reviewer"]
+delegate_to = ["worker"]
+cross_server_to = ["archivist@nas"]
+"#)?
+    let reviewer = botd_config.parse_bot("reviewer", "description = \"Code reviewer\"\nrole = \"peer\"\ntalk_to = [\"chief\"]\n")?
+    cfg.bots.push(chief.clone())
+    cfg.bots.push(reviewer.clone())
+    botd_config.validate_config(mut cfg)?
+
+    let proj = engine.restore([])?
+    proj.set_local_host("workstation")
+    let seq = 0u64
+    let p1 = proj.plan_reconcile_bot(chief.id, chief.name, chief.description, "local")?
+    let _ = apply_plan_in_memory(mut proj, p1, mut seq, "00000000-0000-4000-8000-000000000011")?
+
+    let listed = list_contacts_json("workstation", cfg, proj)
+    validate(listed)?
+    assert(listed.contains("\"kind\":\"contacts\""))
+    assert(listed.contains("\"address\":\"chief@workstation\""))
+    assert(listed.contains("\"address\":\"reviewer@workstation\""))
+    assert(listed.contains("\"address\":\"archivist@nas\""))
+    assert(listed.contains("\"address\":\"backup@nas\""))
+    assert(listed.contains("\"allowed_directions\":[\"upward\",\"lateral\",\"downward\",\"cross_server\"]"))
+
+    // Exact match resolves local and remote contacts
+    let .Ok(res_local) = resolve_contact_json("workstation", cfg, proj, "chief@workstation") else { assert(false); return }
+    assert(res_local.contains("\"address\":\"chief@workstation\""))
+    assert(!res_local.contains("archivist@nas"))
+
+    let .Ok(res_remote) = resolve_contact_json("workstation", cfg, proj, "archivist@nas") else { assert(false); return }
+    assert(res_remote.contains("\"address\":\"archivist@nas\""))
+    assert(res_remote.contains("\"online\":true"))
+
+    // Prefix search MUST NOT match
+    let .Ok(res_prefix) = resolve_contact_json("workstation", cfg, proj, "chi@workstation") else { assert(false); return }
+    assert(res_prefix == "{\"kind\":\"contacts\",\"entries\":[]}")
+
+    // Malformed address rejected
+    assert(resolve_contact_json("workstation", cfg, proj, "bad@@host").is_err())
+}
+
+test "local lateral, downward, and upward handoffs enforce TOML policy and record lineage" {
+    let cfg = botd_config.parse_config("[server]\nname = \"workstation\"\n")?
+    let chief = botd_config.parse_bot("chief", "role = \"supervisor\"\nhandoff_to = [\"reviewer\"]\ndelegate_to = [\"worker\"]\n")?
+    let reviewer = botd_config.parse_bot("reviewer", "role = \"peer\"\nreports_to = \"chief\"\n")?
+    let worker = botd_config.parse_bot("worker", "role = \"worker\"\nreports_to = \"chief\"\nescalate_to = [\"chief\"]\n")?
+    cfg.bots.push(chief.clone())
+    cfg.bots.push(reviewer.clone())
+    cfg.bots.push(worker.clone())
+
+    let policy = policy_graph_from_config(cfg, "workstation")
+    let audit: Vec<auth.PolicyAuditEntry> = []
+    let c = Client { raw: -1, ready: true, received: 100, sent: 100 }
+
+    // Allowed lateral handoff: chief -> reviewer
+    assert(enforce_policy_with(mut c, policy, mut audit, 1, auth.PolicyRequest {
+        actor_bot: "chief", target_bot: "reviewer", direction: .Lateral, action: .Handoff, hops: 0,
+    })?)
+    // Allowed downward delegate: chief -> worker
+    assert(enforce_policy_with(mut c, policy, mut audit, 2, auth.PolicyRequest {
+        actor_bot: "chief", target_bot: "worker", direction: .Downward, action: .Delegate, hops: 0,
+    })?)
+    // Allowed upward escalate: worker -> chief
+    assert(enforce_policy_with(mut c, policy, mut audit, 3, auth.PolicyRequest {
+        actor_bot: "worker", target_bot: "chief", direction: .Upward, action: .Escalate, hops: 0,
+    })?)
+    assert(audit.is_empty())
+
+    // Denied lateral handoff: worker -> reviewer (not in handoff_to)
+    assert(!enforce_policy_with(mut c, policy, mut audit, 4, auth.PolicyRequest {
+        actor_bot: "worker", target_bot: "reviewer", direction: .Lateral, action: .Handoff, hops: 0,
+    })?)
+    assert(audit.len() == 1 && audit[0].code == "policy_denied")
+    let err_frame = take(mut c.output)? ?? ""
+    assert(err_frame.contains("\"code\":\"policy_denied\""))
+
+    // Engine handoff plan creates task with full lineage + journal entry
+    let proj = engine.restore([])?
+    proj.set_local_host("workstation")
+    let seq = 0u64
+    let log_id = "00000000-0000-4000-8000-000000000012"
+    let p_rev = proj.plan_reconcile_bot(reviewer.id, reviewer.name, "", "local")?
+    let _ = apply_plan_in_memory(mut proj, p_rev, mut seq, log_id)?
+    let (hplan, tid) = proj.plan_handoff_task(engine.HandoffSpec {
+        command_id: "00000000-0000-4000-8000-0000000000aa",
+        target_bot_id: reviewer.id.clone(),
+        from_bot: "chief",
+        from_host: "workstation",
+        to_bot: "reviewer",
+        to_host: "workstation",
+        direction: "lateral",
+        hops: 1,
+        title: "Audit patch",
+        prompt: "Review security invariants",
+    })?
+    assert(hplan.rows.len() == 2)
+    let _ = apply_plan_in_memory(mut proj, hplan, mut seq, log_id)?
+    let snap = proj.snapshot("")?
+    assert(snap.contains("\"id\":\"$tid\""))
+    assert(snap.contains("\"from_bot\":\"chief\""))
+    assert(snap.contains("\"to_bot\":\"reviewer\""))
+    assert(snap.contains("\"direction\":\"lateral\""))
+    assert(snap.contains("\"hops\":1"))
+    assert(snap.contains("\"journal_len\":1"))
+
+    // Engine follow_up queues inbox mail on standing thread automatically
+    let standing = proj.bot_standing(reviewer.id)
+    let st_plan = proj.plan_open_standing_thread(reviewer.id, reviewer.name, standing, "local", "test", "approval_required")?
+    let _ = apply_plan_in_memory(mut proj, st_plan, mut seq, log_id)?
+    let fu1 = proj.follow_up()?
+    assert(fu1.is_some())
+    if fu1 is .Some(fp1) {
+        let _ = apply_plan_in_memory(mut proj, fp1, mut seq, log_id)?
+    }
+    let fu2 = proj.follow_up()?
+    assert(fu2.is_some())
+    if fu2 is .Some(fp2) {
+        assert(fp2.rows[0].contains("turn_queued"))
+        let _ = apply_plan_in_memory(mut proj, fp2, mut seq, log_id)?
+    }
+    assert(proj.follow_up()?.is_none())
+}
+
+test "subscription cursor resume replays events, emits resync out of window, and respects delta credit" {
+    let history: Vec<Change> = [
+        Change { sequence: 10, stream: "bot:1", shell: "{\"kind\":\"shell\",\"changes\":[]}", record: "" },
+        Change { sequence: 11, stream: "bot:1", shell: "{\"kind\":\"shell\",\"changes\":[{\"kind\":\"task_upserted\"}]}", record: "" },
+        Change { sequence: 12, stream: "bot:1", shell: "{\"kind\":\"shell\",\"changes\":[{\"kind\":\"bot_upserted\"}]}", record: "" },
+    ]
+    assert(history_covers(history, 10, 12))
+    assert(history_covers(history, 12, 12))
+    assert(!history_covers(history, 5, 12))
+
+    let out = std.bytes.Bytes.new()
+    let sub = Subscription { id: 7, thread: "", last: 10 }
+    replay_from_history(mut out, mut sub, history, Set.new<str>(), 10)?
+    assert(sub.last == 12)
+    let f1 = take(mut out)? ?? ""
+    let f2 = take(mut out)? ?? ""
+    assert(f1.contains("\"type\":\"event\"") && f1.contains("\"sequence\":11") && f1.contains("\"previous\":10"))
+    assert(f2.contains("\"type\":\"event\"") && f2.contains("\"sequence\":12") && f2.contains("\"previous\":11"))
+    assert(take(mut out)?.is_none())
+
+    // Out-of-window emits resync
+    emit_resync(mut out, 7, "behind")?
+    let resync_f = take(mut out)? ?? ""
+    assert(resync_f == "{\"type\":\"resync\",\"subscription\":7,\"reason\":\"behind\"}")
+
+    // Delta respects credit
+    let c = Client { raw: -1, ready: true, received: 100, sent: 100, subscriptions: [Subscription { id: 9, thread: "t1", last: 1, credit: 1 }] }
+    assert(emit_delta(mut c, 9, "t1", "turn1", "item1", "text", "hello")?)
+    assert(!emit_delta(mut c, 9, "t1", "turn1", "item1", "text", "dropped")?)
+    let df = take(mut c.output)? ?? ""
+    assert(df.contains("\"type\":\"delta\"") && df.contains("\"text\":\"hello\""))
+    assert(take(mut c.output)?.is_none())
+}
+
+test "DeviceRegistry persists devices JSON round-trip and returns schema-compliant hello errors" {
+    let reg = DeviceRegistry {
+        listen_addr: "127.0.0.1:4141",
+        devices: [
+            DeviceRecord { name: "laptop", label: "My Laptop", member: "owner@ws", role: "operator", token: "bdt_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", paired_at: 1000, last_seen: 2000, revoked: false },
+            DeviceRecord { name: "old-phone", label: "Phone", member: "owner@ws", role: "observer", token: "bdt_fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", paired_at: 500, last_seen: 900, revoked: true },
+        ],
+    }
+    let serialized = reg.to_json()
+    validate(serialized)?
+    let restored = DeviceRegistry {}
+    restored.load_from_json(serialized)?
+    assert(restored.devices.len() == 2)
+    assert(restored.devices[0].name == "laptop" && !restored.devices[0].revoked)
+    assert(restored.devices[1].name == "old-phone" && restored.devices[1].revoked)
+
+    let dummy_rand = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    // Missing token/pair -> unauthenticated
+    let bad_no_auth = std.json.Cursor.new(r#"{"type":"hello","protocol":1,"client":"test"}"#)
+    assert(restored.authenticate_remote_hello_at(bad_no_auth, "owner@ws", 3000, dummy_rand) == .Err("unauthenticated"))
+
+    // Revoked token -> unauthenticated
+    let bad_revoked = std.json.Cursor.new(r#"{"type":"hello","protocol":1,"client":"test","token":"bdt_fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"}"#)
+    assert(restored.authenticate_remote_hello_at(bad_revoked, "owner@ws", 3000, dummy_rand) == .Err("unauthenticated"))
+
+    // Invalid pairing code -> invalid_code
+    let bad_code = std.json.Cursor.new(r#"{"type":"hello","protocol":1,"client":"test","pair":{"proof":"0000-0000-0000-0000"}}"#)
+    assert(restored.authenticate_remote_hello_at(bad_code, "owner@ws", 3000, dummy_rand) == .Err("invalid_code"))
+
+    // Valid token -> Ok
+    let ok_tok = std.json.Cursor.new(r#"{"type":"hello","protocol":1,"client":"test","token":"bdt_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#)
+    let res = restored.authenticate_remote_hello_at(ok_tok, "owner@ws", 3000, dummy_rand)
+    assert(res == .Ok(("operator", "laptop", "")))
+}
+
+test "peer hello auth enforces allow_inbound and token, and endpoint parser handles tcp and unix" {
+    let cfg = botd_config.parse_config(r#"
+[server]
+name = "nas"
+
+[hosts.workstation]
+endpoint = "tcp://127.0.0.1:4141"
+token = "shared-peer-secret"
+allow_inbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["chief"]
+
+[hosts.blocked]
+endpoint = "unix:///tmp/blocked.sock"
+token = "blocked-secret"
+allow_inbound = false
+"#)?
+
+    // Valid peer hello
+    let ok_doc = std.json.Cursor.new(r#"{"type":"hello","protocol":1,"client":"botd-peer","peer_host":"workstation","token":"shared-peer-secret"}"#)
+    assert(authenticate_peer_hello_pure(cfg, ok_doc, "") == .Some(.Ok(("peer", "workstation", ""))))
+
+    // Wrong token -> unauthenticated
+    let wrong_tok = std.json.Cursor.new(r#"{"type":"hello","protocol":1,"client":"botd-peer","peer_host":"workstation","token":"wrong"}"#)
+    assert(authenticate_peer_hello_pure(cfg, wrong_tok, "") == .Some(.Err("unauthenticated")))
+
+    // Unknown peer host -> unauthenticated
+    let unknown_host = std.json.Cursor.new(r#"{"type":"hello","protocol":1,"client":"botd-peer","peer_host":"rogue","token":"shared-peer-secret"}"#)
+    assert(authenticate_peer_hello_pure(cfg, unknown_host, "") == .Some(.Err("unauthenticated")))
+
+    // allow_inbound = false with valid token -> policy_denied
+    let denied_host = std.json.Cursor.new(r#"{"type":"hello","protocol":1,"client":"botd-peer","peer_host":"blocked","token":"blocked-secret"}"#)
+    assert(authenticate_peer_hello_pure(cfg, denied_host, "") == .Some(.Err("policy_denied")))
+
+    // allow_inbound = false with wrong token -> unauthenticated (no host enumeration oracle)
+    let oracle_probe = std.json.Cursor.new(r#"{"type":"hello","protocol":1,"client":"botd-peer","peer_host":"blocked","token":"wrong-token"}"#)
+    assert(authenticate_peer_hello_pure(cfg, oracle_probe, "") == .Some(.Err("unauthenticated")))
+
+    // Endpoint parsing
+    assert(parse_peer_endpoint("tcp://127.0.0.1:4141").is_some())
+    assert(parse_peer_endpoint("tcp://localhost:4142").is_some())
+    assert(parse_peer_endpoint("unix:///tmp/botd.sock").is_some())
+    assert(parse_peer_endpoint("ssh://host").is_none())
+    assert(parse_peer_endpoint("").is_none())
+}
+
+test "peer role is strictly allowlisted to receive_peer_task only" {
+    let peer = Client { raw: -1, conn_id: 1, ready: true, is_remote: true, role: "peer", device_name: "nas", received: 100, sent: 100 }
+    assert(enforce_method_role(mut peer, 1, "receive_peer_task")?)
+    assert(peer.output.len() == 0)
+
+    for forbidden_method in ["subscribe", "describe_server", "read_task", "read_policy_audit", "list_contacts", "list_devices", "handoff_task"] {
+        assert(!enforce_method_role(mut peer, 10, forbidden_method)?)
+        let frame = take(mut peer.output)? ?? ""
+        assert(frame.contains("\"type\":\"error\"") && frame.contains("\"code\":\"forbidden\""))
+    }
+}
+
+test "observer role is rejected on notifier, policy audit, and device listing methods" {
+    let obs = Client { raw: -1, conn_id: 2, ready: true, is_remote: true, role: "observer", device_name: "tablet", received: 100, sent: 100 }
+    for allowed_method in ["subscribe", "describe_server", "read_task", "list_contacts"] {
+        assert(enforce_method_role(mut obs, 1, allowed_method)?)
+        assert(obs.output.len() == 0)
+    }
+
+    for forbidden_method in ["register_notifier", "unregister_notifier", "read_policy_audit", "list_devices"] {
+        assert(!enforce_method_role(mut obs, 20, forbidden_method)?)
+        let frame = take(mut obs.output)? ?? ""
+        assert(frame.contains("\"type\":\"error\"") && frame.contains("\"code\":\"forbidden\""))
+    }
+}
+
+test "enforce_submit_task_policy parses ProjectSelector name/path/null cleanly without disconnecting" {
+    let cfg = botd_config.parse_config("[server]\nname = \"workstation\"\n[bots]\ndefault = \"chief\"\n")?
+    let chief = botd_config.parse_bot("chief", "allowed_projects = [\"Alpha\"]\n")?
+    cfg.bots.push(chief)
+    let policy = policy_graph_from_config(cfg, "workstation")
+
+    let proj = engine.restore([])?
+    let seq = 0u64
+    let log_id = "00000000-0000-4000-8000-000000000020"
+    let p_alpha = proj.plan(r#"{"method":"project_command","project":"00000000-0000-4000-8000-000000000101","command_id":"00000000-0000-4000-8000-000000000201","command":{"type":"create","title":"Alpha","root":"/ws/alpha"}}"#)?
+    let _ = apply_plan_in_memory(mut proj, p_alpha, mut seq, log_id)?
+    let p_beta = proj.plan(r#"{"method":"project_command","project":"00000000-0000-4000-8000-000000000102","command_id":"00000000-0000-4000-8000-000000000202","command":{"type":"create","title":"Beta","root":"/ws/beta"}}"#)?
+    let _ = apply_plan_in_memory(mut proj, p_beta, mut seq, log_id)?
+
+    let audit: Vec<auth.PolicyAuditEntry> = []
+    let c = Client { raw: -1, conn_id: 3, ready: true, received: 100, sent: 100 }
+
+    // Allowed ProjectSelector by name
+    let by_name = std.json.Cursor.new(r#"{"method":"submit_task","bot":"chief","project":{"kind":"name","name":"Alpha"}}"#)
+    assert(enforce_submit_task_policy_with(mut c, cfg, "workstation", proj, policy, mut audit, 1, by_name)?)
+
+    // Allowed ProjectSelector by path (resolves /ws/alpha -> Alpha)
+    let by_path = std.json.Cursor.new(r#"{"method":"submit_task","bot":"chief","project":{"kind":"path","path":"/ws/alpha"}}"#)
+    assert(enforce_submit_task_policy_with(mut c, cfg, "workstation", proj, policy, mut audit, 2, by_path)?)
+
+    // Null project passes
+    let by_null = std.json.Cursor.new(r#"{"method":"submit_task","bot":"chief","project":null}"#)
+    assert(enforce_submit_task_policy_with(mut c, cfg, "workstation", proj, policy, mut audit, 3, by_null)?)
+
+    // Disallowed ProjectSelector by name -> policy_denied cleanly
+    let bad_name = std.json.Cursor.new(r#"{"method":"submit_task","bot":"chief","project":{"kind":"name","name":"Beta"}}"#)
+    assert(!enforce_submit_task_policy_with(mut c, cfg, "workstation", proj, policy, mut audit, 4, bad_name)?)
+    let f4 = take(mut c.output)? ?? ""
+    assert(f4.contains("\"id\":4") && f4.contains("\"code\":\"policy_denied\""))
+
+    // Disallowed ProjectSelector by path -> policy_denied cleanly
+    let bad_path = std.json.Cursor.new(r#"{"method":"submit_task","bot":"chief","project":{"kind":"path","path":"/ws/beta"}}"#)
+    assert(!enforce_submit_task_policy_with(mut c, cfg, "workstation", proj, policy, mut audit, 5, bad_path)?)
+    let f5 = take(mut c.output)? ?? ""
+    assert(f5.contains("\"id\":5") && f5.contains("\"code\":\"policy_denied\""))
+
+    // Invalid project shape -> malformed reply (never fails Invalid {} to drop socket)
+    let malformed_obj = std.json.Cursor.new(r#"{"method":"submit_task","bot":"chief","project":{"kind":"bogus","x":"y"}}"#)
+    assert(!enforce_submit_task_policy_with(mut c, cfg, "workstation", proj, policy, mut audit, 6, malformed_obj)?)
+    let f6 = take(mut c.output)? ?? ""
+    assert(f6.contains("\"id\":6") && f6.contains("\"code\":\"malformed\""))
+
+    let malformed_num = std.json.Cursor.new(r#"{"method":"submit_task","bot":"chief","project":123}"#)
+    assert(!enforce_submit_task_policy_with(mut c, cfg, "workstation", proj, policy, mut audit, 7, malformed_num)?)
+    let f7 = take(mut c.output)? ?? ""
+    assert(f7.contains("\"id\":7") && f7.contains("\"code\":\"malformed\""))
+}
+
+test "hops bounds check rejects u32 wrap values like 4294967296 as malformed" {
+    assert(parse_hops_u32(std.json.Cursor.new(r#"{}"#), 0)? == .Some(0))
+    assert(parse_hops_u32(std.json.Cursor.new(r#"{"hops":3}"#), 0)? == .Some(3))
+    assert(parse_hops_u32(std.json.Cursor.new(r#"{"hops":65535}"#), 0)? == .Some(65535))
+    assert(parse_hops_u32(std.json.Cursor.new(r#"{"hops":65536}"#), 0)?.is_none())
+    assert(parse_hops_u32(std.json.Cursor.new(r#"{"hops":4294967296}"#), 0)?.is_none())
+}
+
+test "peer reviews bind to conn_id, prune on disconnect, and reject field overrides" {
+    let sends: Vec<PeerSendReview> = [
+        PeerSendReview { review_id: "r1", parent: "p1", command: "c1", conn_id: 10, from_bot: "chief", to_bot: "archivist", to_host: "nas", direction: "cross_server", prompt: "Archive", title: "Title" },
+        PeerSendReview { review_id: "r2", parent: "p2", command: "c2", conn_id: 11, from_bot: "chief", to_bot: "reviewer", prompt: "Keep me" },
+        PeerSendReview { review_id: "r3", parent: "p3", command: "c3", conn_id: 11, from_bot: "chief", to_bot: "reviewer", prompt: "Used", used: true },
+    ]
+    let tasks: Vec<PeerTaskReview> = [
+        PeerTaskReview { review_id: "t1", task: "k1", conn_id: 10 },
+        PeerTaskReview { review_id: "t2", task: "k2", conn_id: 11 },
+        PeerTaskReview { review_id: "t3", task: "k3", conn_id: 11, used: true },
+    ]
+    let rev = sends[0].clone()
+    prune_peer_reviews(mut sends, mut tasks, 10)
+    assert(sends.len() == 1 && sends[0].review_id == "r2")
+    assert(tasks.len() == 1 && tasks[0].review_id == "t2")
+
+    // Empty body defaults to reviewed fields
+    let empty_body = std.json.Cursor.new(r#"{"parent":"p1","command":"c1","review":"r1"}"#)
+    let .Ok((fb, tb, th, dir, pr, ti)) = resolve_reviewed_send_fields(rev, empty_body)? else { assert(false); return }
+    assert(fb == "chief" && tb == "archivist" && th == "nas" && dir == "cross_server" && pr == "Archive" && ti == "Title")
+
+    // Matching body fields pass
+    let same_body = std.json.Cursor.new(r#"{"to_bot":"archivist","prompt":"Archive"}"#)
+    assert(resolve_reviewed_send_fields(rev, same_body)?.is_ok())
+
+    // Overridden to_bot or prompt is rejected
+    let override_bot = std.json.Cursor.new(r#"{"to_bot":"evil-bot"}"#)
+    match resolve_reviewed_send_fields(rev, override_bot)? {
+        .Err(e) => assert(e == "malformed"),
+        .Ok(_) => assert(false),
+    }
+    let override_prompt = std.json.Cursor.new(r#"{"prompt":"Injected prompt"}"#)
+    match resolve_reviewed_send_fields(rev, override_prompt)? {
+        .Err(e) => assert(e == "malformed"),
+        .Ok(_) => assert(false),
+    }
+    let override_host = std.json.Cursor.new(r#"{"to_host":"rogue"}"#)
+    match resolve_reviewed_send_fields(rev, override_host)? {
+        .Err(e) => assert(e == "malformed"),
+        .Ok(_) => assert(false),
+    }
+}
+
+test "local Unix hello with peer_host null succeeds as operator" {
+    let null_peer = r#"{"type":"hello","protocol":1,"client":"Pulse","peer_host":null}"#
+    assert(!is_unix_peer_hello(null_peer))
+    assert(handshake(null_peer) == "")
+
+    let real_peer = r#"{"type":"hello","protocol":1,"client":"botd-peer","peer_host":"workstation","token":"secret"}"#
+    assert(is_unix_peer_hello(real_peer))
+}
+
+test "revoke_peer_link persists via revoked_peers JSON and disables hosts on reload" {
+    let cfg = botd_config.parse_config(r#"
+[server]
+name = "nas"
+
+[hosts.workstation]
+endpoint = "tcp://127.0.0.1:4141"
+token = "shared"
+allow_inbound = true
+allow_outbound = true
+allowed_directions = ["cross_server"]
+allowed_bots = ["chief"]
+"#)?
+    let recs: Vec<RevokedPeerLink> = [
+        RevokedPeerLink {
+            enrollment: "enroll-ws-nas",
+            sender_name: "workstation",
+            sender_issuer: "workstation",
+            receiver_name: "nas",
+            receiver_issuer: "nas",
+            revision: 1,
+        },
+    ]
+    let encoded = revoked_peers_to_json(recs)
+    validate(encoded)?
+    let decoded = parse_revoked_peers_json(encoded)?
+    assert(decoded.len() == 1 && decoded[0].enrollment == "enroll-ws-nas" && decoded[0].sender_issuer == "workstation")
+
+    let policy = apply_revoked_peer_links(mut cfg, "nas", decoded)
+    let .Some(ws) = cfg.find_host("workstation") else { assert(false); return }
+    assert(!ws.allow_inbound && !ws.allow_outbound)
+    assert(!policy.hosts[0].allow_inbound && !policy.hosts[0].allow_outbound)
+
+    // Remaining deadline calculation clamps and expires cleanly; ct_eq works
+    assert(remaining_poll_ms(100, 100).is_none())
+    assert(remaining_poll_ms(150, 100).is_none())
+    assert(remaining_poll_ms(100, 200) == .Some(1))
+    assert(remaining_poll_ms(0, 2500000000) == .Some(2500))
+    assert(constant_time_eq("secret-token", "secret-token"))
+    assert(!constant_time_eq("secret-token", "secret-tokeN"))
+    assert(!constant_time_eq("secret", "secret-token"))
+}
+
+test "peer receipts separate inbound vs outbound and reject conflicting prompt retries with Conflict" {
+    let cmd = "00000000-0000-4000-8000-000000000999"
+    let d_out = peer_handoff_request_digest("chief", "workstation", "archivist", "nas", "cross_server", "Backup", "Archive v1", "", "")
+    let d_in = peer_handoff_request_digest("archivist", "nas", "chief", "workstation", "cross_server", "Report", "Status v1", "", "")
+    let d_in_conflict = peer_handoff_request_digest("archivist", "nas", "chief", "workstation", "cross_server", "Report", "TAMPERED PROMPT", "", "")
+    assert(d_out.len() == 64 && d_in.len() == 64 && d_in != d_in_conflict)
+
+    let receipts: Vec<PeerReceiptRecord> = [
+        PeerReceiptRecord {
+            side: "outbound",
+            issuer: "nas",
+            remote_command: cmd.clone(),
+            local_command: cmd.clone(),
+            request_digest: d_out.clone(),
+            task_id: "00000000-0000-4000-8000-000000000111",
+            local_task_id: "00000000-0000-4000-8000-000000000112",
+            bot_id: "bot-arch",
+            from_bot: "chief",
+            from_host: "workstation",
+            to_bot: "archivist",
+            to_host: "nas",
+            direction: "cross_server",
+            hops: 1,
+            status: "queued",
+        },
+    ]
+
+    // Outbound receipt MUST NOT collide with inbound lookup for the same (issuer, command_id)
+    assert(check_peer_receipt_replay(receipts, "inbound", "nas", cmd, d_in) is .Miss)
+
+    // Identical outbound retry returns cached Match; conflicting outbound retry returns Conflict
+    assert(check_peer_receipt_replay(receipts, "outbound", "nas", cmd, d_out) is .Match(r) && r.task_id == "00000000-0000-4000-8000-000000000111")
+    assert(check_peer_receipt_replay(receipts, "outbound", "nas", cmd, d_in_conflict) is .Conflict)
+
+    // Record inbound receipt with same issuer & command_id
+    receipts.push(PeerReceiptRecord {
+        side: "inbound",
+        issuer: "nas",
+        remote_command: cmd.clone(),
+        local_command: "local-in-cmd",
+        request_digest: d_in.clone(),
+        task_id: "00000000-0000-4000-8000-000000000222",
+        bot_id: "bot-chief",
+        from_bot: "archivist",
+        from_host: "nas",
+        to_bot: "chief",
+        to_host: "workstation",
+        direction: "cross_server",
+        hops: 1,
+        status: "queued",
+    })
+
+    // Both sides resolve independently without collision
+    assert(check_peer_receipt_replay(receipts, "outbound", "nas", cmd, d_out) is .Match(r) && r.task_id == "00000000-0000-4000-8000-000000000111")
+    assert(check_peer_receipt_replay(receipts, "inbound", "nas", cmd, d_in) is .Match(r) && r.task_id == "00000000-0000-4000-8000-000000000222")
+    // Conflicting inbound retry with different prompt is rejected
+    assert(check_peer_receipt_replay(receipts, "inbound", "nas", cmd, d_in_conflict) is .Conflict)
+
+    // Round-trip JSON serialization preserves side & request_digest
+    let encoded = peer_receipts_to_json(receipts)
+    validate(encoded)?
+    let decoded = parse_peer_receipts_json(encoded)?
+    assert(decoded.len() == 2)
+    assert(decoded[0].side == "outbound" && decoded[0].request_digest == d_out)
+    assert(decoded[1].side == "inbound" && decoded[1].request_digest == d_in)
+
+    // Backward-compatible load for legacy JSON lacking side/request_digest
+    let legacy = r#"{"version":1,"receipts":[{"issuer":"nas","remote_command":"c1","local_command":"lc1","task_id":"t1","bot_id":"b1","hops":1,"status":"queued"}]}"#
+    let legacy_loaded = parse_peer_receipts_json(legacy)?
+    assert(legacy_loaded.len() == 1 && legacy_loaded[0].side == "inbound" && legacy_loaded[0].request_digest == "")
+}
+
+fn mem_write_private_file(mut fs: std.test.MemFs, path: str, text: str) -> bool {
+    let opened = false
+    write_private_file_ops(path, text, { op =>
+        match op {
+            .OpenTmp(tmp) => {
+                let slash = -1i64
+                for i in 0..tmp.len() {
+                    if tmp.byte(i) == 47 { slash = i.to_i64() }
+                }
+                if slash > 0 {
+                    let parent = tmp[0..slash.to_u64()].clone()
+                    if (try fs.exists(parent)) != .Ok(true) { return false }
+                }
+                if (try fs.write(tmp, [])).is_err() { return false }
+                opened = true
+                true
+            }
+            .WriteTmp(tmp, body) => {
+                if !opened { return false }
+                let data: Vec<u8> = []
+                for b in std.bytes.of_str(body) { data.push(b) }
+                (try fs.write(tmp, data)).is_ok()
+            }
+            .CloseTmp => opened,
+            .RenameTmp(from, to) => (try fs.rename(from, to)).is_ok(),
+            .RemoveTmp(tmp) => {
+                let _ = try fs.remove(tmp)
+                true
+            }
+        }
+    })
+}
+
+test "write_private_file and save_peer_receipts propagate failure and clean up tmp on unwritable path" {
+    let fs = std.test.MemFs.new()
+
+    // Empty path returns false
+    assert(!mem_write_private_file(mut fs, "", "hello"))
+    // Unwritable / non-existent parent dir returns false (does not swallow errors)
+    assert(!mem_write_private_file(mut fs, "/nonexistent-botd-parent-dir-99999/peer_receipts.json", "{}"))
+    assert(!save_peer_receipts_with("/nonexistent-botd-parent-dir-99999", [], { p, t => mem_write_private_file(mut fs, p, t) }))
+    // Empty state_dir in pure in-memory mode returns true
+    assert(save_peer_receipts_with("", [], { p, t => mem_write_private_file(mut fs, p, t) }))
+
+    // Writable directory succeeds atomically and leaves no .tmp file behind
+    fs.create_dir("/state")?
+    assert(save_peer_receipts_with("/state", [], { p, t => mem_write_private_file(mut fs, p, t) }))
+    assert(fs.read_text("/state/peer_receipts.json")? == "{\"version\":1,\"receipts\":[]}")
+    assert((try fs.exists("/state/peer_receipts.json.tmp")) == .Ok(false))
+
+    // Write failure, close failure, and rename failure all return false and unlink temp file
+    let unlinked = false
+    assert(!write_private_file_ops("/state/a.json", "x", { op =>
+        match op {
+            .WriteTmp(_, _) => false,
+            .RemoveTmp(_) => { unlinked = true; true },
+            _ => true,
+        }
+    }))
+    assert(unlinked)
+
+    unlinked = false
+    assert(!write_private_file_ops("/state/b.json", "x", { op =>
+        match op {
+            .CloseTmp => false,
+            .RemoveTmp(_) => { unlinked = true; true },
+            _ => true,
+        }
+    }))
+    assert(unlinked)
+
+    unlinked = false
+    assert(!write_private_file_ops("/state/c.json", "x", { op =>
+        match op {
+            .RenameTmp(_, _) => false,
+            .RemoveTmp(_) => { unlinked = true; true },
+            _ => true,
+        }
+    }))
+    assert(unlinked)
+}
+
+test "sender local lineage helper keeps local_task_id empty on commit failure while preserving remote_task_id" {
+    let remote = "00000000-0000-4000-8000-000000000777"
+    let cand = "00000000-0000-4000-8000-000000000888"
+
+    // Commit threw error (.None) -> local_task_id empty, local_lineage_recorded false, remote preserved
+    let err_out = finalize_sender_lineage(remote, cand, false, .None, false)
+    assert(err_out.local_task_id == "" && !err_out.local_lineage_recorded && err_out.remote_task_id == remote)
+
+    // Commit returned false (.Some(false)) -> local_task_id empty, local_lineage_recorded false, remote preserved
+    let false_out = finalize_sender_lineage(remote, cand, false, .Some(false), false)
+    assert(false_out.local_task_id == "" && !false_out.local_lineage_recorded && false_out.remote_task_id == remote)
+
+    // Commit succeeded (.Some(true)) -> local_task_id populated, local_lineage_recorded true
+    let ok_out = finalize_sender_lineage(remote, cand, false, .Some(true), false)
+    assert(ok_out.local_task_id == cand && ok_out.local_lineage_recorded && ok_out.remote_task_id == remote)
+
+    // Empty plan idempotent reuse ONLY succeeds when existing local task is verified
+    let idem_ok = finalize_sender_lineage(remote, cand, true, .None, true)
+    assert(idem_ok.local_task_id == cand && idem_ok.local_lineage_recorded && idem_ok.remote_task_id == remote)
+
+    let idem_missing = finalize_sender_lineage(remote, cand, true, .None, false)
+    assert(idem_missing.local_task_id == "" && !idem_missing.local_lineage_recorded && idem_missing.remote_task_id == remote)
+}
