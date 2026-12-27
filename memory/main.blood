@@ -65,9 +65,9 @@ fn respond(fd: std.os.Fd, status: u64, body: str) needs { std.os.Libc } fails { 
   std.os.send_all(fd, std.bytes.of_str("$header$body"))?
 }
 
-fn forward(fd: std.os.Fd, endpoint: Endpoint, client: memlib.Client)
+fn forward(fd: std.os.Fd, endpoint: Endpoint, mut client: memlib.Client)
     needs { std.os.Libc, std.sys.Stdio }
-    fails { Invalid, memlib.Invalid, memlib.Rejection, std.os.Errno, std.Malformed, std.json.Bad } {
+    fails { Invalid, memlib.Timeout, memlib.Invalid, memlib.Rejection, std.os.Errno, std.Malformed, std.json.Bad } {
   let .Some(uid) = std.os.current_euid() else { fail Invalid {} }
   if std.os.unix_peer(fd)?.uid() != uid { fail Invalid {} }
   let path = try { endpoint.target(receive(fd)?)? } catch {
@@ -94,7 +94,7 @@ fn forward(fd: std.os.Fd, endpoint: Endpoint, client: memlib.Client)
   respond(fd, reply.status, reply.body)?
 }
 
-fn listen(endpoint: Endpoint, client: memlib.Client)
+fn listen(endpoint: Endpoint, mut client: memlib.Client)
     needs { std.os.Libc, std.sys.Stdio } fails { std.os.Errno, Invalid } {
   if !endpoint.socket.starts_with("/") || endpoint.incoming.len() != 64 { fail Invalid {} }
   let listener = std.os.unix_listen_with_mode(endpoint.socket, 8, 0o600)?
@@ -102,14 +102,14 @@ fn listen(endpoint: Endpoint, client: memlib.Client)
   while true {
     let conn = std.os.unix_accept(listener)?
     defer std.os.close_quiet(move conn)
-    try { forward(conn, endpoint, client)? } catch {
+    try { forward(conn, endpoint, mut client)? } catch {
       _ => std.sys.Stdio.eprintln("memory preview exchange failed"),
     }
   }
 }
 
 fn run() needs { std.sys.Env, std.sys.Stdio, std.os.Libc }
-    fails { Invalid, memlib.Invalid, memlib.Rejection, std.os.Errno, std.Malformed, std.json.Bad, std.sys.IoError } {
+    fails { Invalid, memlib.Timeout, memlib.Invalid, memlib.Rejection, std.os.Errno, std.Malformed, std.json.Bad, std.sys.IoError } {
   let args = std.os.args()
   if args.len() < 4 { fail Invalid {} }
   let token = std.sys.Env.var("MEMORY_TEST_TOKEN") ?? ""
@@ -118,7 +118,7 @@ fn run() needs { std.sys.Env, std.sys.Stdio, std.os.Libc }
     "attach" => {
       let incoming = std.sys.Env.var("MEMORY_TEST_INGRESS") ?? ""
       if incoming == token { fail Invalid {} }
-      listen(Endpoint { agent: args[1].clone(), socket: args[3].clone(), incoming }, client)?
+      listen(Endpoint { agent: args[1].clone(), socket: args[3].clone(), incoming }, mut client)?
       return
     },
     "create" => std.json.encode(client.remember("fact", args[3])?),

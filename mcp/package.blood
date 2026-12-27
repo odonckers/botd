@@ -1,6 +1,7 @@
 Package {
   name: "botd_mcp"
   deps: [
-    Dep { name: "auth", source: .Path { path: "../auth" }, allow_ffi: true }
+    Dep { name: "auth", source: .Path { path: "../auth" }, allow_ffi: true },
+    Dep { name: "memory_preview", source: .Path { path: "../memory" }, allow_ffi: true }
   ]
 }

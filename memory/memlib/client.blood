@@ -1,0 +1,442 @@
+namespace memlib
+
+/// An endpoint bound to one agent. Each operation uses a fresh connection.
+pub struct Client {
+  priv endpoint: Endpoint, priv agent: str, priv authorization: str,
+  priv credentials: Option<CredentialFile> = .None,
+  priv timeout: u32 = DEFAULT_TIMEOUT_MS,
+  priv cached_caps: Option<Capabilities> = .None,
+}
+
+/// Invalid client configuration, peer or response framing.
+@derive(Copy)
+pub struct Invalid {}
+
+/// A protocol failure. Show message to the caller and branch on code.
+@derive(std.Json)
+pub struct Rejection { code: str, message: str }
+
+/// Structured error classification for fail-open callers and diagnostics.
+pub enum MemError {
+  Timeout { message: str },
+  Unavailable { message: str },
+  AuthDenied { message: str },
+  Incompatible { message: str },
+  Rejected { code: str, message: str },
+  Invalid { message: str },
+}
+
+pub fn MemError.code(err: MemError) -> str {
+  match err {
+    .Timeout { .. } => "timeout",
+    .Unavailable { .. } => "unavailable",
+    .AuthDenied { .. } => "auth_denied",
+    .Incompatible { .. } => "incompatible",
+    .Rejected { .. } => "rejected",
+    .Invalid { .. } => "invalid",
+  }
+}
+
+pub fn MemError.message(err: MemError) -> str {
+  match err {
+    .Timeout { message } => message.clone(),
+    .Unavailable { message } => message.clone(),
+    .AuthDenied { message } => message.clone(),
+    .Incompatible { message } => message.clone(),
+    .Rejected { message, .. } => message.clone(),
+    .Invalid { message } => message.clone(),
+  }
+}
+
+fn classify_errno(code: i32) -> MemError {
+  if code == std.os.ETIMEDOUT {
+    return .Timeout { message: "memory request timed out (errno $code)" }
+  }
+  if code == std.os.EACCES || code == std.os.EPERM {
+    return .AuthDenied { message: "memory access denied (errno $code)" }
+  }
+  .Unavailable { message: "memory server unreachable (errno $code)" }
+}
+
+fn classify_rejection(code: str, message: str) -> MemError {
+  if code == "forbidden" || code == "unauthorized" || code == "unauthenticated" || code == "auth_denied" {
+    return .AuthDenied { message: message.clone() }
+  }
+  if code == "incompatible" || code == "unsupported" {
+    return .Incompatible { message: message.clone() }
+  }
+  .Rejected { code: code.clone(), message: message.clone() }
+}
+
+/// An immutable memory identity returned by remember.
+@derive(std.Json)
+pub struct Saved { id: str }
+
+/// Structured recall cues on a memory.
+@derive(std.Json)
+pub struct Cues {
+  who: Vec<str> = [],
+  @std.Json(rename: "where")
+  where_at: Vec<str> = [],
+  task: Vec<str> = [], entities: Vec<str> = [], topic: Vec<str> = [],
+}
+
+/// A memory returned by read, edit and recall.
+@derive(std.Json)
+pub struct Memory {
+  id: str, mind: str, kind: str, content: str, pinned: bool,
+  channel_id: Option<str>, subject_ids: Vec<str>, valid_to: Option<str>,
+  source_type: str, written_by: str, recorded_at: str, updated_at: str,
+  payload: Map<str, std.json.Value>,
+  status: str = "active", salience: f64 = 0.0, stability: f64 = 1.0,
+  last_reviewed_day: u64 = 0, use_count: u64 = 0, gist: Option<str> = .None,
+  supersedes: Option<str> = .None, superseded_by: Option<str> = .None,
+  change_reason: Option<str> = .None, change_note: bool = false,
+  trigger: Vec<str> = [], success_count: u64 = 0, failure_count: u64 = 0,
+  derived_from: Vec<str> = [], audience_id: Option<str> = .None, cues: Cues = Cues {},
+}
+
+/// A ranked page from the caller's mind.
+@derive(std.Json)
+pub struct Page { memories: Vec<Memory>, next: Option<str> }
+
+@derive(std.Json)
+struct Failure { error: Rejection }
+
+fn validate_agent(agent: str) fails { Invalid } {
+  if agent.is_empty() || agent.len() > 64 { fail Invalid {} }
+  for i in 0..agent.len() {
+    let b = agent.byte(i)
+    if !std.text.is_ascii_lower(b) && !(b >= 48 && b <= 57) && b != 45 { fail Invalid {} }
+  }
+}
+
+fn bearer(token: str) -> str fails { Invalid } {
+  if token.len() != 64 { fail Invalid {} }
+  for i in 0..token.len() {
+    let b = token.byte(i)
+    if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { fail Invalid {} }
+  }
+  "Authorization: Bearer $token\r\n"
+}
+
+fn bind_client(move endpoint: Endpoint, agent: str, token: Option<str>) -> Client fails { Invalid } {
+  validate_agent(agent)?
+  let header = if token is .Some(value) { bearer(value)? } else { "" }
+  Client { endpoint, agent: agent.clone(), authorization: header }
+}
+
+/// Configure a single-owner Unix connection without a bearer.
+pub fn connect(socket: str, agent: str) -> Client fails { Invalid } {
+  bind_client(move unix_endpoint(socket)?, agent, .None)?
+}
+
+/// Bind a caller-supplied synthetic test grant to this Unix socket and agent.
+pub fn scoped(socket: str, agent: str, token: str) -> Client fails { Invalid } {
+  bind_client(move unix_endpoint(socket)?, agent, .Some(token.clone()))?
+}
+
+/// Configure a numeric TCP address with a scoped bearer.
+pub fn connect_tcp(host: str, port: u16, agent: str, token: str) -> Client fails { Invalid } {
+  let c = connect_tcp_public(host, port, agent)?
+  c.authorization = bearer(token)?
+  c
+}
+
+/// Configure anonymous capability discovery at a numeric TCP address or localhost.
+pub fn connect_tcp_public(host: str, port: u16, agent: str) -> Client fails { Invalid } {
+  bind_client(move parse_tcp_host(host, port)?, agent, .None)?
+}
+
+/// Configure either transport. TCP without a bearer allows only discovery.
+pub fn connect_endpoint(raw: str, agent: str, token: Option<str>) -> Client fails { Invalid } {
+  bind_client(move parse_endpoint(raw)?, agent, token)?
+}
+
+/// Return a client with the given per-operation deadline in milliseconds (clamped >= 10).
+pub fn Client.with_timeout(c: Client, timeout_ms: u32) -> Client {
+  let out = c.clone()
+  out.timeout = clamp_timeout_ms(timeout_ms)
+  out
+}
+
+/// Return the configured per-operation deadline in milliseconds.
+pub fn Client.timeout_ms(c: Client) -> u32 { c.timeout }
+
+/// Return previously negotiated capabilities cached on this client, if any.
+pub fn Client.cached_capabilities(c: Client) -> Option<Capabilities> { c.cached_caps.clone() }
+
+/// Drop cached capabilities so the next request re-negotiates with the server.
+pub fn Client.clear_cached_capabilities(mut c: Client) { c.cached_caps = .None }
+
+/// A complete protocol reply, including error responses and empty 204 bodies.
+pub struct Response { status: u64, body: str }
+
+fn response(raw: str) -> Response fails { Invalid } {
+  let end = raw.find("\r\n\r\n") ?? raw.len()
+  if end == 0 || end == raw.len() { fail Invalid {} }
+  let headers = raw[0..end].clone().split("\r\n")
+  let status = headers[0].split(" ")
+  if status.len() < 3 || status[1].len() != 3 || status[0] != "HTTP/1.1" { fail Invalid {} }
+  let code = std.num.parse_u64(status[1]) ?? 0
+  let body = raw[end + 4..raw.len()].clone()
+  let length = false
+  let json = false
+  for i in 0..headers.len() {
+    let line = headers[i].clone()
+    for j in 0..line.len() {
+      let b = line.byte(j)
+      if (b < 32 && b != 9) || b == 127 { fail Invalid {} }
+    }
+    if i == 0 { continue }
+    let colon = line.find(":") ?? 0
+    if colon == 0 { fail Invalid {} }
+    for j in 0..colon {
+      let b = line.byte(j)
+      if !std.text.is_ascii_lower(std.text.ascii_lower(b)) && !std.text.is_ascii_digit(b) && b != 45 {
+        fail Invalid {}
+      }
+    }
+    let lower = std.text.ascii_lower_str(line)
+    if lower.starts_with("content-type:") {
+      if json || lower[13..lower.len()].trim().split(";")[0] != "application/json" { fail Invalid {} }
+      json = true
+    }
+    if lower.starts_with("transfer-encoding:") { fail Invalid {} }
+    if lower.starts_with("content-length:") {
+      let size = lower[15..lower.len()].trim()
+      for j in 0..size.len() {
+        if !std.text.is_ascii_digit(size.byte(j)) { fail Invalid {} }
+      }
+      if length || (std.num.parse_u64(size) ?? 99999999) != body.len() { fail Invalid {} }
+      length = true
+    }
+  }
+  if !json && code != 204 { fail Invalid {} }
+  if (!length && code != 204) || (code == 204 && !body.is_empty()) || code < 100 || code > 599 { fail Invalid {} }
+  Response { status: code, body }
+}
+
+fn request_with_timeout<T: std.Json>(mut c: Client, method: str, path: str, body: str, expected: u64, timeout_ms: u32) -> T
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let reply = exchange_with_timeout(mut c, method, path, body, timeout_ms)?
+  if reply.status != expected { fail std.json.decode<Failure>(reply.body)?.error }
+  std.json.decode<T>(reply.body)?
+}
+
+fn request<T: std.Json>(mut c: Client, method: str, path: str, body: str, expected: u64) -> T
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  request_with_timeout<T>(mut c, method, path, body, expected, c.timeout)?
+}
+
+@derive(std.Json)
+pub struct Server { name: str, version: str }
+@derive(std.Json)
+pub struct Capabilities { protocol: str, priming: str, server: Server, calls: Vec<str> }
+
+fn operation(method: str, path: str) -> str fails { Invalid } {
+  let route = path.split("?")[0].clone()
+  if route == "/v1/prime" && method == "POST" { return "prime" }
+  if route == "/v1/export" && method == "GET" { return "export" }
+  if route == "/v1/import" && method == "POST" { return "import" }
+  if route == "/v1/triggers" && method == "POST" { return "prime" }
+  if route == "/v1/dream" && method == "POST" { return "edit" }
+  if route == "/v1/working-self" {
+    if method == "GET" { return "list" }
+    if method == "POST" { return "edit" }
+  }
+  if route == "/v1/memories" {
+    if method == "GET" { return "list" }
+    if method == "POST" { return "remember" }
+  }
+  if route.starts_with("/v1/memories/") {
+    if method == "POST" && (route.ends_with("/supersede") || route.ends_with("/use")) { return "edit" }
+    if route.ends_with("/pin") && (method == "PUT" || method == "DELETE") { return "pin" }
+    if method == "GET" { return "read" }
+    if method == "PATCH" { return "edit" }
+    if method == "DELETE" { return "forget" }
+  }
+  fail Invalid {}
+}
+
+fn discovery_request() -> str {
+  "GET /v1/capabilities HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+}
+
+fn require_bearer(ep: Endpoint, discovery: bool, header: str) fails { Invalid } {
+  if !discovery && ep is .Tcp { .. } && header.is_empty() { fail Invalid {} }
+}
+
+fn exchange_with_timeout(mut c: Client, method: str, path: str, body: str, timeout_ms: u32) -> Response
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.Malformed, std.json.Bad } {
+  for i in 0..path.len() {
+    if path.byte(i) < 33 || path.byte(i) > 126 { fail Invalid {} }
+  }
+  let discovery = method == "GET" && path == "/v1/capabilities" && body.is_empty()
+  let call = if discovery { "" } else { operation(method, path)? }
+  let header = authorization(c)?
+  require_bearer(c.endpoint, discovery, header)?
+  let end = deadline_ns(timeout_ms)
+  let caps = if !discovery && c.cached_caps is .Some(cached) {
+    cached.clone()
+  } else {
+    let hello = response(transfer_until(c.endpoint, discovery_request(), end)?)?
+    let parsed = try { std.json.decode<Capabilities>(hello.body)? } catch {
+      std.json.Bad { .. } => fail Rejection { code: "incompatible", message: "Invalid memory capabilities." },
+    }
+    if hello.status != 200 || parsed.protocol != "0.1" || parsed.priming != "0.6-draft" {
+      fail Rejection { code: "incompatible", message: "Expected memory 0.1 and Priming 0.6-draft." }
+    }
+    c.cached_caps = .Some(parsed.clone())
+    if discovery { return hello }
+    parsed
+  }
+  if !caps.calls.contains(call) {
+    fail Rejection { code: "unsupported", message: "Server does not advertise $call." }
+  }
+  let head = "$method $path HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nMemory-Agent: ${c.agent}\r\n${header}Content-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n"
+  response(transfer_until(c.endpoint, "$head$body", end)?)?
+}
+
+/// Send a memory v1 request when the typed projection omits a field or operation.
+pub fn Client.exchange(mut c: Client, method: str, path: str, body: str) -> Response
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.Malformed, std.json.Bad } {
+  exchange_with_timeout(mut c, method, path, body, c.timeout)?
+}
+
+/// Store a memory and return its assigned UUID.
+pub fn Client.remember(mut c: Client, kind: str, content: str) -> Saved
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  c.create(NewMemory { kind: kind.clone(), content: content.clone() })?
+}
+
+/// Read one record by UUID.
+pub fn Client.read(mut c: Client, id: std.Uuid) -> Memory
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let record = request<Memory>(mut c, "GET", "/v1/memories/${id.text()}", "", 200)?
+  if record.id != id.text() || record.mind != c.agent { fail Invalid {} }
+  record
+}
+
+/// Replace only the Markdown body.
+pub fn Client.edit(mut c: Client, id: std.Uuid, content: str) -> Memory
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  c.patch(id, Patch { content: .Some(content.clone()) })?
+}
+
+/// Search the first page in this agent's mind.
+pub fn Client.recall(mut c: Client, query: str) -> Page
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  c.list(Query { q: .Some(query.clone()) })?
+}
+
+/// Leave q absent for chronological listing. Cursors belong to the server.
+pub struct Query {
+  q: Option<str> = .None, kinds: Vec<str> = [], pinned: bool = false,
+  limit: u64 = 50, cursor: Option<str> = .None,
+  audience_id: Option<str> = .None,
+  cue: Option<str> = .None,
+  cues: Vec<str> = [],
+  include_weights: bool = false,
+  include_superseded: bool = false,
+  include_faded: Option<bool> = .None,
+}
+
+fn push_percent_component(mut out: str, text: str) {
+  let hex = "0123456789ABCDEF"
+  for i in 0..text.len() {
+    let b = text.byte(i)
+    let unreserved = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) ||
+      (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 95 || b == 126
+    if unreserved {
+      let ch = [b]
+      out.push(std.text.from_utf8_slice(ch) ?? "")
+    } else {
+      let hi = hex.byte((b >> 4).to_u64())
+      let lo = hex.byte((b & 15).to_u64())
+      let seq = [37u8, hi, lo]
+      out.push(std.text.from_utf8_slice(seq) ?? "")
+    }
+  }
+}
+
+fn list_path(query: Query) -> str fails { Invalid } {
+  if query.limit < 1 || query.limit > 500 { fail Invalid {} }
+  let path = "/v1/memories?limit=${query.limit}"
+  if query.q is .Some(text) {
+    path.push("&q=")
+    push_percent_component(mut path, text)
+  }
+  for kind in query.kinds {
+    path.push("&kind=")
+    push_percent_component(mut path, kind)
+  }
+  if query.pinned { path.push("&pinned=true") }
+  if query.audience_id is .Some(aud) {
+    path.push("&audience_id=")
+    push_percent_component(mut path, aud)
+  }
+  if query.cue is .Some(c) {
+    path.push("&cue=")
+    push_percent_component(mut path, c)
+  }
+  for c in query.cues {
+    path.push("&cue=")
+    push_percent_component(mut path, c)
+  }
+  if query.include_weights { path.push("&include_weights=true") }
+  if query.include_superseded { path.push("&include_superseded=true") }
+  if query.include_faded is .Some(v) {
+    path.push(if v { "&include_faded=true" } else { "&include_faded=false" })
+  }
+  if query.cursor is .Some(cursor) {
+    path.push("&cursor=")
+    push_percent_component(mut path, cursor)
+  }
+  path
+}
+
+/// Fetch one page without retaining the results or cursor.
+pub fn Client.list(mut c: Client, query: Query) -> Page
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let path = list_path(query)?
+  let page = request<Page>(mut c, "GET", path, "", 200)?
+  for item in page.memories {
+    let _ = std.Uuid.parse(item.id)?
+    if item.mind != c.agent { fail Invalid {} }
+  }
+  page
+}
+
+/// Ask for prompt layers for an event with default budgets.
+pub fn Client.prime(mut c: Client, text: str) -> Priming
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  c.prime_with(PrimeRequest { event: Event { text: text.clone() } })?
+}
+
+/// Discover the negotiated versions and operations without sending credentials.
+pub fn Client.capabilities(mut c: Client) -> Capabilities
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  request<Capabilities>(mut c, "GET", "/v1/capabilities", "", 200)?
+}
+
+/// Probe server availability and protocol compatibility without failing.
+pub fn Client.health(mut c: Client) -> Result<Capabilities, MemError> needs { std.os.Libc } {
+  try {
+    .Ok(c.capabilities()?)
+  } catch {
+    Timeout {} => .Err(.Timeout { message: "memory health check timed out after ${c.timeout}ms" }),
+    Rejection { code, message } => .Err(classify_rejection(code, message)),
+    std.os.Errno { code } => .Err(classify_errno(code)),
+    Invalid {} => .Err(.Invalid { message: "invalid memory request or response framing" }),
+    std.json.Bad { .. } => .Err(.Invalid { message: "malformed JSON response from memory server" }),
+    std.Malformed { .. } => .Err(.Invalid { message: "malformed data from memory server" }),
+  }
+}
+
+/// Delete one memory. A lost reply is never retried.
+pub fn Client.forget(mut c: Client, id: std.Uuid)
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let reply = c.exchange("DELETE", "/v1/memories/${id.text()}", "")?
+  if reply.status != 204 { fail std.json.decode<Failure>(reply.body)?.error }
+}

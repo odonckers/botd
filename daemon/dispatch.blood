@@ -558,6 +558,46 @@ fn drive_harness(
     (false, true)
 }
 
+fn build_turn_primed_fact(turn_id: str, primed: memory_preview.PrimedContext) -> str {
+    "{\"type\":\"turn_primed\",\"turn\":${std.json.encode(turn_id)},\"priming\":${primed.priming_json()}}"
+}
+
+fn apply_priming_to_spec(
+    mut spec: botd_harness.LaunchSpec,
+    ready: engine.Ready,
+    primed: memory_preview.PrimedContext,
+) -> str {
+    spec.system_prompt = primed.prompt.clone()
+    build_turn_primed_fact(ready.turn, primed)
+}
+
+fn prepare_harness_launch(
+    resolved: ResolvedHarness,
+    ready: engine.Ready,
+    thread_id: str,
+    command: str,
+) -> (botd_harness.LaunchSpec, Option<str>) needs { std.os.Libc, std.sys.Env } {
+    let spec = build_launch_spec(resolved, ready, command)
+    let .Some(raw_mem_cfg) = resolved.memory_cfg else {
+        return (spec, .None)
+    }
+    let mem_cfg = raw_mem_cfg.resolve_env()
+    let channel_id: Option<str> = match try std.Uuid.parse(thread_id) {
+        .Ok(u) => .Some(u.text()),
+        .Err(_) => .None,
+    }
+    let primed = memory_preview.prime_turn(
+        mem_cfg,
+        resolved.system_prompt,
+        ready.text,
+        channel_id,
+        .None,
+        .None,
+    )
+    let fact = apply_priming_to_spec(mut spec, ready, primed)
+    (spec, .Some(fact))
+}
+
 fn run_harness_job(
     job: HarnessJob,
     listener: std.os.Fd,
@@ -569,7 +609,13 @@ fn run_harness_job(
 ) -> bool
         needs { std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Fs, auth.Darwin, std.sys.Clock, std.os.Libc, botd_store.Pg, std.sys.Random } {
     let command = harness_command_with_env(job.resolved.kind, job.resolved.command)
-    let spec = build_launch_spec(job.resolved, job.ready, command)
+    let (spec, primed_fact) = prepare_harness_launch(job.resolved, job.ready, job.thread, command)
+    if primed_fact is .Some(fact_row) {
+        let _: Option<()> = try {
+            apply_harness_rows(mut store, mut state, job.thread, [fact_row])?
+            flush_changes(mut clients, mut state)
+        }
+    }
     let tr = HarnessTranslator {
         thread: job.thread.clone(),
         turn: job.ready.turn.clone(),

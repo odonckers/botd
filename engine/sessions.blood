@@ -208,6 +208,15 @@ pub fn Engine.fact(state: Engine, thread: str, payload: str) -> Plan fails { Inv
     for t in state.log.turns {
         if t.id != id || t.thread != plan.stream { continue }
         match kind {
+            "turn_primed" => {
+                expect(t.phase == "starting", "turn not starting")?
+                if event.get_field("priming")? is .Some(priming) {
+                    expect(priming.kind()? is .Object, "priming must be an object")?
+                }
+                if !t.extras.contains("\"priming\":") {
+                    plan.rows.push(payload.clone())
+                }
+            },
             "turn_running" => {
                 if t.phase == "starting" { plan.rows.push(payload.clone()) }
                 else { expect(t.phase == "running", "turn not starting")? }

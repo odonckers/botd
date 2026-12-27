@@ -120,6 +120,73 @@ struct ResolvedHarness {
     system_prompt: str = ""
     mcp_url: str = ""
     mcp_token: str = ""
+    memory_cfg: Option<memory_preview.MemoryConfig> = .None
+}
+
+fn resolve_bot_memory_config(
+    cfg: botd_config.Config,
+    bot: Option<botd_config.BotConfig>,
+) -> Option<memory_preview.MemoryConfig> {
+    let auto_prime = match bot {
+        .Some(b) => match b.memory.auto_prime {
+            .Some(v) => v,
+            .None => if cfg.memory.configured { cfg.memory.auto_prime } else { b.memory.configured },
+        },
+        .None => cfg.memory.configured && cfg.memory.auto_prime,
+    }
+    if !auto_prime {
+        return .None
+    }
+
+    let endpoint = ""
+    let socket = ""
+    if bot is .Some(b) && !b.memory.endpoint.is_empty() {
+        endpoint = b.memory.endpoint.clone()
+    } else if !cfg.memory.endpoint.is_empty() {
+        endpoint = cfg.memory.endpoint.clone()
+    } else if !cfg.memory.socket.is_empty() {
+        socket = cfg.memory.socket.clone()
+    } else if !cfg.memory_socket.is_empty() {
+        socket = cfg.memory_socket.clone()
+    } else {
+        return .None
+    }
+
+    let agent = match bot {
+        .Some(b) => {
+            if !b.memory.mind.is_empty() {
+                b.memory.mind.clone()
+            } else if !b.name.is_empty() {
+                b.name.clone()
+            } else if !cfg.default_bot.is_empty() {
+                cfg.default_bot.clone()
+            } else {
+                "chief"
+            }
+        },
+        .None => if !cfg.default_bot.is_empty() { cfg.default_bot.clone() } else { "chief" },
+    }
+
+    let (token, token_env) = if bot is .Some(b) && (!b.memory.token.is_empty() || !b.memory.token_env.is_empty()) {
+        (b.memory.token.clone(), b.memory.token_env.clone())
+    } else {
+        (cfg.memory.token.clone(), cfg.memory.token_env.clone())
+    }
+
+    let timeout_ms = if cfg.memory.timeout_ms > 0 { cfg.memory.timeout_ms } else { 500u32 }
+    let standing_budget = if cfg.memory.standing_budget > 0 { cfg.memory.standing_budget } else { 1500u32 }
+    let cued_budget = if cfg.memory.cued_budget > 0 { cfg.memory.cued_budget } else { 1500u32 }
+
+    .Some(memory_preview.MemoryConfig {
+        socket,
+        endpoint,
+        agent,
+        token,
+        token_env,
+        timeout_ms,
+        standing_budget,
+        cued_budget,
+    })
 }
 
 fn default_harness_command(kind: botd_harness.Kind) -> str {
@@ -254,6 +321,8 @@ fn resolve_harness_profile(
         "approval_required"
     }
 
+    let memory_cfg = resolve_bot_memory_config(cfg, bot)
+
     .Ok(ResolvedHarness {
         kind,
         profile_name,
@@ -262,6 +331,7 @@ fn resolve_harness_profile(
         model,
         permission_mode,
         system_prompt,
+        memory_cfg,
     })
 }
 

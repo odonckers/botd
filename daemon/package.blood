@@ -10,6 +10,7 @@ Package {
     Dep { name: "botd_store", source: .Path { path: "../store" }, allow_ffi: true },
     Dep { name: "auth", source: .Path { path: "../auth" }, caps: [.Fs, .Env], allow_ffi: true },
     Dep { name: "botd_config", source: .Path { path: "../config" }, caps: [.Fs, .Env], allow_ffi: true },
+    Dep { name: "memory_preview", source: .Path { path: "../memory" }, caps: [.Env], allow_ffi: true },
     Dep { name: "engine", source: .Path { path: "../engine" } }
   ]
 }

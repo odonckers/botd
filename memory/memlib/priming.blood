@@ -1,0 +1,238 @@
+namespace memlib
+
+@derive(std.Json)
+pub struct Event {
+  text: str, kind: str = "message", subject_ids: Vec<str> = [],
+  cues: Option<Cues> = .None,
+}
+@derive(std.Json)
+pub struct Budget { standing: u64 = 1500, cued: u64 = 1500, recent: u64 = 500 }
+
+pub struct PrimeRequest {
+  event: Event, channel_id: Option<str> = .None,
+  audience_id: Option<str> = .None,
+  standing_hash: Option<str> = .None, budget: Option<Budget> = .None,
+  goals: Option<Vec<str>> = .None,
+  timeout_ms: Option<u32> = .None,
+}
+
+/// High-level turn-priming input for botd turn dispatch.
+pub struct TurnPrimeRequest {
+  text: str,
+  kind: str = "message",
+  channel_id: Option<str> = .None,
+  audience_id: Option<str> = .None,
+  standing_hash: Option<str> = .None,
+  standing_budget: u32 = 1500,
+  cued_budget: u32 = 1500,
+  goals: Vec<str> = [],
+  timeout_ms: u32 = 0,
+}
+
+pub fn TurnPrimeRequest.for_text(text: str) -> TurnPrimeRequest {
+  TurnPrimeRequest { text: text.clone() }
+}
+
+pub fn TurnPrimeRequest.to_prime_request(req: TurnPrimeRequest) -> PrimeRequest {
+  let goals: Option<Vec<str>> = if req.goals.is_empty() { .None } else { .Some(req.goals.clone()) }
+  let timeout_opt: Option<u32> = if req.timeout_ms > 0 { .Some(clamp_timeout_ms(req.timeout_ms)) } else { .None }
+  PrimeRequest {
+    event: Event { text: req.text.clone(), kind: req.kind.clone() },
+    channel_id: req.channel_id.clone(),
+    audience_id: req.audience_id.clone(),
+    standing_hash: req.standing_hash.clone(),
+    budget: .Some(Budget {
+      standing: req.standing_budget.to_u64(),
+      cued: req.cued_budget.to_u64(),
+      recent: 500,
+    }),
+    goals,
+    timeout_ms: timeout_opt,
+  }
+}
+
+/// Fail-open outcome returned by Client.prime_for_turn.
+pub enum TurnPrimeOutcome {
+  Primed {
+    standing_text: str,
+    standing_hash: str,
+    standing_unchanged: bool,
+    cued_text: str,
+    item_count: u32,
+    left_out_standing: u32,
+    left_out_cued: u32,
+    decision_id: str,
+    context_hash: str,
+    elapsed_ms: u64,
+  },
+  Degraded {
+    code: str,
+    warning: str,
+    elapsed_ms: u64,
+  },
+}
+
+@derive(std.Json)
+pub struct Origin { kind: str, id: Option<str>, name: Option<str> }
+@derive(std.Json)
+pub struct Source {
+  mind: Origin, recorded_at: str, source_type: str, source_trust: str,
+  written_by: str, author: Option<str>,
+}
+@derive(std.Json)
+pub struct Item {
+  id: str, ref: str, content: str, tokens: u64, source: Source,
+  why: str, kind: str, valid_to: Option<str>, overdue: bool, change: Option<str>,
+}
+@derive(std.Json)
+pub struct Layer { text: str, items: Vec<Item> }
+@derive(std.Json)
+pub struct Standing { hash: str, unchanged: bool, text: str, items: Vec<Item> }
+@derive(std.Json)
+pub struct Counts { standing: u64, cued: u64, recent: u64 }
+@derive(std.Json)
+pub struct Priming {
+  standing: Standing, cued: Layer, recent: Layer, decision_id: str,
+  left_out: Counts, token_estimate: str, context_hash: str, policy_version: str,
+}
+
+@derive(std.Json)
+struct StandingReply { hash: str, unchanged: bool, text: Option<str>, items: Option<Vec<Item>> }
+@derive(std.Json)
+struct PrimeReply {
+  standing: StandingReply, cued: Layer, recent: Layer, decision_id: str,
+  left_out: Counts, token_estimate: str, context_hash: str, policy_version: str,
+}
+
+fn write_event(mut out: std.json.Writer, event: Event) {
+  out.begin_object()
+  out.field_str("text", event.text)
+  out.field_str("kind", event.kind)
+  out.field("subject_ids", event.subject_ids)
+  out.field_opt("cues", event.cues)
+  out.end_object()
+}
+
+fn prime_body(input: PrimeRequest) -> str {
+  let out = std.json.Writer.new()
+  out.begin_object()
+  out.key("event")
+  write_event(mut out, input.event)
+  out.field_opt("channel_id", input.channel_id)
+  out.field_opt("audience_id", input.audience_id)
+  out.field_opt("standing_hash", input.standing_hash)
+  out.field_opt("budget", input.budget)
+  out.field_opt("goals", input.goals)
+  out.field_opt("timeout_ms", input.timeout_ms)
+  out.end_object()
+  out.finish()
+}
+
+fn check_items(items: Vec<Item>) fails { std.Malformed } {
+  for item in items { let _ = std.Uuid.parse(item.id)? }
+}
+
+fn prime_with_timeout(mut c: Client, input: PrimeRequest, timeout_ms: u32) -> Priming
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let result = request_with_timeout<PrimeReply>(mut c, "POST", "/v1/prime", prime_body(input), 200, timeout_ms)?
+  let _ = std.Uuid.parse(result.decision_id)?
+  let layer = result.standing
+  if layer.unchanged {
+    let .Some(hash) = input.standing_hash else { fail Invalid {} }
+    if hash != layer.hash || layer.text is .Some(_) || layer.items is .Some(_) { fail Invalid {} }
+  } else {
+    if layer.text is .None || layer.items is .None { fail Invalid {} }
+  }
+  let standing = Standing { hash: layer.hash, unchanged: layer.unchanged,
+    text: layer.text ?? "", items: layer.items ?? [] }
+  check_items(standing.items)?
+  check_items(result.cued.items)?
+  check_items(result.recent.items)?
+  Priming { standing, cued: result.cued, recent: result.recent, decision_id: result.decision_id,
+    left_out: result.left_out, token_estimate: result.token_estimate,
+    context_hash: result.context_hash, policy_version: result.policy_version }
+}
+
+/// When unchanged is true, reuse the caller's standing text for that hash.
+pub fn Client.prime_with(mut c: Client, input: PrimeRequest) -> Priming
+    needs { std.os.Libc } fails { Timeout, Invalid, Rejection, std.os.Errno, std.json.Bad, std.Malformed } {
+  let eff_timeout = if input.timeout_ms is .Some(ms) { clamp_timeout_ms(ms) } else { c.timeout }
+  prime_with_timeout(mut c, input, eff_timeout)?
+}
+
+/// Fail-open turn priming for botd dispatch. Never fails on offline sockets, timeouts, or errors.
+pub fn Client.prime_for_turn(mut c: Client, req: TurnPrimeRequest) -> TurnPrimeOutcome
+    needs { std.os.Libc } {
+  let start_ns = std.perf.now_ns()
+  let eff_timeout = if req.timeout_ms > 0 { clamp_timeout_ms(req.timeout_ms) } else { c.timeout }
+  let prime_req = req.to_prime_request()
+  if prime_req.timeout_ms is .None {
+    prime_req.timeout_ms = .Some(eff_timeout)
+  }
+  try {
+    let priming = prime_with_timeout(mut c, prime_req, eff_timeout)?
+    let elapsed_ms = (std.perf.now_ns() - start_ns) / 1_000_000
+    let item_count = (priming.standing.items.len() + priming.cued.items.len()).to_u32()
+    .Primed {
+      standing_text: priming.standing.text,
+      standing_hash: priming.standing.hash,
+      standing_unchanged: priming.standing.unchanged,
+      cued_text: priming.cued.text,
+      item_count,
+      left_out_standing: priming.left_out.standing.to_u32(),
+      left_out_cued: priming.left_out.cued.to_u32(),
+      decision_id: priming.decision_id,
+      context_hash: priming.context_hash,
+      elapsed_ms,
+    }
+  } catch {
+    Timeout {} => {
+      let err = MemError.Timeout { message: "memory priming timed out after ${eff_timeout}ms" }
+      .Degraded {
+        code: err.code(),
+        warning: err.message(),
+        elapsed_ms: (std.perf.now_ns() - start_ns) / 1_000_000,
+      }
+    },
+    Rejection { code, message } => {
+      let err = classify_rejection(code, message)
+      .Degraded {
+        code: err.code(),
+        warning: err.message(),
+        elapsed_ms: (std.perf.now_ns() - start_ns) / 1_000_000,
+      }
+    },
+    std.os.Errno { code } => {
+      let err = classify_errno(code)
+      .Degraded {
+        code: err.code(),
+        warning: err.message(),
+        elapsed_ms: (std.perf.now_ns() - start_ns) / 1_000_000,
+      }
+    },
+    Invalid {} => {
+      let err = MemError.Invalid { message: "invalid memory request or response framing" }
+      .Degraded {
+        code: err.code(),
+        warning: err.message(),
+        elapsed_ms: (std.perf.now_ns() - start_ns) / 1_000_000,
+      }
+    },
+    std.json.Bad { .. } => {
+      let err = MemError.Invalid { message: "malformed JSON response from memory server" }
+      .Degraded {
+        code: err.code(),
+        warning: err.message(),
+        elapsed_ms: (std.perf.now_ns() - start_ns) / 1_000_000,
+      }
+    },
+    std.Malformed { .. } => {
+      let err = MemError.Invalid { message: "malformed data from memory server" }
+      .Degraded {
+        code: err.code(),
+        warning: err.message(),
+        elapsed_ms: (std.perf.now_ns() - start_ns) / 1_000_000,
+      }
+    },
+  }
+}

@@ -1,0 +1,1 @@
+Package { name: "memlib", version: "0.1.0", ffi: .Some { value: Ffi { symbols: [] } } }

@@ -200,3 +200,189 @@ test "HarnessTranslator emits valid engine facts for all harness events" {
     }
     assert(saw_finished)
 }
+
+test "resolve_bot_memory_config handles global defaults, per-bot overrides, mind isolation, and auto_prime disable" {
+    let cfg = botd_config.parse_config(r#"
+[bots]
+default = "chief"
+
+[memory]
+socket = "/run/botd-mem/memory.sock"
+token = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+auto_prime = true
+timeout_ms = 400
+standing_budget = 1200
+cued_budget = 900
+"#)?
+
+    let alpha = botd_config.parse_bot("alpha", r#"
+description = "Alpha bot"
+profile = "vibe"
+[memory]
+mind = "alpha-mind"
+"#)?
+    let beta = botd_config.parse_bot("beta", r#"
+description = "Beta bot"
+profile = "vibe"
+[memory]
+endpoint = "tcp://127.0.0.1:4242"
+token_env = "BETA_MEM_TOKEN"
+"#)?
+    let silent = botd_config.parse_bot("silent", r#"
+description = "Opt-out bot"
+profile = "vibe"
+[memory]
+auto_prime = false
+"#)?
+    let plain = botd_config.parse_bot("plain", r#"
+description = "Inherits global memory with own bot name as mind"
+profile = "vibe"
+"#)?
+
+    // Global fallback when no bot is attached uses default_bot as mind.
+    let .Some(global_m) = resolve_bot_memory_config(cfg, .None) else { assert(false); return }
+    assert(global_m.effective_endpoint() == "/run/botd-mem/memory.sock")
+    assert(global_m.agent == "chief")
+    assert(global_m.timeout_ms == 400 && global_m.standing_budget == 1200 && global_m.cued_budget == 900)
+
+    // Explicit per-bot mind overrides bot name while inheriting global socket/token/budgets.
+    let .Some(alpha_m) = resolve_bot_memory_config(cfg, .Some(alpha)) else { assert(false); return }
+    assert(alpha_m.agent == "alpha-mind")
+    assert(alpha_m.effective_endpoint() == "/run/botd-mem/memory.sock")
+    assert(alpha_m.token == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+
+    // Per-bot endpoint + token_env override global socket + token; mind defaults to bot name.
+    let .Some(beta_m) = resolve_bot_memory_config(cfg, .Some(beta)) else { assert(false); return }
+    assert(beta_m.agent == "beta")
+    assert(beta_m.effective_endpoint() == "tcp://127.0.0.1:4242")
+    assert(beta_m.token == "" && beta_m.token_env == "BETA_MEM_TOKEN")
+
+    // Bot without [memory] table still gets isolated mind == bot.name under global [memory].
+    let .Some(plain_m) = resolve_bot_memory_config(cfg, .Some(plain)) else { assert(false); return }
+    assert(plain_m.agent == "plain")
+    assert(plain_m.agent != alpha_m.agent && plain_m.agent != beta_m.agent)
+
+    // Per-bot auto_prime = false disables priming.
+    assert(resolve_bot_memory_config(cfg, .Some(silent)).is_none())
+
+    // Global auto_prime = false disables priming unless explicitly enabled.
+    let off_cfg = botd_config.parse_config(r#"
+[memory]
+socket = "/run/botd-mem/memory.sock"
+auto_prime = false
+"#)?
+    assert(resolve_bot_memory_config(off_cfg, .None).is_none())
+
+    // No socket and no endpoint returns .None even when auto_prime = true.
+    let empty_ep_cfg = botd_config.parse_config(r#"
+[memory]
+auto_prime = true
+"#)?
+    assert(resolve_bot_memory_config(empty_ep_cfg, .None).is_none())
+}
+
+test "turn priming injects XML memory into LaunchSpec and fail-open records degraded turn_primed fact" {
+    let proj = "00000000-0000-4000-8000-000000000001"
+    let thread = "00000000-0000-4000-8000-000000000002"
+    let turn_ok = "00000000-0000-4000-8000-000000000003"
+    let item_ok = "00000000-0000-4000-8000-000000000004"
+
+    let cfg = botd_config.parse_config(r#"
+[memory]
+socket = "/tmp/nonexistent-memd.sock"
+auto_prime = true
+timeout_ms = 200
+
+[profiles.vb]
+harness = "vibe"
+model = "devstral-2"
+"#)?
+    let bot = botd_config.parse_bot("alpha", r#"
+description = "Alpha"
+instructions = "Stay concise."
+profile = "vb"
+"#)?
+    botd_config.apply_soul_text(mut bot, "You are Alpha.")
+    cfg.bots.push(bot.clone())
+
+    let .Ok(resolved) = resolve_harness_profile(cfg, "vb", "", "", bot.id) else { assert(false); return }
+    assert(resolved.memory_cfg.is_some())
+
+    let ready = engine.Ready {
+        turn: turn_ok.clone(),
+        text: "Check the ledger",
+        profile: "vb",
+        root: "/work",
+        trusted: true,
+        resume: "",
+    }
+
+    // 1. Primed outcome injects clean <primed_memory> into LaunchSpec.system_prompt and emits valid turn_primed fact.
+    let spec_ok = build_launch_spec(resolved.clone(), ready.clone(), resolved.command.clone())
+    let primed_ok = memory_preview.apply_turn_prime_outcome(resolved.system_prompt, .Primed {
+        standing_text: "<memories layer=\"standing\">\n<memory ref=\"aaaa1111\">Verify before deleting</memory>\n</memories>",
+        standing_hash: "sha256:s1",
+        standing_unchanged: false,
+        cued_text: "<memories layer=\"cued\">\n<memory ref=\"bbbb2222\">Ledger lives in finance/ledger.csv</memory>\n</memories>",
+        item_count: 2,
+        left_out_standing: 0,
+        left_out_cued: 0,
+        decision_id: "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f",
+        context_hash: "sha256:c1",
+        elapsed_ms: 8,
+    })
+    let fact_ok = apply_priming_to_spec(mut spec_ok, ready.clone(), primed_ok)
+    assert(spec_ok.system_prompt.contains("You are Alpha."))
+    assert(spec_ok.system_prompt.contains("<primed_memory>"))
+    assert(spec_ok.system_prompt.contains("Ledger lives in finance/ledger.csv"))
+    assert(!spec_ok.system_prompt.contains("- <memories"))
+
+    // Engine admits turn_primed on starting turn and projects it in thread snapshot.
+    let rows: Vec<str> = [
+        "{\"log_id\":\"l\",\"sequence\":1,\"stream\":\"project:$proj\",\"version\":1,\"schema_version\":4,\"payload\":{\"type\":\"project_created\",\"title\":\"Repo\",\"root\":\"/work\"}}",
+        "{\"log_id\":\"l\",\"sequence\":2,\"stream\":\"project:$proj\",\"version\":2,\"schema_version\":4,\"payload\":{\"type\":\"project_trusted\"}}",
+        "{\"log_id\":\"l\",\"sequence\":3,\"stream\":\"thread:$thread\",\"version\":1,\"schema_version\":4,\"payload\":{\"type\":\"thread_created\",\"project\":\"$proj\",\"title\":\"T\",\"profile\":\"vb\",\"model\":{\"model\":\"devstral-2\"},\"permission_mode\":\"approval_required\"}}",
+        "{\"log_id\":\"l\",\"sequence\":4,\"stream\":\"thread:$thread\",\"version\":2,\"schema_version\":4,\"payload\":{\"type\":\"turn_queued\",\"turn\":\"$turn_ok\",\"item\":\"$item_ok\",\"message\":{\"text\":\"Check the ledger\"}}}",
+        "{\"log_id\":\"l\",\"sequence\":5,\"stream\":\"thread:$thread\",\"version\":3,\"schema_version\":4,\"payload\":{\"type\":\"turn_starting\",\"turn\":\"$turn_ok\",\"profile\":\"vb\",\"model\":{\"model\":\"devstral-2\"},\"permission_mode\":\"approval_required\"}}",
+    ]
+    let eng_ok = engine.restore(rows.clone())?
+    let p_ok = eng_ok.fact(thread, fact_ok)?
+    assert(p_ok.rejection.is_empty() && p_ok.rows.len() == 1)
+    eng_ok.apply(["{\"log_id\":\"l\",\"sequence\":6,\"stream\":\"thread:$thread\",\"version\":4,\"schema_version\":4,\"payload\":${p_ok.rows[0]}}"])?
+    let snap_ok = eng_ok.snapshot(thread)?
+    assert(snap_ok.contains("\"priming\":") && snap_ok.contains("\"item_count\":2") && snap_ok.contains("\"degraded\":false"))
+
+    // 2. Offline/degraded outcome fails open with soul_text intact and records degraded warning in turn_primed.
+    let spec_deg = build_launch_spec(resolved.clone(), ready.clone(), resolved.command.clone())
+    let primed_deg = memory_preview.apply_turn_prime_outcome(resolved.system_prompt, .Degraded {
+        code: "unavailable",
+        warning: "memory server unreachable (errno 2)",
+        elapsed_ms: 3,
+    })
+    let fact_deg = apply_priming_to_spec(mut spec_deg, ready.clone(), primed_deg)
+    assert(spec_deg.system_prompt.contains("You are Alpha."))
+    assert(!spec_deg.system_prompt.contains("<primed_memory>"))
+
+    let eng_deg = engine.restore(rows)?
+    let p_deg = eng_deg.fact(thread, fact_deg)?
+    assert(p_deg.rejection.is_empty() && p_deg.rows.len() == 1)
+    eng_deg.apply(["{\"log_id\":\"l\",\"sequence\":6,\"stream\":\"thread:$thread\",\"version\":4,\"schema_version\":4,\"payload\":${p_deg.rows[0]}}"])?
+    let snap_deg = eng_deg.snapshot(thread)?
+    assert(snap_deg.contains("\"degraded\":true") && snap_deg.contains("memory server unreachable"))
+
+    // Turn still transitions cleanly to running and completed after degraded priming.
+    let tr = HarnessTranslator { thread: thread.clone(), turn: turn_ok.clone(), profile: "vb" }
+    let (done_rows, finished) = tr.translate(.TurnComplete { stop_reason: "end_turn", final_text: "Done." })?
+    assert(finished)
+    let seq = 6u64
+    let ver = 4i64
+    for r in done_rows {
+        let fp = eng_deg.fact(thread, r)?
+        for applied in fp.rows {
+            seq += 1
+            ver += 1
+            eng_deg.apply(["{\"log_id\":\"l\",\"sequence\":$seq,\"stream\":\"thread:$thread\",\"version\":$ver,\"schema_version\":4,\"payload\":$applied}"])?
+        }
+    }
+    assert(eng_deg.runnable().is_empty())
+}

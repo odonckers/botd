@@ -178,7 +178,7 @@ pub fn handle_http_request(
 
     // 10. tools/list
     if method == "tools/list" {
-        let defs = Coordinator.tool_definitions(ctx.role)
+        let defs = coord.tool_definitions_for(ctx)
         return json_reply(200u16, "OK", rpc_result(id_raw, "{\"tools\":$defs}"))
     }
 
@@ -211,6 +211,57 @@ pub fn handle_http_request(
 
     // 12. Unknown method -> 200, -32601
     json_reply(200u16, "OK", rpc_error(id_raw, -32601, "Method not found: $method"))
+}
+
+pub fn handle_http_request_durable(
+    mut coord: Coordinator,
+    raw_method: str,
+    raw_path: str,
+    auth_header: str,
+    body: str,
+) -> HttpReply needs { std.os.Libc } {
+    let .Some(token) = extract_bearer(auth_header) else {
+        return empty_reply(401u16, "Unauthorized")
+    }
+    let .Some(ctx) = coord.lookup(token) else {
+        return empty_reply(401u16, "Unauthorized")
+    }
+    if strip_query(raw_path) != MCP_PATH {
+        return empty_reply(404u16, "Not Found")
+    }
+    if raw_method != "POST" {
+        return empty_reply(405u16, "Method Not Allowed")
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return empty_reply(413u16, "Payload Too Large")
+    }
+    let body_buf = str_to_bytes(body)
+    let body_bytes = body_buf.view_of()
+    if !body.trim().is_empty() {
+        let root = std.json.Cursor.new(body_bytes)
+        let method_opt = try { root.opt_str("method")? } catch { _ => .None }
+        if method_opt == .Some("tools/call") {
+            let id_field = try { root.opt_field("id")? } catch { _ => .None }
+            if id_field is .Some(id_cur) {
+                let id_raw = try { raw_bytes_to_str(id_cur.raw()?) } catch { _ => "null" }
+                let params_opt = try { root.opt_field("params")? } catch { _ => .None }
+                if params_opt is .Some(params) && cursor_is_object(params) {
+                    if cursor_opt_str(params, "name") == .Some("remember") {
+                        let args_cur = match cursor_opt_field(params, "arguments") {
+                            .Some(c) => c,
+                            .None => std.json.Cursor.new(str_to_bytes("{}").view_of()),
+                        }
+                        let outcome = coord.call_tool_durable(ctx, "remember", args_cur)
+                        let text_q = json_quote(outcome.ok_json)
+                        let is_err = if outcome.is_error { "true" } else { "false" }
+                        let res = "{\"content\":[{\"type\":\"text\",\"text\":$text_q}],\"isError\":$is_err}"
+                        return json_reply(200u16, "OK", rpc_result(id_raw, res))
+                    }
+                }
+            }
+        }
+    }
+    handle_http_request(mut coord, raw_method, raw_path, auth_header, body)
 }
 
 pub fn format_http_response(reply: HttpReply) -> str {

@@ -208,6 +208,25 @@ fn cursor_is_str(c: std.json.Cursor) -> bool {
 // Core types
 // ---------------------------------------------------------------------------
 
+pub struct MemoryTarget {
+    pub endpoint: str = ""
+    pub socket: str = ""
+    pub mind: str = ""
+    pub token: str = ""
+    pub token_env: str = ""
+    pub timeout_ms: u32 = 500
+}
+
+pub struct MemoryWriteRecord {
+    pub id: str
+    pub mind: str
+    pub kind: str
+    pub content: str
+    pub channel_id: str = ""
+    pub audience_id: str = ""
+    pub durable: bool = false
+}
+
 pub enum ThreadRole {
     Standing,
     Worker,
@@ -236,6 +255,7 @@ pub struct ThreadContext {
     pub cross_server_to: Vec<str> = Vec.new(),
     pub allowed_projects: Vec<str> = Vec.new(),
     pub create_bots: str = "no",
+    pub memory: Option<MemoryTarget> = .None,
 }
 
 pub struct BotRecord {
@@ -361,6 +381,8 @@ pub struct Coordinator {
     pub threads: Vec<ThreadContext> = Vec.new(),
     pub tokens: Vec<TokenEntry> = Vec.new(),
     pub inbox: Vec<InboxMessage> = Vec.new(),
+    pub default_memory: Option<MemoryTarget> = .None,
+    pub remembered: Vec<MemoryWriteRecord> = Vec.new(),
     pub next_seq: u64 = 1u64,
 }
 
@@ -467,6 +489,8 @@ pub fn Coordinator.next_id(mut c: Coordinator, prefix: str) -> str {
         "50000000"
     } else if prefix == "msg" {
         "60000000"
+    } else if prefix == "mem" {
+        "70000000"
     } else {
         "90000000"
     }
@@ -808,6 +832,71 @@ pub fn Coordinator.tool_definitions(role: ThreadRole) -> str {
     out.into_str_lossy()
 }
 
+const REMEMBER_TOOL_DEF: str = r#"{"name":"remember","description":"Stores a durable memory in this bot's mind.","inputSchema":{"type":"object","properties":{"content":{"type":"string"},"kind":{"type":"string","enum":["fact","episode","intent","skill","trait","narrative","belief"]},"channel_id":{"type":"string"},"audience_id":{"type":"string"}},"required":["content"]}}"#
+
+pub fn Coordinator.resolve_memory(c: Coordinator, ctx: ThreadContext) -> Option<memory_preview.MemoryConfig> {
+    let endpoint = ""
+    let socket = ""
+    let mind = ""
+    let token = ""
+    let token_env = ""
+    let timeout_ms: u32 = 500u32
+
+    if c.default_memory is .Some(dm) {
+        endpoint = dm.endpoint.clone()
+        socket = dm.socket.clone()
+        mind = dm.mind.clone()
+        token = dm.token.clone()
+        token_env = dm.token_env.clone()
+        if dm.timeout_ms > 0u32 { timeout_ms = dm.timeout_ms }
+    }
+    if ctx.memory is .Some(tm) {
+        if !tm.endpoint.is_empty() {
+            endpoint = tm.endpoint.clone()
+            socket = ""
+        } else if !tm.socket.is_empty() {
+            socket = tm.socket.clone()
+            endpoint = ""
+        }
+        if !tm.mind.is_empty() { mind = tm.mind.clone() }
+        if !tm.token.is_empty() || !tm.token_env.is_empty() {
+            token = tm.token.clone()
+            token_env = tm.token_env.clone()
+        }
+        if tm.timeout_ms > 0u32 { timeout_ms = tm.timeout_ms }
+    }
+    if endpoint.is_empty() && socket.is_empty() {
+        return .None
+    }
+    let agent = if !mind.is_empty() {
+        mind
+    } else if !ctx.bot_name.is_empty() {
+        ctx.bot_name.clone()
+    } else {
+        "chief"
+    }
+    .Some(memory_preview.MemoryConfig {
+        socket,
+        endpoint,
+        agent,
+        token,
+        token_env,
+        timeout_ms,
+    })
+}
+
+pub fn Coordinator.tool_definitions_for(c: Coordinator, ctx: ThreadContext) -> str {
+    let base = Coordinator.tool_definitions(ctx.role)
+    if c.resolve_memory(ctx).is_none() {
+        return base
+    }
+    if base.len() < 2u64 {
+        return "[$REMEMBER_TOOL_DEF]"
+    }
+    let prefix = str_slice(base, 0u64, base.len() - 1u64)
+    "$prefix,$REMEMBER_TOOL_DEF]"
+}
+
 pub fn Coordinator.is_known_tool(name: str) -> bool {
     match name {
         "start_worker"
@@ -822,7 +911,8 @@ pub fn Coordinator.is_known_tool(name: str) -> bool {
         | "message_bot"
         | "hand_off_task"
         | "escalate"
-        | "create_bot" => true,
+        | "create_bot"
+        | "remember" => true,
         _ => false,
     }
 }
@@ -832,7 +922,8 @@ pub fn Coordinator.is_worker_tool(name: str) -> bool {
         "start_worker"
         | "message_thread"
         | "raise_decision"
-        | "withdraw_decision" => true,
+        | "withdraw_decision"
+        | "remember" => true,
         _ => false,
     }
 }
@@ -865,8 +956,19 @@ pub fn Coordinator.call_tool(mut c: Coordinator, ctx: ThreadContext, name: str, 
         "hand_off_task" => c.tool_hand_off_task(ctx, args),
         "escalate" => c.tool_escalate(ctx, args),
         "create_bot" => c.tool_create_bot(ctx, args),
+        "remember" => c.tool_remember(ctx, args),
         _ => unknown_tool_outcome(name),
     }
+}
+
+pub fn Coordinator.call_tool_durable(mut c: Coordinator, ctx: ThreadContext, name: str, args: std.json.Cursor) -> ToolOutcome needs { std.os.Libc } {
+    if name == "remember" {
+        if !cursor_is_object(args) {
+            return err_outcome("arguments must be a JSON object")
+        }
+        return c.tool_remember_durable(ctx, args)
+    }
+    c.call_tool(ctx, name, args)
 }
 
 // -----------------------------------------------------------------------
@@ -2070,4 +2172,103 @@ fn Coordinator.tool_create_bot(mut c: Coordinator, ctx: ThreadContext, args: std
     let bq = json_quote(name)
     let fq = json_quote("bots/$name.toml")
     ok_outcome("{\"bot\":$bq,\"file\":$fq}")
+}
+
+// -----------------------------------------------------------------------
+// 14. remember (durable write-back to memd via memlib / memory_preview)
+// -----------------------------------------------------------------------
+
+fn valid_memory_kind(kind: str) -> bool {
+    match kind {
+        "fact" | "episode" | "intent" | "skill" | "trait" | "narrative" | "belief" => true,
+        _ => false,
+    }
+}
+
+fn parse_remember_args(args: std.json.Cursor) -> Result<(str, str, Option<str>, Option<str>), ToolOutcome> {
+    let .Some(content) = cursor_opt_str(args, "content") else {
+        return .Err(err_outcome("missing required argument 'content' (string)"))
+    }
+    if content.trim().is_empty() {
+        return .Err(err_outcome("argument 'content' must not be empty"))
+    }
+    if char_count(content) > MAX_BODY_CHARS {
+        return .Err(err_outcome("argument 'content' exceeds maximum of 20000 characters"))
+    }
+    let kind = cursor_opt_str(args, "kind") ?? "fact"
+    if !valid_memory_kind(kind) {
+        return .Err(err_outcome("argument 'kind' must be one of fact, episode, intent, skill, trait, narrative, or belief"))
+    }
+    let channel_id: Option<str> = match cursor_opt_str(args, "channel_id") {
+        .Some(raw) if !raw.is_empty() => {
+            let parsed: Option<std.Uuid> = try std.Uuid.parse(raw)
+            let .Some(u) = parsed else {
+                return .Err(err_outcome("argument 'channel_id' must be a valid UUID"))
+            }
+            .Some(u.text())
+        },
+        _ => .None,
+    }
+    let audience_id: Option<str> = match cursor_opt_str(args, "audience_id") {
+        .Some(raw) if !raw.is_empty() => {
+            if char_count(raw) > 128u64 {
+                return .Err(err_outcome("argument 'audience_id' exceeds maximum of 128 characters"))
+            }
+            .Some(raw)
+        },
+        _ => .None,
+    }
+    .Ok((kind, content, channel_id, audience_id))
+}
+
+fn Coordinator.tool_remember(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(mem_cfg) = c.resolve_memory(ctx) else {
+        return err_code_outcome("memory_unconfigured", "memory write-back is not configured for bot '${ctx.bot_name}'")
+    }
+    let (kind, content, channel_id, audience_id) = match parse_remember_args(args) {
+        .Ok(parsed) => parsed,
+        .Err(out) => return out,
+    }
+    let id = c.next_id("mem")
+    c.remembered.push(MemoryWriteRecord {
+        id: id.clone(),
+        mind: mem_cfg.agent.clone(),
+        kind: kind.clone(),
+        content,
+        channel_id: channel_id ?? "",
+        audience_id: audience_id ?? "",
+        durable: false,
+    })
+    let iq = json_quote(id)
+    let mq = json_quote(mem_cfg.agent)
+    let kq = json_quote(kind)
+    ok_outcome("{\"id\":$iq,\"mind\":$mq,\"kind\":$kq,\"durable\":false}")
+}
+
+fn Coordinator.tool_remember_durable(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome needs { std.os.Libc } {
+    let .Some(mem_cfg) = c.resolve_memory(ctx) else {
+        return err_code_outcome("memory_unconfigured", "memory write-back is not configured for bot '${ctx.bot_name}'")
+    }
+    let (kind, content, channel_id, audience_id) = match parse_remember_args(args) {
+        .Ok(parsed) => parsed,
+        .Err(out) => return out,
+    }
+    match memory_preview.remember_durable(mem_cfg, kind, content, channel_id.clone(), audience_id.clone()) {
+        .Ok(saved_id) => {
+            c.remembered.push(MemoryWriteRecord {
+                id: saved_id.clone(),
+                mind: mem_cfg.agent.clone(),
+                kind: kind.clone(),
+                content,
+                channel_id: channel_id ?? "",
+                audience_id: audience_id ?? "",
+                durable: true,
+            })
+            let iq = json_quote(saved_id)
+            let mq = json_quote(mem_cfg.agent)
+            let kq = json_quote(kind)
+            ok_outcome("{\"id\":$iq,\"mind\":$mq,\"kind\":$kq,\"durable\":true}")
+        },
+        .Err(msg) => err_code_outcome("memory_unavailable", msg),
+    }
 }

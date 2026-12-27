@@ -26,11 +26,106 @@ test "the adapter admits discovery and canonical read targets only" {
   assert (try endpoint.target("GET $path HTTP/1.1\r\n$auth\r\nTransfer-Encoding: chunked")).is_err()
 }
 
-test "compose_prompt handles soul and memory combinations" {
-  assert compose_prompt("", []) == ""
-  assert compose_prompt("   ", ["", "  "]) == ""
-  assert compose_prompt("You are Chief.", []) == "You are Chief."
-  assert compose_prompt("  You are Chief.  ", ["  "]) == "You are Chief."
-  assert compose_prompt("", ["Budget lives in ledger.csv", "Ask before editing"]) == "## Memory\n- Budget lives in ledger.csv\n- Ask before editing"
-  assert compose_prompt("You are Chief.", ["Budget lives in ledger.csv"]) == "You are Chief.\n\n## Memory\n- Budget lives in ledger.csv"
+test "compose_primed_prompt emits clean XML block with zero markdown bullet corruption" {
+  assert compose_primed_prompt("", "", "") == ""
+  assert compose_primed_prompt("   ", "  ", "") == ""
+  assert compose_primed_prompt("You are Chief.", "", "") == "You are Chief."
+  assert compose_primed_prompt("  You are Chief.  ", "  ", " ") == "You are Chief."
+
+  let standing = "<memories layer=\"standing\">\n<memory ref=\"aaaa1111\">Always verify backups</memory>\n</memories>"
+  let cued = "<memories layer=\"cued\">\n<memory ref=\"bbbb2222\">Budget lives in ledger.csv</memory>\n</memories>"
+
+  let both = compose_primed_prompt("You are Chief.", standing, cued)
+  assert both == "You are Chief.\n\n<primed_memory>\n$standing\n$cued\n</primed_memory>"
+  assert !both.contains("- <memories")
+  assert !both.contains("## Memory")
+
+  let no_soul = compose_primed_prompt("", standing, cued)
+  assert no_soul == "<primed_memory>\n$standing\n$cued\n</primed_memory>"
+  assert !no_soul.contains("- <memories")
+
+  let cued_only = compose_primed_prompt("You are Chief.", "", cued)
+  assert cued_only == "You are Chief.\n\n<primed_memory>\n$cued\n</primed_memory>"
+
+  let via_list = compose_prompt("You are Chief.", [standing, cued])
+  assert via_list == both
+}
+
+test "PrimedContext.priming_json serializes all turn_primed metadata fields" {
+  let ctx = PrimedContext {
+    prompt: "You are Chief.",
+    prompt_block: "You are Chief.",
+    item_count: 3,
+    decision_id: "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f",
+    context_hash: "sha256:abcd",
+    standing_hash: "sha256:1234",
+    standing_unchanged: true,
+    left_out_standing: 1,
+    left_out_cued: 2,
+    elapsed_ms: 17,
+    degraded: false,
+    degraded_code: "",
+    warning: "",
+  }
+  let encoded = ctx.priming_json()
+  let cur = std.json.Cursor.new(encoded)
+  assert cur.field("decision_id")?.as_str()? == "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"
+  assert cur.field("context_hash")?.as_str()? == "sha256:abcd"
+  assert cur.field("standing_hash")?.as_str()? == "sha256:1234"
+  assert cur.field("standing_unchanged")?.as_bool()? == true
+  assert cur.field("item_count")?.as_u64()? == 3
+  assert cur.field("left_out_standing")?.as_u64()? == 1
+  assert cur.field("left_out_cued")?.as_u64()? == 2
+  assert cur.field("elapsed_ms")?.as_u64()? == 17
+  assert cur.field("degraded")?.as_bool()? == false
+  assert cur.field("degraded_code")?.as_str()? == ""
+  assert cur.field("warning")?.as_str()? == ""
+}
+
+test "apply_turn_prime_outcome preserves true item_count and fails open on degradation" {
+  let standing = "<memories layer=\"standing\">\n<memory ref=\"11111111\">Always verify</memory>\n</memories>"
+  let cued = "<memories layer=\"cued\">\n<memory ref=\"22222222\">Budget is in ledger.csv</memory>\n<memory ref=\"33333333\">Owner is Alice</memory>\n</memories>"
+  let ok = apply_turn_prime_outcome("You are Chief.", .Primed {
+    standing_text: standing.clone(),
+    standing_hash: "sha256:st1",
+    standing_unchanged: false,
+    cued_text: cued.clone(),
+    item_count: 3,
+    left_out_standing: 0,
+    left_out_cued: 1,
+    decision_id: "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f",
+    context_hash: "sha256:ctx1",
+    elapsed_ms: 12,
+  })
+  assert !ok.degraded
+  assert ok.item_count == 3
+  assert ok.decision_id == "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"
+  assert ok.context_hash == "sha256:ctx1"
+  assert ok.left_out_cued == 1
+  assert ok.prompt == "You are Chief.\n\n<primed_memory>\n$standing\n$cued\n</primed_memory>"
+  assert !ok.prompt.contains("- <memories")
+
+  // Fail-open degradation preserves soul_text cleanly with structured warning.
+  let deg = apply_turn_prime_outcome("  You are Chief.  ", .Degraded {
+    code: "unavailable",
+    warning: "memory server unreachable (errno 2)",
+    elapsed_ms: 4,
+  })
+  assert deg.degraded
+  assert deg.degraded_code == "unavailable"
+  assert deg.warning.contains("unreachable")
+  assert deg.item_count == 0
+  assert deg.prompt == "You are Chief."
+  assert deg.prompt_block == "You are Chief."
+  let cur = std.json.Cursor.new(deg.priming_json())
+  assert cur.field("degraded")?.as_bool()? == true
+  assert cur.field("degraded_code")?.as_str()? == "unavailable"
+  assert cur.field("item_count")?.as_u64()? == 0
+  assert cur.field("elapsed_ms")?.as_u64()? == 4
+
+  // Endpoint & config validation covers unix, tcp, and invalid configs cleanly.
+  assert open_client(MemoryConfig { socket: "/tmp/m.sock", agent: "chief" }).is_ok()
+  assert open_client(MemoryConfig { endpoint: "tcp://127.0.0.1:4242", agent: "chief", token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }).is_ok()
+  assert open_client(MemoryConfig { socket: "", agent: "chief" }).is_err()
+  assert open_client(MemoryConfig { socket: "/tmp/m.sock", agent: "BAD AGENT" }).is_err()
 }

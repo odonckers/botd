@@ -1,9 +1,31 @@
 namespace memory_preview
 
 pub struct MemoryConfig {
-  pub socket: str
-  pub agent: str
+  pub socket: str = ""
+  pub endpoint: str = ""
+  pub agent: str = ""
   pub token: str = ""
+  pub token_env: str = ""
+  pub timeout_ms: u32 = 500
+  pub standing_budget: u32 = 1500
+  pub cued_budget: u32 = 1500
+}
+
+pub fn MemoryConfig.effective_endpoint(cfg: MemoryConfig) -> str {
+  if !cfg.endpoint.is_empty() { cfg.endpoint.clone() } else { cfg.socket.clone() }
+}
+
+pub fn default_memory_socket() -> str needs { std.sys.Env } {
+  if std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(rt) {
+    return "$rt/botd-mem/memory.sock"
+  }
+  if std.sys.Env.var_non_empty("XDG_STATE_HOME") is .Some(st) {
+    return "$st/botd-mem/run/memory.sock"
+  }
+  if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+    return "$home/.local/state/botd-mem/run/memory.sock"
+  }
+  ""
 }
 
 pub struct HealthStatus {
@@ -14,146 +36,228 @@ pub struct HealthStatus {
 }
 
 pub struct PrimedContext {
-  pub prompt_block: str
+  pub prompt: str = ""
+  pub prompt_block: str = ""
   pub item_count: u64 = 0
+  pub decision_id: str = ""
+  pub context_hash: str = ""
+  pub standing_hash: str = ""
+  pub standing_unchanged: bool = false
+  pub left_out_standing: u32 = 0
+  pub left_out_cued: u32 = 0
+  pub elapsed_ms: u64 = 0
+  pub degraded: bool = false
+  pub degraded_code: str = ""
   pub warning: str = ""
 }
 
-@derive(std.Json)
-struct CapServer {
-  name: str
-  version: str
+pub fn PrimedContext.priming_json(p: PrimedContext) -> str {
+  let out = std.json.Writer.new()
+  out.begin_object()
+  out.field_str("decision_id", p.decision_id)
+  out.field_str("context_hash", p.context_hash)
+  out.field_str("standing_hash", p.standing_hash)
+  out.field_bool("standing_unchanged", p.standing_unchanged)
+  out.field_u64("item_count", p.item_count)
+  out.field_u64("left_out_standing", p.left_out_standing.to_u64())
+  out.field_u64("left_out_cued", p.left_out_cued.to_u64())
+  out.field_u64("elapsed_ms", p.elapsed_ms)
+  out.field_bool("degraded", p.degraded)
+  out.field_str("degraded_code", p.degraded_code)
+  out.field_str("warning", p.warning)
+  out.end_object()
+  out.finish()
 }
 
-@derive(std.Json)
-struct CapInfo {
-  protocol: str
-  priming: str
-  server: CapServer
-  calls: Vec<str>
-}
-
-pub fn compose_prompt(soul_text: str, items: Vec<str>) -> str {
+pub fn compose_primed_prompt(soul_text: str, standing_text: str, cued_text: str) -> str {
   let soul = soul_text.trim()
-  let bullets: Vec<str> = []
-  for item in items {
-    let t = item.trim()
-    if !t.is_empty() {
-      bullets.push(t.clone())
-    }
+  let standing = standing_text.trim()
+  let cued = cued_text.trim()
+  let inner = ""
+  if !standing.is_empty() {
+    inner.push(standing)
   }
-  if soul.is_empty() && bullets.is_empty() {
-    return ""
+  if !cued.is_empty() {
+    if !inner.is_empty() { inner.push("\n") }
+    inner.push(cued)
   }
-  if bullets.is_empty() {
-    return soul.clone()
+  if inner.is_empty() {
+    return soul
   }
-  let mem_block = "## Memory\n"
-  for i in 0..bullets.len() {
-    if i > 0 { mem_block.push("\n") }
-    mem_block.push("- ${bullets[i]}")
-  }
+  let mem_block = "<primed_memory>\n$inner\n</primed_memory>"
   if soul.is_empty() {
     return mem_block
   }
   "$soul\n\n$mem_block"
 }
 
+pub fn compose_prompt(soul_text: str, items: Vec<str>) -> str {
+  let soul = soul_text.trim()
+  let parts: Vec<str> = []
+  for item in items {
+    let t = item.trim()
+    if !t.is_empty() {
+      parts.push(t.clone())
+    }
+  }
+  if parts.is_empty() {
+    return soul
+  }
+  let inner = ""
+  for i in 0..parts.len() {
+    if i > 0 { inner.push("\n") }
+    inner.push(parts[i])
+  }
+  let mem_block = "<primed_memory>\n$inner\n</primed_memory>"
+  if soul.is_empty() {
+    return mem_block
+  }
+  "$soul\n\n$mem_block"
+}
+
+pub fn MemoryConfig.resolve_env(cfg: MemoryConfig) -> MemoryConfig needs { std.sys.Env } {
+  if !cfg.token.is_empty() || cfg.token_env.is_empty() {
+    return cfg.clone()
+  }
+  let out = cfg.clone()
+  out.token = std.sys.Env.var_non_empty(cfg.token_env) ?? ""
+  out
+}
+
 fn open_client(cfg: MemoryConfig) -> Result<memlib.Client, str> {
-  if cfg.token.is_empty() {
-    match try memlib.connect(cfg.socket, cfg.agent) {
-      .Ok(c) => .Ok(c),
-      .Err(_) => .Err("invalid memory socket or agent name"),
-    }
-  } else {
-    match try memlib.scoped(cfg.socket, cfg.agent, cfg.token) {
-      .Ok(c) => .Ok(c),
-      .Err(_) => .Err("invalid memory socket, agent name, or token (expected 64 lowercase hex chars)"),
-    }
+  let ep = cfg.effective_endpoint()
+  if ep.is_empty() {
+    return .Err("memory endpoint or socket is empty")
   }
+  let token: Option<str> = if !cfg.token.is_empty() { .Some(cfg.token.clone()) } else { .None }
+  let base = match try memlib.connect_endpoint(ep, cfg.agent, token) {
+    .Ok(c) => c,
+    .Err(_) => return .Err("invalid memory endpoint, agent name, or token (expected 64 lowercase hex chars)"),
+  }
+  let timeout = if cfg.timeout_ms > 0 { cfg.timeout_ms } else { 500u32 }
+  .Ok(base.with_timeout(timeout))
 }
 
-pub fn check_health(socket: str, agent: str) -> HealthStatus needs { std.os.Libc } {
-  let c = match try memlib.connect(socket, agent) {
-    .Ok(client) => client,
-    .Err(_) => return HealthStatus { reachable: false, error: "invalid memory socket or agent name" },
+pub fn check_health(endpoint: str, agent: str) -> HealthStatus needs { std.os.Libc } {
+  let c = match try memlib.connect_endpoint(endpoint, agent, .None) {
+    .Ok(client) => client.with_timeout(500u32),
+    .Err(_) => return HealthStatus { reachable: false, error: "invalid memory endpoint or agent name" },
   }
-  try {
-    let reply = c.exchange("GET", "/v1/capabilities", "")?
-    if reply.status != 200 {
-      return HealthStatus { reachable: false, error: "memory server returned HTTP ${reply.status}" }
-    }
-    let info = std.json.decode<CapInfo>(reply.body)?
-    HealthStatus {
+  match c.health() {
+    .Ok(caps) => HealthStatus {
       reachable: true,
-      server: info.server.name.clone(),
-      protocol: info.protocol.clone(),
-    }
-  } catch {
-    memlib.Rejection { message, .. } => HealthStatus { reachable: false, error: message.clone() },
-    std.os.Errno { code } => HealthStatus { reachable: false, error: "memory server unreachable (errno $code)" },
-    std.json.Bad { .. } => HealthStatus { reachable: false, error: "invalid capabilities response" },
-    _ => HealthStatus { reachable: false, error: "memory server unreachable" },
+      server: caps.server.name.clone(),
+      protocol: caps.protocol.clone(),
+    },
+    .Err(err) => HealthStatus {
+      reachable: false,
+      error: err.message(),
+    },
   }
 }
 
-fn collect_layer(mut items: Vec<str>, text: str) {
-  let trimmed = text.trim()
-  if !trimmed.is_empty() {
-    items.push(trimmed.clone())
+pub fn apply_turn_prime_outcome(soul_text: str, outcome: memlib.TurnPrimeOutcome) -> PrimedContext {
+  let fallback = compose_primed_prompt(soul_text, "", "")
+  match outcome {
+    .Primed {
+      standing_text,
+      standing_hash: out_standing_hash,
+      standing_unchanged,
+      cued_text,
+      item_count,
+      left_out_standing,
+      left_out_cued,
+      decision_id,
+      context_hash,
+      elapsed_ms,
+    } => {
+      let prompt = compose_primed_prompt(soul_text, standing_text, cued_text)
+      PrimedContext {
+        prompt: prompt.clone(),
+        prompt_block: prompt,
+        item_count: item_count.to_u64(),
+        decision_id: decision_id.clone(),
+        context_hash: context_hash.clone(),
+        standing_hash: out_standing_hash.clone(),
+        standing_unchanged,
+        left_out_standing,
+        left_out_cued,
+        elapsed_ms,
+        degraded: false,
+        degraded_code: "",
+        warning: "",
+      }
+    },
+    .Degraded { code, warning, elapsed_ms } => PrimedContext {
+      prompt: fallback.clone(),
+      prompt_block: fallback,
+      item_count: 0,
+      elapsed_ms,
+      degraded: true,
+      degraded_code: code.clone(),
+      warning: warning.clone(),
+    },
   }
 }
 
-pub fn prime_turn(cfg: MemoryConfig, soul_text: str, user_text: str) -> PrimedContext needs { std.os.Libc } {
+pub fn prime_turn(
+  cfg: MemoryConfig,
+  soul_text: str,
+  user_text: str,
+  channel_id: Option<str>,
+  audience_id: Option<str>,
+  standing_hash: Option<str>,
+) -> PrimedContext needs { std.os.Libc } {
   let c = match open_client(cfg) {
     .Ok(client) => client,
-    .Err(msg) => return PrimedContext {
-      prompt_block: compose_prompt(soul_text, []),
-      item_count: 0,
+    .Err(msg) => return apply_turn_prime_outcome(soul_text, .Degraded {
+      code: "invalid",
       warning: msg,
-    },
+      elapsed_ms: 0,
+    }),
   }
-  try {
-    let priming = c.prime(user_text)?
-    let items: Vec<str> = []
-    collect_layer(mut items, priming.standing.text)
-    collect_layer(mut items, priming.cued.text)
-    collect_layer(mut items, priming.recent.text)
-    let count = items.len()
-    PrimedContext {
-      prompt_block: compose_prompt(soul_text, items),
-      item_count: count,
-      warning: "",
-    }
-  } catch {
-    memlib.Rejection { message, .. } => PrimedContext {
-      prompt_block: compose_prompt(soul_text, []),
-      item_count: 0,
-      warning: message.clone(),
-    },
-    std.os.Errno { code } => PrimedContext {
-      prompt_block: compose_prompt(soul_text, []),
-      item_count: 0,
-      warning: "memory server unreachable (errno $code)",
-    },
-    _ => PrimedContext {
-      prompt_block: compose_prompt(soul_text, []),
-      item_count: 0,
-      warning: "memory priming failed",
-    },
+  let req = memlib.TurnPrimeRequest {
+    text: user_text.clone(),
+    channel_id: channel_id.clone(),
+    audience_id: audience_id.clone(),
+    standing_hash: standing_hash.clone(),
+    standing_budget: if cfg.standing_budget > 0 { cfg.standing_budget } else { 1500u32 },
+    cued_budget: if cfg.cued_budget > 0 { cfg.cued_budget } else { 1500u32 },
+    timeout_ms: if cfg.timeout_ms > 0 { cfg.timeout_ms } else { 500u32 },
   }
+  apply_turn_prime_outcome(soul_text, c.prime_for_turn(req))
 }
 
-pub fn remember_fact(cfg: MemoryConfig, kind: str, content: str) -> Result<str, str> needs { std.os.Libc } {
+pub fn remember_durable(
+  cfg: MemoryConfig,
+  kind: str,
+  content: str,
+  channel_id: Option<str>,
+  audience_id: Option<str>,
+) -> Result<str, str> needs { std.os.Libc } {
   let c = open_client(cfg)?
   try {
-    let saved = c.remember(kind, content)?
+    let saved = if channel_id.is_none() && audience_id.is_none() {
+      c.remember(kind, content)?
+    } else {
+      c.create(memlib.NewMemory {
+        kind: kind.clone(),
+        content: content.clone(),
+        channel_id: channel_id.clone(),
+        audience_id: audience_id.clone(),
+      })?
+    }
     .Ok(saved.id.clone())
   } catch {
+    memlib.Timeout {} => .Err("memory remember timed out"),
     memlib.Rejection { message, .. } => .Err(message.clone()),
     std.os.Errno { code } => .Err("memory server unreachable (errno $code)"),
     _ => .Err("memory remember failed"),
   }
+}
+
+pub fn remember_fact(cfg: MemoryConfig, kind: str, content: str) -> Result<str, str> needs { std.os.Libc } {
+  remember_durable(cfg, kind, content, .None, .None)
 }
 
 pub fn recall_facts(cfg: MemoryConfig, query: str) -> Result<Vec<str>, str> needs { std.os.Libc } {
@@ -166,6 +270,7 @@ pub fn recall_facts(cfg: MemoryConfig, query: str) -> Result<Vec<str>, str> need
     }
     .Ok(out)
   } catch {
+    memlib.Timeout {} => .Err("memory recall timed out"),
     memlib.Rejection { message, .. } => .Err(message.clone()),
     std.os.Errno { code } => .Err("memory server unreachable (errno $code)"),
     _ => .Err("memory recall failed"),

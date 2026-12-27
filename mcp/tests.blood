@@ -392,3 +392,41 @@ test "mcp coordinator enforces directional auth.PolicyGraph including handoff_to
     assert(r_lb.body.contains("archivist@nas"))
     assert(!r_lb.body.contains("agent@locked"))
 }
+
+test "remember tool exposes conditionally on memory config, validates inputs, and respects per-bot mind" {
+    let (c, _task_id, _cap_id, _worker_tid, _builder_tid, tok_chief, tok_worker) = make_test_coord()
+
+    // 1. Without memory configured, tools/list omits remember and calling it returns memory_unconfigured.
+    let list_off = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+    assert(!list_off.body.contains("\"remember\""))
+    let call_off = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(2u64, "remember", "{\"content\":\"Budget is in ledger.csv\"}"))
+    assert(call_off.body.contains("\"isError\":true") && call_off.body.contains("memory_unconfigured"))
+
+    // 2. Configure default memory + per-thread override for builder mind.
+    c.default_memory = .Some(MemoryTarget { socket: "/run/botd-mem/memory.sock", timeout_ms: 400u32 })
+    c.threads[1].memory = .Some(MemoryTarget { mind: "builder-mind" })
+
+    // Both standing and worker threads see remember in tools/list.
+    let list_on = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}")
+    assert(list_on.body.contains("\"remember\""))
+    let list_w = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_worker", "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}")
+    assert(list_w.body.contains("\"remember\""))
+
+    // 3. Invalid inputs are rejected cleanly.
+    let bad_empty = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(5u64, "remember", "{\"content\":\"   \"}"))
+    assert(bad_empty.body.contains("\"isError\":true"))
+    let bad_kind = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(6u64, "remember", "{\"content\":\"x\",\"kind\":\"invalid_kind\"}"))
+    assert(bad_kind.body.contains("\"isError\":true"))
+    let bad_ch = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(7u64, "remember", "{\"content\":\"x\",\"channel_id\":\"not-a-uuid\"}"))
+    assert(bad_ch.body.contains("\"isError\":true"))
+
+    // 4. Valid remember for chief defaults mind to "chief"; builder uses its override "builder-mind".
+    let ok_chief = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", rpc_call_body(8u64, "remember", "{\"content\":\"Budget is in ledger.csv\",\"kind\":\"fact\",\"channel_id\":\"00000000-0000-4000-8000-000000000001\",\"audience_id\":\"ops\"}"))
+    assert(ok_chief.body.contains("\"isError\":false") && ok_chief.body.contains("chief"))
+    let ok_builder = handle_http_request(mut c, "POST", "/mcp", "Bearer tok-builder", rpc_call_body(9u64, "remember", "{\"content\":\"Deploy script uses make release\",\"kind\":\"skill\"}"))
+    assert(ok_builder.body.contains("\"isError\":false") && ok_builder.body.contains("builder-mind"))
+
+    assert(c.remembered.len() == 2u64)
+    assert(c.remembered[0].mind == "chief" && c.remembered[0].channel_id == "00000000-0000-4000-8000-000000000001" && c.remembered[0].audience_id == "ops")
+    assert(c.remembered[1].mind == "builder-mind" && c.remembered[1].kind == "skill")
+}
