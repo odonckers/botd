@@ -1,0 +1,9 @@
+Package {
+  name: "direct_probe"
+  entry: "direct_probe.main"
+  deps: [
+    Dep { name: "botd_harness", source: .Path { path: "../../harness" }, caps: [.Process, .Clock] }
+    Dep { name: "botd_direct", source: .Path { path: ".." }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+  ]
+}

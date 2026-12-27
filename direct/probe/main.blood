@@ -1,0 +1,49 @@
+namespace direct_probe
+
+fn emit(line: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out("$line\n")
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 5 {
+        std.sys.Stdio.eprintln("Usage: direct-probe <anthropic|openai> <base_url> <model> <cwd> <prompt> [--approve|--deny]")
+        return 2
+    }
+    let provider_s = args[0]
+    let base_url = args[1]
+    let model = args[2]
+    let cwd = args[3]
+    let prompt = args[4]
+    let mode_flag = if args.len() >= 6 { args[5] } else { "--approve" }
+
+    let .Some(kind) = botd_direct.parse_provider(provider_s) else {
+        std.sys.Stdio.eprintln("unknown provider: $provider_s")
+        return 2
+    }
+    let approval = match mode_flag {
+        "--approve" => botd_direct.ApprovalMode.ApproveAll,
+        "--deny" => botd_direct.ApprovalMode.DenyAll,
+        _ => {
+            std.sys.Stdio.eprintln("unknown mode flag: $mode_flag")
+            return 2
+        }
+    }
+    let api_key = std.sys.Env.var_non_empty("BOTD_DIRECT_API_KEY") ?? ""
+    let cfg = botd_direct.LoopConfig {
+        provider: botd_direct.ProviderConfig {
+            kind,
+            base_url: base_url.clone(),
+            api_key,
+            model: model.clone(),
+        },
+        cwd: cwd.clone(),
+    }
+    let res = provide { http.DnsLookup } {
+        botd_direct.run_turn(cfg, prompt, approval)
+    }
+    for ev in res.events {
+        emit(ev.to_json())
+    }
+    if res.failed { 1 } else { 0 }
+}

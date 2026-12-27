@@ -1,0 +1,128 @@
+namespace botd_direct
+
+@derive(Copy)
+pub enum ApprovalMode { ApproveAll, DenyAll }
+
+pub struct LoopConfig {
+    pub provider: ProviderConfig
+    pub cwd: str
+    pub permission_mode: str = "approval_required"
+    pub allowed_tools: Vec<str> = []
+    pub max_steps: u64 = 16
+}
+
+pub struct TurnResult {
+    pub events: Vec<botd_harness.Event> = []
+    pub final_text: str = ""
+    pub failed: bool = false
+}
+
+fn is_tool_allowed(allowed: Vec<str>, name: str) -> bool {
+    if allowed.is_empty() { return true }
+    for item in allowed {
+        if item == name { return true }
+    }
+    false
+}
+
+fn default_permission_options() -> Vec<botd_harness.PermissionOption> {
+    [
+        botd_harness.PermissionOption { id: "allow", label: "Allow", kind: "allow_once" },
+        botd_harness.PermissionOption { id: "deny", label: "Deny", kind: "reject_once" },
+    ]
+}
+
+pub fn run_turn(cfg: LoopConfig, prompt: str, mode: ApprovalMode) -> TurnResult
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+{
+    let result = TurnResult {}
+    let tools = default_tools()
+    let messages: Vec<Message> = [user_message(cfg.provider.kind, prompt)]
+    let total_in: u64 = 0
+    let total_out: u64 = 0
+    let last_stop = "end_turn"
+    let steps = if cfg.max_steps == 0 { 1 } else { cfg.max_steps }
+
+    for _ in 0..steps {
+        let step = call_provider(cfg.provider, messages, tools)
+        for ev in step.events { result.events.push(ev.clone()) }
+        if step.failed {
+            result.events.push(botd_harness.Event.TurnFailed {
+                code: step.error_code,
+                message: step.error_message,
+            })
+            result.failed = true
+            return result
+        }
+
+        total_in += step.outcome.input_tokens
+        total_out += step.outcome.output_tokens
+        if step.outcome.stop_reason != "" { last_stop = step.outcome.stop_reason.clone() }
+        if step.outcome.text != "" { result.final_text = step.outcome.text.clone() }
+
+        if step.outcome.tool_calls.is_empty() {
+            if total_in > 0 || total_out > 0 {
+                result.events.push(botd_harness.Event.Usage {
+                    input_tokens: total_in,
+                    output_tokens: total_out,
+                })
+            }
+            result.events.push(botd_harness.Event.TurnComplete {
+                stop_reason: last_stop,
+                final_text: result.final_text.clone(),
+            })
+            return result
+        }
+
+        messages.push(assistant_message(cfg.provider.kind, step.outcome))
+        let tool_results: Vec<ToolResultSpec> = []
+
+        for tc in step.outcome.tool_calls {
+            let tc_id = tc.id.clone()
+            let tc_name = tc.name.clone()
+            let tc_input = tc.input_json.clone()
+            if !is_tool_allowed(cfg.allowed_tools, tc_name) {
+                let msg = "Tool is not in allowed_tools: $tc_name"
+                tool_results.push(ToolResultSpec { id: tc_id.clone(), output: msg.clone(), is_error: true })
+                result.events.push(botd_harness.Event.ToolResult { id: tc_id, output: msg, is_error: true })
+                continue
+            }
+
+            let approved = if cfg.permission_mode == "approval_required" {
+                result.events.push(botd_harness.Event.PermissionRequest {
+                    id: tc_id.clone(),
+                    tool: tc_name.clone(),
+                    title: "Allow $tc_name?",
+                    options: default_permission_options(),
+                })
+                match mode {
+                    .ApproveAll => true,
+                    .DenyAll => false,
+                }
+            } else {
+                true
+            }
+
+            if !approved {
+                let denied_msg = "Tool execution denied by operator."
+                tool_results.push(ToolResultSpec { id: tc_id.clone(), output: denied_msg.clone(), is_error: true })
+                result.events.push(botd_harness.Event.ToolResult { id: tc_id, output: denied_msg, is_error: true })
+                continue
+            }
+
+            let (output, is_error) = run_tool(cfg.cwd, tc_name, tc_input)
+            tool_results.push(ToolResultSpec { id: tc_id.clone(), output: output.clone(), is_error })
+            result.events.push(botd_harness.Event.ToolResult { id: tc_id, output, is_error })
+        }
+
+        let tr_msgs = tool_result_messages(cfg.provider.kind, tool_results)
+        for m in tr_msgs { messages.push(m.clone()) }
+    }
+
+    result.events.push(botd_harness.Event.TurnFailed {
+        code: "max_steps",
+        message: "exceeded maximum agent loop steps ($steps)",
+    })
+    result.failed = true
+    result
+}

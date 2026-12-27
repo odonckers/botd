@@ -1,0 +1,7 @@
+Package {
+  name: "botd_direct"
+  deps: [
+    Dep { name: "botd_harness", source: .Path { path: "../harness" }, caps: [.Process, .Clock] }
+    Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+  ]
+}

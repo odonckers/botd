@@ -28,15 +28,19 @@ blood check
 echo "==> blood test --engine vm"
 blood test --engine vm
 
-echo "==> blood build daemon.main + qualification + harness_probe binaries"
+echo "==> blood build daemon.main + qualification + harness_probe + direct_probe binaries"
 mkdir -p "$work/qualification"
 blood build daemon.main -o "$work/botd"
 blood build probe.main -o "$work/qualification/probe"
 blood build probe.fixture -o "$work/qualification/fixture"
 blood build harness_probe.main -o "$work/harness-probe"
+blood build direct_probe.main -o "$work/direct-probe"
 
 echo "==> harness/test_harnesses.py"
 HARNESS_PROBE_BIN="$work/harness-probe" python3 -B harness/test_harnesses.py
+
+echo "==> direct/test_direct.py"
+DIRECT_PROBE_BIN="$work/direct-probe" python3 -B direct/test_direct.py
 
 echo "==> daemon/test_wire_isolated.py"
 (cd daemon && umask 077 && BOTD_BIN="$work/botd" python3 -B test_wire_isolated.py "$repo_root/store/initialize.sql")

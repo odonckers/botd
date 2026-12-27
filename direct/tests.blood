@@ -1,0 +1,123 @@
+namespace botd_direct
+
+test "parse_provider and endpoint_url" {
+    assert(parse_provider("anthropic") is .Some(.Anthropic))
+    assert(parse_provider("openai") is .Some(.OpenAI))
+    assert(parse_provider("ollama") is .Some(.OpenAI))
+    assert(parse_provider("unknown") is .None)
+
+    let a_cfg = ProviderConfig { kind: .Anthropic, base_url: "https://api.anthropic.com/", api_key: "k", model: "claude" }
+    assert(endpoint_url(a_cfg) == "https://api.anthropic.com/v1/messages")
+
+    let o_cfg = ProviderConfig { kind: .OpenAI, base_url: "http://127.0.0.1:11434/v1", api_key: "", model: "llama" }
+    assert(endpoint_url(o_cfg) == "http://127.0.0.1:11434/v1/chat/completions")
+}
+
+test "SseParser handles chunk splitting, CRLF, comments, and [DONE]" {
+    let p = SseParser.new()
+    let e1 = p.feed(": keep-alive\r\nevent: content_")
+    assert(e1.is_empty())
+    let e2 = p.feed("block_delta\r\ndata: {\"a\":1}\r\n\r\ndata: [DO")
+    assert(e2.len() == 1)
+    assert(e2[0].event == "content_block_delta")
+    assert(e2[0].data == "{\"a\":1}")
+    let e3 = p.feed("NE]\n")
+    assert(e3.is_empty())
+    let e4 = p.finish()
+    assert(e4.len() == 1)
+    assert(e4[0].data == "[DONE]")
+}
+
+test "Anthropic request body and SSE streaming with tool_use" {
+    let cfg = ProviderConfig {
+        kind: .Anthropic,
+        base_url: "http://127.0.0.1:8080",
+        api_key: "sk-ant-secret",
+        model: "claude-sonnet-4",
+        max_tokens: 512,
+        system_prompt: "Be brief.",
+    }
+    let body = anthropic_request_body(cfg, [user_message(.Anthropic, "hi")], default_tools())
+    assert(botd_harness.valid_json_object(body))
+    assert(body.contains("\"stream\":true"))
+    assert(body.contains("\"system\":\"Be brief.\""))
+    assert(body.contains("\"name\":\"read_file\""))
+
+    let s = AnthropicStream.new()
+    let evs1 = s.apply(SseEvent { event: "message_start", data: r#"{"type":"message_start","message":{"usage":{"input_tokens":15,"output_tokens":1}}}"# })
+    assert(evs1.is_empty())
+    let evs2 = s.apply(SseEvent { event: "content_block_delta", data: r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Checking"}}"# })
+    assert(evs2.len() == 1 && evs2[0] is .TextDelta { text } && text == "Checking")
+    let _ = s.apply(SseEvent { event: "content_block_start", data: r#"{"type":"content_block_start","content_block":{"type":"tool_use","id":"tu_1","name":"read_file","input":{}}}"# })
+    let _ = s.apply(SseEvent { event: "content_block_delta", data: r#"{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a"}}"# })
+    let _ = s.apply(SseEvent { event: "content_block_delta", data: r#"{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":".txt\"}"}}"# })
+    let evs3 = s.apply(SseEvent { event: "content_block_stop", data: r#"{"type":"content_block_stop"}"# })
+    assert(evs3.len() == 1 && evs3[0] is .ToolCall { id, name, input, .. } && id == "tu_1" && name == "read_file" && input == "{\"path\":\"a.txt\"}")
+    let _ = s.apply(SseEvent { event: "message_delta", data: r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":42}}"# })
+    let _ = s.apply(SseEvent { event: "message_stop", data: r#"{"type":"message_stop"}"# })
+    assert(s.is_done())
+    assert(s.outcome.input_tokens == 15)
+    assert(s.outcome.output_tokens == 42)
+    assert(s.outcome.stop_reason == "tool_use")
+    assert(s.outcome.tool_calls.len() == 1)
+}
+
+test "Anthropic SSE error event" {
+    let s = AnthropicStream.new()
+    let _ = s.apply(SseEvent { event: "error", data: r#"{"type":"error","error":{"type":"overloaded_error","message":"busy"}}"# })
+    assert(s.is_done())
+    assert(s.failed_error() is .Some((code, msg)) && code == "overloaded_error" && msg == "busy")
+}
+
+test "OpenAI request body and SSE streaming with tool_calls" {
+    let cfg = ProviderConfig {
+        kind: .OpenAI,
+        base_url: "http://127.0.0.1:8080",
+        api_key: "sk-oai-secret",
+        model: "gpt-4o-mini",
+        max_tokens: 256,
+        system_prompt: "Be helpful.",
+    }
+    let body = openai_request_body(cfg, [user_message(.OpenAI, "write")], default_tools())
+    assert(botd_harness.valid_json_object(body))
+    assert(body.contains("\"stream\":true"))
+    assert(body.contains("\"include_usage\":true"))
+    assert(body.contains("\"role\":\"system\""))
+
+    let s = OpenAiStream.new()
+    let evs1 = s.apply(SseEvent { event: "", data: r#"{"choices":[{"delta":{"content":"Hi "}}]}"# })
+    assert(evs1.len() == 1 && evs1[0] is .TextDelta { text } && text == "Hi ")
+    let _ = s.apply(SseEvent { event: "", data: r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"write_","arguments":"{\"path\":"}}]}}]}"# })
+    let _ = s.apply(SseEvent { event: "", data: r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"file","arguments":"\"x.txt\",\"content\":\"ok\"}"}}]}}]}"# })
+    let _ = s.apply(SseEvent { event: "", data: r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":11,"completion_tokens":22}}"# })
+    let _ = s.apply(SseEvent { event: "", data: "[DONE]" })
+    assert(s.is_done())
+    let fin = s.finalize()
+    assert(fin.len() == 1 && fin[0] is .ToolCall { id, name, input, .. } && id == "call_1" && name == "write_file" && input == "{\"path\":\"x.txt\",\"content\":\"ok\"}")
+    assert(s.outcome.input_tokens == 11)
+    assert(s.outcome.output_tokens == 22)
+    assert(s.outcome.stop_reason == "tool_calls")
+}
+
+test "resolve_within rejects traversal, absolute paths, empty, and NUL bytes" {
+    assert(resolve_within("/work", "a/b.txt") is .Some(p) && p == "/work/a/b.txt")
+    assert(resolve_within("/work/", "./sub/file.txt") is .Some(p) && p == "/work/sub/file.txt")
+    assert(resolve_within("/work", ".") is .Some(p) && p == "/work")
+    assert(resolve_within("/work", "") is .None)
+    assert(resolve_within("/work", "/etc/passwd") is .None)
+    assert(resolve_within("/work", "../secret") is .None)
+    assert(resolve_within("/work", "a/../../secret") is .None)
+    let nul = std.text.from_utf8_slice([97u8, 0u8, 98u8]) ?? ""
+    assert(resolve_within("/work", nul) is .None)
+}
+
+test "redact_secret removes api keys from error messages" {
+    let secret = "sk-ant-api03-SUPERSECRET"
+    let leaked = "auth failed for key sk-ant-api03-SUPERSECRET in header"
+    let cleaned = redact_secret(leaked, secret)
+    assert(!cleaned.contains(secret))
+    assert(cleaned.contains("[REDACTED]"))
+    assert(http_error_code(401) == "unauthorized")
+    assert(http_error_code(429) == "rate_limited")
+    assert(http_error_code(503) == "upstream_error")
+}

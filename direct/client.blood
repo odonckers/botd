@@ -1,0 +1,186 @@
+namespace botd_direct
+
+pub struct ProviderStep {
+    pub outcome: StepOutcome = StepOutcome {}
+    pub events: Vec<botd_harness.Event> = []
+    pub error_code: str = ""
+    pub error_message: str = ""
+    pub failed: bool = false
+}
+
+pub fn http_error_code(status: u16) -> str {
+    match status {
+        401 => "unauthorized",
+        403 => "forbidden",
+        429 => "rate_limited",
+        s if s >= 500 && s <= 599 => "upstream_error",
+        _ => "http_$status",
+    }
+}
+
+pub fn http_error_message(status: u16, raw_body: str, secret: str) -> str {
+    let base = match status {
+        401 => "provider rejected authentication (HTTP 401)",
+        403 => "provider denied access (HTTP 403)",
+        429 => "provider rate limited request (HTTP 429)",
+        s if s >= 500 && s <= 599 => "provider server error (HTTP $status)",
+        _ => "provider returned HTTP $status",
+    }
+    let clean = redact_secret(raw_body, secret)
+    if clean == "" { return base }
+    let snippet = if clean.len() > 240 { clean[0..240].clone() } else { clean }
+    "$base: $snippet"
+}
+
+fn build_http_request(cfg: ProviderConfig, body: str) -> http.ClientRequest fails { http.InvalidHeader } {
+    let url = endpoint_url(cfg)
+    let req = http.ClientRequest.post(url)
+    req = req.with_header("content-type", "application/json")?
+    req = req.with_header("accept", "text/event-stream")?
+    match cfg.kind {
+        .Anthropic => {
+            req = req.with_header("anthropic-version", "2023-06-01")?
+            if cfg.api_key != "" {
+                req = req.with_header("x-api-key", cfg.api_key)?
+            }
+        }
+        .OpenAI => {
+            if cfg.api_key != "" {
+                req = req.with_header("authorization", "Bearer ${cfg.api_key}")?
+            }
+        }
+    }
+    req = req.with_json_body(body)
+    req = req.with_timeout(http.ClientTimeout.streaming())
+    req
+}
+
+pub fn call_provider(cfg: ProviderConfig, messages: Vec<Message>, tools: Vec<ToolDef>) -> ProviderStep
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+{
+    let body = build_request_body(cfg, messages, tools)
+    let req = match try build_http_request(cfg, body) {
+        .Ok(r) => move r,
+        .Err(_) => {
+            return ProviderStep {
+                failed: true,
+                error_code: "invalid_request",
+                error_message: "failed to construct HTTP request headers",
+            }
+        }
+    }
+    let fetch_cfg = http.ClientFetchConfig {
+        allow_http: true,
+        allow_private_ips: true,
+    }
+    let step = ProviderStep {}
+    provide { http.ClientFetch(fetch_cfg) } {
+        let opened = match try http.Client.open(req) {
+            .Ok(resp) => move resp,
+            .Err(err) => {
+                let msg = redact_secret(err.describe(), cfg.api_key)
+                let code = match err.status() {
+                    .Some(st) => http_error_code(st),
+                    .None => "transport",
+                }
+                step.failed = true
+                step.error_code = code
+                step.error_message = msg
+                return step
+            }
+        }
+        let (status, _, handle) = opened.into_parts()
+        defer http.Client.close_body_quiet(move handle)
+
+        if status < 200 || status >= 300 {
+            let err_bytes = std.bytes.Bytes.new()
+            loop {
+                let chunk = try http.Client.read_body(mut handle, 4096)
+                let .Ok(c) = chunk else { break }
+                if !c.data.is_empty() {
+                    let take = if c.data.len() > 2048 { 2048 } else { c.data.len() }
+                    err_bytes.push_bytes(c.data[0..take])
+                }
+                if c.done || err_bytes.len() >= 2048 { break }
+            }
+            let raw_err = match try std.text.from_utf8_slice(err_bytes.view_of()) {
+                .Ok(t) => t,
+                .Err(_) => "",
+            }
+            step.failed = true
+            step.error_code = http_error_code(status)
+            step.error_message = http_error_message(status, raw_err, cfg.api_key)
+            return step
+        }
+
+        let sse = SseParser.new()
+        let ant = AnthropicStream.new()
+        let oai = OpenAiStream.new()
+
+        loop {
+            let chunk_res = try http.Client.read_body(mut handle, 16384)
+            let chunk = match chunk_res {
+                .Ok(c) => c,
+                .Err(err) => {
+                    step.failed = true
+                    step.error_code = "stream_error"
+                    step.error_message = redact_secret(err.describe(), cfg.api_key)
+                    return step
+                }
+            }
+            if !chunk.data.is_empty() {
+                let text = match try std.text.from_utf8_slice(chunk.data[0..chunk.data.len()]) {
+                    .Ok(t) => t,
+                    .Err(_) => "",
+                }
+                let sse_events = sse.feed(text)
+                for sev in sse_events {
+                    let evs = match cfg.kind {
+                        .Anthropic => ant.apply(sev),
+                        .OpenAI => oai.apply(sev),
+                    }
+                    for ev in evs { step.events.push(ev.clone()) }
+                }
+            }
+            if chunk.done { break }
+            let done_now = match cfg.kind {
+                .Anthropic => ant.is_done(),
+                .OpenAI => oai.is_done(),
+            }
+            if done_now { break }
+        }
+
+        let tail = sse.finish()
+        for sev in tail {
+            let evs = match cfg.kind {
+                .Anthropic => ant.apply(sev),
+                .OpenAI => oai.apply(sev),
+            }
+            for ev in evs { step.events.push(ev.clone()) }
+        }
+
+        match cfg.kind {
+            .Anthropic => {
+                if ant.failed_error() is .Some((code, msg)) {
+                    step.failed = true
+                    step.error_code = code
+                    step.error_message = redact_secret(msg, cfg.api_key)
+                    return step
+                }
+                for ev in ant.finalize() { step.events.push(ev.clone()) }
+                step.outcome = ant.outcome.clone()
+            }
+            .OpenAI => {
+                if oai.failed_error() is .Some((code, msg)) {
+                    step.failed = true
+                    step.error_code = code
+                    step.error_message = redact_secret(msg, cfg.api_key)
+                    return step
+                }
+                for ev in oai.finalize() { step.events.push(ev.clone()) }
+                step.outcome = oai.outcome.clone()
+            }
+        }
+    }
+    step
+}

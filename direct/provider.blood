@@ -1,0 +1,610 @@
+namespace botd_direct
+
+@derive(Copy)
+pub enum ProviderKind { Anthropic, OpenAI }
+
+pub fn parse_provider(name: str) -> Option<ProviderKind> {
+    match name {
+        "anthropic" => .Some(.Anthropic),
+        "openai" | "openai-compatible" | "ollama" | "vllm" => .Some(.OpenAI),
+        _ => .None,
+    }
+}
+
+pub fn ProviderKind.as_str(kind: ProviderKind) -> str {
+    match kind {
+        .Anthropic => "anthropic",
+        .OpenAI => "openai",
+    }
+}
+
+pub struct ProviderConfig {
+    pub kind: ProviderKind
+    pub base_url: str
+    pub api_key: str
+    pub model: str
+    pub max_tokens: u64 = 4096
+    pub system_prompt: str = ""
+}
+
+pub struct ToolDef {
+    pub name: str
+    pub description: str
+    pub input_schema_json: str
+}
+
+pub struct Message {
+    pub role: str
+    pub content_json: str
+}
+
+pub struct ToolCallSpec {
+    pub id: str
+    pub name: str
+    pub input_json: str
+}
+
+pub struct ToolResultSpec {
+    pub id: str
+    pub output: str
+    pub is_error: bool
+}
+
+pub struct StepOutcome {
+    pub text: str = ""
+    pub tool_calls: Vec<ToolCallSpec> = []
+    pub stop_reason: str = ""
+    pub input_tokens: u64 = 0
+    pub output_tokens: u64 = 0
+}
+
+pub fn json_q(value: str) -> str { std.json.encode(value) }
+
+pub fn redact_secret(text: str, secret: str) -> str {
+    if secret == "" || !text.contains(secret) {
+        return text.clone()
+    }
+    text.replace(secret, "[REDACTED]")
+}
+
+fn trim_trailing_slash(url: str) -> str {
+    let out = url.clone()
+    while out.ends_with("/") {
+        out = out[0..out.len() - 1].clone()
+    }
+    out
+}
+
+pub fn endpoint_url(cfg: ProviderConfig) -> str {
+    let base = trim_trailing_slash(cfg.base_url)
+    match cfg.kind {
+        .Anthropic => {
+            if base.ends_with("/v1/messages") { base }
+            else if base.ends_with("/v1") { "$base/messages" }
+            else { "$base/v1/messages" }
+        }
+        .OpenAI => {
+            if base.ends_with("/chat/completions") { base }
+            else if base.ends_with("/v1") { "$base/chat/completions" }
+            else { "$base/v1/chat/completions" }
+        }
+    }
+}
+
+pub fn user_message(kind: ProviderKind, text: str) -> Message {
+    let q = json_q(text)
+    match kind {
+        .Anthropic => Message { role: "user", content_json: "[{\"type\":\"text\",\"text\":$q}]" },
+        .OpenAI => Message { role: "user", content_json: q },
+    }
+}
+
+pub fn assistant_message(kind: ProviderKind, outcome: StepOutcome) -> Message {
+    match kind {
+        .Anthropic => {
+            let parts = ""
+            if outcome.text != "" {
+                let q = json_q(outcome.text)
+                parts.push("{\"type\":\"text\",\"text\":$q}")
+            }
+            for tc in outcome.tool_calls {
+                if parts != "" { parts.push(",") }
+                let id_q = json_q(tc.id)
+                let name_q = json_q(tc.name)
+                let inp = if tc.input_json == "" { "{}" } else { tc.input_json.clone() }
+                parts.push("{\"type\":\"tool_use\",\"id\":$id_q,\"name\":$name_q,\"input\":$inp}")
+            }
+            Message { role: "assistant", content_json: "[$parts]" }
+        }
+        .OpenAI => {
+            let content = if outcome.text == "" { "null" } else { json_q(outcome.text) }
+            if outcome.tool_calls.is_empty() {
+                return Message { role: "assistant", content_json: content }
+            }
+            let calls = ""
+            for tc in outcome.tool_calls {
+                if calls != "" { calls.push(",") }
+                let id_q = json_q(tc.id)
+                let name_q = json_q(tc.name)
+                let args_q = json_q(if tc.input_json == "" { "{}" } else { tc.input_json.clone() })
+                calls.push("{\"id\":$id_q,\"type\":\"function\",\"function\":{\"name\":$name_q,\"arguments\":$args_q}}")
+            }
+            Message { role: "assistant", content_json: "{\"content\":$content,\"tool_calls\":[$calls]}" }
+        }
+    }
+}
+
+pub fn tool_result_messages(kind: ProviderKind, results: Vec<ToolResultSpec>) -> Vec<Message> {
+    let out: Vec<Message> = []
+    match kind {
+        .Anthropic => {
+            let parts = ""
+            for r in results {
+                if parts != "" { parts.push(",") }
+                let id_q = json_q(r.id)
+                let out_q = json_q(r.output)
+                let err_s = if r.is_error { "true" } else { "false" }
+                parts.push("{\"type\":\"tool_result\",\"tool_use_id\":$id_q,\"content\":$out_q,\"is_error\":$err_s}")
+            }
+            out.push(Message { role: "user", content_json: "[$parts]" })
+        }
+        .OpenAI => {
+            for r in results {
+                let id_q = json_q(r.id)
+                let out_q = json_q(r.output)
+                out.push(Message { role: "tool", content_json: "{\"tool_call_id\":$id_q,\"content\":$out_q}" })
+            }
+        }
+    }
+    out
+}
+
+pub fn anthropic_request_body(cfg: ProviderConfig, messages: Vec<Message>, tools: Vec<ToolDef>) -> str {
+    let model_q = json_q(cfg.model)
+    let body = "{\"model\":$model_q,\"max_tokens\":${cfg.max_tokens},\"stream\":true"
+    if cfg.system_prompt != "" {
+        let sys_q = json_q(cfg.system_prompt)
+        body.push(",\"system\":$sys_q")
+    }
+    let msgs = ""
+    for m in messages {
+        if msgs != "" { msgs.push(",") }
+        let role_q = json_q(m.role)
+        msgs.push("{\"role\":$role_q,\"content\":${m.content_json}}")
+    }
+    body.push(",\"messages\":[$msgs]")
+    if !tools.is_empty() {
+        let t_json = ""
+        for t in tools {
+            if t_json != "" { t_json.push(",") }
+            let n_q = json_q(t.name)
+            let d_q = json_q(t.description)
+            t_json.push("{\"name\":$n_q,\"description\":$d_q,\"input_schema\":${t.input_schema_json}}")
+        }
+        body.push(",\"tools\":[$t_json]")
+    }
+    body.push("}")
+    body
+}
+
+pub fn openai_request_body(cfg: ProviderConfig, messages: Vec<Message>, tools: Vec<ToolDef>) -> str {
+    let model_q = json_q(cfg.model)
+    let body = "{\"model\":$model_q,\"max_tokens\":${cfg.max_tokens},\"stream\":true,\"stream_options\":{\"include_usage\":true}"
+    let msgs = ""
+    if cfg.system_prompt != "" {
+        let sys_q = json_q(cfg.system_prompt)
+        msgs.push("{\"role\":\"system\",\"content\":$sys_q}")
+    }
+    for m in messages {
+        if msgs != "" { msgs.push(",") }
+        if m.role == "tool" {
+            let inner = m.content_json
+            if inner.starts_with("{") && inner.ends_with("}") {
+                let fields = inner[1..inner.len() - 1]
+                msgs.push("{\"role\":\"tool\",$fields}")
+            } else {
+                msgs.push("{\"role\":\"tool\",\"content\":$inner}")
+            }
+        } else if m.role == "assistant" && m.content_json.starts_with("{\"content\":") && m.content_json.ends_with("}") {
+            let fields = m.content_json[1..m.content_json.len() - 1]
+            msgs.push("{\"role\":\"assistant\",$fields}")
+        } else {
+            let role_q = json_q(m.role)
+            msgs.push("{\"role\":$role_q,\"content\":${m.content_json}}")
+        }
+    }
+    body.push(",\"messages\":[$msgs]")
+    if !tools.is_empty() {
+        let t_json = ""
+        for t in tools {
+            if t_json != "" { t_json.push(",") }
+            let n_q = json_q(t.name)
+            let d_q = json_q(t.description)
+            t_json.push("{\"type\":\"function\",\"function\":{\"name\":$n_q,\"description\":$d_q,\"parameters\":${t.input_schema_json}}}")
+        }
+        body.push(",\"tools\":[$t_json]")
+    }
+    body.push("}")
+    body
+}
+
+pub fn build_request_body(cfg: ProviderConfig, messages: Vec<Message>, tools: Vec<ToolDef>) -> str {
+    match cfg.kind {
+        .Anthropic => anthropic_request_body(cfg, messages, tools),
+        .OpenAI => openai_request_body(cfg, messages, tools),
+    }
+}
+
+pub struct SseEvent {
+    pub event: str
+    pub data: str
+}
+
+pub struct SseParser {
+    priv buf: str = ""
+    priv cur_event: str = ""
+    priv cur_data: str = ""
+    priv has_data: bool = false
+}
+
+pub fn SseParser.new() -> SseParser { SseParser {} }
+
+fn SseParser.flush_event(mut p: SseParser, mut out: Vec<SseEvent>) {
+    if p.has_data || p.cur_event != "" {
+        out.push(SseEvent { event: p.cur_event.clone(), data: p.cur_data.clone() })
+    }
+    p.cur_event = ""
+    p.cur_data = ""
+    p.has_data = false
+}
+
+fn SseParser.handle_line(mut p: SseParser, raw_line: str, mut out: Vec<SseEvent>) {
+    let line = if raw_line.ends_with("\r") { raw_line[0..raw_line.len() - 1].clone() } else { raw_line.clone() }
+    if line == "" {
+        p.flush_event(mut out)
+        return
+    }
+    if line.starts_with(":") {
+        return
+    }
+    if line.starts_with("event:") {
+        let val = line[6..line.len()]
+        p.cur_event = if val.starts_with(" ") { val[1..val.len()].clone() } else { val.clone() }
+        return
+    }
+    if line.starts_with("data:") {
+        let val = line[5..line.len()]
+        let payload = if val.starts_with(" ") { val[1..val.len()] } else { val }
+        if p.has_data { p.cur_data.push("\n") }
+        p.cur_data.push(payload)
+        p.has_data = true
+        return
+    }
+}
+
+pub fn SseParser.feed(mut p: SseParser, chunk: str) -> Vec<SseEvent> {
+    let out: Vec<SseEvent> = []
+    if chunk != "" { p.buf.push(chunk) }
+    loop {
+        let bytes = std.bytes.of_str(p.buf)
+        let idx = std.bytes.find(bytes, 0, bytes.len(), std.bytes.of_str("\n"))
+        if idx >= bytes.len() { break }
+        let line = p.buf[0..idx].clone()
+        let rest = p.buf[idx + 1..p.buf.len()].clone()
+        p.buf = rest
+        p.handle_line(line, mut out)
+    }
+    out
+}
+
+pub fn SseParser.finish(mut p: SseParser) -> Vec<SseEvent> {
+    let out: Vec<SseEvent> = []
+    if p.buf != "" {
+        let line = p.buf.clone()
+        p.buf = ""
+        p.handle_line(line, mut out)
+    }
+    p.flush_event(mut out)
+    out
+}
+
+struct PartialTool {
+    id: str = ""
+    name: str = ""
+    args: str = ""
+    emitted: bool = false
+}
+
+pub struct StreamResult {
+    pub events: Vec<botd_harness.Event> = []
+    pub error_code: str = ""
+    pub error_message: str = ""
+    pub failed: bool = false
+}
+
+fn find_json_field(obj: std.json.Cursor, name: str) -> Option<std.json.Cursor> {
+    let res: Option<Option<std.json.Cursor>> = try { obj.opt_field(name)? }
+    match res {
+        .Some(inner) => inner,
+        .None => .None,
+    }
+}
+
+fn as_str_opt(cur: Option<std.json.Cursor>) -> str {
+    let .Some(c) = cur else { return "" }
+    let res: Option<str> = try { c.as_str()? }
+    res ?? ""
+}
+
+fn as_u64_opt(cur: Option<std.json.Cursor>) -> u64 {
+    let .Some(c) = cur else { return 0 }
+    let res: Option<i64> = try { c.as_i64()? }
+    let v = res ?? 0
+    if v < 0 { 0 } else { v.to_u64() }
+}
+
+pub struct AnthropicStream {
+    pub outcome: StepOutcome = StepOutcome {}
+    priv active_tool_idx: Option<u64> = .None
+    priv tools: Vec<PartialTool> = []
+    priv failed_code: str = ""
+    priv failed_msg: str = ""
+    priv done: bool = false
+}
+
+pub fn AnthropicStream.new() -> AnthropicStream { AnthropicStream {} }
+
+pub fn AnthropicStream.failed_error(s: AnthropicStream) -> Option<(str, str)> {
+    if s.failed_code != "" { .Some((s.failed_code.clone(), s.failed_msg.clone())) } else { .None }
+}
+
+pub fn AnthropicStream.is_done(s: AnthropicStream) -> bool { s.done }
+
+pub fn AnthropicStream.apply(mut s: AnthropicStream, ev: SseEvent) -> Vec<botd_harness.Event> {
+    let out: Vec<botd_harness.Event> = []
+    if ev.data == "" {
+        if ev.event == "message_stop" { s.done = true }
+        return out
+    }
+    let root = std.json.Cursor.new(std.bytes.of_str(ev.data))
+    let kind = if ev.event != "" { ev.event.clone() } else { as_str_opt(find_json_field(root, "type")) }
+    match kind {
+        "message_start" => {
+            if find_json_field(root, "message") is .Some(msg) {
+                if find_json_field(msg, "usage") is .Some(usage) {
+                    let inp = as_u64_opt(find_json_field(usage, "input_tokens"))
+                    let outp = as_u64_opt(find_json_field(usage, "output_tokens"))
+                    if inp > 0 { s.outcome.input_tokens = inp }
+                    if outp > 0 { s.outcome.output_tokens = outp }
+                }
+            }
+        }
+        "content_block_start" => {
+            if find_json_field(root, "content_block") is .Some(cb) {
+                let ctype = as_str_opt(find_json_field(cb, "type"))
+                if ctype == "tool_use" {
+                    let id = as_str_opt(find_json_field(cb, "id"))
+                    let name = as_str_opt(find_json_field(cb, "name"))
+                    let initial_args = ""
+                    if find_json_field(cb, "input") is .Some(inp) {
+                        let raw = botd_harness.raw_or_empty(inp)
+                        if raw != "" && raw != "{}" { initial_args = raw }
+                    }
+                    let idx = s.tools.len()
+                    s.tools.push(PartialTool { id, name, args: initial_args })
+                    s.active_tool_idx = .Some(idx)
+                } else {
+                    s.active_tool_idx = .None
+                }
+            }
+        }
+        "content_block_delta" => {
+            if find_json_field(root, "delta") is .Some(delta) {
+                let dtype = as_str_opt(find_json_field(delta, "type"))
+                if dtype == "text_delta" {
+                    let text = as_str_opt(find_json_field(delta, "text"))
+                    if text != "" {
+                        s.outcome.text.push(text)
+                        out.push(botd_harness.Event.TextDelta { text })
+                    }
+                } else if dtype == "input_json_delta" {
+                    let part = as_str_opt(find_json_field(delta, "partial_json"))
+                    if s.active_tool_idx is .Some(idx) {
+                        if idx < s.tools.len() {
+                            s.tools[idx].args.push(part)
+                        }
+                    }
+                }
+            }
+        }
+        "content_block_stop" => {
+            if s.active_tool_idx is .Some(idx) {
+                if idx < s.tools.len() && !s.tools[idx].emitted {
+                    let t = s.tools[idx].clone()
+                    s.tools[idx].emitted = true
+                    let input_json = if t.args == "" { "{}" } else { t.args.clone() }
+                    s.outcome.tool_calls.push(ToolCallSpec {
+                        id: t.id.clone(),
+                        name: t.name.clone(),
+                        input_json: input_json.clone(),
+                    })
+                    out.push(botd_harness.Event.ToolCall {
+                        id: t.id,
+                        name: t.name.clone(),
+                        kind: "tool",
+                        title: t.name,
+                        status: "pending",
+                        input: input_json,
+                    })
+                }
+            }
+            s.active_tool_idx = .None
+        }
+        "message_delta" => {
+            if find_json_field(root, "delta") is .Some(delta) {
+                let sr = as_str_opt(find_json_field(delta, "stop_reason"))
+                if sr != "" { s.outcome.stop_reason = sr }
+            }
+            if find_json_field(root, "usage") is .Some(usage) {
+                let outp = as_u64_opt(find_json_field(usage, "output_tokens"))
+                if outp > 0 { s.outcome.output_tokens = outp }
+                let inp = as_u64_opt(find_json_field(usage, "input_tokens"))
+                if inp > 0 { s.outcome.input_tokens = inp }
+            }
+        }
+        "message_stop" => {
+            s.done = true
+        }
+        "error" => {
+            if find_json_field(root, "error") is .Some(err) {
+                let code = as_str_opt(find_json_field(err, "type"))
+                let msg = as_str_opt(find_json_field(err, "message"))
+                s.failed_code = if code == "" { "api_error" } else { code }
+                s.failed_msg = if msg == "" { "provider returned error event" } else { msg }
+            } else {
+                s.failed_code = "api_error"
+                s.failed_msg = "provider returned error event"
+            }
+            s.done = true
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn AnthropicStream.finalize(mut s: AnthropicStream) -> Vec<botd_harness.Event> {
+    let out: Vec<botd_harness.Event> = []
+    for i in 0..s.tools.len() {
+        if !s.tools[i].emitted {
+            let t = s.tools[i].clone()
+            s.tools[i].emitted = true
+            let input_json = if t.args == "" { "{}" } else { t.args.clone() }
+            s.outcome.tool_calls.push(ToolCallSpec {
+                id: t.id.clone(),
+                name: t.name.clone(),
+                input_json: input_json.clone(),
+            })
+            out.push(botd_harness.Event.ToolCall {
+                id: t.id,
+                name: t.name.clone(),
+                kind: "tool",
+                title: t.name,
+                status: "pending",
+                input: input_json,
+            })
+        }
+    }
+    out
+}
+
+pub struct OpenAiStream {
+    pub outcome: StepOutcome = StepOutcome {}
+    priv tools: Vec<PartialTool> = []
+    priv failed_code: str = ""
+    priv failed_msg: str = ""
+    priv done: bool = false
+}
+
+pub fn OpenAiStream.new() -> OpenAiStream { OpenAiStream {} }
+
+pub fn OpenAiStream.failed_error(s: OpenAiStream) -> Option<(str, str)> {
+    if s.failed_code != "" { .Some((s.failed_code.clone(), s.failed_msg.clone())) } else { .None }
+}
+
+pub fn OpenAiStream.is_done(s: OpenAiStream) -> bool { s.done }
+
+fn ensure_tool_slot(mut tools: Vec<PartialTool>, idx: u64) {
+    while tools.len() <= idx {
+        tools.push(PartialTool {})
+    }
+}
+
+pub fn OpenAiStream.apply(mut s: OpenAiStream, ev: SseEvent) -> Vec<botd_harness.Event> {
+    let out: Vec<botd_harness.Event> = []
+    if ev.data == "" { return out }
+    if ev.data == "[DONE]" {
+        s.done = true
+        return out
+    }
+    let root = std.json.Cursor.new(std.bytes.of_str(ev.data))
+    if find_json_field(root, "error") is .Some(err) {
+        let code = as_str_opt(find_json_field(err, "code"))
+        if code == "" { code = as_str_opt(find_json_field(err, "type")) }
+        let msg = as_str_opt(find_json_field(err, "message"))
+        s.failed_code = if code == "" { "api_error" } else { code }
+        s.failed_msg = if msg == "" { "provider returned error" } else { msg }
+        s.done = true
+        return out
+    }
+    if find_json_field(root, "usage") is .Some(usage) {
+        let inp = as_u64_opt(find_json_field(usage, "prompt_tokens"))
+        let outp = as_u64_opt(find_json_field(usage, "completion_tokens"))
+        if inp > 0 { s.outcome.input_tokens = inp }
+        if outp > 0 { s.outcome.output_tokens = outp }
+    }
+    if find_json_field(root, "choices") is .Some(choices) {
+        let ok: Option<bool> = try {
+            if choices.kind()? is .Array {
+                let ch_cur = choices
+                if ch_cur.next_elem()? is .Some(first) {
+                    if find_json_field(first, "delta") is .Some(delta) {
+                        let content = as_str_opt(find_json_field(delta, "content"))
+                        if content != "" {
+                            s.outcome.text.push(content)
+                            out.push(botd_harness.Event.TextDelta { text: content })
+                        }
+                        if find_json_field(delta, "tool_calls") is .Some(tcs) {
+                            if tcs.kind()? is .Array {
+                                let tc_cur = tcs
+                                while tc_cur.next_elem()? is .Some(tc) {
+                                    let idx = as_u64_opt(find_json_field(tc, "index"))
+                                    if idx >= 64 { continue }
+                                    ensure_tool_slot(mut s.tools, idx)
+                                    let id = as_str_opt(find_json_field(tc, "id"))
+                                    if id != "" { s.tools[idx].id = id }
+                                    if find_json_field(tc, "function") is .Some(func) {
+                                        let name = as_str_opt(find_json_field(func, "name"))
+                                        if name != "" { s.tools[idx].name.push(name) }
+                                        let args = as_str_opt(find_json_field(func, "arguments"))
+                                        if args != "" { s.tools[idx].args.push(args) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let fr = as_str_opt(find_json_field(first, "finish_reason"))
+                    if fr != "" { s.outcome.stop_reason = fr }
+                }
+            }
+            true
+        }
+        let _ = ok
+    }
+    out
+}
+
+pub fn OpenAiStream.finalize(mut s: OpenAiStream) -> Vec<botd_harness.Event> {
+    let out: Vec<botd_harness.Event> = []
+    for i in 0..s.tools.len() {
+        if !s.tools[i].emitted && (s.tools[i].name != "" || s.tools[i].id != "") {
+            let t = s.tools[i].clone()
+            s.tools[i].emitted = true
+            let id = if t.id == "" { "call_$i" } else { t.id.clone() }
+            let input_json = if t.args == "" { "{}" } else { t.args.clone() }
+            s.outcome.tool_calls.push(ToolCallSpec {
+                id: id.clone(),
+                name: t.name.clone(),
+                input_json: input_json.clone(),
+            })
+            out.push(botd_harness.Event.ToolCall {
+                id,
+                name: t.name.clone(),
+                kind: "tool",
+                title: t.name,
+                status: "pending",
+                input: input_json,
+            })
+        }
+    }
+    out
+}
