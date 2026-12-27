@@ -1,0 +1,269 @@
+namespace botd_mcp
+
+pub const MAX_HEADER_BYTES: u64 = 65536u64
+
+pub fn is_loopback_host(host: str) -> bool {
+    host == "127.0.0.1"
+}
+
+pub fn bind_loopback(host: str, port: u16) -> Result<(std.os.Fd, u16), str> needs { std.sys.Net } {
+    if !is_loopback_host(host) {
+        return .Err("refusing to bind non-loopback address '$host'; MCP endpoint only listens on 127.0.0.1")
+    }
+    let addr = std.sys.SocketAddr.localhost(port)
+    let opts = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 64 }
+    let listener_res: Result<std.os.Fd, ()> = try { Result.Ok(std.sys.Net.listen(addr, opts)?) } catch { _ => Result.Err(()) }
+    let listener = match listener_res {
+        .Ok(fd) => move fd,
+        .Err(_) => return .Err("failed to listen on 127.0.0.1:$port"),
+    }
+    let port_res: Result<u16, ()> = try { Result.Ok(std.sys.Net.local_port(listener)?) } catch { _ => Result.Err(()) }
+    let bound_port = match port_res {
+        .Ok(p) => p,
+        .Err(_) => {
+            std.sys.Net.close_quiet(move listener)
+            return .Err("failed to query bound loopback port")
+        }
+    }
+    .Ok((move listener, bound_port))
+}
+
+fn find_header_end(buf: [u8]) -> Option<u64> {
+    if buf.len() < 4u64 {
+        return .None
+    }
+    let i: u64 = 0u64
+    let limit = buf.len() - 3u64
+    while i < limit {
+        if buf[i] == 13u8 && buf[i + 1u64] == 10u8 && buf[i + 2u64] == 13u8 && buf[i + 3u64] == 10u8 {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b = std.text.byte(s, i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    out.into_str_lossy()
+}
+
+fn parse_u64(s: str) -> Option<u64> {
+    let t = s.trim()
+    if t.is_empty() {
+        return .None
+    }
+    let val: u64 = 0u64
+    let n = t.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b = std.text.byte(t, i)
+        if b < 48u8 || b > 57u8 {
+            return .None
+        }
+        let digit = (b - 48u8).to_u64()
+        if val > 184467440737095516u64 {
+            return .None
+        }
+        val = val * 10u64 + digit
+        i = i + 1u64
+    }
+    .Some(val)
+}
+
+fn split_once(s: str, sep_byte: u8) -> Option<(str, str)> {
+    let n = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        if std.text.byte(s, i) == sep_byte {
+            return .Some((str_slice(s, 0u64, i), str_slice(s, i + 1u64, n)))
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+pub struct ParsedHttpRequest {
+    pub method: str,
+    pub path: str,
+    pub auth_header: str,
+    pub content_length: u64,
+    pub body: str,
+}
+
+fn parse_headers(head_text: str) -> Option<(str, str, str, u64)> {
+    let method = ""
+    let path = ""
+    let auth = ""
+    let content_length: u64 = 0u64
+    let first = true
+    for raw_line in head_text.split("\n") {
+        let line = raw_line.trim_end()
+        if first {
+            first = false
+            let .Some((m, rest)) = split_once(line, 32u8) else { return .None }
+            let .Some((p, _ver)) = split_once(rest.trim_start(), 32u8) else { return .None }
+            method = m.trim()
+            path = p.trim()
+            continue
+        }
+        if line.is_empty() {
+            continue
+        }
+            if split_once(line, 58u8) is .Some((k, v)) {
+                let kl = ascii_lower(k.trim())
+                if kl == "authorization" {
+                    auth = v.trim()
+                } else if kl == "content-length" {
+                    if parse_u64(v) is .Some(n) {
+                        content_length = n
+                    }
+                }
+            }
+    }
+    if method.is_empty() || path.is_empty() {
+        .None
+    } else {
+        .Some((method, path, auth, content_length))
+    }
+}
+
+fn read_http_request(conn: std.os.Fd) -> Option<ParsedHttpRequest> needs { std.sys.Net } {
+    let raw = std.bytes.Bytes.new()
+    let header_end: u64 = 0u64
+    let found_headers = false
+    let chunk = std.bytes.Bytes.new()
+
+    while !found_headers {
+        if raw.len() > MAX_HEADER_BYTES {
+            return .None
+        }
+        chunk.clear()
+        let n_opt: Option<u64> = try { Option.Some(std.sys.Net.recv_upto(conn, mut chunk, 8192u64)?) } catch { _ => Option.None }
+        let n = match n_opt {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        if n == 0u64 {
+            return .None
+        }
+        raw.push_bytes(chunk.view_of())
+        if find_header_end(raw.view_of()) is .Some(pos) {
+            header_end = pos
+            found_headers = true
+        }
+    }
+
+    let raw_view = raw.view_of()
+    let head_slice = raw_view[0u64..header_end]
+    let head_opt: Option<str> = try { Option.Some(std.text.from_utf8_slice(head_slice)?) } catch { _ => Option.None }
+    let .Some(head_text) = head_opt else {
+        return .None
+    }
+    let .Some((method, path, auth_header, content_length)) = parse_headers(head_text) else {
+        return .None
+    }
+
+    let body_start = header_end + 4u64
+    // If client sent Content-Length > MAX_BODY_BYTES, return placeholder body larger than limit
+    // so protocol handler returns 413 cleanly without allocating unbounded memory.
+    if content_length > MAX_BODY_BYTES {
+        let sentinel = std.bytes.Bytes.new()
+        let k: u64 = 0u64
+        while k < 1024u64 {
+            sentinel.push_str("                                ")
+            k = k + 1u64
+        }
+        let body_stub = sentinel.into_str_lossy()
+        // Mark as over limit by returning empty request handled by caller via content_length.
+        return .Some(ParsedHttpRequest {
+            method,
+            path,
+            auth_header,
+            content_length,
+            body: body_stub,
+        })
+    }
+
+    let total_needed = body_start + content_length
+    while raw.len() < total_needed {
+        let rem = total_needed - raw.len()
+        let want = if rem > 65536u64 { 65536u64 } else { rem }
+        chunk.clear()
+        let n_opt: Option<u64> = try { Option.Some(std.sys.Net.recv_upto(conn, mut chunk, want)?) } catch { _ => Option.None }
+        let n = match n_opt {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        if n == 0u64 {
+            break
+        }
+        raw.push_bytes(chunk.view_of())
+    }
+
+    let have_body = if raw.len() > body_start { raw.len() - body_start } else { 0u64 }
+    let take_body = if have_body < content_length { have_body } else { content_length }
+    let body_end = body_start + take_body
+    let body_slice = raw.view_of()[body_start..body_end]
+    let body = try { std.text.from_utf8_slice(body_slice)? } catch { _ => "" }
+    .Some(ParsedHttpRequest {
+        method,
+        path,
+        auth_header,
+        content_length,
+        body,
+    })
+}
+
+pub fn serve_one(listener: std.os.Fd, mut coord: Coordinator) -> bool needs { std.sys.Net } {
+    let conn_opt: Option<std.os.Fd> = try { Option.Some(std.sys.Net.accept(listener)?) } catch { _ => Option.None }
+    let conn = match conn_opt {
+        .Some(fd) => move fd,
+        .None => return false,
+    }
+    let parsed_opt = read_http_request(conn)
+    if parsed_opt is .Some(req) {
+        let reply = if req.content_length > MAX_BODY_BYTES {
+            // Check auth -> path -> method -> 413 in exact spec order.
+            match extract_bearer(req.auth_header) {
+                .None => empty_reply(401u16, "Unauthorized"),
+                .Some(tok) => {
+                    if coord.lookup(tok) is .None {
+                        empty_reply(401u16, "Unauthorized")
+                    } else if strip_query(req.path) != MCP_PATH {
+                        empty_reply(404u16, "Not Found")
+                    } else if req.method != "POST" {
+                        empty_reply(405u16, "Method Not Allowed")
+                    } else {
+                        empty_reply(413u16, "Payload Too Large")
+                    }
+                }
+            }
+        } else {
+            handle_http_request(mut coord, req.method, req.path, req.auth_header, req.body)
+        }
+        let resp = format_http_response(reply)
+        let resp_bytes = str_to_bytes(resp)
+        let _ = try { std.sys.Net.send(conn, resp_bytes.view_of())? } catch { _ => () }
+    }
+    let _ = try { std.sys.Net.shutdown_write(conn)? } catch { _ => () }
+    std.sys.Net.close_quiet(move conn)
+    true
+}
+
+pub fn serve_forever(listener: std.os.Fd, mut coord: Coordinator) needs { std.sys.Net } {
+    while serve_one(listener, mut coord) {
+        ()
+    }
+}

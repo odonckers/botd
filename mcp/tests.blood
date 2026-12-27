@@ -1,0 +1,319 @@
+namespace botd_mcp
+
+fn make_test_coord() -> (Coordinator, str, str, str, str, str, str) {
+    let c = Coordinator.new()
+    let chief_bid = c.next_id("bot")
+    let builder_bid = c.next_id("bot")
+    let chief_tid = c.next_id("thr")
+    let builder_tid = c.next_id("thr")
+    let task_id = c.next_id("task")
+    let cap_id = c.next_id("cap")
+    let worker_tid = c.next_id("thr")
+
+    let chief_talk: Vec<str> = Vec.new()
+    chief_talk.push("builder")
+    let chief_del: Vec<str> = Vec.new()
+    chief_del.push("builder")
+    let chief_oversee: Vec<str> = Vec.new()
+    chief_oversee.push("builder")
+
+    c.register_bot(BotRecord {
+        id: chief_bid.clone(),
+        name: "chief",
+        description: "Lead coordinator",
+        standing_thread_id: chief_tid.clone(),
+        permission_mode: "full_access",
+        talk_to: chief_talk.clone(),
+        delegate_to: chief_del.clone(),
+        oversee: chief_oversee.clone(),
+        create_bots: "yes",
+    })
+    c.register_bot(BotRecord {
+        id: builder_bid.clone(),
+        name: "builder",
+        description: "Implements tasks",
+        standing_thread_id: builder_tid.clone(),
+        permission_mode: "full_access",
+        reports_to: "chief",
+        escalate: true,
+    })
+
+    c.register_thread(ThreadContext {
+        thread_id: chief_tid.clone(),
+        bot_id: chief_bid.clone(),
+        bot_name: "chief",
+        role: .Standing,
+        depth: 0u64,
+        hop_count: 0u64,
+        max_hops: 3u64,
+        permission_mode: "full_access",
+        talk_to: chief_talk,
+        delegate_to: chief_del,
+        oversee: chief_oversee,
+        create_bots: "yes",
+    })
+    let builder_talk: Vec<str> = Vec.new()
+    builder_talk.push("chief")
+    c.register_thread(ThreadContext {
+        thread_id: builder_tid.clone(),
+        bot_id: builder_bid.clone(),
+        bot_name: "builder",
+        role: .Standing,
+        depth: 0u64,
+        hop_count: 0u64,
+        max_hops: 3u64,
+        permission_mode: "full_access",
+        reports_to: "chief",
+        escalate: true,
+        talk_to: builder_talk,
+    })
+
+    c.add_task(TaskRecord {
+        id: task_id.clone(),
+        owner_bot_id: chief_bid.clone(),
+        owner_bot_name: "chief",
+        title: "Ship Phase 3A",
+        brief: "Implement MCP coordinator endpoint",
+        phase: "working",
+        worker_count: 1u64,
+    })
+    c.add_capture(CaptureRecord {
+        id: cap_id.clone(),
+        bot_id: chief_bid.clone(),
+        text: "Follow up on docs",
+        title: "Follow up on docs",
+    })
+
+    c.register_thread(ThreadContext {
+        thread_id: worker_tid.clone(),
+        bot_id: chief_bid,
+        bot_name: "chief",
+        role: .Worker,
+        depth: 1u64,
+        task_id: task_id.clone(),
+        parent_thread_id: chief_tid.clone(),
+        hop_count: 0u64,
+        max_hops: 3u64,
+        permission_mode: "full_access",
+    })
+
+    let _ = c.mint_token(chief_tid, "tok-chief")
+    let _ = c.mint_token(worker_tid.clone(), "tok-worker")
+    let _ = c.mint_token(builder_tid.clone(), "tok-builder")
+    (c, task_id, cap_id, worker_tid, builder_tid, "tok-chief", "tok-worker")
+}
+
+fn rpc_call_body(id: u64, name: str, args_json: str) -> str {
+    let nq = json_quote(name)
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":$nq,\"arguments\":$args_json}}"
+}
+
+fn extract_tool_text(reply_body: str) -> str {
+    let buf = str_to_bytes(reply_body)
+    let c = std.json.Cursor.new(buf.view_of())
+    let res_opt: Option<std.json.Cursor> = try { Option.Some(c.field("result")?) } catch { _ => Option.None }
+    let res = match res_opt {
+        .Some(v) => v,
+        .None => return "",
+    }
+    let content_opt: Option<std.json.Cursor> = try { Option.Some(res.field("content")?) } catch { _ => Option.None }
+    let content = match content_opt {
+        .Some(v) => v,
+        .None => return "",
+    }
+    let item_opt: Option<std.json.Cursor> = try { Option.Some(content.index(0u64)?) } catch { _ => Option.None }
+    let item = match item_opt {
+        .Some(v) => v,
+        .None => return "",
+    }
+    try { item.opt_str("text")? ?? "" } catch { _ => "" }
+}
+
+fn repeat_char(ch: str, n: u64) -> str {
+    std.text.repeat(ch, n)
+}
+
+test "protocol enforces exact HTTP and JSON-RPC error order" {
+    let (c, _task_id, _cap_id, _worker_tid, _builder_tid, tok_chief, _tok_worker) = make_test_coord()
+    let auth = "Bearer $tok_chief"
+
+    // 1. Missing and invalid token -> 401
+    let r401a = handle_http_request(mut c, "GET", "/wrong", "", "bad")
+    assert(r401a.status == 401u16 && r401a.body.is_empty())
+    let r401b = handle_http_request(mut c, "POST", "/mcp", "Bearer unknown", "{}")
+    assert(r401b.status == 401u16 && r401b.body.is_empty())
+
+    // Revoked token -> 401
+    let _ = c.mint_token(c.threads[0].thread_id.clone(), "tok-temp")
+    assert(c.revoke_token("tok-temp"))
+    let r401c = handle_http_request(mut c, "POST", "/mcp", "Bearer tok-temp", "{}")
+    assert(r401c.status == 401u16)
+
+    // 2. Wrong path -> 404
+    let r404 = handle_http_request(mut c, "GET", "/wrong", auth, "bad")
+    assert(r404.status == 404u16)
+
+    // 3. Wrong method -> 405
+    let r405 = handle_http_request(mut c, "GET", "/mcp", auth, "bad")
+    assert(r405.status == 405u16)
+
+    // 4. Body > 1 MiB -> 413
+    let huge = repeat_char("a", MAX_BODY_BYTES + 1u64)
+    let r413 = handle_http_request(mut c, "POST", "/mcp", auth, huge)
+    assert(r413.status == 413u16)
+
+    // 5. Invalid JSON -> 400 / -32700
+    let r32700 = handle_http_request(mut c, "POST", "/mcp", auth, "{bad")
+    assert(r32700.status == 400u16 && r32700.body.contains("-32700"))
+
+    // 6. Batch -> 400 / -32600
+    let r32600a = handle_http_request(mut c, "POST", "/mcp", auth, "[]")
+    assert(r32600a.status == 400u16 && r32600a.body.contains("-32600"))
+    let r32600b = handle_http_request(mut c, "POST", "/mcp", auth, "{\"jsonrpc\":\"1.0\",\"id\":1,\"method\":\"ping\"}")
+    assert(r32600b.status == 400u16 && r32600b.body.contains("-32600"))
+
+    // 7. Notification (missing id) -> 202 empty body
+    let r202 = handle_http_request(mut c, "POST", "/mcp", auth, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+    assert(r202.status == 202u16 && r202.body.is_empty())
+
+    // 8. initialize
+    let rinit = handle_http_request(mut c, "POST", "/mcp", auth, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")
+    assert(rinit.status == 200u16)
+    assert(rinit.body.contains("2025-03-26"))
+    assert(rinit.body.contains("\"name\":\"botd\""))
+    assert(rinit.body.contains("\"tools\":{}"))
+
+    // 9. ping
+    let rping = handle_http_request(mut c, "POST", "/mcp", auth, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}")
+    assert(rping.status == 200u16 && rping.body.contains("\"result\":{}"))
+
+    // 10. unknown method -> 200 / -32601
+    let r32601 = handle_http_request(mut c, "POST", "/mcp", auth, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"nope/method\"}")
+    assert(r32601.status == 200u16 && r32601.body.contains("-32601"))
+
+    // 11. unknown tool -> 200 / -32602
+    let r32602 = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(4u64, "no_such_tool", "{}"))
+    assert(r32602.status == 200u16 && r32602.body.contains("-32602"))
+}
+
+test "worker vs standing tools/list and scope refusal" {
+    let (c, _task_id, _cap_id, _worker_tid, _builder_tid, tok_chief, tok_worker) = make_test_coord()
+    let r_chief = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_chief", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+    assert(r_chief.status == 200u16)
+    assert(r_chief.body.contains("\"list_bots\""))
+    assert(r_chief.body.contains("\"create_bot\""))
+    assert(r_chief.body.contains("\"file_capture\""))
+
+    let r_worker = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_worker", "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+    assert(r_worker.status == 200u16)
+    assert(r_worker.body.contains("\"start_worker\""))
+    assert(r_worker.body.contains("\"message_thread\""))
+    assert(r_worker.body.contains("\"raise_decision\""))
+    assert(r_worker.body.contains("\"withdraw_decision\""))
+    assert(!r_worker.body.contains("\"list_bots\""))
+    assert(!r_worker.body.contains("\"report_task\""))
+
+    // Calling standing-only tool as worker is refused with isError: true
+    let r_refused = handle_http_request(mut c, "POST", "/mcp", "Bearer $tok_worker", rpc_call_body(3u64, "list_bots", "{}"))
+    assert(r_refused.status == 200u16 && r_refused.body.contains("\"isError\":true"))
+}
+
+test "all 13 coordinator tools, cycles, handoff loops, and char limits" {
+    let (c, task_id, cap_id, worker_tid, _builder_tid, tok_chief, _tok_worker) = make_test_coord()
+    let auth = "Bearer $tok_chief"
+
+    // list_bots
+    let r_lb = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(1u64, "list_bots", "{}"))
+    assert(r_lb.body.contains("\"isError\":false") && r_lb.body.contains("builder"))
+
+    // file_capture as note
+    let r_fc = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(2u64, "file_capture", "{\"capture\":\"$cap_id\",\"filing\":\"note\",\"task\":\"$task_id\"}"))
+    assert(r_fc.body.contains("\"isError\":false") && r_fc.body.contains("note"))
+
+    // create_subtask A and B
+    let r_sa = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(3u64, "create_subtask", "{\"parent\":\"$task_id\",\"title\":\"Sub A\",\"brief\":\"Do A\"}"))
+    assert(r_sa.body.contains("\"isError\":false"))
+    let sub_a = try { std.json.Cursor.new(str_to_bytes(extract_tool_text(r_sa.body)).view_of()).opt_str("task")? ?? "" } catch { _ => "" }
+    assert(!sub_a.is_empty())
+
+    let r_sb = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(4u64, "create_subtask", "{\"parent\":\"$task_id\",\"title\":\"Sub B\",\"brief\":\"Do B\"}"))
+    let sub_b = try { std.json.Cursor.new(str_to_bytes(extract_tool_text(r_sb.body)).view_of()).opt_str("task")? ?? "" } catch { _ => "" }
+    assert(!sub_b.is_empty())
+
+    // order_task B after A -> ok; A after B -> order_loop
+    let r_ord_ok = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(5u64, "order_task", "{\"task\":\"$sub_b\",\"after\":\"$sub_a\"}"))
+    assert(r_ord_ok.body.contains("\"isError\":false"))
+    let r_ord_cyc = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(6u64, "order_task", "{\"task\":\"$sub_a\",\"after\":\"$sub_b\"}"))
+    assert(r_ord_cyc.body.contains("\"isError\":true") && r_ord_cyc.body.contains("order_loop"))
+
+    // start_worker on B fails with task_waiting
+    let r_sw_wait = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(7u64, "start_worker", "{\"task\":\"$sub_b\",\"prompt\":\"Run B\"}"))
+    assert(r_sw_wait.body.contains("\"isError\":true") && r_sw_wait.body.contains("task_waiting"))
+
+    // start_worker on A succeeds
+    let r_sw = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(8u64, "start_worker", "{\"task\":\"$sub_a\",\"prompt\":\"Run A\"}"))
+    assert(r_sw.body.contains("\"isError\":false") && r_sw.body.contains("thread"))
+
+    // message_thread
+    let r_mt = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(9u64, "message_thread", "{\"thread\":\"$worker_tid\",\"text\":\"Status?\"}"))
+    assert(r_mt.body.contains("\"isError\":false") && r_mt.body.contains("queued"))
+
+    // raise_decision + withdraw_decision
+    let r_rd = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(10u64, "raise_decision", "{\"question\":\"Ship now?\",\"options\":[\"yes\",\"no\"],\"task\":\"$task_id\"}"))
+    assert(r_rd.body.contains("\"isError\":false"))
+    let dec_id = try { std.json.Cursor.new(str_to_bytes(extract_tool_text(r_rd.body)).view_of()).opt_str("decision")? ?? "" } catch { _ => "" }
+    assert(!dec_id.is_empty())
+    let r_wd = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(11u64, "withdraw_decision", "{\"decision\":\"$dec_id\"}"))
+    assert(r_wd.body.contains("\"isError\":false") && r_wd.body.contains("withdrawn"))
+
+    // message_bot
+    let r_mb = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(12u64, "message_bot", "{\"bot\":\"builder\",\"text\":\"Ping\"}"))
+    assert(r_mb.body.contains("\"isError\":false") && r_mb.body.contains("queued"))
+
+    // hand_off_task
+    let r_ho = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(13u64, "hand_off_task", "{\"bot\":\"builder\",\"brief\":\"Build X\",\"task\":\"$sub_a\"}"))
+    assert(r_ho.body.contains("\"isError\":false") && r_ho.body.contains("builder"))
+    let ho_task = try { std.json.Cursor.new(str_to_bytes(extract_tool_text(r_ho.body)).view_of()).opt_str("task")? ?? "" } catch { _ => "" }
+    assert(!ho_task.is_empty())
+
+    // hand_off_task loop detection: builder trying to hand off back to chief
+    let b_ctx = c.threads[1].clone()
+    b_ctx.delegate_to.push("chief")
+    c.threads[1] = b_ctx
+    let r_ho_loop = handle_http_request(mut c, "POST", "/mcp", "Bearer tok-builder", rpc_call_body(14u64, "hand_off_task", "{\"bot\":\"chief\",\"brief\":\"Bounce back\",\"task\":\"$ho_task\"}"))
+    assert(r_ho_loop.body.contains("\"isError\":true") && r_ho_loop.body.contains("handoff_loop"))
+
+    // escalate from builder to chief
+    let r_esc = handle_http_request(mut c, "POST", "/mcp", "Bearer tok-builder", rpc_call_body(15u64, "escalate", "{\"text\":\"Need review\",\"kind\":\"question\"}"))
+    assert(r_esc.body.contains("\"isError\":false") && r_esc.body.contains("chief"))
+
+    // create_bot
+    let r_cb = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(16u64, "create_bot", "{\"name\":\"helper-1\",\"instructions\":\"Help out\"}"))
+    assert(r_cb.body.contains("\"isError\":false") && r_cb.body.contains("bots/helper-1.toml"))
+
+    // report_task done refused while subtasks open
+    let r_rt_ref = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(17u64, "report_task", "{\"task\":\"$task_id\",\"report\":\"done\",\"text\":\"All done\"}"))
+    assert(r_rt_ref.body.contains("\"isError\":true"))
+
+    // Char limit refusal: overlong title (>120)
+    let long_title = repeat_char("x", 121u64)
+    let r_long = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(18u64, "create_subtask", "{\"parent\":\"$task_id\",\"title\":\"$long_title\",\"brief\":\"ok\"}"))
+    assert(r_long.body.contains("\"isError\":true") && r_long.body.contains("120"))
+}
+
+test "max_hops and ask_before enforcement" {
+    let (c, task_id, _cap_id, _worker_tid, _builder_tid, tok_chief, _tok_worker) = make_test_coord()
+    let auth = "Bearer $tok_chief"
+
+    // Set hop_count == max_hops so next bot-to-bot step fails with max_hops
+    c.threads[0].hop_count = 3u64
+    c.threads[0].max_hops = 3u64
+    let r_hop = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(1u64, "message_bot", "{\"bot\":\"builder\",\"text\":\"Too far\"}"))
+    assert(r_hop.body.contains("\"isError\":true") && r_hop.body.contains("max_hops"))
+
+    // ask_before gate returns {"waiting":true,"decision":"..."}
+    c.threads[0].hop_count = 0u64
+    c.threads[0].ask_before.push("start_worker")
+    let r_gate = handle_http_request(mut c, "POST", "/mcp", auth, rpc_call_body(2u64, "start_worker", "{\"task\":\"$task_id\",\"prompt\":\"Need approval\"}"))
+    assert(r_gate.body.contains("\"isError\":false") && r_gate.body.contains("waiting") && r_gate.body.contains("decision"))
+}

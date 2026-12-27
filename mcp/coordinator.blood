@@ -1,0 +1,1776 @@
+namespace botd_mcp
+
+// ---------------------------------------------------------------------------
+// Constants from docs/specs/agent-tools.md
+// ---------------------------------------------------------------------------
+
+pub const MAX_TITLE_CHARS: u64 = 120u64
+pub const MAX_OPTION_CHARS: u64 = 120u64
+pub const MAX_STATUS_CHARS: u64 = 500u64
+pub const MAX_QUESTION_CHARS: u64 = 1000u64
+pub const MAX_BODY_CHARS: u64 = 20000u64
+
+pub const MAX_WORKERS_PER_TASK: u64 = 32u64
+pub const MAX_WORKER_DEPTH: u64 = 3u64
+pub const MAX_OPEN_DECISIONS: u64 = 16u64
+pub const MAX_DECISION_OPTIONS: u64 = 8u64
+pub const MAX_AFTER_LINKS: u64 = 16u64
+
+// ---------------------------------------------------------------------------
+// JSON & string helpers
+// ---------------------------------------------------------------------------
+
+pub fn str_to_bytes(s: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    b
+}
+
+pub fn str_slice(s: str, from: u64, to: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    let i = from
+    let n = s.len()
+    while i < to && i < n {
+        b.push_byte(std.text.byte(s, i))
+        i = i + 1u64
+    }
+    b.into_str_lossy()
+}
+
+pub fn json_escape(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b = std.text.byte(s, i)
+        if b == 34u8 {
+            out.push_str("\\\"")
+        } else if b == 92u8 {
+            out.push_str("\\\\")
+        } else if b == 10u8 {
+            out.push_str("\\n")
+        } else if b == 13u8 {
+            out.push_str("\\r")
+        } else if b == 9u8 {
+            out.push_str("\\t")
+        } else if b < 32u8 {
+            out.push_str("\\u00")
+            let hex = "0123456789abcdef"
+            let hi = (b >> 4u8).to_u64()
+            let lo = (b & 15u8).to_u64()
+            out.push_byte(std.text.byte(hex, hi))
+            out.push_byte(std.text.byte(hex, lo))
+        } else {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    out.into_str_lossy()
+}
+
+pub fn json_quote(s: str) -> str {
+    let e = json_escape(s)
+    "\"$e\""
+}
+
+pub fn json_str_or_null(s: str) -> str {
+    if s.is_empty() { "null" } else { json_quote(s) }
+}
+
+pub fn char_count(s: str) -> u64 {
+    let n: u64 = 0u64
+    let slen = s.len()
+    let i: u64 = 0u64
+    while i < slen {
+        let b = std.text.byte(s, i)
+        // Count UTF-8 leading bytes (exclude continuation bytes 10xxxxxx).
+        if (b & 0xC0u8) != 0x80u8 {
+            n = n + 1u64
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+pub fn first_line(s: str) -> str {
+    let end: u64 = 0u64
+    let slen = s.len()
+    while end < slen {
+        let b = std.text.byte(s, end)
+        if b == 10u8 || b == 13u8 {
+            break
+        }
+        end = end + 1u64
+    }
+    if end == slen {
+        s.clone()
+    } else {
+        str_slice(s, 0u64, end)
+    }
+}
+
+pub fn truncate_chars(s: str, max_chars: u64) -> str {
+    let count: u64 = 0u64
+    let idx: u64 = 0u64
+    let slen = s.len()
+    while idx < slen {
+        let b = std.text.byte(s, idx)
+        if (b & 0xC0u8) != 0x80u8 {
+            if count >= max_chars {
+                break
+            }
+            count = count + 1u64
+        }
+        idx = idx + 1u64
+    }
+    str_slice(s, 0u64, idx)
+}
+
+fn vec_contains(xs: Vec<str>, target: str) -> bool {
+    for x in xs {
+        if x == target {
+            return true
+        }
+    }
+    false
+}
+
+fn permission_rank(mode: str) -> Option<u8> {
+    match mode {
+        "approval_required" => .Some(0u8),
+        "auto_accept_edits" => .Some(1u8),
+        "auto" => .Some(2u8),
+        "full_access" => .Some(3u8),
+        _ => .None,
+    }
+}
+
+fn valid_bot_name(name: str) -> bool {
+    let n = name.len()
+    if n == 0u64 || n > 64u64 {
+        return false
+    }
+    if std.text.byte(name, 0u64) == 45u8 || std.text.byte(name, n - 1u64) == 45u8 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = std.text.byte(name, i)
+        let is_lower = b >= 97u8 && b <= 122u8
+        let is_digit = b >= 48u8 && b <= 57u8
+        let is_dash = b == 45u8
+        if !is_lower && !is_digit && !is_dash {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+fn str_list_json(xs: Vec<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("[")
+    let i: u64 = 0u64
+    while i < xs.len() {
+        if i > 0u64 { out.push_str(",") }
+        out.push_str(json_quote(xs[i]))
+        i = i + 1u64
+    }
+    out.push_str("]")
+    out.into_str_lossy()
+}
+
+fn cursor_opt_str(c: std.json.Cursor, key: str) -> Option<str> {
+    try { c.opt_str(key)? } catch { _ => .None }
+}
+
+fn cursor_opt_bool(c: std.json.Cursor, key: str) -> Option<bool> {
+    try { c.opt_bool(key)? } catch { _ => .None }
+}
+
+fn cursor_opt_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    try { c.opt_field(key)? } catch { _ => .None }
+}
+
+fn cursor_is_object(c: std.json.Cursor) -> bool {
+    try { c.kind()? is .Object } catch { _ => false }
+}
+
+fn cursor_is_array(c: std.json.Cursor) -> bool {
+    try { c.kind()? is .Array } catch { _ => false }
+}
+
+fn cursor_is_str(c: std.json.Cursor) -> bool {
+    try { c.kind()? is .Str } catch { _ => false }
+}
+
+// ---------------------------------------------------------------------------
+// Core types
+// ---------------------------------------------------------------------------
+
+pub enum ThreadRole {
+    Standing,
+    Worker,
+}
+
+pub struct ThreadContext {
+    pub thread_id: str,
+    pub bot_id: str,
+    pub bot_name: str,
+    pub role: ThreadRole,
+    pub depth: u64 = 0u64,
+    pub task_id: str = "",
+    pub parent_thread_id: str = "",
+    pub hop_count: u64 = 0u64,
+    pub max_hops: u64 = 8u64,
+    pub permission_mode: str = "full_access",
+    pub ask_before: Vec<str> = Vec.new(),
+    pub talk_to: Vec<str> = Vec.new(),
+    pub delegate_to: Vec<str> = Vec.new(),
+    pub reports_to: str = "",
+    pub escalate: bool = false,
+    pub oversee: Vec<str> = Vec.new(),
+    pub create_bots: str = "no",
+}
+
+pub struct BotRecord {
+    pub id: str,
+    pub name: str,
+    pub description: str = "",
+    pub standing_thread_id: str = "",
+    pub permission_mode: str = "full_access",
+    pub reports_to: str = "",
+    pub talk_to: Vec<str> = Vec.new(),
+    pub delegate_to: Vec<str> = Vec.new(),
+    pub escalate: bool = false,
+    pub oversee: Vec<str> = Vec.new(),
+    pub create_bots: str = "no",
+    pub ask_before: Vec<str> = Vec.new(),
+}
+
+pub struct TaskLink {
+    pub task_id: str,
+    pub kind: str, // "start_after" | "finish_after"
+}
+
+pub struct TaskRecord {
+    pub id: str,
+    pub owner_bot_id: str,
+    pub owner_bot_name: str,
+    pub parent_id: str = "",
+    pub title: str,
+    pub brief: str,
+    pub phase: str = "working", // "queued" | "working" | "done" | "failed" | "cancelled"
+    pub status_line: str = "",
+    pub notes: Vec<str> = Vec.new(),
+    pub after: Vec<TaskLink> = Vec.new(),
+    pub worker_count: u64 = 0u64,
+    pub handoff_chain: Vec<str> = Vec.new(),
+    pub handed_off_from_task_id: str = "",
+    pub handed_off_from_bot_id: str = "",
+}
+
+pub struct CaptureRecord {
+    pub id: str,
+    pub bot_id: str,
+    pub text: str,
+    pub title: str = "",
+    pub filed_as: str = "", // "" | "note" | "subtask" | "task"
+    pub filed_task_id: str = "",
+}
+
+pub struct DecisionRecord {
+    pub id: str,
+    pub thread_id: str,
+    pub task_id: str = "",
+    pub kind: str = "question", // "question" | "approval"
+    pub question: str,
+    pub options: Vec<str> = Vec.new(),
+    pub gate: str = "",
+    pub state: str = "open", // "open" | "withdrawn" | "answered"
+}
+
+pub struct TokenEntry {
+    pub token: str,
+    pub thread_id: str,
+    pub revoked: bool = false,
+}
+
+pub struct InboxMessage {
+    pub id: str,
+    pub to_thread_id: str,
+    pub from_bot_id: str = "",
+    pub from_bot_name: str = "",
+    pub from_thread_id: str = "",
+    pub task_id: str = "",
+    pub kind: str = "message", // "message" | "handoff" | "escalation" | "task_order" | "handoff_outcome"
+    pub text: str,
+    pub hop_count: u64 = 0u64,
+}
+
+pub struct ToolOutcome {
+    pub ok_json: str,
+    pub is_error: bool = false,
+    pub unknown_tool: bool = false,
+}
+
+pub fn ok_outcome(json: str) -> ToolOutcome {
+    ToolOutcome { ok_json: json.clone(), is_error: false, unknown_tool: false }
+}
+
+pub fn err_outcome(msg: str) -> ToolOutcome {
+    let q = json_quote(msg)
+    ToolOutcome { ok_json: "{\"error\":$q}", is_error: true, unknown_tool: false }
+}
+
+pub fn err_code_outcome(code: str, msg: str) -> ToolOutcome {
+    let cq = json_quote(code)
+    let mq = json_quote(msg)
+    ToolOutcome { ok_json: "{\"code\":$cq,\"error\":$mq}", is_error: true, unknown_tool: false }
+}
+
+pub fn unknown_tool_outcome(name: str) -> ToolOutcome {
+    let q = json_quote(name)
+    ToolOutcome { ok_json: "unknown tool: $q", is_error: true, unknown_tool: true }
+}
+
+// ---------------------------------------------------------------------------
+// Coordinator state
+// ---------------------------------------------------------------------------
+
+pub struct Coordinator {
+    pub bots: Vec<BotRecord> = Vec.new(),
+    pub tasks: Vec<TaskRecord> = Vec.new(),
+    pub captures: Vec<CaptureRecord> = Vec.new(),
+    pub decisions: Vec<DecisionRecord> = Vec.new(),
+    pub threads: Vec<ThreadContext> = Vec.new(),
+    pub tokens: Vec<TokenEntry> = Vec.new(),
+    pub inbox: Vec<InboxMessage> = Vec.new(),
+    pub next_seq: u64 = 1u64,
+}
+
+pub fn Coordinator.new() -> Coordinator {
+    Coordinator {}
+}
+
+pub fn Coordinator.next_id(mut c: Coordinator, prefix: str) -> str {
+    let n = c.next_seq
+    c.next_seq = n + 1u64
+    // Deterministic UUID-shaped id for pure-Blood coordinator.
+    let hex = std.bytes.Bytes.new()
+    let digits = "0123456789abcdef"
+    let shift: u64 = 44u64
+    while true {
+        let nib = ((n >> shift) & 15u64)
+        hex.push_byte(std.text.byte(digits, nib))
+        if shift == 0u64 { break }
+        shift = shift - 4u64
+    }
+    let tail = hex.into_str_lossy()
+    let p = if prefix == "bot" {
+        "10000000"
+    } else if prefix == "task" {
+        "20000000"
+    } else if prefix == "thr" {
+        "30000000"
+    } else if prefix == "cap" {
+        "40000000"
+    } else if prefix == "dec" {
+        "50000000"
+    } else if prefix == "msg" {
+        "60000000"
+    } else {
+        "90000000"
+    }
+    "$p-0000-4000-8000-$tail"
+}
+
+pub fn Coordinator.register_bot(mut c: Coordinator, move bot: BotRecord) {
+    c.bots.push(move bot)
+}
+
+pub fn Coordinator.register_thread(mut c: Coordinator, move ctx: ThreadContext) {
+    c.threads.push(move ctx)
+}
+
+pub fn Coordinator.add_task(mut c: Coordinator, move task: TaskRecord) {
+    c.tasks.push(move task)
+}
+
+pub fn Coordinator.add_capture(mut c: Coordinator, move cap: CaptureRecord) {
+    c.captures.push(move cap)
+}
+
+pub fn Coordinator.mint_token(mut c: Coordinator, thread_id: str, token: str) -> str {
+    c.tokens.push(TokenEntry { token: token.clone(), thread_id: thread_id.clone(), revoked: false })
+    token.clone()
+}
+
+pub fn Coordinator.revoke_token(mut c: Coordinator, token: str) -> bool {
+    let i: u64 = 0u64
+    while i < c.tokens.len() {
+        if c.tokens[i].token == token {
+            c.tokens[i].revoked = true
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+pub fn Coordinator.lookup(c: Coordinator, token: str) -> Option<ThreadContext> {
+    if token.is_empty() {
+        return .None
+    }
+    for entry in c.tokens {
+        if entry.token == token && !entry.revoked {
+            for thr in c.threads {
+                if thr.thread_id == entry.thread_id {
+                    return .Some(thr.clone())
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn Coordinator.find_bot_by_name(c: Coordinator, name: str) -> Option<BotRecord> {
+    for b in c.bots {
+        if b.name == name {
+            return .Some(b.clone())
+        }
+    }
+    .None
+}
+
+pub fn Coordinator.find_bot_by_id(c: Coordinator, id: str) -> Option<BotRecord> {
+    for b in c.bots {
+        if b.id == id {
+            return .Some(b.clone())
+        }
+    }
+    .None
+}
+
+fn Coordinator.find_task_index(c: Coordinator, task_id: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < c.tasks.len() {
+        if c.tasks[i].id == task_id {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+fn Coordinator.find_thread_index(c: Coordinator, thread_id: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < c.threads.len() {
+        if c.threads[i].thread_id == thread_id {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+fn Coordinator.find_capture_index(c: Coordinator, cap_id: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < c.captures.len() {
+        if c.captures[i].id == cap_id {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+fn Coordinator.find_decision_index(c: Coordinator, dec_id: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < c.decisions.len() {
+        if c.decisions[i].id == dec_id {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+fn Coordinator.task_is_open(phase: str) -> bool {
+    phase == "queued" || phase == "working"
+}
+
+fn Coordinator.count_open_decisions(c: Coordinator, thread_id: str) -> u64 {
+    let n: u64 = 0u64
+    for d in c.decisions {
+        if d.thread_id == thread_id && d.state == "open" {
+            n = n + 1u64
+        }
+    }
+    n
+}
+
+fn Coordinator.is_ancestor_of(c: Coordinator, ancestor_id: str, node_id: str) -> bool {
+    let cur = node_id.clone()
+    let steps: u64 = 0u64
+    while !cur.is_empty() && steps < 128u64 {
+        let .Some(idx) = c.find_task_index(cur) else { return false }
+        let pid = c.tasks[idx].parent_id.clone()
+        if pid == ancestor_id {
+            return true
+        }
+        cur = pid
+        steps = steps + 1u64
+    }
+    false
+}
+
+// Returns true if `target_id` can reach `start_id` by following `after` links.
+fn Coordinator.after_reaches(c: Coordinator, start_id: str, target_id: str) -> bool {
+    let stack: Vec<str> = Vec.new()
+    let visited: Vec<str> = Vec.new()
+    stack.push(start_id.clone())
+    while !stack.is_empty() {
+        let cur = stack[stack.len() - 1u64].clone()
+        let _ = try { stack.pop()? } catch { _ => "" }
+        if cur == target_id {
+            return true
+        }
+        if vec_contains(visited, cur) {
+            continue
+        }
+        visited.push(cur.clone())
+        if c.find_task_index(cur) is .Some(idx) {
+            for lnk in c.tasks[idx].after {
+                stack.push(lnk.task_id.clone())
+            }
+        }
+    }
+    false
+}
+
+fn Coordinator.waiting_start_tasks(c: Coordinator, task_id: str) -> Vec<str> {
+    let waiting: Vec<str> = Vec.new()
+    let cur = task_id.clone()
+    let steps: u64 = 0u64
+    while !cur.is_empty() && steps < 128u64 {
+        let .Some(idx) = c.find_task_index(cur) else { break }
+        for lnk in c.tasks[idx].after {
+            if lnk.kind == "start_after" {
+                if c.find_task_index(lnk.task_id) is .Some(dep_idx) {
+                    if c.tasks[dep_idx].phase != "done" && !vec_contains(waiting, lnk.task_id) {
+                        waiting.push(lnk.task_id.clone())
+                    }
+                }
+            }
+        }
+        cur = c.tasks[idx].parent_id.clone()
+        steps = steps + 1u64
+    }
+    waiting
+}
+
+fn Coordinator.waiting_finish_tasks(c: Coordinator, task_id: str) -> Vec<str> {
+    let waiting: Vec<str> = Vec.new()
+    if c.find_task_index(task_id) is .Some(idx) {
+        for lnk in c.tasks[idx].after {
+            if c.find_task_index(lnk.task_id) is .Some(dep_idx) {
+                if c.tasks[dep_idx].phase != "done" && !vec_contains(waiting, lnk.task_id) {
+                    waiting.push(lnk.task_id.clone())
+                }
+            }
+        }
+    }
+    waiting
+}
+
+fn Coordinator.task_links_json(links: Vec<TaskLink>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("[")
+    let i: u64 = 0u64
+    while i < links.len() {
+        if i > 0u64 { out.push_str(",") }
+        let tid = json_quote(links[i].task_id)
+        let kd = json_quote(links[i].kind)
+        out.push_str("{\"task\":$tid,\"kind\":$kd}")
+        i = i + 1u64
+    }
+    out.push_str("]")
+    out.into_str_lossy()
+}
+
+fn Coordinator.waiting_links(c: Coordinator, task_id: str) -> Vec<TaskLink> {
+    let out: Vec<TaskLink> = Vec.new()
+    if c.find_task_index(task_id) is .Some(idx) {
+        for lnk in c.tasks[idx].after {
+            if c.find_task_index(lnk.task_id) is .Some(dep_idx) {
+                if c.tasks[dep_idx].phase != "done" {
+                    out.push(TaskLink { task_id: lnk.task_id.clone(), kind: lnk.kind.clone() })
+                }
+            }
+        }
+    }
+    out
+}
+
+fn Coordinator.open_subtasks_of(c: Coordinator, parent_id: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for t in c.tasks {
+        if t.parent_id == parent_id && Coordinator.task_is_open(t.phase) {
+            out.push(t.id.clone())
+        }
+        if t.handed_off_from_task_id == parent_id && Coordinator.task_is_open(t.phase) {
+            out.push(t.id.clone())
+        }
+    }
+    out
+}
+
+fn Coordinator.enqueue_approval(mut c: Coordinator, ctx: ThreadContext, task_id: str, gate: str, summary: str) -> ToolOutcome {
+    if c.count_open_decisions(ctx.thread_id) >= MAX_OPEN_DECISIONS {
+        return err_outcome("thread already has 16 open decisions; withdraw or wait for one before raising another")
+    }
+    let did = c.next_id("dec")
+    let opts: Vec<str> = Vec.new()
+    opts.push("approve")
+    opts.push("deny")
+    c.decisions.push(DecisionRecord {
+        id: did.clone(),
+        thread_id: ctx.thread_id.clone(),
+        task_id: task_id.clone(),
+        kind: "approval",
+        question: summary.clone(),
+        options: opts,
+        gate: gate.clone(),
+        state: "open",
+    })
+    let dq = json_quote(did)
+    ok_outcome("{\"waiting\":true,\"decision\":$dq}")
+}
+
+fn Coordinator.open_handoff_between(c: Coordinator, bot_a: str, bot_b: str, task_id: str) -> bool {
+    if c.find_task_index(task_id) is .Some(idx) {
+        let t = c.tasks[idx].clone()
+        if !Coordinator.task_is_open(t.phase) {
+            return false
+        }
+        if t.owner_bot_id == bot_a && t.handed_off_from_bot_id == bot_b {
+            return true
+        }
+        if t.owner_bot_id == bot_b && t.handed_off_from_bot_id == bot_a {
+            return true
+        }
+        for sub in c.tasks {
+            if sub.handed_off_from_task_id == task_id && Coordinator.task_is_open(sub.phase) {
+                if (sub.owner_bot_id == bot_a && sub.handed_off_from_bot_id == bot_b)
+                    || (sub.owner_bot_id == bot_b && sub.handed_off_from_bot_id == bot_a) {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+fn Coordinator.received_message_from(c: Coordinator, to_thread_id: str, from_bot_id: str, msg_id: str) -> bool {
+    for m in c.inbox {
+        if m.id == msg_id && m.to_thread_id == to_thread_id && m.from_bot_id == from_bot_id {
+            return true
+        }
+    }
+    false
+}
+
+// -----------------------------------------------------------------------
+// Tool definitions (filtered by role)
+// -----------------------------------------------------------------------
+
+pub fn Coordinator.tool_definitions(role: ThreadRole) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("[")
+    // Worker-allowed tools (4)
+    out.push_str(r#"{"name":"start_worker","description":"Starts a worker thread for a task.","inputSchema":{"type":"object","properties":{"prompt":{"type":"string"},"task":{"type":"string"},"title":{"type":"string"},"permission_mode":{"type":"string"},"preset":{"type":"string"}},"required":["prompt"]}}"#)
+    out.push_str(",")
+    out.push_str(r#"{"name":"message_thread","description":"Sends a message to a thread of the same bot.","inputSchema":{"type":"object","properties":{"thread":{"type":"string"},"text":{"type":"string"}},"required":["thread","text"]}}"#)
+    out.push_str(",")
+    out.push_str(r#"{"name":"raise_decision","description":"Asks the person to decide something without blocking.","inputSchema":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"task":{"type":"string"}},"required":["question"]}}"#)
+    out.push_str(",")
+    out.push_str(r#"{"name":"withdraw_decision","description":"Takes back an open decision raised by this thread.","inputSchema":{"type":"object","properties":{"decision":{"type":"string"}},"required":["decision"]}}"#)
+    if role is .Standing {
+        out.push_str(",")
+        out.push_str(r#"{"name":"file_capture","description":"Files a capture as a note, subtask, or task.","inputSchema":{"type":"object","properties":{"capture":{"type":"string"},"filing":{"type":"string","enum":["note","subtask","task"]},"task":{"type":"string"},"text":{"type":"string"},"title":{"type":"string"}},"required":["capture","filing"]}}"#)
+        out.push_str(",")
+        out.push_str(r#"{"name":"create_subtask","description":"Files a part of an open task as a subtask.","inputSchema":{"type":"object","properties":{"parent":{"type":"string"},"title":{"type":"string"},"brief":{"type":"string"},"after":{"type":"array"}},"required":["parent","title","brief"]}}"#)
+        out.push_str(",")
+        out.push_str(r#"{"name":"order_task","description":"Adds, updates, or removes a task ordering link.","inputSchema":{"type":"object","properties":{"task":{"type":"string"},"after":{"type":"string"},"kind":{"type":"string","enum":["start_after","finish_after"]},"remove":{"type":"boolean"}},"required":["task","after"]}}"#)
+        out.push_str(",")
+        out.push_str(r#"{"name":"report_task","description":"Reports task progress, completion, or failure.","inputSchema":{"type":"object","properties":{"task":{"type":"string"},"report":{"type":"string","enum":["status","done","failed"]},"text":{"type":"string"}},"required":["task","report","text"]}}"#)
+        out.push_str(",")
+        out.push_str(r#"{"name":"list_bots","description":"Lists reachable bots and this bot's access.","inputSchema":{"type":"object","properties":{}}}"#)
+        out.push_str(",")
+        out.push_str(r#"{"name":"message_bot","description":"Sends a message to another bot's standing thread.","inputSchema":{"type":"object","properties":{"bot":{"type":"string"},"text":{"type":"string"},"task":{"type":"string"},"reply_to":{"type":"string"}},"required":["bot","text"]}}"#)
+        out.push_str(",")
+        out.push_str(r#"{"name":"hand_off_task","description":"Hands a task to another bot.","inputSchema":{"type":"object","properties":{"bot":{"type":"string"},"brief":{"type":"string"},"title":{"type":"string"},"task":{"type":"string"}},"required":["bot","brief"]}}"#)
+        out.push_str(",")
+        out.push_str(r#"{"name":"escalate","description":"Escalates a question, blocker, or result to the manager or person.","inputSchema":{"type":"object","properties":{"task":{"type":"string"},"text":{"type":"string"},"kind":{"type":"string","enum":["question","blocker","result"]}},"required":["text"]}}"#)
+        out.push_str(",")
+        out.push_str(r#"{"name":"create_bot","description":"Creates a new bot declaration.","inputSchema":{"type":"object","properties":{"name":{"type":"string"},"instructions":{"type":"string"},"description":{"type":"string"},"model":{"type":"string"},"permission_mode":{"type":"string"},"access":{"type":"object"}},"required":["name","instructions"]}}"#)
+    }
+    out.push_str("]")
+    out.into_str_lossy()
+}
+
+pub fn Coordinator.is_known_tool(name: str) -> bool {
+    match name {
+        "start_worker"
+        | "message_thread"
+        | "raise_decision"
+        | "withdraw_decision"
+        | "file_capture"
+        | "create_subtask"
+        | "order_task"
+        | "report_task"
+        | "list_bots"
+        | "message_bot"
+        | "hand_off_task"
+        | "escalate"
+        | "create_bot" => true,
+        _ => false,
+    }
+}
+
+pub fn Coordinator.is_worker_tool(name: str) -> bool {
+    match name {
+        "start_worker"
+        | "message_thread"
+        | "raise_decision"
+        | "withdraw_decision" => true,
+        _ => false,
+    }
+}
+
+// -----------------------------------------------------------------------
+// Tool dispatcher
+// -----------------------------------------------------------------------
+
+pub fn Coordinator.call_tool(mut c: Coordinator, ctx: ThreadContext, name: str, args: std.json.Cursor) -> ToolOutcome {
+    if !Coordinator.is_known_tool(name) {
+        return unknown_tool_outcome(name)
+    }
+    if ctx.role is .Worker && !Coordinator.is_worker_tool(name) {
+        return err_outcome("tool '$name' is only available to a bot's standing thread; workers may only call start_worker, message_thread, raise_decision, and withdraw_decision")
+    }
+    if !cursor_is_object(args) {
+        return err_outcome("arguments must be a JSON object")
+    }
+    match name {
+        "start_worker" => c.tool_start_worker(ctx, args),
+        "message_thread" => c.tool_message_thread(ctx, args),
+        "raise_decision" => c.tool_raise_decision(ctx, args),
+        "withdraw_decision" => c.tool_withdraw_decision(ctx, args),
+        "file_capture" => c.tool_file_capture(ctx, args),
+        "create_subtask" => c.tool_create_subtask(ctx, args),
+        "order_task" => c.tool_order_task(ctx, args),
+        "report_task" => c.tool_report_task(ctx, args),
+        "list_bots" => c.tool_list_bots(ctx),
+        "message_bot" => c.tool_message_bot(ctx, args),
+        "hand_off_task" => c.tool_hand_off_task(ctx, args),
+        "escalate" => c.tool_escalate(ctx, args),
+        "create_bot" => c.tool_create_bot(ctx, args),
+        _ => unknown_tool_outcome(name),
+    }
+}
+
+// -----------------------------------------------------------------------
+// 1. start_worker
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_start_worker(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(prompt) = cursor_opt_str(args, "prompt") else {
+        return err_outcome("missing required argument 'prompt' (string)")
+    }
+    if prompt.is_empty() {
+        return err_outcome("argument 'prompt' must not be empty")
+    }
+    if char_count(prompt) > MAX_BODY_CHARS {
+        return err_outcome("argument 'prompt' exceeds maximum of 20000 characters")
+    }
+    let req_task = cursor_opt_str(args, "task") ?? ""
+    let target_task_id = if ctx.role is .Worker {
+        if !req_task.is_empty() && req_task != ctx.task_id {
+            return err_outcome("a worker may only start a worker on its own task")
+        }
+        ctx.task_id.clone()
+    } else {
+        if req_task.is_empty() {
+            return err_outcome("missing required argument 'task' (string) for standing thread")
+        }
+        req_task
+    }
+    let .Some(t_idx) = c.find_task_index(target_task_id) else {
+        return err_outcome("task '$target_task_id' not found")
+    }
+    if c.tasks[t_idx].owner_bot_id != ctx.bot_id {
+        return err_outcome("task '$target_task_id' does not belong to bot '${ctx.bot_name}'")
+    }
+    if !Coordinator.task_is_open(c.tasks[t_idx].phase) {
+        return err_outcome("task '$target_task_id' is already finished (${c.tasks[t_idx].phase})")
+    }
+    let waiting = c.waiting_start_tasks(target_task_id)
+    if !waiting.is_empty() {
+        let list = str_list_json(waiting)
+        return err_code_outcome("task_waiting", "task '$target_task_id' waits to start on unfinished task(s): $list")
+    }
+    let title_arg = cursor_opt_str(args, "title") ?? ""
+    if !title_arg.is_empty() && char_count(title_arg) > MAX_TITLE_CHARS {
+        return err_outcome("argument 'title' exceeds maximum of 120 characters")
+    }
+    let _title = if title_arg.is_empty() { truncate_chars(first_line(prompt), MAX_TITLE_CHARS) } else { title_arg }
+    let new_depth = ctx.depth + 1u64
+    if new_depth > MAX_WORKER_DEPTH {
+        return err_outcome("maximum worker depth of 3 levels exceeded")
+    }
+    if c.tasks[t_idx].worker_count >= MAX_WORKERS_PER_TASK {
+        return err_outcome("task '$target_task_id' already has the maximum of 32 worker threads")
+    }
+    let req_mode = cursor_opt_str(args, "permission_mode") ?? ctx.permission_mode.clone()
+    let .Some(caller_rank) = permission_rank(ctx.permission_mode) else {
+        return err_outcome("invalid caller permission_mode '${ctx.permission_mode}'")
+    }
+    let .Some(req_rank) = permission_rank(req_mode) else {
+        return err_outcome("invalid 'permission_mode': expected approval_required, auto_accept_edits, auto, or full_access")
+    }
+    if req_rank > caller_rank {
+        return err_outcome("requested permission_mode '$req_mode' is wider than caller's '${ctx.permission_mode}'")
+    }
+    if vec_contains(ctx.ask_before, "start_worker") {
+        return c.enqueue_approval(ctx, target_task_id, "start_worker", "Start worker on task $target_task_id: $prompt")
+    }
+    let w_id = c.next_id("thr")
+    c.tasks[t_idx].worker_count = c.tasks[t_idx].worker_count + 1u64
+    let worker_ctx = ThreadContext {
+        thread_id: w_id.clone(),
+        bot_id: ctx.bot_id.clone(),
+        bot_name: ctx.bot_name.clone(),
+        role: .Worker,
+        depth: new_depth,
+        task_id: target_task_id.clone(),
+        parent_thread_id: ctx.thread_id.clone(),
+        hop_count: ctx.hop_count,
+        max_hops: ctx.max_hops,
+        permission_mode: req_mode,
+        ask_before: ctx.ask_before.clone(),
+    }
+    c.threads.push(worker_ctx)
+    let wq = json_quote(w_id)
+    let tq = json_quote(target_task_id)
+    ok_outcome("{\"thread\":$wq,\"task\":$tq}")
+}
+
+// -----------------------------------------------------------------------
+// 2. message_thread
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_message_thread(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(target_id) = cursor_opt_str(args, "thread") else {
+        return err_outcome("missing required argument 'thread' (string)")
+    }
+    let .Some(text) = cursor_opt_str(args, "text") else {
+        return err_outcome("missing required argument 'text' (string)")
+    }
+    if text.is_empty() {
+        return err_outcome("argument 'text' must not be empty")
+    }
+    if char_count(text) > MAX_BODY_CHARS {
+        return err_outcome("argument 'text' exceeds maximum of 20000 characters")
+    }
+    if target_id == ctx.thread_id {
+        return err_outcome("cannot message the caller's own thread")
+    }
+    let .Some(target_idx) = c.find_thread_index(target_id) else {
+        return err_outcome("thread '$target_id' not found")
+    }
+    let target = c.threads[target_idx].clone()
+    if target.bot_id != ctx.bot_id {
+        return err_outcome("thread '$target_id' belongs to another bot; use message_bot instead")
+    }
+    if ctx.role is .Standing {
+        if target.role is .Worker {
+            if c.find_task_index(target.task_id) is .Some(ti) {
+                if !Coordinator.task_is_open(c.tasks[ti].phase) {
+                    return err_outcome("worker thread '$target_id' has stopped because its task has ended")
+                }
+            }
+        }
+    } else {
+        // Worker may only message its parent thread or the bot's standing thread.
+        let is_parent = target.thread_id == ctx.parent_thread_id
+        let is_standing = target.role is .Standing
+        if !is_parent && !is_standing {
+            return err_outcome("worker may only message its parent thread or its bot's standing thread")
+        }
+    }
+    let mid = c.next_id("msg")
+    c.inbox.push(InboxMessage {
+        id: mid,
+        to_thread_id: target_id,
+        from_bot_id: ctx.bot_id.clone(),
+        from_bot_name: ctx.bot_name.clone(),
+        from_thread_id: ctx.thread_id.clone(),
+        task_id: target.task_id.clone(),
+        kind: "message",
+        text,
+        hop_count: ctx.hop_count,
+    })
+    ok_outcome("{\"queued\":true}")
+}
+
+// -----------------------------------------------------------------------
+// 3. raise_decision
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_raise_decision(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(question) = cursor_opt_str(args, "question") else {
+        return err_outcome("missing required argument 'question' (string)")
+    }
+    if question.is_empty() {
+        return err_outcome("argument 'question' must not be empty")
+    }
+    if char_count(question) > MAX_QUESTION_CHARS {
+        return err_outcome("argument 'question' exceeds maximum of 1000 characters")
+    }
+    let options: Vec<str> = Vec.new()
+    if cursor_opt_field(args, "options") is .Some(opt_cur) {
+        if !cursor_is_array(opt_cur) {
+            return err_outcome("argument 'options' must be an array of strings")
+        }
+        let it = opt_cur
+        while true {
+            let next_res: Result<Option<std.json.Cursor>, ()> = try { Result.Ok(it.next_elem()?) } catch { _ => Result.Err(()) }
+            let .Ok(next_opt) = next_res else {
+                return err_outcome("invalid 'options' array")
+            }
+            let .Some(elem) = next_opt else { break }
+            if !cursor_is_str(elem) {
+                return err_outcome("each entry in 'options' must be a string")
+            }
+            let s_res: Result<str, ()> = try { Result.Ok(elem.as_str()?) } catch { _ => Result.Err(()) }
+            let .Ok(s) = s_res else {
+                return err_outcome("invalid option string")
+            }
+            if s.is_empty() {
+                return err_outcome("decision option must not be empty")
+            }
+            if char_count(s) > MAX_OPTION_CHARS {
+                return err_outcome("decision option exceeds maximum of 120 characters")
+            }
+            options.push(s)
+            if options.len() > MAX_DECISION_OPTIONS {
+                return err_outcome("argument 'options' exceeds maximum of 8 entries")
+            }
+        }
+    }
+    let req_task = cursor_opt_str(args, "task") ?? ""
+    let task_id = if ctx.role is .Worker {
+        if !req_task.is_empty() && req_task != ctx.task_id {
+            return err_outcome("a worker may only raise a decision for its own task")
+        }
+        ctx.task_id.clone()
+    } else {
+        req_task
+    }
+    if !task_id.is_empty() {
+        let .Some(t_idx) = c.find_task_index(task_id) else {
+            return err_outcome("task '$task_id' not found")
+        }
+        if c.tasks[t_idx].owner_bot_id != ctx.bot_id {
+            return err_outcome("task '$task_id' does not belong to bot '${ctx.bot_name}'")
+        }
+        if !Coordinator.task_is_open(c.tasks[t_idx].phase) {
+            return err_outcome("task '$task_id' is already finished")
+        }
+    }
+    if c.count_open_decisions(ctx.thread_id) >= MAX_OPEN_DECISIONS {
+        return err_outcome("thread already has the maximum of 16 open decisions")
+    }
+    let did = c.next_id("dec")
+    c.decisions.push(DecisionRecord {
+        id: did.clone(),
+        thread_id: ctx.thread_id.clone(),
+        task_id: task_id.clone(),
+        kind: "question",
+        question,
+        options,
+        gate: "",
+        state: "open",
+    })
+    let dq = json_quote(did)
+    let tq = json_str_or_null(task_id)
+    ok_outcome("{\"decision\":$dq,\"task\":$tq}")
+}
+
+// -----------------------------------------------------------------------
+// 4. withdraw_decision
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_withdraw_decision(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(dec_id) = cursor_opt_str(args, "decision") else {
+        return err_outcome("missing required argument 'decision' (string)")
+    }
+    let .Some(idx) = c.find_decision_index(dec_id) else {
+        return err_outcome("decision '$dec_id' not found")
+    }
+    if c.decisions[idx].thread_id != ctx.thread_id {
+        return err_outcome("decision '$dec_id' was not raised by this thread")
+    }
+    if c.decisions[idx].kind == "attention" {
+        return err_outcome("cannot withdraw an attention item raised by botd")
+    }
+    if c.decisions[idx].state == "answered" {
+        return err_outcome("decision '$dec_id' has already been answered")
+    }
+    c.decisions[idx].state = "withdrawn"
+    ok_outcome("{\"withdrawn\":true}")
+}
+
+// -----------------------------------------------------------------------
+// 5. file_capture
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_file_capture(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(cap_id) = cursor_opt_str(args, "capture") else {
+        return err_outcome("missing required argument 'capture' (string)")
+    }
+    let .Some(filing) = cursor_opt_str(args, "filing") else {
+        return err_outcome("missing required argument 'filing' (note|subtask|task)")
+    }
+    if filing != "note" && filing != "subtask" && filing != "task" {
+        return err_outcome("argument 'filing' must be 'note', 'subtask', or 'task'")
+    }
+    let .Some(c_idx) = c.find_capture_index(cap_id) else {
+        return err_outcome("capture '$cap_id' not found")
+    }
+    if c.captures[c_idx].bot_id != ctx.bot_id {
+        return err_outcome("capture '$cap_id' does not belong to bot '${ctx.bot_name}'")
+    }
+    // Idempotent re-filing with same kind.
+    if !c.captures[c_idx].filed_as.is_empty() {
+        if c.captures[c_idx].filed_as == filing {
+            let fq = json_quote(filing)
+            let tq = json_quote(c.captures[c_idx].filed_task_id)
+            return ok_outcome("{\"filed\":$fq,\"task\":$tq}")
+        }
+        return err_outcome("capture '$cap_id' was already filed as '${c.captures[c_idx].filed_as}' on task '${c.captures[c_idx].filed_task_id}'")
+    }
+    let text_arg = cursor_opt_str(args, "text") ?? c.captures[c_idx].text.clone()
+    if char_count(text_arg) > MAX_BODY_CHARS {
+        return err_outcome("argument 'text' exceeds maximum of 20000 characters")
+    }
+    let title_arg = cursor_opt_str(args, "title") ?? ""
+    if !title_arg.is_empty() && char_count(title_arg) > MAX_TITLE_CHARS {
+        return err_outcome("argument 'title' exceeds maximum of 120 characters")
+    }
+    let title = if title_arg.is_empty() { truncate_chars(first_line(text_arg), MAX_TITLE_CHARS) } else { title_arg }
+
+    if filing == "note" {
+        let task_id = cursor_opt_str(args, "task") ?? ""
+        if task_id.is_empty() {
+            return err_outcome("filing 'note' requires argument 'task'")
+        }
+        let .Some(t_idx) = c.find_task_index(task_id) else {
+            return err_outcome("task '$task_id' not found")
+        }
+        if c.tasks[t_idx].owner_bot_id != ctx.bot_id || !Coordinator.task_is_open(c.tasks[t_idx].phase) {
+            return err_outcome("task '$task_id' is not one of bot '${ctx.bot_name}' open tasks")
+        }
+        c.tasks[t_idx].notes.push(text_arg)
+        c.captures[c_idx].filed_as = "note"
+        c.captures[c_idx].filed_task_id = task_id.clone()
+        let tq = json_quote(task_id)
+        ok_outcome("{\"filed\":\"note\",\"task\":$tq}")
+    } else if filing == "subtask" {
+        let parent_id = cursor_opt_str(args, "task") ?? ""
+        if parent_id.is_empty() {
+            return err_outcome("filing 'subtask' requires argument 'task'")
+        }
+        let .Some(p_idx) = c.find_task_index(parent_id) else {
+            return err_outcome("task '$parent_id' not found")
+        }
+        if c.tasks[p_idx].owner_bot_id != ctx.bot_id || !Coordinator.task_is_open(c.tasks[p_idx].phase) {
+            return err_outcome("task '$parent_id' is not one of bot '${ctx.bot_name}' open tasks")
+        }
+        let new_tid = c.next_id("task")
+        c.tasks.push(TaskRecord {
+            id: new_tid.clone(),
+            owner_bot_id: ctx.bot_id.clone(),
+            owner_bot_name: ctx.bot_name.clone(),
+            parent_id,
+            title,
+            brief: text_arg,
+            phase: "working",
+        })
+        c.captures[c_idx].filed_as = "subtask"
+        c.captures[c_idx].filed_task_id = new_tid.clone()
+        let tq = json_quote(new_tid)
+        ok_outcome("{\"filed\":\"subtask\",\"task\":$tq}")
+    } else {
+        let new_tid = c.next_id("task")
+        c.tasks.push(TaskRecord {
+            id: new_tid.clone(),
+            owner_bot_id: ctx.bot_id.clone(),
+            owner_bot_name: ctx.bot_name.clone(),
+            parent_id: "",
+            title,
+            brief: text_arg,
+            phase: "working",
+        })
+        c.captures[c_idx].filed_as = "task"
+        c.captures[c_idx].filed_task_id = new_tid.clone()
+        let tq = json_quote(new_tid)
+        ok_outcome("{\"filed\":\"task\",\"task\":$tq}")
+    }
+}
+
+// -----------------------------------------------------------------------
+// 6. create_subtask
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_create_subtask(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(parent_id) = cursor_opt_str(args, "parent") else {
+        return err_outcome("missing required argument 'parent' (string)")
+    }
+    let .Some(title) = cursor_opt_str(args, "title") else {
+        return err_outcome("missing required argument 'title' (string)")
+    }
+    let .Some(brief) = cursor_opt_str(args, "brief") else {
+        return err_outcome("missing required argument 'brief' (string)")
+    }
+    if title.is_empty() {
+        return err_outcome("argument 'title' must not be empty")
+    }
+    if char_count(title) > MAX_TITLE_CHARS {
+        return err_outcome("argument 'title' exceeds maximum of 120 characters")
+    }
+    if char_count(brief) > MAX_BODY_CHARS {
+        return err_outcome("argument 'brief' exceeds maximum of 20000 characters")
+    }
+    let .Some(p_idx) = c.find_task_index(parent_id) else {
+        return err_outcome("parent task '$parent_id' not found")
+    }
+    if c.tasks[p_idx].owner_bot_id != ctx.bot_id {
+        return err_outcome("parent task '$parent_id' does not belong to bot '${ctx.bot_name}'")
+    }
+    if !Coordinator.task_is_open(c.tasks[p_idx].phase) {
+        return err_outcome("parent task '$parent_id' is already finished")
+    }
+    let links: Vec<TaskLink> = Vec.new()
+    if cursor_opt_field(args, "after") is .Some(after_cur) {
+        if !cursor_is_array(after_cur) {
+            return err_outcome("argument 'after' must be an array of {task, kind} objects")
+        }
+        let it = after_cur
+        while true {
+            let next_res: Result<Option<std.json.Cursor>, ()> = try { Result.Ok(it.next_elem()?) } catch { _ => Result.Err(()) }
+            let .Ok(next_opt) = next_res else {
+                return err_outcome("invalid 'after' array")
+            }
+            let .Some(elem) = next_opt else { break }
+            let .Some(dep_id) = cursor_opt_str(elem, "task") else {
+                return err_outcome("each entry in 'after' must have string field 'task'")
+            }
+            let kind = cursor_opt_str(elem, "kind") ?? "start_after"
+            if kind != "start_after" && kind != "finish_after" {
+                return err_outcome("link 'kind' must be 'start_after' or 'finish_after'")
+            }
+            let .Some(dep_idx) = c.find_task_index(dep_id) else {
+                return err_outcome("after task '$dep_id' not found")
+            }
+            if c.tasks[dep_idx].owner_bot_id != ctx.bot_id {
+                return err_outcome("after task '$dep_id' does not belong to bot '${ctx.bot_name}'")
+            }
+            let dp = c.tasks[dep_idx].phase.clone()
+            if dp == "failed" || dp == "cancelled" {
+                return err_outcome("cannot order after task '$dep_id' which is $dp")
+            }
+            if dep_id == parent_id || c.is_ancestor_of(dep_id, parent_id) {
+                return err_code_outcome("order_loop", "cannot link subtask after its parent or an ancestor task")
+            }
+            if links.len() >= MAX_AFTER_LINKS {
+                return err_code_outcome("too_many_links", "a task may come after at most 16 tasks")
+            }
+            links.push(TaskLink { task_id: dep_id, kind })
+        }
+    }
+    let new_tid = c.next_id("task")
+    c.tasks.push(TaskRecord {
+        id: new_tid.clone(),
+        owner_bot_id: ctx.bot_id.clone(),
+        owner_bot_name: ctx.bot_name.clone(),
+        parent_id,
+        title,
+        brief,
+        phase: "working",
+        after: links,
+    })
+    let tq = json_quote(new_tid)
+    ok_outcome("{\"task\":$tq}")
+}
+
+// -----------------------------------------------------------------------
+// 7. order_task
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_order_task(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(task_id) = cursor_opt_str(args, "task") else {
+        return err_outcome("missing required argument 'task' (string)")
+    }
+    let .Some(after_id) = cursor_opt_str(args, "after") else {
+        return err_outcome("missing required argument 'after' (string)")
+    }
+    let kind = cursor_opt_str(args, "kind") ?? "start_after"
+    if kind != "start_after" && kind != "finish_after" {
+        return err_outcome("argument 'kind' must be 'start_after' or 'finish_after'")
+    }
+    let remove = cursor_opt_bool(args, "remove") ?? false
+
+    let .Some(t_idx) = c.find_task_index(task_id) else {
+        return err_outcome("task '$task_id' not found")
+    }
+    let .Some(a_idx) = c.find_task_index(after_id) else {
+        return err_outcome("task '$after_id' not found")
+    }
+    if c.tasks[t_idx].owner_bot_id != ctx.bot_id || c.tasks[a_idx].owner_bot_id != ctx.bot_id {
+        return err_outcome("both tasks must belong to bot '${ctx.bot_name}'")
+    }
+    if !Coordinator.task_is_open(c.tasks[t_idx].phase) {
+        return err_outcome("task '$task_id' has already ended")
+    }
+    if remove {
+        let next_links: Vec<TaskLink> = Vec.new()
+        for lnk in c.tasks[t_idx].after {
+            if lnk.task_id != after_id {
+                next_links.push(lnk.clone())
+            }
+        }
+        c.tasks[t_idx].after = next_links
+        let aj = Coordinator.task_links_json(c.tasks[t_idx].after)
+        let wj = Coordinator.task_links_json(c.waiting_links(task_id))
+        return ok_outcome("{\"after\":$aj,\"waiting_on\":$wj}")
+    }
+    let ap = c.tasks[a_idx].phase.clone()
+    if ap == "failed" || ap == "cancelled" {
+        return err_outcome("cannot order after task '$after_id' which is $ap")
+    }
+    if task_id == after_id {
+        return err_code_outcome("order_loop", "a task cannot come after itself")
+    }
+    if c.is_ancestor_of(after_id, task_id) || c.is_ancestor_of(task_id, after_id) {
+        return err_code_outcome("order_loop", "cannot order a task relative to an ancestor or descendant")
+    }
+    // Check if adding task_id -> after_id closes a cycle (after_id can already reach task_id).
+    if c.after_reaches(after_id, task_id) {
+        return err_code_outcome("order_loop", "adding this link would create a cycle of tasks waiting on each other")
+    }
+    let updated = false
+    let i: u64 = 0u64
+    while i < c.tasks[t_idx].after.len() {
+        if c.tasks[t_idx].after[i].task_id == after_id {
+            c.tasks[t_idx].after[i].kind = kind.clone()
+            updated = true
+            break
+        }
+        i = i + 1u64
+    }
+    if !updated {
+        if c.tasks[t_idx].after.len() >= MAX_AFTER_LINKS {
+            return err_code_outcome("too_many_links", "task '$task_id' already comes after 16 tasks")
+        }
+        c.tasks[t_idx].after.push(TaskLink { task_id: after_id, kind })
+    }
+    let aj = Coordinator.task_links_json(c.tasks[t_idx].after)
+    let wj = Coordinator.task_links_json(c.waiting_links(task_id))
+    ok_outcome("{\"after\":$aj,\"waiting_on\":$wj}")
+}
+
+// -----------------------------------------------------------------------
+// 8. report_task
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_report_task(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(task_id) = cursor_opt_str(args, "task") else {
+        return err_outcome("missing required argument 'task' (string)")
+    }
+    let .Some(report) = cursor_opt_str(args, "report") else {
+        return err_outcome("missing required argument 'report' (status|done|failed)")
+    }
+    let .Some(text) = cursor_opt_str(args, "text") else {
+        return err_outcome("missing required argument 'text' (string)")
+    }
+    if report != "status" && report != "done" && report != "failed" {
+        return err_outcome("argument 'report' must be 'status', 'done', or 'failed'")
+    }
+    let limit = if report == "status" { MAX_STATUS_CHARS } else { MAX_BODY_CHARS }
+    if char_count(text) > limit {
+        return err_outcome("argument 'text' exceeds maximum of $limit characters")
+    }
+    let .Some(t_idx) = c.find_task_index(task_id) else {
+        return err_outcome("task '$task_id' not found")
+    }
+    if c.tasks[t_idx].owner_bot_id != ctx.bot_id {
+        return err_outcome("task '$task_id' does not belong to bot '${ctx.bot_name}'")
+    }
+    if !Coordinator.task_is_open(c.tasks[t_idx].phase) {
+        return err_outcome("task '$task_id' is already finished (${c.tasks[t_idx].phase})")
+    }
+    if report == "status" {
+        c.tasks[t_idx].status_line = text
+        let pq = json_quote(c.tasks[t_idx].phase)
+        return ok_outcome("{\"phase\":$pq}")
+    }
+    if report == "done" {
+        let open_subs = c.open_subtasks_of(task_id)
+        if !open_subs.is_empty() {
+            let list = str_list_json(open_subs)
+            return err_outcome("cannot mark task '$task_id' done while subtasks or handed-off tasks are open: $list")
+        }
+        let waiting = c.waiting_finish_tasks(task_id)
+        if !waiting.is_empty() {
+            let list = str_list_json(waiting)
+            return err_code_outcome("task_waiting", "task '$task_id' waits to finish on unfinished task(s): $list")
+        }
+        c.tasks[t_idx].phase = "done"
+        c.tasks[t_idx].notes.push(text.clone())
+        c.notify_handoff_outcome(t_idx, "done", text)
+        c.notify_task_order(task_id, "done", "")
+        return ok_outcome("{\"phase\":\"done\"}")
+    }
+    // report == "failed"
+    c.tasks[t_idx].phase = "failed"
+    c.tasks[t_idx].notes.push(text.clone())
+    c.cancel_open_subtasks(task_id)
+    c.notify_handoff_outcome(t_idx, "failed", text.clone())
+    c.notify_task_order(task_id, "failed", text)
+    ok_outcome("{\"phase\":\"failed\"}")
+}
+
+fn Coordinator.cancel_open_subtasks(mut c: Coordinator, parent_id: str) {
+    let i: u64 = 0u64
+    while i < c.tasks.len() {
+        if c.tasks[i].parent_id == parent_id && Coordinator.task_is_open(c.tasks[i].phase) {
+            let sub_id = c.tasks[i].id.clone()
+            c.tasks[i].phase = "cancelled"
+            c.cancel_open_subtasks(sub_id)
+        }
+        i = i + 1u64
+    }
+}
+
+fn Coordinator.notify_handoff_outcome(mut c: Coordinator, t_idx: u64, outcome: str, summary: str) {
+    let from_bot_id = c.tasks[t_idx].handed_off_from_bot_id.clone()
+    if from_bot_id.is_empty() {
+        return
+    }
+    if c.find_bot_by_id(from_bot_id) is .Some(src_bot) {
+        if !src_bot.standing_thread_id.is_empty() {
+            let title = c.tasks[t_idx].title.clone()
+            let owner = c.tasks[t_idx].owner_bot_name.clone()
+            let mid = c.next_id("msg")
+            c.inbox.push(InboxMessage {
+                id: mid,
+                to_thread_id: src_bot.standing_thread_id,
+                from_bot_id: c.tasks[t_idx].owner_bot_id.clone(),
+                from_bot_name: owner.clone(),
+                task_id: c.tasks[t_idx].handed_off_from_task_id.clone(),
+                kind: "handoff_outcome",
+                text: "The task you handed to botd $owner ($title) ended, $outcome: $summary",
+            })
+        }
+    }
+}
+
+fn Coordinator.notify_task_order(mut c: Coordinator, done_id: str, outcome: str, reason: str) {
+    let .Some(d_idx) = c.find_task_index(done_id) else { return }
+    let owner_id = c.tasks[d_idx].owner_bot_id.clone()
+    let done_title = c.tasks[d_idx].title.clone()
+    let .Some(owner) = c.find_bot_by_id(owner_id) else { return }
+    if owner.standing_thread_id.is_empty() {
+        return
+    }
+    let i: u64 = 0u64
+    while i < c.tasks.len() {
+        let t = c.tasks[i].clone()
+        if Coordinator.task_is_open(t.phase) {
+            for lnk in t.after {
+                if lnk.task_id == done_id {
+                    let msg = if outcome == "done" {
+                        if lnk.kind == "start_after" {
+                            "Task ${t.id} (${t.title}) can start now: task $done_id ($done_title) is done."
+                        } else {
+                            "Task ${t.id} (${t.title}) no longer waits to finish: task $done_id ($done_title) is done."
+                        }
+                    } else {
+                        "Task ${t.id} (${t.title}) waits on task $done_id ($done_title), which $outcome: $reason"
+                    }
+                    let mid = c.next_id("msg")
+                    c.inbox.push(InboxMessage {
+                        id: mid,
+                        to_thread_id: owner.standing_thread_id.clone(),
+                        task_id: t.id.clone(),
+                        kind: "task_order",
+                        text: msg,
+                    })
+                }
+            }
+        }
+        i = i + 1u64
+    }
+}
+
+// -----------------------------------------------------------------------
+// 9. list_bots
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_list_bots(c: Coordinator, ctx: ThreadContext) -> ToolOutcome {
+    let out = std.bytes.Bytes.new()
+    let you_name = json_quote(ctx.bot_name)
+    let you_mgr = json_str_or_null(ctx.reports_to)
+    out.push_str("{\"you\":{\"name\":$you_name,\"reports_to\":$you_mgr},\"bots\":[")
+    let first = true
+    for b in c.bots {
+        if b.id == ctx.bot_id {
+            continue
+        }
+        let may: Vec<str> = Vec.new()
+        let can_talk = vec_contains(ctx.talk_to, b.name)
+        let can_delegate = vec_contains(ctx.delegate_to, b.name)
+        let can_escalate = ctx.escalate && ctx.reports_to == b.name
+        let can_oversee = vec_contains(ctx.oversee, b.name)
+        if can_talk {
+            may.push("message")
+        } else if can_escalate || can_oversee {
+            may.push("message_about_task")
+        }
+        if can_delegate {
+            may.push("hand_off")
+        }
+        if can_escalate {
+            may.push("escalate")
+        }
+        if can_oversee {
+            may.push("oversee")
+        }
+        if !may.is_empty() {
+            if !first { out.push_str(",") }
+            first = false
+            let bname = json_quote(b.name)
+            let bdesc = json_quote(b.description)
+            let bmay = str_list_json(may)
+            out.push_str("{\"name\":$bname,\"description\":$bdesc,\"may\":$bmay}")
+        }
+    }
+    out.push_str("]}")
+    ok_outcome(out.into_str_lossy())
+}
+
+// -----------------------------------------------------------------------
+// 10. message_bot
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_message_bot(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(bot_name) = cursor_opt_str(args, "bot") else {
+        return err_outcome("missing required argument 'bot' (string)")
+    }
+    let .Some(text) = cursor_opt_str(args, "text") else {
+        return err_outcome("missing required argument 'text' (string)")
+    }
+    if text.is_empty() {
+        return err_outcome("argument 'text' must not be empty")
+    }
+    if char_count(text) > MAX_BODY_CHARS {
+        return err_outcome("argument 'text' exceeds maximum of 20000 characters")
+    }
+    if bot_name == ctx.bot_name {
+        return err_outcome("cannot message c")
+    }
+    let .Some(target) = c.find_bot_by_name(bot_name) else {
+        return err_outcome("unknown or unreachable bot '$bot_name'")
+    }
+    if target.standing_thread_id.is_empty() {
+        return err_outcome("bot '$bot_name' has no standing thread")
+    }
+    let task_id = cursor_opt_str(args, "task") ?? ""
+    let reply_to = cursor_opt_str(args, "reply_to") ?? ""
+
+    let in_talk = vec_contains(ctx.talk_to, bot_name)
+    let is_reply = !reply_to.is_empty() && c.received_message_from(ctx.thread_id, target.id, reply_to)
+    let is_handoff_task = !task_id.is_empty() && c.open_handoff_between(ctx.bot_id, target.id, task_id)
+    let has_msg_about_task = !task_id.is_empty() && ((ctx.escalate && ctx.reports_to == bot_name) || vec_contains(ctx.oversee, bot_name))
+    if !in_talk && !is_reply && !is_handoff_task && !has_msg_about_task {
+        return err_outcome("unknown or unreachable bot '$bot_name' (missing talk_to or valid task/reply relationship)")
+    }
+    let next_hop = ctx.hop_count + 1u64
+    if next_hop > ctx.max_hops {
+        return err_code_outcome("max_hops", "message would exceed max_hops (${ctx.max_hops})")
+    }
+    if vec_contains(ctx.ask_before, "message_bot") {
+        return c.enqueue_approval(ctx, task_id, "message_bot", "Message bot $bot_name: $text")
+    }
+    let mid = c.next_id("msg")
+    let about = if task_id.is_empty() { "" } else { " about task $task_id" }
+    let framed = "Message from botd ${ctx.bot_name}$about (message $mid, step $next_hop of ${ctx.max_hops}):\n$text"
+    c.inbox.push(InboxMessage {
+        id: mid,
+        to_thread_id: target.standing_thread_id,
+        from_bot_id: ctx.bot_id.clone(),
+        from_bot_name: ctx.bot_name.clone(),
+        from_thread_id: ctx.thread_id.clone(),
+        task_id,
+        kind: "message",
+        text: framed,
+        hop_count: next_hop,
+    })
+    ok_outcome("{\"queued\":true}")
+}
+
+// -----------------------------------------------------------------------
+// 11. hand_off_task
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_hand_off_task(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    let .Some(bot_name) = cursor_opt_str(args, "bot") else {
+        return err_outcome("missing required argument 'bot' (string)")
+    }
+    let .Some(brief) = cursor_opt_str(args, "brief") else {
+        return err_outcome("missing required argument 'brief' (string)")
+    }
+    if brief.is_empty() {
+        return err_outcome("argument 'brief' must not be empty")
+    }
+    if char_count(brief) > MAX_BODY_CHARS {
+        return err_outcome("argument 'brief' exceeds maximum of 20000 characters")
+    }
+    let title_arg = cursor_opt_str(args, "title") ?? ""
+    if !title_arg.is_empty() && char_count(title_arg) > MAX_TITLE_CHARS {
+        return err_outcome("argument 'title' exceeds maximum of 120 characters")
+    }
+    let title = if title_arg.is_empty() { truncate_chars(first_line(brief), MAX_TITLE_CHARS) } else { title_arg }
+    if bot_name == ctx.bot_name {
+        return err_outcome("cannot hand off a task to c")
+    }
+    if !vec_contains(ctx.delegate_to, bot_name) {
+        return err_outcome("delegate_to does not include '$bot_name'")
+    }
+    let .Some(target) = c.find_bot_by_name(bot_name) else {
+        return err_outcome("unknown or unreachable bot '$bot_name'")
+    }
+    if target.standing_thread_id.is_empty() {
+        return err_outcome("bot '$bot_name' has no standing thread")
+    }
+    let src_task_id = cursor_opt_str(args, "task") ?? ""
+    let chain: Vec<str> = Vec.new()
+    if !src_task_id.is_empty() {
+        let .Some(s_idx) = c.find_task_index(src_task_id) else {
+            return err_outcome("task '$src_task_id' not found")
+        }
+        if c.tasks[s_idx].owner_bot_id != ctx.bot_id || !Coordinator.task_is_open(c.tasks[s_idx].phase) {
+            return err_outcome("task '$src_task_id' is not one of bot '${ctx.bot_name}' open tasks")
+        }
+        let waiting = c.waiting_start_tasks(src_task_id)
+        if !waiting.is_empty() {
+            let list = str_list_json(waiting)
+            return err_code_outcome("task_waiting", "task '$src_task_id' waits to start on unfinished task(s): $list")
+        }
+        chain = c.tasks[s_idx].handoff_chain.clone()
+    }
+    // Check handoff loop: target bot cannot already be in the chain.
+    if vec_contains(chain, target.id) {
+        return err_code_outcome("handoff_loop", "cannot hand off task to bot '$bot_name': this task already came through that bot")
+    }
+    // Also check caller's open tasks for any loop through target.
+    for t in c.tasks {
+        if t.owner_bot_id == ctx.bot_id && Coordinator.task_is_open(t.phase) && vec_contains(t.handoff_chain, target.id) {
+            return err_code_outcome("handoff_loop", "cannot hand off task to bot '$bot_name': an open task of '${ctx.bot_name}' already came through that bot")
+        }
+    }
+    let next_hop = ctx.hop_count + 1u64
+    if next_hop > ctx.max_hops {
+        return err_code_outcome("max_hops", "hand-off would exceed max_hops (${ctx.max_hops})")
+    }
+    if vec_contains(ctx.ask_before, "hand_off_task") {
+        return c.enqueue_approval(ctx, src_task_id, "hand_off_task", "Hand off task to $bot_name: $brief")
+    }
+    if !vec_contains(chain, ctx.bot_id) {
+        chain.push(ctx.bot_id.clone())
+    }
+    let new_tid = c.next_id("task")
+    c.tasks.push(TaskRecord {
+        id: new_tid.clone(),
+        owner_bot_id: target.id.clone(),
+        owner_bot_name: target.name.clone(),
+        parent_id: "",
+        title: title.clone(),
+        brief: brief.clone(),
+        phase: "queued",
+        handoff_chain: chain,
+        handed_off_from_task_id: src_task_id,
+        handed_off_from_bot_id: ctx.bot_id.clone(),
+    })
+    let mid = c.next_id("msg")
+    c.inbox.push(InboxMessage {
+        id: mid,
+        to_thread_id: target.standing_thread_id,
+        from_bot_id: ctx.bot_id.clone(),
+        from_bot_name: ctx.bot_name.clone(),
+        from_thread_id: ctx.thread_id.clone(),
+        task_id: new_tid.clone(),
+        kind: "handoff",
+        text: "Handed to you by botd ${ctx.bot_name} (step $next_hop of ${ctx.max_hops}).\n$title\n$brief",
+        hop_count: next_hop,
+    })
+    let tq = json_quote(new_tid)
+    let bq = json_quote(bot_name)
+    ok_outcome("{\"task\":$tq,\"bot\":$bq}")
+}
+
+// -----------------------------------------------------------------------
+// 12. escalate
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_escalate(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    if !ctx.escalate {
+        return err_outcome("escalate is disabled for bot '${ctx.bot_name}'")
+    }
+    let .Some(text) = cursor_opt_str(args, "text") else {
+        return err_outcome("missing required argument 'text' (string)")
+    }
+    if text.is_empty() {
+        return err_outcome("argument 'text' must not be empty")
+    }
+    if char_count(text) > MAX_BODY_CHARS {
+        return err_outcome("argument 'text' exceeds maximum of 20000 characters")
+    }
+    let kind = cursor_opt_str(args, "kind") ?? "question"
+    if kind != "question" && kind != "blocker" && kind != "result" {
+        return err_outcome("argument 'kind' must be 'question', 'blocker', or 'result'")
+    }
+    let task_id = cursor_opt_str(args, "task") ?? ""
+    if !task_id.is_empty() {
+        let .Some(t_idx) = c.find_task_index(task_id) else {
+            return err_outcome("task '$task_id' not found")
+        }
+        if c.tasks[t_idx].owner_bot_id != ctx.bot_id || !Coordinator.task_is_open(c.tasks[t_idx].phase) {
+            return err_outcome("task '$task_id' is not one of bot '${ctx.bot_name}' open tasks")
+        }
+    }
+    // Reports to person -> raises decision directly (not a bot-to-bot step).
+    if ctx.reports_to.is_empty() {
+        if c.count_open_decisions(ctx.thread_id) >= MAX_OPEN_DECISIONS {
+            return err_outcome("thread already has the maximum of 16 open decisions")
+        }
+        let did = c.next_id("dec")
+        c.decisions.push(DecisionRecord {
+            id: did.clone(),
+            thread_id: ctx.thread_id.clone(),
+            task_id: task_id.clone(),
+            kind: "question",
+            question: text,
+            state: "open",
+        })
+        let dq = json_quote(did)
+        let tq = json_str_or_null(task_id)
+        return ok_outcome("{\"decision\":$dq,\"task\":$tq}")
+    }
+    let .Some(mgr) = c.find_bot_by_name(ctx.reports_to) else {
+        return err_outcome("manager bot '${ctx.reports_to}' not found")
+    }
+    if mgr.standing_thread_id.is_empty() {
+        return err_outcome("manager bot '${ctx.reports_to}' has no standing thread")
+    }
+    let next_hop = ctx.hop_count + 1u64
+    if next_hop > ctx.max_hops {
+        return err_code_outcome("max_hops", "escalation would exceed max_hops (${ctx.max_hops})")
+    }
+    if vec_contains(ctx.ask_before, "message_bot") {
+        return c.enqueue_approval(ctx, task_id, "escalate", "Escalate ($kind) to ${ctx.reports_to}: $text")
+    }
+    let mid = c.next_id("msg")
+    let about = if task_id.is_empty() { "" } else { " about task $task_id" }
+    let framed = "Escalation ($kind) from botd ${ctx.bot_name}$about (message $mid, step $next_hop of ${ctx.max_hops}):\n$text"
+    c.inbox.push(InboxMessage {
+        id: mid,
+        to_thread_id: mgr.standing_thread_id,
+        from_bot_id: ctx.bot_id.clone(),
+        from_bot_name: ctx.bot_name.clone(),
+        from_thread_id: ctx.thread_id.clone(),
+        task_id,
+        kind: "escalation",
+        text: framed,
+        hop_count: next_hop,
+    })
+    let toq = json_quote(ctx.reports_to)
+    ok_outcome("{\"queued\":true,\"to\":$toq}")
+}
+
+// -----------------------------------------------------------------------
+// 13. create_bot
+// -----------------------------------------------------------------------
+
+fn Coordinator.tool_create_bot(mut c: Coordinator, ctx: ThreadContext, args: std.json.Cursor) -> ToolOutcome {
+    if ctx.create_bots == "no" {
+        return err_outcome("create_bots is disabled for bot '${ctx.bot_name}'")
+    }
+    let .Some(name) = cursor_opt_str(args, "name") else {
+        return err_outcome("missing required argument 'name' (string)")
+    }
+    let .Some(instructions) = cursor_opt_str(args, "instructions") else {
+        return err_outcome("missing required argument 'instructions' (string)")
+    }
+    if !valid_bot_name(name) {
+        return err_outcome("invalid bot name '$name': use lowercase letters, digits, and '-' only")
+    }
+    if char_count(instructions) > MAX_BODY_CHARS {
+        return err_outcome("argument 'instructions' exceeds maximum of 20000 characters")
+    }
+    if c.find_bot_by_name(name) is .Some(_) {
+        return err_outcome("bot '$name' already exists")
+    }
+    let desc = cursor_opt_str(args, "description") ?? ""
+    if char_count(desc) > MAX_STATUS_CHARS {
+        return err_outcome("argument 'description' exceeds maximum of 500 characters")
+    }
+    let req_mode = cursor_opt_str(args, "permission_mode") ?? ctx.permission_mode.clone()
+    let .Some(caller_rank) = permission_rank(ctx.permission_mode) else {
+        return err_outcome("invalid caller permission_mode '${ctx.permission_mode}'")
+    }
+    let .Some(req_rank) = permission_rank(req_mode) else {
+        return err_outcome("invalid 'permission_mode': expected approval_required, auto_accept_edits, auto, or full_access")
+    }
+    if req_rank > caller_rank {
+        return err_outcome("requested permission_mode '$req_mode' is wider than caller's '${ctx.permission_mode}'")
+    }
+    if ctx.create_bots == "ask" || vec_contains(ctx.ask_before, "create_bot") {
+        return c.enqueue_approval(ctx, "", "create_bot", "Create bot '$name' (bots/$name.toml)")
+    }
+    let new_bid = c.next_id("bot")
+    let new_tid = c.next_id("thr")
+    c.bots.push(BotRecord {
+        id: new_bid.clone(),
+        name: name.clone(),
+        description: desc,
+        standing_thread_id: new_tid.clone(),
+        permission_mode: req_mode.clone(),
+        reports_to: ctx.bot_name.clone(),
+    })
+    c.threads.push(ThreadContext {
+        thread_id: new_tid,
+        bot_id: new_bid,
+        bot_name: name.clone(),
+        role: .Standing,
+        permission_mode: req_mode,
+        reports_to: ctx.bot_name.clone(),
+        max_hops: ctx.max_hops,
+    })
+    let bq = json_quote(name)
+    let fq = json_quote("bots/$name.toml")
+    ok_outcome("{\"bot\":$bq,\"file\":$fq}")
+}
